@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 16:46:12 +08:00
+ * Last Modified At: 2026-11-27 17:02:40 +08:00
  */
 plugins {
     id 'com.android.application'
@@ -22,7 +22,7 @@ android {
         targetSdk 34
         // 英文标识 MU→MI 那次改名把 applicationId 一起换了：安卓视为另一个 App，
         // 必须卸载旧包名模块再装新 apk、在 LSPosed 重选作用域，versionCode 相应进位。
-        versionCode 171
+        versionCode 172
         versionName System.getenv('VERSION_NAME') ?: "1.${compiledAt.format('yy')}.${compiledAt.format('MMddHHmm')}"
         resourceConfigurations += ['zh', 'en']
     }
@@ -32,8 +32,20 @@ android {
         buildConfig true
     }
 
+    signingConfigs {
+        // 无密码签名：keystore 由 openssl 生成，storepass / keypass 都是空串，
+        // 编译时不用任何口令（Java 的 PKCS12 实现接受空口令，已实测能取出私钥）。
+        release {
+            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release-nopass.p12")
+            storePassword ""
+            keyAlias "mijia-sim"
+            keyPassword ""
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -58,11 +70,13 @@ dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.1.0'
 }
 
-// 编译完把 apk 收到仓库根 build/ 下，省得每次去 intermediates 里翻
+// 编译完把 apk 收到仓库根 build/ 下，省得每次去 intermediates 里翻。
+// release 按用户要求统一落到 build/debug。
 android.applicationVariants.all { variant ->
     variant.outputs.all { output ->
         variant.assembleProvider.get().doLast {
-            def outputDir = file("${rootProject.projectDir}/build/${variant.name}")
+            def dirName = variant.buildType.name == 'release' ? 'debug' : variant.name
+            def outputDir = file("${rootProject.projectDir}/build/${dirName}")
             outputDir.mkdirs()
             copy {
                 from output.outputFile
