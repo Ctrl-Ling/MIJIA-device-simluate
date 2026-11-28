@@ -94,6 +94,8 @@ public final class SpecPanelHook {
             try {
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                 if (dev == null) return;
+                // HA -> 米家：面板读属性时顺带拉一次 HA 状态（内部有节流，不会每次都请求）。
+                com.mijia.devicesim.bridge.HaBridge.pollThrottled(DeviceListHook.context());
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 List<?> params = (List<?>) param.args[1];
                 Object callback = param.args[2];
@@ -131,6 +133,8 @@ public final class SpecPanelHook {
             try {
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                 if (dev == null) return;
+                // HA -> 米家：面板读单属性时也拉一次（节流保证同一时刻只拉一次）。
+                com.mijia.devicesim.bridge.HaBridge.pollThrottled(DeviceListHook.context());
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 int siid = (Integer) param.args[0];
                 int piid = (Integer) param.args[1];
@@ -160,7 +164,10 @@ public final class SpecPanelHook {
                 int piid = intOf(pp, "getPiid");
                 Object want = XposedHelpers.callMethod(pp, "getValue");
                 MiotSpec spec = DeviceListHook.specOf(dev);
-                Object stored = DeviceStateStore.write(DeviceListHook.context(), dev, spec, siid, piid, want);
+                Context ctx = DeviceListHook.context();
+                Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
+                // 米家 -> HA：主面板/插件面板写属性后下发到 HA。
+                com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
                 succeed(param.args[2], pp);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_SET, did, dev.model,
@@ -185,6 +192,8 @@ public final class SpecPanelHook {
                 int aiid = intOf(ap, "getAiid");
                 // 动作的副作用（比如 toggle 翻转开关）能推出来的就顺手推，推不出来就只回成功
                 applyActionEffect(dev, did, siid, aiid, ap);
+                // 米家 -> HA：动作也下发（toggle 翻转的开关状态由 applyActionEffect 写入后带上）。
+                com.mijia.devicesim.bridge.HaBridge.onAction(DeviceListHook.context(), did, siid, aiid);
                 succeed(param.args[2], ap);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_ACTION, did, dev.model,
@@ -204,6 +213,8 @@ public final class SpecPanelHook {
             try {
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                 if (dev == null) return;
+                // HA -> 米家：订阅建立时拉一次 HA 状态（节流）。
+                com.mijia.devicesim.bridge.HaBridge.pollThrottled(DeviceListHook.context());
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 List<?> params = (List<?>) param.args[1];
                 List<Object> out = new ArrayList<>();
