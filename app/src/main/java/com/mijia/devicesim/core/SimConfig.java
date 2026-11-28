@@ -46,6 +46,16 @@ public class SimConfig {
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
+    /* ---------- HA 桥接（随 config.json 走 Provider 通道，界面改完即热生效） ---------- */
+    /** HA 同步总开关。关掉后 HaBridge 完全静默。*/
+    public boolean haEnabled = false;
+    /** HA 地址，如 http://192.168.1.10:8123。空串表示未配置。*/
+    public String haBaseUrl = "";
+    /** HA 长期访问令牌。*/
+    public String haToken = "";
+    /** 状态轮询间隔，毫秒，最小 500。*/
+    public long haPollMs = 1500L;
+
     public static SimConfig empty() {
         return new SimConfig();
     }
@@ -80,6 +90,10 @@ public class SimConfig {
         o.put("persistState", persistState);
         o.put("verboseLog", verboseLog);
         o.put("updatedAt", updatedAt);
+        o.put("haEnabled", haEnabled);
+        o.put("haBaseUrl", haBaseUrl == null ? "" : haBaseUrl);
+        o.put("haToken", haToken == null ? "" : haToken);
+        o.put("haPollMs", haPollMs);
         return o;
     }
 
@@ -95,6 +109,10 @@ public class SimConfig {
         c.persistState = o.optBoolean("persistState", true);
         c.verboseLog = o.optBoolean("verboseLog", false);
         c.updatedAt = o.optLong("updatedAt");
+        c.haEnabled = o.optBoolean("haEnabled", false);
+        c.haBaseUrl = o.optString("haBaseUrl", "");
+        c.haToken = o.optString("haToken", "");
+        c.haPollMs = o.optLong("haPollMs", 1500L);
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
             if (d.sort == 0) d.sort = i + 1;

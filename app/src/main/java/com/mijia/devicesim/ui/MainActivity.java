@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -26,6 +27,10 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -376,6 +381,123 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
+
+    private static final String[] HA_EXTRA_KEYS = {
+            "haEntityId", "haProp", "haOn", "haOff", "haAttr",
+            "haNumService", "haNumAttr", "haActionService", "haActionPayload"
+    };
+    private static final String[] HA_EXTRA_HINTS = {
+            "HA 实体 ID（必填），如 light.living_room",
+            "状态写到假设备的属性键，默认 2:1",
+            "开启服务，如 light.turn_on（留空自动按 domain 拼）",
+            "关闭服务，如 light.turn_off",
+            "从 HA attributes 取值的键，如 brightness",
+            "数值服务，如 light.turn_on",
+            "数值参数名，如 brightness",
+            "按钮动作服务，如 homeassistant.run_script",
+            "动作额外参数 JSON，如 {\"brightness_pct\":50}"
+    };
+
+    /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
+    private void showHaSettings() {
+        if (cfg == null) return;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        CheckBox on = new CheckBox(this);
+        on.setText("启用 HA 双向同步");
+        on.setChecked(cfg.haEnabled);
+        box.addView(on);
+
+        EditText url = haField(box, "HA 地址", "http://192.168.1.10:8123",
+                cfg.haBaseUrl, InputType.TYPE_TEXT_VARIATION_URI);
+        EditText token = haField(box, "长期访问令牌", "HA → 个人资料 → 安全 → 长期访问令牌",
+                cfg.haToken, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText poll = haField(box, "轮询间隔（毫秒）", "1500",
+                String.valueOf(cfg.haPollMs > 0 ? cfg.haPollMs : 1500L), InputType.TYPE_CLASS_NUMBER);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Home Assistant 连接")
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    cfg.haEnabled = on.isChecked();
+                    cfg.haBaseUrl = url.getText().toString().trim();
+                    cfg.haToken = token.getText().toString().trim();
+                    try {
+                        cfg.haPollMs = Math.max(500L, Long.parseLong(poll.getText().toString().trim()));
+                    } catch (Exception ignored) {
+                        cfg.haPollMs = 1500L;
+                    }
+                    persist();
+                })
+                .setNeutralButton("清空", (d, w) -> {
+                    cfg.haEnabled = false;
+                    cfg.haBaseUrl = "";
+                    cfg.haToken = "";
+                    cfg.haPollMs = 1500L;
+                    persist();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 单台设备的 HA 映射：直接编辑 dev.extra，随同一份 config.json 生效。 */
+    private void showHaMapping(SimDevice dev) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        EditText[] fields = new EditText[HA_EXTRA_KEYS.length];
+        for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
+            String old = dev.extra == null ? null : dev.extra.get(HA_EXTRA_KEYS[i]);
+            fields[i] = haField(box, HA_EXTRA_KEYS[i], HA_EXTRA_HINTS[i], old, InputType.TYPE_CLASS_TEXT);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("HA 映射 · " + dev.name)
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
+                        String v = fields[i].getText().toString().trim();
+                        if (v.isEmpty()) dev.extra.remove(HA_EXTRA_KEYS[i]);
+                        else dev.extra.put(HA_EXTRA_KEYS[i], v);
+                    }
+                    persist();
+                })
+                .setNeutralButton("清空映射", (d, w) -> {
+                    for (String k : HA_EXTRA_KEYS) dev.extra.remove(k);
+                    persist();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 弹窗里的一行标签 + 输入框。*/
+    private EditText haField(LinearLayout box, String label, String hint, String value, int inputType) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(13f);
+        t.setPadding(0, dp(10), 0, dp(2));
+        box.addView(t);
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setInputType(inputType);
+        if (value != null) e.setText(value);
+        box.addView(e);
+        return e;
+    }
+
+    private int dp(int v) {
+        return Math.round(android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
     /* ---------- 增删改 ---------- */
 
     /**
@@ -455,6 +577,7 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
+                "HA 映射",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -465,6 +588,8 @@ public class MainActivity extends AppCompatActivity {
                     else if (which == 3) confirmDelete(d);
                     else if (which == 4) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
+                    } else if (which == 5) {
+                        showHaMapping(d);
                     }
                 })
                 .show();
@@ -619,6 +744,10 @@ public class MainActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == R.id.menu_more_switches) {
             showMoreSwitches();
+            return true;
+        }
+        if (id == R.id.menu_ha_settings) {
+            showHaSettings();
             return true;
         }
         if (id == R.id.menu_model_library) {

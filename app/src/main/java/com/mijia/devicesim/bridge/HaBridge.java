@@ -80,7 +80,8 @@ public final class HaBridge {
     private static volatile String sBaseUrl;
     private static volatile String sToken;
     private static volatile long sPollMs = 1500L;
-    private static volatile long sConfigMtime = -1L;
+    /** 配置指纹：app 配置优先，没配时才看 ha.json；变了才重载。*/
+    private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
     private static volatile boolean sInited;
 
@@ -92,32 +93,51 @@ public final class HaBridge {
         Log.d(TAG + " init, enabled=" + sEnabled + " base=" + sBaseUrl);
     }
 
-    /** Cheap mtime check; ha.json can be edited without restarting Mi Home. */
+    /**
+     * 主通道：模块管理界面写进 config.json，经 Provider notifyChange 热生效（无需 adb/root）。
+     * 兜底：老用户手动 push 的 ha.json 仍然认，但 config.json 里一旦填了地址就以 app 为准。
+     * 这样从旧配置迁移不用重新 push 文件，界面上改一次就切过去。
+     */
     private static void reloadConfigIfChanged() {
         try {
-            File f = new File(CONFIG_PATH);
-            if (!f.exists()) {
-                if (sConfigMtime != 0L) {
-                    sConfigMtime = 0L;
-                    sEnabled = false;
-                    Log.w(TAG + " ha.json 不存在，HA 同步关闭");
-                }
-                return;
+            SimConfig cfg = ConfigRepository.current();
+            String appUrl = cfg == null ? null : cfg.haBaseUrl;
+            boolean fromApp = cfg != null && cfg.haEnabled && appUrl != null && !appUrl.trim().isEmpty();
+            String sig;
+            if (fromApp) {
+                sig = "app|" + appUrl.trim() + "|" + (cfg.haToken == null ? "" : cfg.haToken)
+                        + "|" + cfg.haPollMs;
+            } else {
+                File f = new File(CONFIG_PATH);
+                sig = f.exists() ? "file|" + f.lastModified() : "none";
             }
-            long m = f.lastModified();
-            if (m == sConfigMtime) return;
-            sConfigMtime = m;
-            String json = readAll(f);
-            JSONObject o = new JSONObject(json);
-            sEnabled = o.optBoolean("enabled", true);
-            sBaseUrl = trimTrailingSlash(o.optString("baseUrl", ""));
-            sToken = o.optString("token", "");
-            sPollMs = Math.max(500L, o.optLong("pollMs", 1500L));
+            if (sig.equals(sConfigSig)) return;
+            sConfigSig = sig;
+
+            if (fromApp) {
+                sEnabled = true;
+                sBaseUrl = trimTrailingSlash(appUrl);
+                sToken = cfg.haToken == null ? "" : cfg.haToken;
+                sPollMs = Math.max(500L, cfg.haPollMs > 0 ? cfg.haPollMs : 1500L);
+                Log.d(TAG + " 已从 app 配置载入 HA base=" + sBaseUrl + " pollMs=" + sPollMs);
+            } else {
+                File f = new File(CONFIG_PATH);
+                if (!f.exists()) {
+                    sEnabled = false;
+                    Log.w(TAG + " 未配置 HA 连接（app 与 ha.json 均无），同步关闭");
+                    return;
+                }
+                JSONObject o = new JSONObject(readAll(f));
+                sEnabled = o.optBoolean("enabled", true);
+                sBaseUrl = trimTrailingSlash(o.optString("baseUrl", ""));
+                sToken = o.optString("token", "");
+                sPollMs = Math.max(500L, o.optLong("pollMs", 1500L));
+                Log.d(TAG + " 已从 ha.json 兜底载入 HA base=" + sBaseUrl + " pollMs=" + sPollMs);
+            }
             sLastPoll = 0L;
-            Log.d(TAG + " ha.json 已载入 base=" + sBaseUrl + " pollMs=" + sPollMs);
         } catch (Throwable t) {
             sEnabled = false;
-            Log.e(TAG + " ha.json 解析失败，HA 同步关闭", t);
+            Log.e(TAG + " HA 配置载入失败，同步关闭", t);
         }
     }
 
