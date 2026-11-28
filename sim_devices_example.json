@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "injectEnabled": true,
+  "cloudGuard": true,
+  "scanInjection": false,
+  "persistState": true,
+  "verboseLog": false,
+  "devices": [
+    {
+      "did": "9007132455",
+      "model": "yeelink.light.bslamp2",
+      "name": "#客厅灯",
+      "roomName": "客厅",
+      "type": "wifi",
+      "enabled": true,
+      "props": {
+        "2:1": true,
+        "2:2": 60
+      },
+      "extra": {
+        "haEntityId": "light.living_room",
+        "haProp": "2:1",
+        "haOn": "light.turn_on",
+        "haOff": "light.turn_off",
+        "haNumService": "light.turn_on",
+        "haNumAttr": "brightness"
+      }
+    },
+    {
+      "did": "9007132456",
+      "model": "xiaomi.plug.mcn003",
+      "name": "#电视插座",
+      "roomName": "客厅",
+      "type": "wifi",
+      "enabled": true,
+      "props": {
+        "2:1": false
+      },
+      "extra": {
+        "haEntityId": "switch.tv_plug",
+        "haProp": "2:1",
+        "haActionService": "switch.turn_on",
+        "haActionPayload": "{}"
+      }
+    }
+  ]
+}

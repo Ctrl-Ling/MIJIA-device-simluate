@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "baseUrl": "http://192.168.1.10:8123",
+  "token": "REPLACE_WITH_HA_LONG_LIVED_ACCESS_TOKEN",
+  "pollMs": 1500
+}
