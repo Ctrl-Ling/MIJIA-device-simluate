@@ -226,6 +226,7 @@ public final class HostApiPanelHook {
                 int piid = intOf(pp, "getPiid");
                 Object want = XposedHelpers.callMethod(pp, "getValue");
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
+                com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
                 setValueIn(pp, stored);
                 succeed(param.args[2], pp);
                 param.setResult(null);
@@ -253,6 +254,7 @@ public final class HostApiPanelHook {
                 int siid = intOf(ap, "getSiid");
                 int aiid = intOf(ap, "getAiid");
                 SpecPanelHook.applyActionEffect(dev, did, siid, aiid, ap);
+                com.mijia.devicesim.bridge.HaBridge.onAction(ctx, did, siid, aiid);
                 succeed(param.args[2], ap);
                 param.setResult(null);
                 Log.d("详情页动作(HostApi): " + dev.model + " " + siid + ":" + aiid);

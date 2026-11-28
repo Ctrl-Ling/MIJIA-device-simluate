@@ -201,6 +201,34 @@ public final class DeviceStateStore {
         return root;
     }
 
+    /** HA 回写：只改状态机并持久化，绝不反向调用 HA，避免形成回环。 */
+    public static void applyRemote(Context ctx, String did, String key, Object value) {
+        if (ctx == null || did == null || key == null || value == null) return;
+        ensureLoaded(ctx);
+        Object applied = value;
+        try {
+            SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+            MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
+            String[] parts = key.split(":");
+            if (spec != null && parts.length == 2) {
+                MiotSpec.Prop def = spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+                if (def != null) applied = spec.coerce(def, value);
+            }
+        } catch (Throwable t) {
+            Log.v("HA 状态校正跳过: " + t);
+        }
+        if (applied == null) return;
+        Map<String, Object> per = sState.get(did);
+        if (per == null) {
+            per = new ConcurrentHashMap<>();
+            sState.put(did, per);
+        }
+        Object old = per.get(key);
+        if (old != null && old.equals(applied)) return;
+        per.put(key, normalize(applied));
+        if (ConfigRepository.current().persistState) schedulePersist(ctx);
+    }
+
     public static void resetDevice(Context ctx, String did) {
         ensureLoaded(ctx);
         sState.remove(did);

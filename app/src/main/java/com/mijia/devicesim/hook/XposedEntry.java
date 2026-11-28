@@ -158,6 +158,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ModuleContext.of(ctx);
             ConfigRepository.init(ctx);
             DeviceStateStore.init(ctx);
+            com.mijia.devicesim.bridge.HaBridge.init(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

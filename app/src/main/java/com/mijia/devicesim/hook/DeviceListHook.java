@@ -347,6 +347,7 @@ public final class DeviceListHook {
     private static void appendDevices(XC_MethodHook.MethodHookParam param) {
         try {
             SimConfig cfg = ConfigRepository.current();
+            com.mijia.devicesim.bridge.HaBridge.pollThrottled(context());
             if (!cfg.injectEnabled || cfg.devices.isEmpty()) return;
             List<SimDevice> targets = cfg.enabledDevices();
             List<Object> fakes = new ArrayList<>();
