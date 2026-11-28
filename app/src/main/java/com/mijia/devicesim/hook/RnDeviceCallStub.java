@@ -7,6 +7,8 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -123,6 +125,9 @@ public final class RnDeviceCallStub {
         JSONArray req = paramsArray(params);
         if (req == null) return null;
         Context ctx = DeviceListHook.context();
+        // HA -> 米家：RN 详情页每几秒轮询一次属性，借这次轮询把 HA 状态拉进本地状态机
+        // （节流在 HaBridge 内部；不接这条，HA 改了开关米家面板要等到首页列表刷新才变）。
+        HaBridge.pollThrottled(ctx);
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
         MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
         JSONArray result = new JSONArray();
@@ -175,6 +180,9 @@ public final class RnDeviceCallStub {
                 int piid = o.optInt("piid", -1);
                 if (siid < 0 || piid < 0) continue;
                 Object applied = DeviceStateStore.write(ctx, dev, spec, siid, piid, o.opt("value"));
+                // 米家 -> HA：RN 详情页的 set_properties 是真正在用的写通道，
+                // 之前只落本地状态机，HA 收不到任何命令（表现就是米家开了、实体没开、空调没动）。
+                HaBridge.onPropertyWritten(ctx, did, siid, piid, applied);
                 JSONObject item = new JSONObject();
                 item.put("did", did);
                 item.put("siid", siid);
@@ -185,6 +193,8 @@ public final class RnDeviceCallStub {
                 Log.d("RN 设备写属性: " + did + " " + siid + "." + piid + "=" + applied);
             }
             if (result.length() == 0) return null;
+            CallLog.record(ctx, CallLog.OP_SET, did, dev == null ? "" : dev.model,
+                    "rn:set_properties", req.length(), result.length(), 0, "rn-device-call");
             return envelope(result);
         } catch (Throwable t) {
             Log.w("RN 设备写属性拼装失败: " + HookUtil.shortMsg(t));
@@ -197,8 +207,33 @@ public final class RnDeviceCallStub {
     private static JSONObject actionBody(String did, String params) {
         Log.d("RN 设备动作请求: " + did + " " + shorten(params));
         try {
+            JSONArray req = paramsArray(params);
+            Context ctx = DeviceListHook.context();
+            int sent = 0;
+            if (req != null) {
+                for (int i = 0; i < req.length(); i++) {
+                    JSONObject o = req.optJSONObject(i);
+                    if (o == null) continue;
+                    int siid = o.optInt("siid", -1);
+                    int aiid = o.optInt("aiid", o.optInt("actionId", -1));
+                    if (siid < 0 || aiid < 0) continue;
+                    HaBridge.onAction(ctx, did, siid, aiid);
+                    sent++;
+                }
+            }
+            CallLog.record(ctx, CallLog.OP_ACTION, did, "", "rn:action",
+                    req == null ? 0 : req.length(), sent, 0, "rn-device-call");
             return envelope(new JSONArray());
         } catch (Throwable t) {
+            Log.w("RN 设备动作拼装失败: " + HookUtil.shortMsg(t));
+            return envelopeQuiet();
+        }
+    }
+
+    private static JSONObject envelopeQuiet() {
+        try {
+            return envelope(new JSONArray());
+        } catch (Throwable ignored) {
             return null;
         }
     }

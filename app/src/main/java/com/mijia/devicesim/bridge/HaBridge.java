@@ -8,6 +8,7 @@ package com.mijia.devicesim.bridge;
 
 import android.content.Context;
 
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
@@ -53,6 +54,7 @@ public final class HaBridge {
     }
 
     private static final String TAG = "HaBridge";
+    private static final String OP_HA = "HA";
     private static final String CONFIG_PATH = "/data/local/tmp/mijia_devicesim/ha.json";
 
     /* extra keys on a SimDevice */
@@ -84,6 +86,7 @@ public final class HaBridge {
     private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
     private static volatile boolean sInited;
+    private static volatile boolean sPollLogged;
 
     /** Called once from XposedEntry.bootstrap(). */
     public static void init(Context ctx) {
@@ -189,10 +192,15 @@ public final class HaBridge {
             int code = conn.getResponseCode();
             if (code != 200) {
                 Log.w(TAG + " GET /api/states -> " + code);
+                recordHa(ctx, null, "", "GET /api/states", "HTTP " + code, 0L);
                 return;
             }
             String body = readAll(conn.getInputStream());
             JSONArray states = new JSONArray(body);
+            if (!sPollLogged) {
+                sPollLogged = true;
+                recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
+            }
             java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
             for (int i = 0; i < states.length(); i++) {
                 JSONObject one = states.optJSONObject(i);
@@ -217,6 +225,7 @@ public final class HaBridge {
             if (changed > 0) Log.v(TAG + " HA 状态回写 " + changed + " 项");
         } catch (Throwable t) {
             Log.e(TAG + " 拉取 HA 状态失败", t);
+            recordHa(ctx, null, "", "GET /api/states", "异常 " + brief(t), 0L);
         } finally {
             close(conn);
         }
@@ -268,12 +277,25 @@ public final class HaBridge {
         if (dev == null || dev.extra == null) return;
         final String eid = dev.extra.get(K_ENTITY);
         if (eid == null || eid.trim().isEmpty()) return;
+        final String key = siid + ":" + piid;
+        final String model = dev.model;
 
-        if (value instanceof Boolean) {
-            String service = ((Boolean) value) ? dev.extra.get(K_ON) : dev.extra.get(K_OFF);
+        // RN 插件的 set_properties 常把开关写成 1/0（或 "true"/"false"），
+        // 老版本只认 Boolean，导致米家本地开了、HA 一点反应都没有。
+        Boolean bool = (value instanceof Boolean || value instanceof String) ? asBoolean(value) : null;
+        if (bool == null && value instanceof Number) {
+            double n = ((Number) value).doubleValue();
+            String mapped = dev.extra.get(K_PROP);
+            boolean isMappedProp = mapped != null && key.equals(mapped.trim());
+            if ((n == 0d || n == 1d) && (isMappedProp || isOnOffDomain(domainOf(eid)))) {
+                bool = n == 1d;
+            }
+        }
+        if (bool != null) {
+            String service = bool ? dev.extra.get(K_ON) : dev.extra.get(K_OFF);
             if (service == null || service.trim().isEmpty()) {
                 String domain = domainOf(eid);
-                service = domain + (((Boolean) value) ? ".turn_on" : ".turn_off");
+                service = domain + (bool ? ".turn_on" : ".turn_off");
             }
             JSONObject payload = new JSONObject();
             try {
@@ -281,7 +303,7 @@ public final class HaBridge {
             } catch (Throwable ignored) {
                 return;
             }
-            postService(service.trim(), payload, ctx);
+            postService(service.trim(), payload, ctx, did, model, key);
             return;
         }
 
@@ -289,7 +311,7 @@ public final class HaBridge {
             String service = dev.extra.get(K_NUM_SERVICE);
             String attr = dev.extra.get(K_NUM_ATTR);
             if (service == null || service.trim().isEmpty() || attr == null || attr.trim().isEmpty()) {
-                Log.v(TAG + " 数值属性未配置 haNumService/haNumAttr，跳过 " + did);
+                Log.v(TAG + " 数值属性未配置 haNumService/haNumAttr，跳过 " + did + " " + key);
                 return;
             }
             JSONObject payload = new JSONObject();
@@ -299,8 +321,31 @@ public final class HaBridge {
             } catch (Throwable ignored) {
                 return;
             }
-            postService(service.trim(), payload, ctx);
+            postService(service.trim(), payload, ctx, did, model, key);
         }
+    }
+
+    private static Boolean asBoolean(Object v) {
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof Number) {
+            double n = ((Number) v).doubleValue();
+            if (n == 0d) return Boolean.FALSE;
+            if (n == 1d) return Boolean.TRUE;
+            return null;
+        }
+        if (v instanceof String) {
+            String s = ((String) v).trim();
+            if ("true".equalsIgnoreCase(s) || "on".equalsIgnoreCase(s) || "1".equals(s)) return Boolean.TRUE;
+            if ("false".equalsIgnoreCase(s) || "off".equalsIgnoreCase(s) || "0".equals(s)) return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static boolean isOnOffDomain(String domain) {
+        return "switch".equals(domain) || "light".equals(domain) || "fan".equals(domain)
+                || "climate".equals(domain) || "cover".equals(domain) || "humidifier".equals(domain)
+                || "media_player".equals(domain) || "vacuum".equals(domain)
+                || "input_boolean".equals(domain) || "script".equals(domain);
     }
 
     /** Called after HostApiPanelHook accepts doAction. */
@@ -333,7 +378,7 @@ public final class HaBridge {
             Log.v(TAG + " action payload 构造失败: " + t);
             return;
         }
-        postService(service.trim(), payload, ctx);
+        postService(service.trim(), payload, ctx, did, dev.model, siid + ":aiid" + aiid);
     }
 
     private static SimDevice device(String did) {
@@ -350,14 +395,18 @@ public final class HaBridge {
         return dot > 0 ? entityId.substring(0, dot) : "homeassistant";
     }
 
-    private static void postService(final String service, final JSONObject payload, final Context ctx) {
+    private static void postService(final String service, final JSONObject payload, final Context ctx,
+                                    final String did, final String model, final String key) {
         execute(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection conn = null;
+                long t0 = System.currentTimeMillis();
+                String outcome = "未执行";
                 try {
                     conn = open("POST", "/api/services/" + service, payload.toString());
                     int code = conn.getResponseCode();
+                    outcome = "HTTP " + code;
                     if (code >= 200 && code < 300) {
                         Log.v(TAG + " HA 命令已下发 " + service + " " + payload);
                         sLastPoll = 0L;
@@ -366,12 +415,33 @@ public final class HaBridge {
                         Log.w(TAG + " HA 命令失败 " + service + " -> " + code);
                     }
                 } catch (Throwable t) {
+                    outcome = "异常 " + brief(t);
                     Log.e(TAG + " HA 命令异常 " + service, t);
                 } finally {
                     close(conn);
+                    recordHa(ctx, did, model, key, outcome, System.currentTimeMillis() - t0, service);
                 }
             }
         });
+    }
+
+    private static void recordHa(Context ctx, String did, String model, String key,
+                                 String outcome, long costMs) {
+        recordHa(ctx, did, model, key, outcome, costMs, "GET /api/states");
+    }
+
+    /** 把 HA 请求结果写进调用流水，调试导出里直接看得到成没成。 */
+    private static void recordHa(Context ctx, String did, String model, String key,
+                                 String outcome, long costMs, String service) {
+        try {
+            CallLog.record(ctx, OP_HA, did, model, key, service, outcome, costMs, "ha-bridge");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String brief(Throwable t) {
+        String s = t == null ? "" : String.valueOf(t);
+        return s.length() > 120 ? s.substring(0, 120) : s;
     }
 
     /* ---------- tiny HTTP helper ---------- */

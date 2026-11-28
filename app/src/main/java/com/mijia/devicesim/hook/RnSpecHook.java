@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
@@ -121,6 +122,8 @@ public final class RnSpecHook {
                 int siid = (Integer) param.args[1];
                 int piid = (Integer) param.args[2];
                 Context ctx = DeviceListHook.context();
+                // HA -> 米家：RN 详情页单属性读时顺带拉 HA（节流）
+                HaBridge.pollThrottled(ctx);
                 Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
                 String text = value == null ? "" : String.valueOf(value);
                 if (!invokeCallback(param.args[3], Boolean.TRUE, text)) return;
@@ -152,7 +155,9 @@ public final class RnSpecHook {
                 MiotSpec.Prop prop = spec.findProp(siid, piid);
                 Object value = prop == null ? raw : spec.coerce(prop, raw);
                 Context ctx = DeviceListHook.context();
-                DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
+                Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
+                // 米家 -> HA：RN spec 的 setProperty 也是一条真实写通道，必须一并下发
+                HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
                 param.setResult(null);
                 Log.d("详情页写属性(RN): " + dev.model + " " + siid + "." + piid + "=" + value);
                 CallLog.record(ctx, CallLog.OP_SET, did, dev.model, Consts.propKey(siid, piid),
