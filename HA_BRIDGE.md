@@ -74,7 +74,7 @@ python apply_ha_bridge_patch.py <上游仓库根路径>
 
 ## 限制
 
-- 语音入口不在这层：喊小爱 → HA 的口令映射还没做，需要另接（Hook 小爱 App 或轮询小爱对话记录）
+- 语音入口不在这层：喊小爱 → HA 的口令映射由独立的 `voice/` + `hook/XiaoaiTextHook.java` 实现，见 README「小爱语音控制」章节。这一层仍只负责假设备 ↔ HA 的状态同步。
 - HA 与手机要同局域网
 - 假设备仍只在这台装了 LSPosed 的手机的米家里可见
 - 本机无 JDK/Android SDK，**未做完整编译验证**，需要你在自己环境编译一次真机验证

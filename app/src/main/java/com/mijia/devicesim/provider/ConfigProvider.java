@@ -48,6 +48,7 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_CALLLOG = "calllog.json";
     private static final String FILE_ROOMS = "rooms.json";
     private static final String FILE_HOMES = "homes.json";
+    private static final String FILE_VOICE = "voice.json";
     private static final String DIR_SPECS = "specs";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
@@ -139,6 +140,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_HOMES, payload));
                     notify(Consts.PATH_HOMES);
                     break;
+                case "getVoice":
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_VOICE));
+                    break;
+                case "putVoice":
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICE, payload));
+                    notify("/voice");
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -183,6 +191,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_CALLLOG.equals(path)) return FILE_CALLLOG;
         if (Consts.PATH_ROOMS.equals(path)) return FILE_ROOMS;
         if (Consts.PATH_HOMES.equals(path)) return FILE_HOMES;
+        if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
         return FILE_CONFIG;

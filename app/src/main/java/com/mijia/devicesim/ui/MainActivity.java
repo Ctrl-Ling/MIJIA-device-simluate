@@ -48,10 +48,12 @@ import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.databinding.ActivityMainBinding;
 import com.mijia.devicesim.databinding.ItemDeviceBinding;
+import com.mijia.devicesim.voice.VoiceAutoGen;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -322,29 +324,38 @@ public class MainActivity extends AppCompatActivity {
     private void refreshStatus() {
         boolean self = UiBackend.moduleActive();
         boolean host = UiBackend.hostInjected(this);
-        // 真正起作用的是米家进程那份；自己的探针只说明作用域有没有勾模块自身
-        boolean active = host || self;
+        int voiceN = UiBackend.voiceCaptures(this);
+        boolean voiceAlive = voiceN > 0;
+        // 三条独立通路：米家注入 / 模块自身探针 / 小爱语音 Hook（抓到过语音记录即为活）。
+        // 语音这条和米家 report 无关——用户勾了小爱就能用语音，米家 report 停旧版不影响它。
+        boolean active = host || self || voiceAlive;
         boolean provider = UiBackend.providerAlive(this);
         boolean installed = UiBackend.targetInstalled(this);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(getString(R.string.lbl_active)).append("：").append(Labels.yesNo(this, active))
-                .append(host ? "（" + getString(R.string.lbl_host_reported) + "）"
-                        : "（" + getString(R.string.lbl_host_not_reported) + "）")
+        // 三条通路分别点名，不再用一个笼统的「框架生效：是/否」误导：
+        // 模块自身钩子 / 米家注入 / 小爱语音，各有各的作用域，任一活着就是好用的。
+        sb.append("模块状态：").append(active ? "已生效" : "未生效")
                 .append("　")
                 .append(getString(R.string.lbl_provider)).append("：").append(Labels.okFail(this, provider)).append("　")
                 .append(getString(R.string.lbl_target)).append("：")
                 .append(installed ? getString(R.string.lbl_installed) : getString(R.string.lbl_missing)).append('\n');
+        sb.append("LSPosed 生效：").append(self ? "是（模块自身已被挂钩）"
+                : "未勾模块自身作用域（不影响小爱/米家注入，可忽略）").append('\n');
+        sb.append("米家注入：").append(host ? "生效" : "未生效（米家进程未上报，需重启米家）").append('\n');
+        sb.append("小爱语音：").append(voiceAlive
+                ? ("生效（抓到 " + voiceN + " 条语音记录）")
+                : "未抓到语音（勾小爱作用域并对小爱喊口令后才有）").append('\n');
         sb.append(getString(R.string.lbl_devices)).append("：").append(cfg.size()).append(" 台（启用 ")
                 .append(cfg.enabledDevices().size()).append("）　")
                 .append(getString(R.string.lbl_last_saved)).append("：").append(UiBackend.timeText(cfg.updatedAt));
         if (!installed) sb.append('\n').append(getString(R.string.msg_not_installed));
-        if (!active) sb.append('\n').append(getString(R.string.msg_module_inactive));
+        if (!active) sb.append('\n').append("未在 LSPosed 中生效：请在 LSPosed 里启用本模块并勾选小爱/米家，然后重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         sb.append('\n').append(UiBackend.hostStatus(this));
         b.statusText.setText(sb.toString());
-        b.statusSummary.setText(getString(R.string.lbl_active) + "：" + Labels.yesNo(this, active)
+        b.statusSummary.setText("模块状态：" + (active ? "已生效" : "未生效")
                 + "　" + getString(R.string.lbl_devices) + "：" + cfg.size() + " 台");
 
         // 计数只留一个比值：分母 = 配置里的全部设备，分子 = 真会注入的（启用且型号有效）。
@@ -781,6 +792,18 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(this, DebugActivity.class));
             return true;
         }
+        if (id == R.id.menu_view_voice) {
+            startActivity(new Intent(this, VoiceRulesActivity.class));
+            return true;
+        }
+        if (id == R.id.menu_gen_voice) {
+            generateVoiceRules();
+            return true;
+        }
+        if (id == R.id.menu_restart_apps) {
+            confirmRestartApps();
+            return true;
+        }
         if (id == R.id.menu_import_config) {
             importLauncher.launch("application/json");
             return true;
@@ -795,10 +818,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.menu_export_clipboard) {
             exportToClipboard();
-            return true;
-        }
-        if (id == R.id.menu_detect_clipboard) {
-            detectClipboard();
             return true;
         }
         if (id == R.id.menu_usage) {
@@ -817,6 +836,73 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * 从当前米家设备配置（每台的 HA 映射 haMap）自动生成小爱语音口令表，
+     * 写入 Provider；小爱进程读到后会自动固化一份到 /data/local/tmp。
+     * 门锁解锁、童锁等高危项已在生成器里排除。
+     */
+    private void generateVoiceRules() {
+        final int[] result = {-2};
+        final String[] err = {""};
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    result[0] = VoiceAutoGen.generateAndInstall(MainActivity.this);
+                } catch (Throwable t) {
+                    err[0] = String.valueOf(t);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String title;
+                        String msg;
+                        if (result[0] > 0) {
+                            title = "已生成 " + result[0] + " 条口令";
+                            msg = "已从当前设备配置生成语音指令表，写入模块配置。\n\n"
+                                    + "下一步：让小爱说一句口令，模块进程读到后会自动固化到 "
+                                    + "/data/local/tmp/mijia_devicesim/voice.json。\n\n"
+                                    + "门锁解锁、童锁等高危项已自动排除。";
+                        } else if (result[0] == -1) {
+                            title = "生成失败";
+                            msg = "口令表写入失败，请确认模块已激活、配置已导入。"
+                                    + (err[0].isEmpty() ? "" : "\n" + err[0]);
+                        } else {
+                            title = "生成失败";
+                            msg = "没有可用的设备配置。" + err[0];
+                        }
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(title)
+                                .setMessage(msg)
+                                .setPositiveButton(android.R.string.ok, null)
+                                .show();
+                    }
+                });
+            }
+        }, "gen-voice").start();
+    }
+
+    /** 一键重启小爱/米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
+    private void confirmRestartApps() {
+        new AlertDialog.Builder(this)
+                .setTitle("重启小爱和米家")
+                .setMessage("会强制停止小爱同学和米家的全部进程，不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
+                        + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
+                        + "当前未保存的编辑不会丢失。\n\n"
+                        + "需要本模块已获得 root 授权。继续？")
+                .setPositiveButton("重启", (d, w) -> restartApps())
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void restartApps() {
+        toast("正在重启…");
+        new Thread(() -> {
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> toast(r.ok ? "已重启，下次打开生效" : r.message));
+        }, "restart-apps").start();
+    }
+
+    /**
      * 关于：白卡弹窗。第一行是名字/版本，中间是最近一次更新日志，底部 GitHub 整行可点。
      * 更新日志读 assets/changelog.json 的第一条，文件坏了只降级成「暂无」，不影响主界面。
      */
@@ -827,9 +913,14 @@ public class MainActivity extends AppCompatActivity {
         fillChangelog(view.findViewById(R.id.about_log_title), view.findViewById(R.id.about_log_body));
         TextView url = view.findViewById(R.id.about_repo_url);
         url.setText(Consts.REPO_URL.replaceFirst("^https?://", ""));
+        TextView upstreamUrl = view.findViewById(R.id.about_upstream_url);
+        upstreamUrl.setText(Consts.UPSTREAM_REPO_URL.replaceFirst("^https?://", ""));
 
         AlertDialog dlg = new AlertDialog.Builder(this).setView(view).create();
-        view.findViewById(R.id.about_repo_row).setOnClickListener(v -> openRepo());
+        view.findViewById(R.id.about_repo_row).setOnClickListener(
+                v -> openUrl(Consts.REPO_URL, R.string.msg_repo_copied));
+        view.findViewById(R.id.about_upstream_row).setOnClickListener(
+                v -> openUrl(Consts.UPSTREAM_REPO_URL, R.string.msg_upstream_copied));
         view.findViewById(R.id.about_close).setOnClickListener(v -> dlg.dismiss());
         dlg.setOnShowListener(d -> {
             Window w = dlg.getWindow();
@@ -881,20 +972,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void openRepo() {
+    /** 打开仓库地址（本 fork 或上游）；没有浏览器就直接复制，并给出对应提示。 */
+    private void openUrl(String target, int copiedMsgRes) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Consts.REPO_URL)));
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
         } catch (Exception ex) {
             Log.w("没有能打开仓库地址的应用，改为复制：" + ex);
-            copyRepo();
+            copyUrl(target, copiedMsgRes);
         }
     }
 
-    private void copyRepo() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) return;
-        cm.setPrimaryClip(ClipData.newPlainText("GitHub", Consts.REPO_URL));
-        toast(getString(R.string.msg_repo_copied));
+    private void copyUrl(String target, int copiedMsgRes) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.setPrimaryClip(ClipData.newPlainText("GitHub", target));
+            toast(getString(copiedMsgRes));
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
     }
 
     /** 导入：整份配置替换，导入前确认数量，坏 JSON 直接拒。*/
@@ -915,7 +1011,7 @@ public class MainActivity extends AppCompatActivity {
         toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
     }
 
-    /* ---------- 剪贴板导入 / 导出 / 识别 ---------- */
+    /* ---------- 剪贴板导入 / 导出 ---------- */
 
     /** 剪贴板里识别出来的东西：整份配置 / 单台设备 / haMap 映射数组。 */
     private static final class ClipCandidate {
@@ -1027,39 +1123,6 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         actOnCandidate(c);
-    }
-
-    /** 识别剪贴板：只报告认到了什么，让用户确认后再动手。 */
-    private void detectClipboard() {
-        String raw = readClipboardText();
-        if (raw == null || raw.trim().isEmpty()) {
-            toast("剪贴板是空的");
-            return;
-        }
-        final ClipCandidate c = recognizeClipboard(raw);
-        if (c.kind == ClipCandidate.NONE) {
-            new AlertDialog.Builder(this)
-                    .setTitle("识别剪贴板")
-                    .setMessage("剪贴板里没识别到可导入的内容。\n\n支持：整份配置（含 devices）、单台设备、haMap 映射数组；"
-                            + "可以带 ```json 代码块或前后说明文字。")
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
-            return;
-        }
-        String what;
-        if (c.kind == ClipCandidate.CONFIG) {
-            what = "整份配置（" + c.config.size() + " 台设备，导入会替换当前全部清单）";
-        } else if (c.kind == ClipCandidate.DEVICE) {
-            what = "单台设备（" + (c.device.name.isEmpty() ? c.device.model : c.device.name) + "，会追加到清单）";
-        } else {
-            what = "HA 映射数组，选一台设备把 haMap 写进去";
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("识别剪贴板")
-                .setMessage("识别到：" + what + "\n\n要继续吗？")
-                .setPositiveButton("继续", (d, w) -> actOnCandidate(c))
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
     }
 
     private void actOnCandidate(ClipCandidate c) {

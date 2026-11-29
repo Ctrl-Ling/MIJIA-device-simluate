@@ -1,0 +1,153 @@
+/*
+ * Author: WorkBuddy
+ * Last Modified At: 2026-11-29 10:20:00 +08:00
+ */
+package com.mijia.devicesim.voice;
+
+import android.content.Context;
+
+import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 语音口令表。独立于米家设备配置，单独一份 voice.json：
+ *
+ * <pre>
+ * {
+ *   "enabled": true,
+ *   "minLen": 2,
+ *   "maxLen": 60,
+ *   "dedupMs": 1200,
+ *   "rules": [
+ *     {"phrase": "打开次卧空调", "service": "switch.turn_on",
+ *      "entityId": "switch.1104ci_wo_dian_yuan", "payload": {}},
+ *     {"phrase": "空调26度", "service": "climate.set_temperature",
+ *      "entityId": "climate.1104ci_wo_wen_kong_qi", "payload": {"temperature": 26}}
+ *   ]
+ * }
+ * </pre>
+ *
+ * 读取顺序和米家配置一致：root 文件 -> Provider -> 本进程镜像。
+ * 语音进程（小爱）里 Provider 常常拉不起模块进程，所以镜像是主力；
+ * 每次从 root/Provider 读到就落一份镜像，冷启动也有得用。
+ */
+public final class VoiceRuleStore {
+
+    private VoiceRuleStore() {
+    }
+
+    public static final String PATH_VOICE = "/voice";
+    public static final String CALL_GET_VOICE = "getVoice";
+    public static final String CALL_PUT_VOICE = "putVoice";
+    public static final String FILE_VOICE = "voice.json";
+    public static final String MIRROR_VOICE = "mijia_devicesim_voice.json";
+
+    public static final class Rule {
+        public final String phrase;
+        public final String service;
+        public final String entityId;
+        public final JSONObject payload;
+
+        Rule(String phrase, String service, String entityId, JSONObject payload) {
+            this.phrase = phrase;
+            this.service = service;
+            this.entityId = entityId;
+            this.payload = payload;
+        }
+
+        public boolean valid() {
+            return phrase != null && !phrase.trim().isEmpty()
+                    && service != null && !service.trim().isEmpty()
+                    && entityId != null && !entityId.trim().isEmpty();
+        }
+    }
+
+    public static final class Config {
+        public final boolean enabled;
+        public final int minLen;
+        public final int maxLen;
+        public final long dedupMs;
+        public final List<Rule> rules;
+        public final String source;
+
+        Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules, String source) {
+            this.enabled = enabled;
+            this.minLen = minLen;
+            this.maxLen = maxLen;
+            this.dedupMs = dedupMs;
+            this.rules = rules;
+            this.source = source;
+        }
+    }
+
+    /** 和 ConfigChannel.readConfigWithSource 同构，但走 voice 专用路径。*/
+    public static Config read(Context ctx) {
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        String source = Consts.SOURCE_ROOT;
+        String json = root;
+        if (json == null) {
+            json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+            source = Consts.SOURCE_PROVIDER;
+            if (json != null) {
+                ConfigChannel.mirrorWrite(ctx, MIRROR_VOICE, json);
+                // 小爱进程由 LSPosed 注入、带 root 权限：把界面自动生成的口令表
+                // 固化一份到 /data/local/tmp，以后冷启动直接读文件，不再依赖
+                // MIUI 可能拦掉的跨应用 Provider 拉取。已有 root 文件时不覆盖
+                // （用户手工 push 的优先级最高）。
+                ConfigChannel.writeRootFile(FILE_VOICE, json);
+            }
+        }
+        if (json == null) {
+            json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+            source = Consts.SOURCE_MIRROR;
+        }
+        if (json == null) {
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), Consts.SOURCE_NONE);
+        }
+        try {
+            JSONObject o = new JSONObject(json);
+            boolean enabled = o.optBoolean("enabled", true);
+            int minLen = Math.max(1, o.optInt("minLen", 2));
+            int maxLen = Math.max(minLen, o.optInt("maxLen", 60));
+            long dedupMs = Math.max(200L, o.optLong("dedupMs", 1200L));
+            List<Rule> rules = new ArrayList<>();
+            JSONArray arr = o.optJSONArray("rules");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject r = arr.optJSONObject(i);
+                    if (r == null) continue;
+                    JSONObject payload = r.optJSONObject("payload");
+                    rules.add(new Rule(
+                            r.optString("phrase", ""),
+                            r.optString("service", ""),
+                            r.optString("entityId", ""),
+                            payload == null ? new JSONObject() : payload));
+                }
+            }
+            Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size());
+            return new Config(enabled, minLen, maxLen, dedupMs, rules, source);
+        } catch (Throwable t) {
+            Log.w("语音口令表解析失败: " + t);
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source);
+        }
+    }
+
+    public static boolean write(Context ctx, String json) {
+        return ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
+    }
+
+    public static void notifyChanged(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getContentResolver().notifyChange(ConfigChannel.uri(PATH_VOICE), null);
+        } catch (Throwable ignored) {
+        }
+    }
+}

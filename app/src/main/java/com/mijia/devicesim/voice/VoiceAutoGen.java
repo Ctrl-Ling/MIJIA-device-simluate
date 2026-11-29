@@ -1,0 +1,349 @@
+/*
+ * Author: WorkBuddy
+ * Last Modified At: 2026-11-29 11:20:00 +08:00
+ */
+package com.mijia.devicesim.voice;
+
+import android.content.Context;
+
+import com.mijia.devicesim.core.CallLog;
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 从当前米家设备配置（config.json 的 haMap）自动生成语音口令表。
+ *
+ * <p>对应桌面脚本 gen_voice.py 的 Java 版，逻辑保持一致：
+ * 电源开关 -> 打开/关闭{简称}；caseMap 互斥模式 -> {简称}{模式名}；
+ * enumMap+numService 档位 -> {简称}{档位名}；空调温度/模式；扫地机动作。
+ * 门锁整台、童锁属性一律跳过（高危），避免误喊误触发。
+ *
+ * <p>实体名映射（ENTITY_FIX）：配置里空调用的是旧名，HA 里已改名。
+ * 这里内置一份对应关系；生成后仍由 VoiceRuleStore 在读的时候校验，
+ * 读不到的实体不会误下发。
+ */
+public final class VoiceAutoGen {
+
+    private VoiceAutoGen() {
+    }
+
+    private static final String TAG = "VoiceAutoGen";
+
+    /** 设备简称：喊起来顺口。未列出的用设备原名。*/
+    private static final Map<String, String> NICK = new LinkedHashMap<String, String>();
+    static {
+        NICK.put("次卧中央空调", "次卧空调");
+        NICK.put("客厅中央空调", "客厅空调");
+        NICK.put("书房中央空调", "书房空调");
+        NICK.put("主卧中央空调", "主卧空调");
+        NICK.put("科沃斯扫地机器人", "扫地机");
+        NICK.put("老板油烟机", "油烟机");
+        NICK.put("次卧除醛仪", "除醛仪");
+    }
+
+    /** 整机跳过：门锁类。*/
+    private static boolean skipDevice(String name) {
+        return name != null && (name.contains("门锁") || name.toLowerCase().contains("lock"));
+    }
+
+    /** 属性跳过：童锁等。*/
+    private static boolean skipEntity(String entity) {
+        if (entity == null) return true;
+        String e = entity.toLowerCase();
+        return e.contains("tong_suo") || e.contains("child_lock");
+    }
+
+    /** 配置里的旧实体名 -> HA 里真实实体名。*/
+    private static final Map<String, String> ENTITY_FIX = new LinkedHashMap<String, String>();
+    static {
+        ENTITY_FIX.put("switch.1104ci_wo_dian_yuan", "switch.ci_wo_zhong_yang_kong_diao_dian_yuan");
+        ENTITY_FIX.put("climate.1104ci_wo_wen_kong_qi", "climate.ci_wo_zhong_yang_kong_diao_wen_kong_qi");
+        ENTITY_FIX.put("switch.1104ke_ting_dian_yuan", "switch.ke_ting_zhong_yang_kong_diao_dian_yuan");
+        ENTITY_FIX.put("climate.1104ke_ting_wen_kong_qi", "climate.ke_ting_zhong_yang_kong_diao_wen_kong_qi");
+        ENTITY_FIX.put("switch.1104shu_fang_dian_yuan", "switch.shu_fang_zhong_yang_kong_diao_dian_yuan");
+        ENTITY_FIX.put("climate.1104shu_fang_wen_kong_qi", "climate.shu_fang_zhong_yang_kong_diao_wen_kong_qi");
+        ENTITY_FIX.put("switch.1104zhu_wo_dian_yuan", "switch.zhu_wo_zhong_yang_kong_diao_dian_yuan");
+        ENTITY_FIX.put("climate.1104zhu_wo_wen_kong_qi", "climate.zhu_wo_zhong_yang_kong_diao_wen_kong_qi");
+    }
+
+    private static final Map<String, String> HVAC_CN = new LinkedHashMap<String, String>();
+    static {
+        HVAC_CN.put("cool", "制冷");
+        HVAC_CN.put("dry", "除湿");
+        HVAC_CN.put("fan_only", "送风");
+        HVAC_CN.put("heat", "制热");
+        HVAC_CN.put("auto", "自动");
+    }
+
+    private static final Map<String, String> FAN_SPEED_CN = new LinkedHashMap<String, String>();
+    static {
+        FAN_SPEED_CN.put("quiet", "静音");
+        FAN_SPEED_CN.put("normal", "标准");
+        FAN_SPEED_CN.put("max", "强力");
+        FAN_SPEED_CN.put("max_plus", "强力");
+    }
+
+    /** 动作服务 -> 中文动作名（只保留高价值、无歧义的）。*/
+    private static final Map<String, String> ACTION_CN = new LinkedHashMap<String, String>();
+    static {
+        ACTION_CN.put("vacuum.start", "开始清扫");
+        ACTION_CN.put("vacuum.stop", "停止清扫");
+        ACTION_CN.put("vacuum.return_to_base", "回充");
+        ACTION_CN.put("button.press", "定位");
+    }
+
+    /** caseMap 里 HA 实体 -> 简短模式名（HA original_name 拿不到时的兜底）。*/
+    private static final Map<String, String> MODE_CN = new LinkedHashMap<String, String>();
+    static {
+        MODE_CN.put("switch.switch_chu_quan_yi_zhi_neng_mo_shi_2", "智能模式");
+        MODE_CN.put("switch.qian_tang_ming_yuan_1104_shu_fang_zhi_neng_chu_quan_yi_pro_max_shui_mian_mo_shi", "睡眠模式");
+        MODE_CN.put("switch.switch_chu_quan_yi_mu_ying_mo_shi", "母婴模式");
+    }
+
+    /** 电源/开关类实体的功能名（用于区分「打开除醛仪」和「打开除醛仪强效净化」）。*/
+    private static boolean isPower(String entity, String label) {
+        String e = entity == null ? "" : entity.toLowerCase();
+        String l = label == null ? "" : label;
+        return l.contains("电源") || e.contains("power") || e.contains("dian_yuan");
+    }
+
+    public static final class Result {
+        public final String json;
+        public final int count;
+        public final List<String> notes;
+
+        Result(String json, int count, List<String> notes) {
+            this.json = json;
+            this.count = count;
+            this.notes = notes;
+        }
+
+        public boolean ok() {
+            return json != null;
+        }
+    }
+
+    /**
+     * 生成口令表 JSON。读的是当前进程 ConfigRepository 里的设备配置
+     * （界面进程和米家进程都各自持有一份，来源都是 config.json）。
+     */
+    public static Result generate(Context ctx) {
+        List<String> notes = new ArrayList<String>();
+        List<Rule> all = new ArrayList<Rule>();
+        try {
+            SimConfig cfg = ConfigRepository.current();
+            if (cfg == null || cfg.devices == null || cfg.devices.isEmpty()) {
+                return new Result(null, 0, singleton("当前没有设备配置，请先导入米家设备配置"));
+            }
+            for (SimDevice dev : cfg.devices) {
+                if (dev == null) continue;
+                String name = dev.name == null ? "" : dev.name;
+                if (skipDevice(name)) {
+                    notes.add("跳过高危设备: " + name);
+                    continue;
+                }
+                String nick = NICK.containsKey(name) ? NICK.get(name) : name;
+                String haMap = dev.extra == null ? null : dev.extra.get("haMap");
+                if (haMap == null || haMap.trim().isEmpty()) continue;
+                JSONArray rules;
+                try {
+                    rules = new JSONArray(haMap);
+                } catch (Throwable t) {
+                    notes.add("haMap 解析失败: " + name);
+                    continue;
+                }
+                for (int i = 0; i < rules.length(); i++) {
+                    JSONObject r = rules.optJSONObject(i);
+                    if (r == null) continue;
+                    genOne(nick, r, all, notes);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG + " 生成异常: " + t);
+            return new Result(null, 0, singleton("生成异常: " + t));
+        }
+
+        // 去重（phrase+service+entity 完全一致）
+        List<Rule> uniq = new ArrayList<Rule>();
+        Map<String, Boolean> seen = new LinkedHashMap<String, Boolean>();
+        for (Rule r : all) {
+            String k = r.phrase + "|" + r.service + "|" + r.entity;
+            if (seen.containsKey(k)) continue;
+            seen.put(k, Boolean.TRUE);
+            uniq.add(r);
+        }
+        // 按 phrase 长度降序：更具体的口令先命中，避免子串截胡
+        Collections.sort(uniq, new Comparator<Rule>() {
+            @Override
+            public int compare(Rule a, Rule b) {
+                int d = b.phrase.length() - a.phrase.length();
+                return d != 0 ? d : a.phrase.compareTo(b.phrase);
+            }
+        });
+
+        try {
+            JSONObject cfg = new JSONObject();
+            cfg.put("enabled", true);
+            cfg.put("minLen", 2);
+            cfg.put("maxLen", 60);
+            cfg.put("dedupMs", 1200);
+            JSONArray arr = new JSONArray();
+            for (Rule r : uniq) {
+                JSONObject o = new JSONObject();
+                o.put("phrase", r.phrase);
+                o.put("service", r.service);
+                o.put("entityId", r.entity);
+                o.put("payload", r.payload == null ? new JSONObject() : r.payload);
+                arr.put(o);
+            }
+            cfg.put("rules", arr);
+            Log.v(TAG + " 生成 " + uniq.size() + " 条口令");
+            return new Result(cfg.toString(2), uniq.size(), notes);
+        } catch (Throwable t) {
+            return new Result(null, 0, singleton("JSON 组装失败: " + t));
+        }
+    }
+
+    private static List<String> singleton(String s) {
+        List<String> l = new ArrayList<String>();
+        l.add(s);
+        return l;
+    }
+
+    private static final class Rule {
+        final String phrase;
+        final String service;
+        final String entity;
+        final JSONObject payload;
+
+        Rule(String phrase, String service, String entity, JSONObject payload) {
+            this.phrase = phrase;
+            this.service = service;
+            this.entity = entity;
+            this.payload = payload;
+        }
+    }
+
+    private static void add(List<Rule> out, String phrase, String service, String entity, JSONObject payload) {
+        if (phrase == null || phrase.trim().isEmpty()) return;
+        if (service == null || service.trim().isEmpty()) return;
+        if (entity == null || entity.trim().isEmpty()) return;
+        out.add(new Rule(phrase, service, entity, payload == null ? new JSONObject() : payload));
+    }
+
+    private static void genOne(String nick, JSONObject r, List<Rule> out, List<String> notes) {
+        String entity = r.optString("entity", "");
+        if (entity.isEmpty()) return;
+        String fixed = ENTITY_FIX.containsKey(entity) ? ENTITY_FIX.get(entity) : entity;
+        if (!fixed.equals(entity)) notes.add("实体名已修正: " + entity + " -> " + fixed);
+        entity = fixed;
+        if (skipEntity(entity)) {
+            notes.add("跳过高危属性: " + entity);
+            return;
+        }
+
+        // 1) 电源/开关
+        String on = r.optString("on", "");
+        String off = r.optString("off", "");
+        if (!on.isEmpty() || !off.isEmpty()) {
+            String label = haNameOf(entity);
+            boolean power = isPower(entity, label);
+            String openPhrase = power ? ("打开" + nick) : ("打开" + nick + label);
+            String closePhrase = power ? ("关闭" + nick) : ("关闭" + nick + label);
+            if (!on.isEmpty()) add(out, openPhrase, on, entity, null);
+            if (!off.isEmpty()) add(out, closePhrase, off, entity, null);
+        }
+
+        // 2) caseMap 互斥模式
+        String cm = r.optString("caseMap", "");
+        if (!cm.isEmpty()) {
+            String[] items = cm.split(",");
+            for (String item : items) {
+                int eq = item.indexOf('=');
+                if (eq <= 0 || eq >= item.length() - 1) continue;
+                String ent = item.substring(eq + 1).trim();
+                if (ent.isEmpty()) continue;
+                String mode = haNameOf(ent);
+                if (mode.isEmpty()) mode = MODE_CN.containsKey(ent) ? MODE_CN.get(ent) : "";
+                if (mode.isEmpty()) continue;
+                if (mode.contains(nick)) mode = mode.replace(nick, "").trim();
+                String shortMode = mode;
+                if (shortMode.startsWith("智能")) shortMode = "智能模式";
+                add(out, nick + shortMode, "switch.turn_on", ent, null);
+            }
+        }
+
+        // 3) enumMap + numService 档位/模式
+        String em = r.optString("enumMap", "");
+        String svc = r.optString("numService", "");
+        String attr = r.optString("numAttr", "");
+        if (!em.isEmpty() && !svc.isEmpty()) {
+            String[] items = em.split(",");
+            for (String item : items) {
+                int c = item.indexOf(':');
+                if (c <= 0 || c >= item.length() - 1) continue;
+                String label = item.substring(c + 1).trim();
+                if (label.isEmpty() || label.equalsIgnoreCase("true") || label.equalsIgnoreCase("false")) continue;
+                String cn = HVAC_CN.containsKey(label) ? HVAC_CN.get(label)
+                        : (FAN_SPEED_CN.containsKey(label) ? FAN_SPEED_CN.get(label) : label);
+                JSONObject p = new JSONObject();
+                try { p.put(attr, label); } catch (Throwable ignored) { }
+                add(out, nick + cn, svc, entity, p);
+            }
+        }
+
+        // 4) 空调温度：常用 4 档
+        if ("climate.set_temperature".equals(svc)) {
+            int[] temps = {26, 24, 28, 22};
+            String a = attr.isEmpty() ? "temperature" : attr;
+            for (int t : temps) {
+                JSONObject p = new JSONObject();
+                try { p.put(a, t); } catch (Throwable ignored) { }
+                add(out, nick + t + "度", svc, entity, p);
+            }
+        }
+
+        // 5) 动作类
+        String action = r.optString("actionService", "");
+        if (ACTION_CN.containsKey(action)) {
+            add(out, nick + ACTION_CN.get(action), action, entity, null);
+        }
+    }
+
+    /** caseMap 里的实体名可读版本；优先内置表，避免依赖 HA 实时查询。*/
+    private static String haNameOf(String entity) {
+        if (MODE_CN.containsKey(entity)) return MODE_CN.get(entity);
+        return "";
+    }
+
+    /** 生成并写入 VoiceRuleStore（Provider），返回条数；失败返回 -1。*/
+    public static int generateAndInstall(Context ctx) {
+        Result r = generate(ctx);
+        if (!r.ok()) {
+            Log.w(TAG + " 生成失败，未写入: " + (r.notes.isEmpty() ? "" : r.notes.get(0)));
+            return -1;
+        }
+        boolean ok = VoiceRuleStore.write(ctx, r.json);
+        if (ok) VoiceRuleStore.notifyChanged(ctx);
+        Log.v(TAG + " 写入 " + (ok ? "成功" : "失败") + " rules=" + r.count);
+        try {
+            CallLog.record(ctx, "VOICEGEN", null, "voice", "自动生成", "生成 " + r.count + " 条",
+                    ok ? "WRITE OK" : "WRITE FAIL", 0L, "autogen");
+        } catch (Throwable ignored) {
+        }
+        return ok ? r.count : -1;
+    }
+}

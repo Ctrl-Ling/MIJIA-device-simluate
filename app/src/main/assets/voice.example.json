@@ -1,0 +1,26 @@
+{
+  "enabled": true,
+  "minLen": 2,
+  "maxLen": 60,
+  "dedupMs": 1200,
+  "rules": [
+    {
+      "phrase": "打开次卧空调",
+      "service": "switch.turn_on",
+      "entityId": "switch.1104ci_wo_dian_yuan",
+      "payload": {}
+    },
+    {
+      "phrase": "关闭次卧空调",
+      "service": "switch.turn_off",
+      "entityId": "switch.1104ci_wo_dian_yuan",
+      "payload": {}
+    },
+    {
+      "phrase": "次卧空调26度",
+      "service": "climate.set_temperature",
+      "entityId": "climate.1104ci_wo_wen_kong_qi",
+      "payload": { "temperature": 26 }
+    }
+  ]
+}

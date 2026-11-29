@@ -83,6 +83,14 @@ public final class HaBridge {
      *   enumMap      可选，枚举值转换表，格式 "米家整数:HA字符串,..."
      *                如模式 "2:cool,3:dry,4:fan_only,5:heat,6:auto"
      *                米家→HA 把整数转成字符串下发，HA→米家反查回整数
+     *   caseMap      可选，按米家枚举整数分发到不同 HA 实体（互斥开关组）。
+     *                格式 "米家值=实体[|开服务][|关服务],..."
+     *                如 "3=switch.睡眠,5=switch.母婴,0=switch.智能"
+     *                米家写入值 v：打开 v 对应实体、关闭其余 case 实体；
+     *                HA 回写：哪个 case 实体是 on 就回写它的米家值。
+     *                用于"米家一个模式枚举 ↔ HA 多个独立开关"的场景。
+     *   numOffset    可选，数值偏移（默认 0）。米家→HA 下发 value+offset，
+     *                HA→米家回写 value-offset。用于米家档位 0/1/2 ↔ HA 2/3/4。
      */
     private static final class Rule {
         String prop = "";
@@ -95,7 +103,35 @@ public final class HaBridge {
         String actionService = "";
         String actionPayload = "";
         String enumMap = "";
+        String caseMap = "";
+        double numOffset = 0d;
         boolean read = true;
+    }
+
+    /** caseMap 里的一项：米家值 → 目标实体与开关服务。*/
+    private static final class Case {
+        String miValue = "";
+        String entity = "";
+        String on = "";
+        String off = "";
+    }
+
+    /** 解析 caseMap 字符串；格式 "值=实体[|开服务][|关服务],..."。*/
+    private static java.util.List<Case> casesOf(String map) {
+        java.util.List<Case> out = new java.util.ArrayList<>();
+        if (map == null || map.trim().isEmpty()) return out;
+        for (String item : map.split(",")) {
+            String[] kv = item.split("=", 2);
+            if (kv.length != 2) continue;
+            String[] parts = kv[1].split("\\|");
+            Case c = new Case();
+            c.miValue = kv[0].trim();
+            c.entity = parts.length > 0 ? parts[0].trim() : "";
+            c.on = parts.length > 1 ? parts[1].trim() : "";
+            c.off = parts.length > 2 ? parts[2].trim() : "";
+            if (!c.miValue.isEmpty() && !c.entity.isEmpty()) out.add(c);
+        }
+        return out;
     }
 
     /** 米家整数枚举 → HA 字符串（如 5 → heat）；无映射或找不到返回 null。*/
@@ -151,6 +187,8 @@ public final class HaBridge {
                 r.actionService = o.optString("actionService", "").trim();
                 r.actionPayload = o.optString("actionPayload", "").trim();
                 r.enumMap = o.optString("enumMap", "").trim();
+                r.caseMap = o.optString("caseMap", "").trim();
+                try { r.numOffset = o.optDouble("numOffset", 0d); } catch (Throwable ignored) { }
                 r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
                 if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
             }
@@ -329,11 +367,35 @@ public final class HaBridge {
                         if (state == null) continue;
                         Object value = valueFromState(state, r.attr);
                         if (value == null) continue;
+                        // caseMap 规则：HA 侧是多实体互斥开关组，回写要遍历所有 case 实体，
+                        // 找当前为 on 的那个，取其米家整数值写回状态机。
+                        if (!r.caseMap.isEmpty()) {
+                            java.util.List<Case> cases = casesOf(r.caseMap);
+                            Object miVal = null;
+                            for (Case c : cases) {
+                                JSONObject cs = byId.get(c.entity);
+                                if (cs == null) continue;
+                                Object cv = valueFromState(cs, "");
+                                Boolean b = asBoolean(cv);
+                                if (b != null && b) {
+                                    try { miVal = Integer.valueOf(c.miValue); } catch (Exception ignored) { }
+                                    break;
+                                }
+                            }
+                            if (miVal == null) continue;
+                            DeviceStateStore.applyRemote(ctx, dev.did, r.prop, miVal);
+                            changed++;
+                            continue;
+                        }
                         // 枚举规则：HA 返回的是字符串（如 heat），反查成米家整数（如 5）再写状态机
                         if (!r.enumMap.isEmpty()) {
                             Integer mi = miEnum(r.enumMap, value);
                             if (mi == null) continue;
                             value = mi;
+                        } else if (r.numOffset != 0d && value instanceof Number) {
+                            // 数值偏移：HA 档位减回 offset 得到米家值（如 HA 2/3/4 → 米家 0/1/2）
+                            double n = ((Number) value).doubleValue() - r.numOffset;
+                            value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
                         DeviceStateStore.applyRemote(ctx, dev.did, r.prop, value);
                         changed++;
@@ -417,6 +479,8 @@ public final class HaBridge {
         final String numAttr;
         final String mappedProp;
         final String enumMap;
+        final String caseMap;
+        final double numOffset;
         if (rule != null) {
             eid = rule.entity;
             attr = rule.attr;
@@ -426,6 +490,8 @@ public final class HaBridge {
             numAttr = rule.numAttr;
             mappedProp = rule.prop;
             enumMap = rule.enumMap;
+            caseMap = rule.caseMap;
+            numOffset = rule.numOffset;
         } else {
             eid = dev.extra.get(K_ENTITY);
             if (eid == null || eid.trim().isEmpty()) return;
@@ -436,6 +502,27 @@ public final class HaBridge {
             numAttr = dev.extra.get(K_NUM_ATTR);
             mappedProp = dev.extra.get(K_PROP);
             enumMap = "";
+            caseMap = "";
+            numOffset = 0d;
+        }
+
+        // 按值分发：米家模式整数 → 打开对应 HA 实体、关闭组内其余实体（互斥）。
+        // 必须放在 bool 判断之前，否则米家值 0（自动）会被误判成「关」。
+        if (!caseMap.isEmpty() && value instanceof Number) {
+            String miVal = String.valueOf(Math.round(((Number) value).doubleValue()));
+            java.util.List<Case> cases = casesOf(caseMap);
+            Case hit = null;
+            for (Case c : cases) if (c.miValue.equals(miVal)) { hit = c; break; }
+            if (hit != null) {
+                postCase(hit, true, ctx, did, model, key);
+                for (Case c : cases) if (c != hit) postCase(c, false, ctx, did, model, key);
+                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → " + hit.entity);
+            } else {
+                // 未命中的枚举值（如米家 6=关机）：把组内所有模式实体都关掉
+                for (Case c : cases) postCase(c, false, ctx, did, model, key);
+                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → 全关");
+            }
+            return;
         }
 
         // RN 插件的 set_properties 常把开关写成 1/0（或 "true"/"false"），
@@ -498,15 +585,32 @@ public final class HaBridge {
                 Log.v(TAG + " 数值属性未配置 numService/numAttr，跳过 " + did + " " + key);
                 return;
             }
+            double n = ((Number) value).doubleValue() + numOffset;
+            Object out = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
             JSONObject payload = new JSONObject();
             try {
                 payload.put("entity_id", eid.trim());
-                payload.put(numAttr.trim(), value);
+                payload.put(numAttr.trim(), out);
             } catch (Throwable ignored) {
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
         }
+    }
+
+    /** caseMap 单项下发：开/关服务缺省时按实体 domain 自动拼。*/
+    private static void postCase(Case c, boolean on, Context ctx, String did, String model, String key) {
+        String service = on ? c.on : c.off;
+        if (service == null || service.trim().isEmpty()) {
+            service = domainOf(c.entity) + (on ? ".turn_on" : ".turn_off");
+        }
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("entity_id", c.entity.trim());
+        } catch (Throwable ignored) {
+            return;
+        }
+        postService(service.trim(), payload, ctx, did, model, key);
     }
 
     private static boolean hasNumService(String s) {

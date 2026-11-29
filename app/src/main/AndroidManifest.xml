@@ -98,6 +98,14 @@
             android:label="@string/title_debug_panel"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
+        <!-- 语音指令表可视化：口令→效果对照 + Hook 实测诊断 -->
+        <activity
+            android:name="com.mijia.devicesim.ui.VoiceRulesActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="语音指令表"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
     </application>
 
 </manifest>
