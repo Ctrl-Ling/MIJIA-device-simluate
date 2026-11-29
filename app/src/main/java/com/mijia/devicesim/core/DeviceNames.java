@@ -72,8 +72,13 @@ public final class DeviceNames {
     }
 
     /**
-     * 把「自动生成的名字」纠正成 {@code #官方中文名}：名字为空、等于裸型号、
-     * 或等于 {@code #型号} 这几种都是程序写进去的；用户自己改过的名字一律不动。
+     * 把「自动生成的名字」纠正成 {@code #官方中文名}：只有名字为空、等于裸型号、
+     * 或等于 {@code #型号} 这三种才算程序写进去的；用户自己改过的名字一律不动。
+     *
+     * <p><b>注意「官方中文名（不带 #）」不再算自动生成。</b>从设备库拉新设备时程序会写
+     * {@code #官方中文名}，用户想把开头的 # 单独删掉当新名字是很自然的诉求；
+     * 旧逻辑把「名字 == 官方中文名」也判成自动名，导致保存后重载配置又加回 #，
+     * 等于这个名字永远改不掉。现在删 # 后的 {@code 官方中文名} 会被当成用户自定义名保留。
      *
      * @return 改写后的名字；不需要改返回 null
      */
@@ -81,9 +86,8 @@ public final class DeviceNames {
         if (d == null || d.model == null || d.model.isEmpty()) return null;
         String name = d.name == null ? "" : d.name.trim();
         String base = of(ctx, d.model);
-        // 老版本把官方中文名（不带 #）直接写进名字，这里也算「自动生成」，一并纠正
-        boolean auto = name.isEmpty() || name.equals(d.model) || name.equals(SimDevice.NAME_PREFIX + d.model)
-                || (!base.isEmpty() && (name.equals(base) || name.equals(SimDevice.NAME_PREFIX + base)));
+        // 只认三种「程序自动生成」的形态；名字等于官方中文名（带或不带 #）都视为用户意图，不再强行加 #
+        boolean auto = name.isEmpty() || name.equals(d.model) || name.equals(SimDevice.NAME_PREFIX + d.model);
         if (!auto) return null;
         if (base.isEmpty()) return null;   // 连官方名都没有就保留现状，别把型号也抹了
         return SimDevice.taggedName(base, d.model);
