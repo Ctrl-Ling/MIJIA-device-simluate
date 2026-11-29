@@ -1,5 +1,13 @@
 [
   {
+    "label": "v195",
+    "date": "2026-11-29",
+    "items": [
+      "配置 Provider 加调用方白名单鉴权（模块自身/米家/超级小爱及备用进程/system uid/adb shell），堵住任意 App 读写 HA 令牌与配置；白名单外的读取返回空、写入返回失败。",
+      "versionCode/versionName 集中到 app/version.properties，新增 gradle bumpVersion 自动进位，不再手工改 build.gradle。"
+    ]
+  },
+  {
     "label": "v194",
     "date": "2026-11-29",
     "items": [

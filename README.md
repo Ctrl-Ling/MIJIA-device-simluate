@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——而且这台设备的一切读数、开关、动作都由本地状态机应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了三块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA）、**门锁密码绕过 / 扫地机 spec**（详见下文）。当前版本 **v194**。
+本 fork 在原版基础上加了三块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA）、**门锁密码绕过 / 扫地机 spec**（详见下文）。当前版本 **v195**。
 
 实测环境：小米手机（HyperOS / Android 16）+ 米家 **11.9.705**。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -170,6 +170,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | v189–v190 | 可视化指令表 + 重启 toast → 修复小爱进程读不到 HA 配置 |
 | v191–v193 | 拒绝话术 toast 反馈 → 界面状态修正 → 指令表精简与状态卡版本修正 |
 | v194 | 导出调试包令牌打码 → 生成口令表前自动备份旧表 → 补齐 v189–v194 更新日志 |
+| v195 | 配置 Provider 加调用方白名单鉴权 → versionCode 集中到 version.properties 并自动进位 |
 
 ## 已知边界
 
@@ -187,6 +188,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - [`docs/USAGE.md`](docs/USAGE.md) — 更细的使用说明与配置格式
 - [`docs/HOOKS.md`](docs/HOOKS.md) — 钩子点清单与形状指纹
 - 构建：Android Studio / `gradle assembleDebug`（JDK 17 + Gradle 8.2；本项目用离线依赖，见 `settings.gradle`）
+- 发版：先 `gradle bumpVersion -Psuffix=<标记>` 自动进位（写回 `app/version.properties`），再 `assembleDebug`；不要再手工改 `build.gradle` 里的 versionCode
 
 ## 开源署名
 

@@ -11,7 +11,9 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
@@ -53,6 +55,48 @@ public class ConfigProvider extends ContentProvider {
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
 
+    /**
+     * 白名单：只有这些进程可以读写本 Provider。
+     * config.json 里带 HA 长期令牌，exported="true" 又不能关（米家/小爱在各自进程里跨进程调用），
+     * 所以在入口按 callingUid 校验，堵住手机上任意 App 读写配置。
+     * 米家 + 小爱四个包与 Consts.VOICE_PACKAGES 完全一致，避免语音链路被挡在门外。
+     */
+    private static final String[] TRUSTED_PACKAGES = {
+            "com.mijia.devicesim",          // 模块自身（管理界面 / 生成口令表）
+            Consts.TARGET_PACKAGE,          // com.xiaomi.smarthome 米家注入 + 上报房间
+            "com.miui.voiceassist",         // 超级小爱：读口令表 + HA 配置
+            "com.miui.voiceassistProxy",    // 超级小爱 Proxy
+            "com.xiaomi.voiceassistant",    // 小爱备用进程
+            "com.xiaomi.mibrain.speech",    // 小爱语音备用进程
+            "com.android.shell"             // adb shell 调试通道
+    };
+
+    /** 入口鉴权：同进程直接放行；跨进程按 uid 反查包名比对白名单。*/
+    private boolean callerTrusted(String method) {
+        try {
+            int uid = Binder.getCallingUid();
+            if (uid == Process.myUid()) return true;
+            // MIUI 的系统应用（如超级小爱）可能跑在 system uid 而非独立 uid，
+            // 放行以免白名单漏包打断已验证的语音链路；系统 UID 应用本身已是高信任级。
+            if (uid == 1000) return true;
+            String[] pkgs = getContext() == null ? null
+                    : getContext().getPackageManager().getPackagesForUid(uid);
+            if (pkgs != null) {
+                for (String p : pkgs) {
+                    for (String t : TRUSTED_PACKAGES) {
+                        if (t.equals(p)) return true;
+                    }
+                }
+            }
+            Log.w("Provider 拒绝未授权调用 uid=" + uid + " method=" + method
+                    + " pkgs=" + (pkgs == null ? "null" : Arrays.toString(pkgs)));
+            return false;
+        } catch (Throwable t) {
+            Log.w("Provider 鉴权异常，拒绝 " + method + ": " + t);
+            return false;
+        }
+    }
+
     @Override
     public boolean onCreate() {
         return true;
@@ -67,6 +111,7 @@ public class ConfigProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         String path = uri.getPath();
         MatrixCursor cursor = new MatrixCursor(new String[]{"path", "payload"});
+        if (!callerTrusted("query:" + path)) return cursor;
         if (Consts.PATH_SPEC.equals(path)) {
             for (String model : listSpecModels()) cursor.addRow(new Object[]{model, null});
             return cursor;
@@ -78,6 +123,11 @@ public class ConfigProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle reply = new Bundle();
+        if (!callerTrusted(method)) {
+            // 不返回任何 payload；写入方拿到 ok=false，读取方拿到 null 后走 root/镜像兜底
+            reply.putBoolean(ConfigChannel.EXTRA_OK, false);
+            return reply;
+        }
         String payload = extras == null ? null : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
         try {
             switch (method == null ? "" : method) {
