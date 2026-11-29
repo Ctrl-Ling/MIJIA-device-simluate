@@ -80,7 +80,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     b.inputModel.setText(model);
                     // 型号库里带中文名时，顺手把设备名填成「#米家扫地机器人6Pro」
                     if (pickedName != null && !pickedName.isEmpty()) {
-                        dev.name = SimDevice.taggedName(pickedName, pickedName);
+                        dev.name = SimDevice.plainName(pickedName, pickedName);
                         b.inputName.setText(dev.name);
                     }
                     reloadSpec();

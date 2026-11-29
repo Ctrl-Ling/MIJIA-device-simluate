@@ -259,7 +259,7 @@ public final class BleScanPageHook {
         // 名字同一套命名，一眼分得出这是模拟的那台。拿不到中文名才退回型号。
         String shown = ScanPageHook.baseNameOf(DeviceListHook.context(), model);
         if (shown.isEmpty()) shown = model;
-        shown = SimDevice.taggedName(shown, model);
+        shown = SimDevice.plainName(shown, model);
         HookUtil.setFieldQuiet(group, "model", model);
         HookUtil.setFieldQuiet(group, "mac", mac);
         HookUtil.setFieldQuiet(group, "name", shown);
@@ -465,7 +465,7 @@ public final class BleScanPageHook {
         if (shown.isEmpty() || shown.equals(model) || shown.equals(SimDevice.NAME_PREFIX + model)) {
             shown = ScanPageHook.baseNameOf(ctx, model);
         }
-        d.name = SimDevice.taggedName(shown, model);
+        d.name = SimDevice.plainName(shown, model);
         d.model = model;
         // 普通型号走蓝牙链路就是 BLE；少数钉死 Wi-Fi 的型号（热水器这类）这里不能盖成 ble，
         // 否则下次读配置还得纠正一遍（纠正规则见 Consts#fixedType）

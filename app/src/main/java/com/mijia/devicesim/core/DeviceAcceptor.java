@@ -228,7 +228,7 @@ public final class DeviceAcceptor {
         // 走米家「添加设备」落地时也得带「#」前缀；用户自己改过的名字不覆盖
         if (d.name == null || d.name.trim().isEmpty()) {
             String human = humanNameOf(bean);
-            d.name = SimDevice.taggedName(human, beanModel == null || beanModel.isEmpty() ? did : beanModel);
+            d.name = SimDevice.plainName(human, beanModel == null || beanModel.isEmpty() ? did : beanModel);
         }
         if (d.token == null || d.token.isEmpty()) d.token = SimDevice.newToken();
         if (d.mac == null || d.mac.isEmpty()) d.mac = SimDevice.newMac();

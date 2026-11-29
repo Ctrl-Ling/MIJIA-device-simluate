@@ -79,6 +79,19 @@ public class SimDevice {
         return NAME_PREFIX + n;
     }
 
+    /**
+     * 落库/显示用的名字：只做 trim + 空值兜底，<b>不加任何前缀</b>。
+     *
+     * <p>新设备默认就叫官方中文名（或型号），不再自带 {@link #NAME_PREFIX}。
+     * 用户想要 # 标记可以自己在编辑页敲；{@link #NAME_PREFIX} 仍留在
+     * {@link #taggedName(String, String)} 里给米家自动化场景做身份标记用。
+     */
+    public static String plainName(String name, String fallback) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) n = fallback == null ? "" : fallback.trim();
+        return n;
+    }
+
     /* ---------- 工厂 ---------- */
 
     /** 生成一个没被占用的保留段 did。*/

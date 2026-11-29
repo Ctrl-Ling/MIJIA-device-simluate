@@ -1134,7 +1134,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
         DeviceCatalog.Item item = catalog == null ? null : catalog.find(model);
         String base = item != null && !item.name.isEmpty() ? item.name
                 : (spec == null ? "模拟设备" : spec.category());
-        d.name = SimDevice.taggedName(base, model);
+        d.name = SimDevice.plainName(base, model);
         d.type = guessType(spec);
         d.token = SimDevice.newToken();
         d.mac = SimDevice.newMac();
