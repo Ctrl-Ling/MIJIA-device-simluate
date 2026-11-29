@@ -180,9 +180,7 @@ public final class RnDeviceCallStub {
                 int piid = o.optInt("piid", -1);
                 if (siid < 0 || piid < 0) continue;
                 Object applied = DeviceStateStore.write(ctx, dev, spec, siid, piid, o.opt("value"));
-                // 米家 -> HA：RN 详情页的 set_properties 是真正在用的写通道，
-                // 之前只落本地状态机，HA 收不到任何命令（表现就是米家开了、实体没开、空调没动）。
-                HaBridge.onPropertyWritten(ctx, did, siid, piid, applied);
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 JSONObject item = new JSONObject();
                 item.put("did", did);
                 item.put("siid", siid);

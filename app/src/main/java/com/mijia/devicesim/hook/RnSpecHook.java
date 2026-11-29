@@ -156,8 +156,7 @@ public final class RnSpecHook {
                 Object value = prop == null ? raw : spec.coerce(prop, raw);
                 Context ctx = DeviceListHook.context();
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
-                // 米家 -> HA：RN spec 的 setProperty 也是一条真实写通道，必须一并下发
-                HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 param.setResult(null);
                 Log.d("详情页写属性(RN): " + dev.model + " " + siid + "." + piid + "=" + value);
                 CallLog.record(ctx, CallLog.OP_SET, did, dev.model, Consts.propKey(siid, piid),

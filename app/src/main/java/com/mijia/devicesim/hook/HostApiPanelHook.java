@@ -226,7 +226,7 @@ public final class HostApiPanelHook {
                 int piid = intOf(pp, "getPiid");
                 Object want = XposedHelpers.callMethod(pp, "getValue");
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
-                com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 setValueIn(pp, stored);
                 succeed(param.args[2], pp);
                 param.setResult(null);

@@ -384,10 +384,12 @@ public class MainActivity extends AppCompatActivity {
     /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
 
     private static final String[] HA_EXTRA_KEYS = {
+            "haMap",
             "haEntityId", "haProp", "haOn", "haOff", "haAttr",
             "haNumService", "haNumAttr", "haActionService", "haActionPayload"
     };
     private static final String[] HA_EXTRA_HINTS = {
+            "多实体映射 JSON 数组（一台设备控多个实体，见下方说明）",
             "HA 实体 ID（必填），如 light.living_room",
             "状态写到假设备的属性键，默认 2:1",
             "开启服务，如 light.turn_on（留空自动按 domain 拼）",
@@ -456,8 +458,29 @@ public class MainActivity extends AppCompatActivity {
         EditText[] fields = new EditText[HA_EXTRA_KEYS.length];
         for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
             String old = dev.extra == null ? null : dev.extra.get(HA_EXTRA_KEYS[i]);
-            fields[i] = haField(box, HA_EXTRA_KEYS[i], HA_EXTRA_HINTS[i], old, InputType.TYPE_CLASS_TEXT);
+            int type = ("haMap".equals(HA_EXTRA_KEYS[i]))
+                    ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+                    : InputType.TYPE_CLASS_TEXT;
+            fields[i] = haField(box, HA_EXTRA_KEYS[i], HA_EXTRA_HINTS[i], old, type);
         }
+
+        TextView mapHelp = new TextView(this);
+        mapHelp.setTextSize(12f);
+        mapHelp.setTextColor(0xFF666666);
+        mapHelp.setPadding(0, dp(14), 0, dp(4));
+        mapHelp.setText("haMap 格式（一台设备控多个实体）：\n"
+                + "[{\"prop\":\"2:1\",\"entity\":\"switch.电源\"},"
+                + "{\"prop\":\"2:4\",\"entity\":\"climate.温控器\","
+                + "\"numService\":\"climate.set_temperature\",\"numAttr\":\"temperature\"},"
+                + "{\"prop\":\"2:2\",\"entity\":\"climate.温控器\",\"attr\":\"hvac_mode\","
+                + "\"numService\":\"climate.set_hvac_mode\",\"numAttr\":\"hvac_mode\","
+                + "\"enumMap\":\"2:cool,3:dry,4:fan_only,5:heat,6:auto\"},"
+                + "{\"prop\":\"4:7\",\"entity\":\"sensor.室温\"}]\n"
+                + "prop=米家属性(siid:piid)，entity=HA实体ID；"
+                + "布尔自动按 domain 拼 turn_on/off；数值填 numService+numAttr；"
+                + "枚举(模式/风速)再加 enumMap=\"米家整数:HA字符串,...\" 双向转换；"
+                + "只读实体加 \"read\":false 禁止回写。留空则用下面的单映射。");
+        box.addView(mapHelp);
 
         new AlertDialog.Builder(this)
                 .setTitle("HA 映射 · " + dev.name)
@@ -766,6 +789,18 @@ public class MainActivity extends AppCompatActivity {
             exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp() + ".json");
             return true;
         }
+        if (id == R.id.menu_import_clipboard) {
+            importFromClipboard();
+            return true;
+        }
+        if (id == R.id.menu_export_clipboard) {
+            exportToClipboard();
+            return true;
+        }
+        if (id == R.id.menu_detect_clipboard) {
+            detectClipboard();
+            return true;
+        }
         if (id == R.id.menu_usage) {
             new AlertDialog.Builder(this)
                     .setTitle(R.string.title_usage)
@@ -871,6 +906,217 @@ public class MainActivity extends AppCompatActivity {
             toast(getString(R.string.msg_import_failed));
             return;
         }
+        confirmImport(parsed);
+    }
+
+    private void doExport(Uri uri) {
+        if (uri == null) return;
+        boolean ok = UiBackend.writeText(this, uri, UiBackend.config().toJsonString(  ));
+        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
+    }
+
+    /* ---------- 剪贴板导入 / 导出 / 识别 ---------- */
+
+    /** 剪贴板里识别出来的东西：整份配置 / 单台设备 / haMap 映射数组。 */
+    private static final class ClipCandidate {
+        static final int NONE = 0, CONFIG = 1, DEVICE = 2, MAP = 3;
+        int kind = NONE;
+        SimConfig config;
+        SimDevice device;
+        String mapJson;
+    }
+
+    private String readClipboardText() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return null;
+            ClipData.Item item = cm.getPrimaryClip().getItemAt(0);
+            CharSequence cs = item == null ? null : item.getText();
+            return cs == null ? null : cs.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 容忍 ```json 代码块和前后说明文字：只取第一个 { 或 [ 到最后一个 } 或 ]。 */
+    private static String stripFences(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.startsWith("```")) {
+            int nl = t.indexOf('\n');
+            if (nl > 0) t = t.substring(nl + 1);
+            int end = t.lastIndexOf("```");
+            if (end > 0) t = t.substring(0, end);
+        }
+        return t.trim();
+    }
+
+    /** 智能识别剪贴板内容，返回识别结果（NONE = 没认出来）。 */
+    private ClipCandidate recognizeClipboard(String raw) {
+        ClipCandidate c = new ClipCandidate();
+        String text = stripFences(raw);
+        if (text == null || text.isEmpty()) return c;
+        int brace = text.indexOf('{'), brack = text.indexOf('[');
+        int start;
+        if (brace >= 0 && (brack < 0 || brace < brack)) start = brace;
+        else if (brack >= 0) start = brack;
+        else return c;
+        int end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+        if (end <= start) return c;
+        String json = text.substring(start, end + 1);
+        try {
+            if (json.charAt(0) == '{') {
+                JSONObject o = new JSONObject(json);
+                if (o.has("devices") && (o.has("version") || o.has("haEnabled") || o.has("injectEnabled"))) {
+                    SimConfig parsed = SimConfig.parse(json);
+                    if (parsed != null && parsed.size() > 0) {
+                        c.kind = ClipCandidate.CONFIG;
+                        c.config = parsed;
+                    }
+                } else if (o.has("did") && o.has("model")) {
+                    c.kind = ClipCandidate.DEVICE;
+                    c.device = SimDevice.fromJson(o);
+                }
+            } else {
+                JSONArray arr = new JSONArray(json);
+                if (arr.length() > 0) {
+                    JSONObject first = arr.optJSONObject(0);
+                    if (first != null && first.has("prop") && first.has("entity")) {
+                        c.kind = ClipCandidate.MAP;
+                        c.mapJson = json;
+                    } else if (first != null && first.has("did")) {
+                        SimConfig one = new SimConfig();
+                        one.devices = SimDevice.listFromJson(arr);
+                        if (!one.devices.isEmpty()) {
+                            c.kind = ClipCandidate.CONFIG;
+                            c.config = one;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return c;
+    }
+
+    private void exportToClipboard() {
+        if (cfg == null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                toast("复制失败：拿不到剪贴板");
+                return;
+            }
+            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", cfg.toJsonString()));
+            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备）");
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
+    }
+
+    /** 剪贴板导入：认出什么就直接按对应方式处理，省得用户先存文件。 */
+    private void importFromClipboard() {
+        String raw = readClipboardText();
+        if (raw == null || raw.trim().isEmpty()) {
+            toast("剪贴板是空的");
+            return;
+        }
+        ClipCandidate c = recognizeClipboard(raw);
+        if (c.kind == ClipCandidate.NONE) {
+            toast("剪贴板里没识别到配置 JSON");
+            return;
+        }
+        actOnCandidate(c);
+    }
+
+    /** 识别剪贴板：只报告认到了什么，让用户确认后再动手。 */
+    private void detectClipboard() {
+        String raw = readClipboardText();
+        if (raw == null || raw.trim().isEmpty()) {
+            toast("剪贴板是空的");
+            return;
+        }
+        final ClipCandidate c = recognizeClipboard(raw);
+        if (c.kind == ClipCandidate.NONE) {
+            new AlertDialog.Builder(this)
+                    .setTitle("识别剪贴板")
+                    .setMessage("剪贴板里没识别到可导入的内容。\n\n支持：整份配置（含 devices）、单台设备、haMap 映射数组；"
+                            + "可以带 ```json 代码块或前后说明文字。")
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+        String what;
+        if (c.kind == ClipCandidate.CONFIG) {
+            what = "整份配置（" + c.config.size() + " 台设备，导入会替换当前全部清单）";
+        } else if (c.kind == ClipCandidate.DEVICE) {
+            what = "单台设备（" + (c.device.name.isEmpty() ? c.device.model : c.device.name) + "，会追加到清单）";
+        } else {
+            what = "HA 映射数组，选一台设备把 haMap 写进去";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("识别剪贴板")
+                .setMessage("识别到：" + what + "\n\n要继续吗？")
+                .setPositiveButton("继续", (d, w) -> actOnCandidate(c))
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void actOnCandidate(ClipCandidate c) {
+        if (c.kind == ClipCandidate.CONFIG) {
+            confirmImport(c.config);
+        } else if (c.kind == ClipCandidate.DEVICE) {
+            final SimDevice d = c.device;
+            java.util.Set<String> taken = new HashSet<>();
+            for (SimDevice x : cfg.devices) taken.add(x.did);
+            d.did = SimDevice.newDid(taken);
+            d.token = SimDevice.newToken();
+            d.mac = SimDevice.newMac();
+            d.name = SimDevice.taggedName(d.name, d.model);
+            d.sort = cfg.size() + 1;
+            d.addedAt = System.currentTimeMillis();
+            new AlertDialog.Builder(this)
+                    .setTitle("导入单台设备")
+                    .setMessage("将新增「" + d.name + "」到当前清单（did/token 已重新生成避免冲突）。继续？")
+                    .setPositiveButton(R.string.action_import, (dd, ww) -> {
+                        cfg.devices.add(d);
+                        persist();
+                        adapter.reload();
+                        toast("已新增：" + d.name);
+                    })
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .show();
+        } else if (c.kind == ClipCandidate.MAP) {
+            pickDeviceForMap(c.mapJson);
+        }
+    }
+
+    /** haMap 数组不知道往哪台写，列出来让用户挑。 */
+    private void pickDeviceForMap(final String mapJson) {
+        if (cfg.devices.isEmpty()) {
+            toast("清单里还没有设备，先新增一台");
+            return;
+        }
+        CharSequence[] names = new CharSequence[cfg.devices.size()];
+        for (int i = 0; i < cfg.devices.size(); i++) {
+            SimDevice d = cfg.devices.get(i);
+            names[i] = (d.name.isEmpty() ? d.model : d.name) + " / " + d.did;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("把映射写到哪台设备？")
+                .setItems(names, (d, which) -> {
+                    SimDevice dev = cfg.devices.get(which);
+                    if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+                    dev.extra.put("haMap", mapJson);
+                    persist();
+                    toast("已写入 haMap：" + dev.name);
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 文件导入和剪贴板导入共用的确认框。 */
+    private void confirmImport(final SimConfig parsed) {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_import)
                 .setMessage(getString(R.string.confirm_import_body, parsed.size()))
@@ -884,12 +1130,6 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
-    }
-
-    private void doExport(Uri uri) {
-        if (uri == null) return;
-        boolean ok = UiBackend.writeText(this, uri, UiBackend.config().toJsonString(  ));
-        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
     }
 
     /* ---------- 列表 ---------- */

@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -503,7 +504,36 @@ public final class DeviceListHook {
         // 不用再手打房间名（方向是米家写、模块读，见 ConfigChannel#writeRooms）
         HookSniper.hook(loader, GROUP_HOME, "com.xiaomi.smarthome.homeroom.model.Home",
                 new String[]{"getRoomList"}, HookSniper.Shape.noArgs(null), PUSH_ROOM_LIST);
+        // 多家庭：Home 对象被访问时把 id/名字登记进家庭表，界面才知道有哪些家庭可选。
+        HookSniper.hook(loader, GROUP_HOME, "com.xiaomi.smarthome.homeroom.model.Home",
+                new String[]{"getId", "getRoomList", "getAllDids"}, HookSniper.Shape.anyArgs(null), CAPTURE_HOME);
     }
+
+    /** Home 对象一露面就登记 id/名字（不去写米家的字段，纯读）。*/
+    private static final XC_MethodHook CAPTURE_HOME = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                Object home = param.thisObject;
+                if (home == null) return;
+                String id = strField(home, "id");
+                if (id == null || id.trim().isEmpty()) return;
+                String name = firstNonEmpty(home, "name", "homeName", "title", "desc");
+                // 触发者本身就是 getRoomList 时直接用它的返回值，别再反射调一次（会递归进本钩子）
+                Object rooms;
+                if ("getRoomList".equals(methodName(param))) {
+                    rooms = param.getResult();
+                } else {
+                    rooms = HookUtil.invokeQuiet(home, home.getClass(), "getRoomList", new Class<?>[0]);
+                }
+                String roomsStr = roomsJson(rooms instanceof List ? (List<?>) rooms : null);
+                JSONArray arr = roomsStr == null ? null : new JSONArray(roomsStr);
+                HomeScope.captureHome(context(), id, name, arr);
+            } catch (Throwable t) {
+                Log.v("家庭登记跳过: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
 
     /** 上一次成功推给模块界面的房间清单，内容没变就不重复写。*/
     private static volatile String sRoomsJson;
@@ -596,8 +626,7 @@ public final class DeviceListHook {
                 Set<String> rooms = all ? null : homeRoomNames(param.thisObject);
                 List<String> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
-                    if (d.homeId != null && !d.homeId.isEmpty() && homeId != null && !homeId.isEmpty()
-                            && !d.homeId.equals(homeId)) continue;
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!all && rooms != null && rooms.contains(normalizeRoom(Consts.effectiveRoom(d.roomName)))) {
                         // 有对应房间的设备由 Room#getDids 负责，不再进「未分配」
                         continue;
@@ -644,11 +673,15 @@ public final class DeviceListHook {
             try {
                 SimConfig cfg = ConfigRepository.current();
                 if (!cfg.injectEnabled) return;
-                String roomName = firstNonEmpty(param.thisObject, "name", "roomName", "desc");
+                Object room = param.thisObject;
+                String roomName = firstNonEmpty(room, "name", "roomName", "desc");
                 if (roomName == null) return;
                 String wantRoom = normalizeRoom(roomName);
+                String roomId = strField(room, "id");
+                String homeId = HomeScope.homeIdOfRoom(room, roomId);
                 List<String> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (wantRoom.equals(normalizeRoom(Consts.effectiveRoom(d.roomName)))) want.add(d.did);
                 }
                 appendStrings(param, want, "room:" + roomName);

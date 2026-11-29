@@ -38,6 +38,8 @@ public final class Consts {
     public static final String PATH_CALLLOG = "/calllog";
     /** 米家的真实房间清单（米家写、模块界面读，供「所属房间」选择器用）。*/
     public static final String PATH_ROOMS = "/rooms";
+    /** 米家的家庭+房间清单（按家庭分组，米家写、模块界面读）。*/
+    public static final String PATH_HOMES = "/homes";
 
     /**
      * 无 root 场景的兜底目录。Magisk 环境下用户可以用 adb/终端把同一份 JSON 放进去，
@@ -61,6 +63,8 @@ public final class Consts {
     public static final String CALL_GET_CALLLOG = "getCallLog";
     public static final String CALL_PUT_ROOMS = "putRooms";
     public static final String CALL_GET_ROOMS = "getRooms";
+    public static final String CALL_PUT_HOMES = "putHomes";
+    public static final String CALL_GET_HOMES = "getHomes";
 
     /* ---------- 假设备身份约定 ---------- */
     /**

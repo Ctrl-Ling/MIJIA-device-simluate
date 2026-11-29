@@ -160,6 +160,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder(256);
         sb.append(dev.name).append('\u0000')
                 .append(dev.model).append('\u0000')
+                .append(dev.homeId).append('\u0000')
                 .append(dev.roomName).append('\u0000')
                 .append(dev.parentDid).append('\u0000')
                 .append(dev.token).append('\u0000')
@@ -208,6 +209,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         filling = true;
         b.inputName.setText(dev.name);
         b.inputModel.setText(dev.model);
+        b.inputHome.setText(dev.homeId);
         b.inputRoom.setText(dev.roomName);
         b.inputParentDid.setText(dev.parentDid);
         b.inputToken.setText(dev.token);
@@ -216,6 +218,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         filling = false;
 
         b.inputName.addTextChangedListener(once((s) -> dev.name = s));
+        b.inputHome.addTextChangedListener(once((s) -> dev.homeId = s.trim()));
         b.inputRoom.addTextChangedListener(once((s) -> dev.roomName = s));
         b.inputParentDid.addTextChangedListener(once((s) -> dev.parentDid = s));
         b.inputToken.addTextChangedListener(once((s) -> dev.token = s.toUpperCase(java.util.Locale.ROOT)));
@@ -287,6 +290,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             modelPicker.launch(i);
         });
         b.btnPickParent.setOnClickListener(v -> pickGateway());
+        b.btnPickHome.setOnClickListener(v -> pickHome());
         b.btnPickRoom.setOnClickListener(v -> pickRoom());
         b.btnToken.setOnClickListener(v -> {
             dev.token = SimDevice.newToken();
@@ -334,22 +338,89 @@ public class DeviceEditActivity extends AppCompatActivity {
     }
 
     /**
-     * 房间选择：清单由米家进程在 {@code Home#getRoomList()} 时推过来（见 DeviceListHook），
-     * 模块这边只读——用户不用再手打房间名，也不会打出「客厅」和「客 厅」两个房间。
+     * 家庭选择：清单由米家进程在访问 Home 对象时推过来（见 HomeScope → homes.json）。
+     * 第一项「所有家庭」= 清空 homeId，设备在每个家庭都出现（老行为）。
      */
-    private void pickRoom() {
+    private void pickHome() {
         List<String> names = new ArrayList<>();
-        String json = ConfigChannel.readRooms(this);
+        names.add(getString(R.string.home_all));
+        final List<String> ids = new ArrayList<>();
+        ids.add("");
+        String json = ConfigChannel.readHomes(this);
         if (json != null) {
             try {
                 JSONArray arr = new JSONArray(json);
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
                     if (o == null) continue;
+                    String id = o.optString("id").trim();
                     String name = o.optString("name").trim();
-                    if (!name.isEmpty() && !names.contains(name)) names.add(name);
+                    if (id.isEmpty()) continue;
+                    if (name.isEmpty()) name = id;
+                    names.add(name + "  (" + id + ")");
+                    ids.add(id);
                 }
             } catch (Throwable ignored) {
+            }
+        }
+        if (names.size() == 1) {
+            Toast.makeText(this, R.string.msg_homes_empty, Toast.LENGTH_LONG).show();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.title_pick_home)
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    dev.homeId = ids.get(which);
+                    b.inputHome.setText(dev.homeId);
+                    // 换了家庭，原来填的房间可能不在新家庭里：清空并提示重新选
+                    if (which > 0 && !dev.roomName.isEmpty()) {
+                        dev.roomName = "";
+                        b.inputRoom.setText("");
+                    }
+                })
+                .show();
+    }
+
+    /**
+     * 房间选择：清单由米家进程在 {@code Home#getRoomList()} 时推过来（见 DeviceListHook）。
+     * 选了具体家庭时只列该家庭的房间；没选家庭就列全部（老行为）。
+     */
+    private void pickRoom() {
+        List<String> names = new ArrayList<>();
+        String json = ConfigChannel.readHomes(this);
+        String homeId = dev.homeId == null ? "" : dev.homeId.trim();
+        if (json != null) {
+            try {
+                JSONArray arr = new JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject home = arr.optJSONObject(i);
+                    if (home == null) continue;
+                    if (!homeId.isEmpty() && !homeId.equals(home.optString("id"))) continue;
+                    JSONArray rooms = home.optJSONArray("rooms");
+                    if (rooms == null) continue;
+                    for (int j = 0; j < rooms.length(); j++) {
+                        JSONObject o = rooms.optJSONObject(j);
+                        if (o == null) continue;
+                        String name = o.optString("name").trim();
+                        if (!name.isEmpty() && !names.contains(name)) names.add(name);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // 兼容还没推过 homes.json 的老用户：退回旧的扁平 rooms.json
+        if (names.isEmpty()) {
+            String flat = ConfigChannel.readRooms(this);
+            if (flat != null) {
+                try {
+                    JSONArray arr = new JSONArray(flat);
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String name = o.optString("name").trim();
+                        if (!name.isEmpty() && !names.contains(name)) names.add(name);
+                    }
+                } catch (Throwable ignored) {
+                }
             }
         }
         if (names.isEmpty()) {

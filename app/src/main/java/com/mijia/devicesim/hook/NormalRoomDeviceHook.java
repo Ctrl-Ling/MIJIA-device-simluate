@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -142,6 +143,7 @@ public final class NormalRoomDeviceHook {
 
                 boolean aggregate = isAggregateRoom(roomId);
                 String wantRoom = aggregate ? null : DeviceListHook.roomNameOf(roomId);
+                String homeId = HomeScope.homeIdOfRoomId(roomId);
                 if (!aggregate && wantRoom == null) {
                     Log.d("首页设备仓库: roomId=" + roomId + " 还没拿到房间名，本次不补");
                     return;
@@ -149,6 +151,7 @@ public final class NormalRoomDeviceHook {
 
                 List<Object> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!aggregate && !normalize(wantRoom)
                             .equals(normalize(Consts.effectiveRoom(d.roomName)))) continue;
                     Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d,

@@ -166,8 +166,7 @@ public final class SpecPanelHook {
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 Context ctx = DeviceListHook.context();
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
-                // 米家 -> HA：主面板/插件面板写属性后下发到 HA。
-                com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, did, siid, piid, stored);
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 succeed(param.args[2], pp);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_SET, did, dev.model,

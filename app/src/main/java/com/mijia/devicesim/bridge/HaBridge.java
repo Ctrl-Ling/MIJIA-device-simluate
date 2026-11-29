@@ -67,6 +67,109 @@ public final class HaBridge {
     private static final String K_NUM_ATTR = "haNumAttr";
     private static final String K_ACTION_SERVICE = "haActionService";
     private static final String K_ACTION_PAYLOAD = "haActionPayload";
+    /** 一台设备多个 HA 实体的映射表：JSON 数组，每项见 {@link #ruleFor(SimDevice, String)}。*/
+    private static final String K_MAP = "haMap";
+
+    /**
+     * 一条属性映射规则。haMap 里每项支持的字段：
+     *   prop         必填，"siid:piid"，如 "2:1" / "2:4" / "4:7"
+     *   entity       必填，HA 实体 ID
+     *   attr         可选，从 HA attributes 取值的键（回写米家用）
+     *   on / off     可选，布尔服务；留空按 entity 的 domain 自动拼 turn_on/off
+     *   numService   可选，数值下发服务，如 climate.set_temperature
+     *   numAttr      可选，数值下发参数名，如 temperature
+     *   actionService / actionPayload 可选，动作服务与额外参数
+     *   read         可选，"false" 表示 HA→米家不回写这条（默认回写）
+     *   enumMap      可选，枚举值转换表，格式 "米家整数:HA字符串,..."
+     *                如模式 "2:cool,3:dry,4:fan_only,5:heat,6:auto"
+     *                米家→HA 把整数转成字符串下发，HA→米家反查回整数
+     */
+    private static final class Rule {
+        String prop = "";
+        String entity = "";
+        String attr = "";
+        String on = "";
+        String off = "";
+        String numService = "";
+        String numAttr = "";
+        String actionService = "";
+        String actionPayload = "";
+        String enumMap = "";
+        boolean read = true;
+    }
+
+    /** 米家整数枚举 → HA 字符串（如 5 → heat）；无映射或找不到返回 null。*/
+    private static String haEnum(String map, Object value) {
+        if (map == null || map.isEmpty() || value == null) return null;
+        long n;
+        if (value instanceof Number) n = Math.round(((Number) value).doubleValue());
+        else {
+            try { n = Long.parseLong(String.valueOf(value).trim()); }
+            catch (Exception e) { return null; }
+        }
+        String key = String.valueOf(n);
+        for (String pair : map.split(",")) {
+            String[] kv = pair.split(":", 2);
+            if (kv.length == 2 && kv[0].trim().equalsIgnoreCase(key)) return kv[1].trim();
+        }
+        return null;
+    }
+
+    /** HA 字符串枚举 → 米家整数（如 heat → 5）；无映射或找不到返回 null。*/
+    private static Integer miEnum(String map, Object value) {
+        if (map == null || map.isEmpty() || value == null) return null;
+        String s = String.valueOf(value).trim();
+        for (String pair : map.split(",")) {
+            String[] kv = pair.split(":", 2);
+            if (kv.length == 2 && kv[1].trim().equalsIgnoreCase(s)) {
+                try { return Integer.valueOf(kv[0].trim()); }
+                catch (Exception ignored) { }
+            }
+        }
+        return null;
+    }
+
+    /** 解析设备的 haMap；没有 haMap 时返回空列表，调用方回退到旧的单映射字段。*/
+    private static java.util.List<Rule> rulesOf(SimDevice dev) {
+        java.util.List<Rule> out = new java.util.ArrayList<>();
+        if (dev == null || dev.extra == null) return out;
+        String raw = dev.extra.get(K_MAP);
+        if (raw == null || raw.trim().isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                Rule r = new Rule();
+                r.prop = o.optString("prop", "").trim();
+                r.entity = o.optString("entity", "").trim();
+                r.attr = o.optString("attr", "").trim();
+                r.on = o.optString("on", "").trim();
+                r.off = o.optString("off", "").trim();
+                r.numService = o.optString("numService", "").trim();
+                r.numAttr = o.optString("numAttr", "").trim();
+                r.actionService = o.optString("actionService", "").trim();
+                r.actionPayload = o.optString("actionPayload", "").trim();
+                r.enumMap = o.optString("enumMap", "").trim();
+                r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
+                if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG + " haMap 解析失败: " + brief(t));
+        }
+        return out;
+    }
+
+    /** 找到处理该属性键的规则；没有精确匹配就找默认规则（prop 为空或 "*"）。*/
+    private static Rule ruleFor(SimDevice dev, String propKey) {
+        java.util.List<Rule> rules = rulesOf(dev);
+        Rule fallback = null;
+        for (Rule r : rules) {
+            if (r.prop.equals(propKey)) return r;
+            if ("*".equals(r.prop) || r.prop.isEmpty()) fallback = r;
+        }
+        return fallback;
+    }
 
     private static final AtomicLong SEQ = new AtomicLong();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, new ThreadFactory() {
@@ -137,6 +240,13 @@ public final class HaBridge {
                 sPollMs = Math.max(500L, o.optLong("pollMs", 1500L));
                 Log.d(TAG + " 已从 ha.json 兜底载入 HA base=" + sBaseUrl + " pollMs=" + sPollMs);
             }
+            // 只在配置真正重载时记一条（sConfigSig 指纹保证不会刷屏）：
+            // 调试导出里直接看得到 HA 桥接读没读到配置、走的是 app 还是 ha.json、
+            // ready 是否为 true。之前缺这条，配置死锁时导出一片空白无从判断。
+            CallLog.record(ConfigRepository.context(), OP_HA, null, "", "CONFIG",
+                    "enabled=" + sEnabled,
+                    "base=" + sBaseUrl + " fromApp=" + fromApp + " ready=" + (sEnabled && sBaseUrl != null && sBaseUrl.length() > 0),
+                    0L, "ha-config-reload");
             sLastPoll = 0L;
         } catch (Throwable t) {
             sEnabled = false;
@@ -157,7 +267,6 @@ public final class HaBridge {
      * MIUI killing the module process.
      */
     public static void pollThrottled(final Context ctx) {
-        if (!ready()) return;
         reloadConfigIfChanged();
         if (!ready()) return;
         long now = System.currentTimeMillis();
@@ -211,16 +320,37 @@ public final class HaBridge {
             SimConfig cfg = ConfigRepository.current();
             int changed = 0;
             for (SimDevice dev : cfg.enabledDevices()) {
-                String eid = dev.extra == null ? null : dev.extra.get(K_ENTITY);
-                if (eid == null || eid.trim().isEmpty()) continue;
-                JSONObject state = byId.get(eid.trim());
-                if (state == null) continue;
-                Object value = valueFromState(state, dev.extra.get(K_ATTR));
-                if (value == null) continue;
-                String key = dev.extra.get(K_PROP);
-                if (key == null || key.trim().isEmpty()) key = "2:1";
-                DeviceStateStore.applyRemote(ctx, dev.did, key.trim(), value);
-                changed++;
+                java.util.List<Rule> rules = rulesOf(dev);
+                if (!rules.isEmpty()) {
+                    // 多实体映射：一台设备的不同属性分别从不同 HA 实体回写
+                    for (Rule r : rules) {
+                        if (!r.read) continue;
+                        JSONObject state = byId.get(r.entity);
+                        if (state == null) continue;
+                        Object value = valueFromState(state, r.attr);
+                        if (value == null) continue;
+                        // 枚举规则：HA 返回的是字符串（如 heat），反查成米家整数（如 5）再写状态机
+                        if (!r.enumMap.isEmpty()) {
+                            Integer mi = miEnum(r.enumMap, value);
+                            if (mi == null) continue;
+                            value = mi;
+                        }
+                        DeviceStateStore.applyRemote(ctx, dev.did, r.prop, value);
+                        changed++;
+                    }
+                } else {
+                    // 兼容旧的单映射配置
+                    String eid = dev.extra == null ? null : dev.extra.get(K_ENTITY);
+                    if (eid == null || eid.trim().isEmpty()) continue;
+                    JSONObject state = byId.get(eid.trim());
+                    if (state == null) continue;
+                    Object value = valueFromState(state, dev.extra.get(K_ATTR));
+                    if (value == null) continue;
+                    String key = dev.extra.get(K_PROP);
+                    if (key == null || key.trim().isEmpty()) key = "2:1";
+                    DeviceStateStore.applyRemote(ctx, dev.did, key.trim(), value);
+                    changed++;
+                }
             }
             if (changed > 0) Log.v(TAG + " HA 状态回写 " + changed + " 项");
         } catch (Throwable t) {
@@ -270,29 +400,63 @@ public final class HaBridge {
 
     /** Called after HostApiPanelHook accepts setPropertyValue. */
     public static void onPropertyWritten(Context ctx, String did, int siid, int piid, Object value) {
-        if (!ready()) return;
         reloadConfigIfChanged();
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
-        final String eid = dev.extra.get(K_ENTITY);
-        if (eid == null || eid.trim().isEmpty()) return;
         final String key = siid + ":" + piid;
         final String model = dev.model;
 
+        // 优先用 haMap 里匹配该属性的规则；没配 haMap 才回退到旧的单映射字段
+        Rule rule = ruleFor(dev, key);
+        final String eid;
+        final String attr;
+        final String onService;
+        final String offService;
+        final String numService;
+        final String numAttr;
+        final String mappedProp;
+        final String enumMap;
+        if (rule != null) {
+            eid = rule.entity;
+            attr = rule.attr;
+            onService = rule.on;
+            offService = rule.off;
+            numService = rule.numService;
+            numAttr = rule.numAttr;
+            mappedProp = rule.prop;
+            enumMap = rule.enumMap;
+        } else {
+            eid = dev.extra.get(K_ENTITY);
+            if (eid == null || eid.trim().isEmpty()) return;
+            attr = dev.extra.get(K_ATTR);
+            onService = dev.extra.get(K_ON);
+            offService = dev.extra.get(K_OFF);
+            numService = dev.extra.get(K_NUM_SERVICE);
+            numAttr = dev.extra.get(K_NUM_ATTR);
+            mappedProp = dev.extra.get(K_PROP);
+            enumMap = "";
+        }
+
         // RN 插件的 set_properties 常把开关写成 1/0（或 "true"/"false"），
         // 老版本只认 Boolean，导致米家本地开了、HA 一点反应都没有。
-        Boolean bool = (value instanceof Boolean || value instanceof String) ? asBoolean(value) : null;
-        if (bool == null && value instanceof Number) {
+        // 只对映射为开关的那个属性（或 on/off 域实体）做 1/0 转换，
+        // 温度等数值属性（如 2:4=26）绝不能误判成开关。
+        // 配了 enumMap 的规则是枚举（模式/风速），绝不能走布尔或纯数值分支，交给下面的枚举转换
+        boolean isEnum = !enumMap.isEmpty();
+        Boolean bool = (!isEnum && (value instanceof Boolean || value instanceof String)) ? asBoolean(value) : null;
+        if (bool == null && !isEnum && value instanceof Number) {
             double n = ((Number) value).doubleValue();
-            String mapped = dev.extra.get(K_PROP);
-            boolean isMappedProp = mapped != null && key.equals(mapped.trim());
-            if ((n == 0d || n == 1d) && (isMappedProp || isOnOffDomain(domainOf(eid)))) {
+            boolean isMappedProp = mappedProp != null && key.equals(mappedProp.trim());
+            boolean hasOnOffService = (onService != null && !onService.trim().isEmpty())
+                    || (offService != null && !offService.trim().isEmpty());
+            if ((n == 0d || n == 1d) && (isMappedProp && (hasOnOffService || !isOnOffDomain(domainOf(eid)))
+                    || isOnOffDomain(domainOf(eid)) && !hasNumService(numService))) {
                 bool = n == 1d;
             }
         }
         if (bool != null) {
-            String service = bool ? dev.extra.get(K_ON) : dev.extra.get(K_OFF);
+            String service = bool ? onService : offService;
             if (service == null || service.trim().isEmpty()) {
                 String domain = domainOf(eid);
                 service = domain + (bool ? ".turn_on" : ".turn_off");
@@ -307,22 +471,46 @@ public final class HaBridge {
             return;
         }
 
-        if (value instanceof Number) {
-            String service = dev.extra.get(K_NUM_SERVICE);
-            String attr = dev.extra.get(K_NUM_ATTR);
-            if (service == null || service.trim().isEmpty() || attr == null || attr.trim().isEmpty()) {
-                Log.v(TAG + " 数值属性未配置 haNumService/haNumAttr，跳过 " + did + " " + key);
+        if (isEnum && value instanceof Number) {
+            // 枚举：米家整数 → HA 字符串（如 5 → heat），用 set_hvac_mode 下发字符串
+            String haVal = haEnum(enumMap, value);
+            if (haVal == null) {
+                Log.v(TAG + " 枚举值未在 enumMap 中，跳过 " + did + " " + key + " value=" + value);
+                return;
+            }
+            if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
+                Log.v(TAG + " 枚举属性未配置 numService/numAttr，跳过 " + did + " " + key);
                 return;
             }
             JSONObject payload = new JSONObject();
             try {
                 payload.put("entity_id", eid.trim());
-                payload.put(attr.trim(), value);
+                payload.put(numAttr.trim(), haVal);
             } catch (Throwable ignored) {
                 return;
             }
-            postService(service.trim(), payload, ctx, did, model, key);
+            postService(numService.trim(), payload, ctx, did, model, key);
+            return;
         }
+
+        if (value instanceof Number) {
+            if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
+                Log.v(TAG + " 数值属性未配置 numService/numAttr，跳过 " + did + " " + key);
+                return;
+            }
+            JSONObject payload = new JSONObject();
+            try {
+                payload.put("entity_id", eid.trim());
+                payload.put(numAttr.trim(), value);
+            } catch (Throwable ignored) {
+                return;
+            }
+            postService(numService.trim(), payload, ctx, did, model, key);
+        }
+    }
+
+    private static boolean hasNumService(String s) {
+        return s != null && !s.trim().isEmpty();
     }
 
     private static Boolean asBoolean(Object v) {
@@ -350,22 +538,23 @@ public final class HaBridge {
 
     /** Called after HostApiPanelHook accepts doAction. */
     public static void onAction(Context ctx, String did, int siid, int aiid) {
-        if (!ready()) return;
         reloadConfigIfChanged();
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
-        String eid = dev.extra.get(K_ENTITY);
+        // 动作优先取 siid:aiidN 对应的规则，其次取默认规则（prop=*），最后回退旧单映射
+        Rule rule = ruleFor(dev, siid + ":aiid" + aiid);
+        String eid = rule != null ? rule.entity : dev.extra.get(K_ENTITY);
         if (eid == null || eid.trim().isEmpty()) return;
-        String service = dev.extra.get(K_ACTION_SERVICE);
-        if (service == null || service.trim().isEmpty()) service = dev.extra.get(K_ON);
+        String service = rule != null ? rule.actionService : dev.extra.get(K_ACTION_SERVICE);
+        if (service == null || service.trim().isEmpty()) service = rule != null ? rule.on : dev.extra.get(K_ON);
         if (service == null || service.trim().isEmpty()) {
             service = domainOf(eid) + ".turn_on";
         }
         JSONObject payload = new JSONObject();
         try {
             payload.put("entity_id", eid.trim());
-            String extra = dev.extra.get(K_ACTION_PAYLOAD);
+            String extra = rule != null ? rule.actionPayload : dev.extra.get(K_ACTION_PAYLOAD);
             if (extra != null && !extra.trim().isEmpty()) {
                 JSONObject more = new JSONObject(extra);
                 java.util.Iterator<String> it = more.keys();
@@ -395,8 +584,25 @@ public final class HaBridge {
         return dot > 0 ? entityId.substring(0, dot) : "homeassistant";
     }
 
+    /**
+     * HA REST API 的服务端点是 /api/services/domain/service（斜杠分隔），
+     * 而配置里填的是 HA 服务 ID "domain.service"（点分隔）。
+     * 之前直接把 "switch.turn_on" 拼到 "/api/services/" 后面，得到
+     * "/api/services/switch.turn_on"，HA 一律返回 404 —— 命令其实是发出去了，
+     * 只是打错了地址。这里统一把第一个点换成斜杠。
+     * 若用户已经填了斜杠形式（switch/turn_on），保持原样不重复转换。
+     */
+    private static String servicePath(String service) {
+        String s = service == null ? "" : service.trim();
+        if (s.contains("/")) return s;
+        int dot = s.indexOf('.');
+        if (dot > 0) s = s.substring(0, dot) + "/" + s.substring(dot + 1);
+        return s;
+    }
+
     private static void postService(final String service, final JSONObject payload, final Context ctx,
                                     final String did, final String model, final String key) {
+        final String path = "/api/services/" + servicePath(service);
         execute(new Runnable() {
             @Override
             public void run() {
@@ -404,22 +610,23 @@ public final class HaBridge {
                 long t0 = System.currentTimeMillis();
                 String outcome = "未执行";
                 try {
-                    conn = open("POST", "/api/services/" + service, payload.toString());
+                    conn = open("POST", path, payload.toString());
                     int code = conn.getResponseCode();
                     outcome = "HTTP " + code;
                     if (code >= 200 && code < 300) {
-                        Log.v(TAG + " HA 命令已下发 " + service + " " + payload);
+                        Log.v(TAG + " HA 命令已下发 " + path + " " + payload);
                         sLastPoll = 0L;
                         pollNow(ctx);
                     } else {
-                        Log.w(TAG + " HA 命令失败 " + service + " -> " + code);
+                        Log.w(TAG + " HA 命令失败 " + path + " -> " + code);
                     }
                 } catch (Throwable t) {
                     outcome = "异常 " + brief(t);
-                    Log.e(TAG + " HA 命令异常 " + service, t);
+                    Log.e(TAG + " HA 命令异常 " + path, t);
                 } finally {
                     close(conn);
-                    recordHa(ctx, did, model, key, outcome, System.currentTimeMillis() - t0, service);
+                    // 诊断里显示实际请求路径，下次导出一眼能看出拼对了没
+                    recordHa(ctx, did, model, key, outcome, System.currentTimeMillis() - t0, path);
                 }
             }
         });

@@ -314,6 +314,20 @@ public final class ConfigChannel {
         return providerPut(ctx, Consts.CALL_PUT_ROOMS, null, json);
     }
 
+    /**
+     * 米家的家庭清单，格式 {@code [{"id":"...","name":"我的家","rooms":[{"id","name"}]}]}。
+     * 和 rooms.json 一样是米家写、模块界面读：界面用它选择「这台设备属于哪个家庭的哪个房间」。
+     */
+    public static String readHomes(Context ctx) {
+        String root = rootFile("homes.json");
+        if (root != null) return root;
+        return providerGet(ctx, Consts.CALL_GET_HOMES, null);
+    }
+
+    public static boolean writeHomes(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_HOMES, null, json);
+    }
+
     /** 型号名会当文件名用，必须先把路径分隔符和奇怪字符换掉。*/
     public static String safeFileName(String raw) {
         if (raw == null || raw.isEmpty()) return "_empty";

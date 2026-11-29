@@ -129,6 +129,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
             BleGatewayStub.install(lpparam);
+            // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
+            // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
+            LockPasswordBypass.install(lpparam);
             // 「更多操作」的标准插件候选兜底：本机元配置白名单里有型号，但服务端 category 映射没下发时补上候选
             StdPluginRouteHook.install(lpparam);
             CloudSyncGuard.install(lpparam);

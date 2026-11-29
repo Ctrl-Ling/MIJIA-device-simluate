@@ -41,6 +41,12 @@
     <string name="label_model">型号 (model)</string>
     <string name="label_name">设备名称</string>
     <string name="label_room">所属房间</string>
+    <string name="label_home">所属家庭</string>
+    <string name="hint_home">留空=所有家庭；点右侧选具体家庭</string>
+    <string name="action_pick_home">选家庭</string>
+    <string name="title_pick_home">选择所属家庭</string>
+    <string name="msg_homes_empty">还没读到米家的家庭列表：先打开一次米家首页（让模块读到家庭），再回来选。也可以直接在输入框里粘家庭 ID。</string>
+    <string name="home_all">所有家庭</string>
     <string name="label_type">接入类型</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>

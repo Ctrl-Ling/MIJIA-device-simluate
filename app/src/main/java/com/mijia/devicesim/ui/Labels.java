@@ -8,6 +8,7 @@ package com.mijia.devicesim.ui;
 import android.content.Context;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -58,13 +59,33 @@ final class Labels {
         return i >= 0 && i < names.length ? names[i] : type;
     }
 
-    /** 列表第二行：型号 · 房间 · 网关 · 异常；接入类型挪到 did 后面单独一行，不在这。*/
+    /** 列表第二行：型号 · 家庭 · 房间 · 网关 · 异常；接入类型挪到 did 后面单独一行，不在这。*/
     static String meta(Context ctx, SimDevice d) {
         StringBuilder sb = new StringBuilder(d.model.isEmpty() ? "?" : d.model);
+        if (!d.homeId.isEmpty()) sb.append(" · 家庭 ").append(homeName(ctx, d.homeId));
         if (!d.roomName.isEmpty()) sb.append(" · ").append(d.roomName);
         if (!d.parentDid.isEmpty()) sb.append(" · 网关 ").append(d.parentDid);
         if (!d.isValid()) sb.append(" · ").append(ctx.getString(R.string.msg_row_invalid));
         return sb.toString();
+    }
+
+    /** homeId → 家庭名；从 homes.json 里查，查不到就把 id 原样显示。*/
+    static String homeName(Context ctx, String homeId) {
+        String json = ConfigChannel.readHomes(ctx);
+        if (json != null) {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject o = arr.optJSONObject(i);
+                    if (o != null && homeId.equals(o.optString("id"))) {
+                        String n = o.optString("name").trim();
+                        return n.isEmpty() ? homeId : n;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return homeId;
     }
 
     /** 米家侧读取来源的代码 -> 看得见的中文；未知代码原样返回，方便老报告也能显示。*/

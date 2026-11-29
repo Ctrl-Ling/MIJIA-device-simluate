@@ -163,6 +163,18 @@ public final class DeviceStateStore {
         }
         per.put(Consts.propKey(siid, piid), applied);
         if (ConfigRepository.current().persistState) schedulePersist(ctx);
+
+        // 米家 -> HA 的根治触发点：任何一条写通道（HostApi / SpecPanel / RN setProperty /
+        // RN set_properties）最终都会落到这个 write()。把下发挂在这里，就再也不用猜
+        // 详情页到底走哪条 Hook、也不会漏掉新出现的通道。
+        // 无条件记一条诊断流水：导出里能看到「开关到底有没有被写、写成了什么」。
+        try {
+            CallLog.record(ctx, CallLog.OP_SET, dev.did, dev.model, Consts.propKey(siid, piid),
+                    String.valueOf(value), String.valueOf(applied), 0L, "state.write -> HA");
+            com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, dev.did, siid, piid, applied);
+        } catch (Throwable t) {
+            Log.v("state.write 触发 HA 下发失败: " + t);
+        }
         return applied;
     }
 
