@@ -7,6 +7,7 @@ package com.mijia.devicesim.voice;
 import android.content.Context;
 
 import com.mijia.devicesim.core.CallLog;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
@@ -330,12 +331,46 @@ public final class VoiceAutoGen {
     }
 
     /** 生成并写入 VoiceRuleStore（Provider），返回条数；失败返回 -1。*/
+    /**
+     * 生成前先留一份旧口令表：自动生成会整表覆盖，用户手工补过的口令不能无声丢掉。
+     * 备份落在模块自己的 files/ 目录（界面进程可写，不需要 root）；保留最近两份，
+     * 需要恢复时从 files/voice.backup.json（或 .prev.json）取回即可。
+     */
+    private static void backupExistingRules(Context ctx) {
+        try {
+            String old = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+            if (old == null || old.trim().isEmpty()) {
+                old = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+            }
+            if (old == null || old.trim().isEmpty()) return;
+            java.io.File dir = ctx.getFilesDir();
+            java.io.File cur = new java.io.File(dir, "voice.backup.json");
+            java.io.File prev = new java.io.File(dir, "voice.backup.prev.json");
+            if (cur.isFile()) {
+                if (prev.exists()) prev.delete();
+                cur.renameTo(prev);
+            }
+            java.io.FileOutputStream out = new java.io.FileOutputStream(cur);
+            try {
+                out.write(old.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+            Log.v(TAG + " 旧口令表已备份到 files/voice.backup.json");
+            CallLog.record(ctx, "VOICEGEN", null, "voice", "生成前备份", "旧口令表已留存",
+                    "BACKUP OK", 0L, "backup");
+        } catch (Throwable t) {
+            Log.w(TAG + " 旧口令表备份失败: " + t);
+        }
+    }
+
     public static int generateAndInstall(Context ctx) {
         Result r = generate(ctx);
         if (!r.ok()) {
             Log.w(TAG + " 生成失败，未写入: " + (r.notes.isEmpty() ? "" : r.notes.get(0)));
             return -1;
         }
+        backupExistingRules(ctx);
         boolean ok = VoiceRuleStore.write(ctx, r.json);
         if (ok) VoiceRuleStore.notifyChanged(ctx);
         Log.v(TAG + " 写入 " + (ok ? "成功" : "失败") + " rules=" + r.count);
