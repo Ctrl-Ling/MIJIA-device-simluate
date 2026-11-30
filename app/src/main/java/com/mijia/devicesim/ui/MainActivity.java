@@ -527,6 +527,75 @@ public class MainActivity extends AppCompatActivity {
         return e;
     }
 
+    /**
+     * 夺舍转发配置：把这台假设备的操作转发给一台真米家设备执行（不走 HA）。
+     * 配置写进 dev.extra（forwardDid / forwardMap），随同一份 config.json 生效。
+     */
+    private void showForwardMapping(SimDevice dev) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        TextView intro = new TextView(this);
+        intro.setTextSize(13f);
+        intro.setTextColor(0xFF444444);
+        intro.setText("把这台假设备的开关/动作转发给一台真米家设备执行。\n"
+                + "米家会把命令发到真 did，界面仍显示这台假设备（窗帘/语音入口等）。");
+        box.addView(intro);
+
+        EditText didField = haField(box, "真设备 did", "如 1234567890（米家里已存在的设备）",
+                dev.extra == null ? null : dev.extra.get("forwardDid"), InputType.TYPE_CLASS_NUMBER);
+        EditText mapField = haField(box, "映射规则（可选，留空=整台透传）",
+                "[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]",
+                dev.extra == null ? null : dev.extra.get("forwardMap"),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        TextView help = new TextView(this);
+        help.setTextSize(12f);
+        help.setTextColor(0xFF666666);
+        help.setPadding(0, dp(14), 0, dp(4));
+        help.setText("说明：\n"
+                + "· 真 did 必填；留空即关闭转发，恢复本地状态机/HA 链路。\n"
+                + "· 整台透传：只把 did 换成真设备，属性/动作编号原样下发——"
+                + "适合假设备型号与真设备编号一致的情况。\n"
+                + "· 精确映射：from/to 都是「siid:编号」，kind=property(属性piid) 或 action(动作aiid)；"
+                + "还可给单项加 \"toDid\":\"另一个真did\"。\n"
+                + "· 例：假窗帘开合(2:1)控制真射频开关 → "
+                + "[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]。\n"
+                + "· 射频/红外类多为单向发码，没有状态回读；读数仍靠本地状态机，"
+                + "界面显示与真实状态可能不同步。");
+        box.addView(help);
+
+        new AlertDialog.Builder(this)
+                .setTitle("真设备转发 · " + dev.name)
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    String fwdDid = didField.getText().toString().trim();
+                    String fwdMap = mapField.getText().toString().trim();
+                    if (fwdDid.isEmpty()) {
+                        dev.extra.remove("forwardDid");
+                        dev.extra.remove("forwardMap");
+                        toast("已关闭转发");
+                    } else {
+                        dev.extra.put("forwardDid", fwdDid);
+                        if (fwdMap.isEmpty()) dev.extra.remove("forwardMap");
+                        else dev.extra.put("forwardMap", fwdMap);
+                        toast("已保存转发 → " + fwdDid);
+                    }
+                    persist();
+                })
+                .setNeutralButton("关闭转发", (d, w) -> {
+                    dev.extra.remove("forwardDid");
+                    dev.extra.remove("forwardMap");
+                    persist();
+                    toast("已关闭转发");
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
     private int dp(int v) {
         return Math.round(android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
@@ -612,6 +681,7 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
                 "HA 映射",
+                "真设备转发",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -624,6 +694,8 @@ public class MainActivity extends AppCompatActivity {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
                     } else if (which == 5) {
                         showHaMapping(d);
+                    } else if (which == 6) {
+                        showForwardMapping(d);
                     }
                 })
                 .show();

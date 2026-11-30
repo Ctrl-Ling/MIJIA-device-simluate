@@ -225,6 +225,19 @@ public final class HostApiPanelHook {
                 int siid = intOf(pp, "getSiid");
                 int piid = intOf(pp, "getPiid");
                 Object want = XposedHelpers.callMethod(pp, "getValue");
+
+                // 夺舍转发：如果这台假设备配了转发目标，把参数 did/编号改成真设备后放行原方法，
+                // 让米家原生链路把命令下发给真设备（不走 HA、不递归）。改写失败才回退本地逻辑。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, piid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(pp, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.propKey(siid, piid), fr);
+                    // 放行原方法 param.args[1]（已被改写）→ 米家自己下发到真设备
+                    return;
+                }
+
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 setValueIn(pp, stored);
@@ -253,6 +266,17 @@ public final class HostApiPanelHook {
                 Context ctx = DeviceListHook.context();
                 int siid = intOf(ap, "getSiid");
                 int aiid = intOf(ap, "getAiid");
+
+                // 夺舍转发：动作也走同一套——改参数 did/编号后放行米家原生链路驱动真设备。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, aiid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(ap, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.actionKey(siid, aiid), fr);
+                    return;
+                }
+
                 SpecPanelHook.applyActionEffect(dev, did, siid, aiid, ap);
                 com.mijia.devicesim.bridge.HaBridge.onAction(ctx, did, siid, aiid);
                 succeed(param.args[2], ap);
