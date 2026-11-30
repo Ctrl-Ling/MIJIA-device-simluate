@@ -8,9 +8,10 @@ import java.util.Map;
 /**
  * 语音口令模糊匹配（可选增强，下发链路不变）。
  *
- * <p>分三层，越靠前越可信：
+ * <p>分四层，越靠前越可信：
  * <ol>
  *   <li>精确包含：原文直接含口令（保持旧行为，最高优先级）；</li>
+ *   <li>语序颠倒：「除醛仪打开」与口令「打开除醛仪」等价，动作词需在口令首尾且与主体相邻；</li>
  *   <li>归一化包含：去空格标点 / 全角转半角 / 中文数字转阿拉伯 / 同音字归一后再包含；</li>
  *   <li>受限编辑距离：整句里找与口令最接近的滑窗子串，允许 1~2 个字差异。</li>
  * </ol>
@@ -19,6 +20,7 @@ import java.util.Map;
  * <ul>
  *   <li>数字序列必须完全一致 —— 26 度绝不会被听成 24 度；</li>
  *   <li>反义词对必须一致 —— 打开不会被判成关闭、制冷不会被判成制热；</li>
+ *   <li>疑问句 / 否定句不做模糊触发 —— 「除醛仪打开了吗」「别打开除醛仪」不执行；</li>
  *   <li>最佳分数并列多个候选时直接放弃 —— 有歧义宁可不触发。</li>
  * </ul>
  */
@@ -74,9 +76,33 @@ public final class VoiceMatcher {
         }
     }
 
-    /** 反义词对：phrase 含 A 而原文含 B（或反之）时一律拒绝。 */
+    /** 反义词对：phrase 含 A 而原文含 B（或反之）时一律拒绝。先经动作词归一。 */
     private static final String[][] OPPOSITES = {
             {"打开", "关闭"}, {"开始", "停止"}, {"制冷", "制热"}, {"强", "弱"}
+    };
+
+    /**
+     * 可颠倒语序的动作词，组内是同义说法（关掉≈关闭）。只在动作词位于口令首尾时启用，
+     * 「空调设为26度」这类中间动词不会被拦腰截断。
+     */
+    private static final String[][] ACTION_GROUPS = {
+            {"打开", "开启", "开了"},
+            {"关闭", "关掉", "关了"},
+            {"启动", "开动"},
+            {"停止", "停下"},
+            {"开始"},
+            {"暂停"}
+    };
+
+    /** 精确层也拦的硬否定 / 明确疑问句（不含「吧」，礼貌祈使仍是有效指令）。 */
+    private static final String[] EXACT_BLOCKERS = {
+            "别", "不要", "不用", "不可以", "吗", "呢", "？", "?"
+    };
+
+    /** 模糊层一律不触发的疑问 / 否定语气，避免把提问或禁止当成指令。 */
+    private static final String[] FUZZY_BLOCKERS = {
+            "吗", "呢", "吧", "能不能", "可不可以", "是不是", "是否",
+            "别", "不要", "不用", "不可以"
     };
 
     /**
@@ -91,17 +117,36 @@ public final class VoiceMatcher {
         String tn = normalize(raw);
         if (tn.isEmpty()) return null;
 
-        // 第一层：原始精确包含（完全保持旧行为，包括倒装的多口令场景）
+        // 第一层：原始精确包含（旧行为；仅拦「别打开」「打开了吗」这类明确反向语气）
         VoiceRuleStore.Rule exact = null;
-        for (VoiceRuleStore.Rule r : rules) {
-            if (!r.valid()) continue;
-            if (raw.contains(r.phrase)) {
-                if (exact == null || r.phrase.length() > exact.phrase.length()) exact = r;
+        boolean hardBlocked = false;
+        for (String b : EXACT_BLOCKERS) {
+            if (raw.contains(b)) { hardBlocked = true; break; }
+        }
+        if (!hardBlocked && !mixedActions(raw)) {
+            for (VoiceRuleStore.Rule r : rules) {
+                if (!r.valid()) continue;
+                if (raw.contains(r.phrase)) {
+                    if (exact == null || r.phrase.length() > exact.phrase.length()) exact = r;
+                }
             }
         }
         if (exact != null) return new Match(exact, "精确", 0);
 
-        // 第二层：归一化包含（同音 / 中文数字 / 空格标点容错），仍过保护闸
+        // 第 1.5 层：语序颠倒（「除醛仪打开」==「打开除醛仪」）。
+        // 动作词必须在口令首尾、与主体相邻（最多隔两个语气字），且反义词/数字闸全过。
+        List<VoiceRuleStore.Rule> revHits = new ArrayList<VoiceRuleStore.Rule>();
+        for (VoiceRuleStore.Rule r : rules) {
+            if (!r.valid()) continue;
+            String pn = normalize(r.phrase);
+            if (reorderPass(tn, pn)) revHits.add(r);
+        }
+        if (!revHits.isEmpty()) {
+            VoiceRuleStore.Rule best = bestReorder(revHits);
+            if (best != null) return new Match(best, "倒装", 0);
+        }
+
+        // 第三层：归一化包含（同音 / 中文数字 / 空格标点容错），仍过保护闸
         List<VoiceRuleStore.Rule> normHits = new ArrayList<VoiceRuleStore.Rule>();
         for (VoiceRuleStore.Rule r : rules) {
             if (!r.valid()) continue;
@@ -113,7 +158,7 @@ public final class VoiceMatcher {
             return new Match(best, "归一化", 0);
         }
 
-        // 第三层：受限编辑距离，取唯一最优
+        // 第四层：受限编辑距离，取唯一最优（同时比较口令的倒装形式）
         Match best = null;
         int bestDistance = Integer.MAX_VALUE;
         boolean tie = false;
@@ -122,6 +167,11 @@ public final class VoiceMatcher {
             String pn = normalize(r.phrase);
             if (pn.length() < 2) continue;
             int d = minWindowDistance(tn, pn);
+            String flipped = flipAction(pn);
+            if (flipped != null) {
+                int fd = minWindowDistance(tn, flipped);
+                if (fd < d) d = fd;
+            }
             if (d > threshold(pn.length())) continue;
             if (!protectedPass(tn, pn)) continue;
             if (d < bestDistance) {
@@ -147,17 +197,142 @@ public final class VoiceMatcher {
         return best;
     }
 
-    /** 三道保护闸：数字一致、反义词不串、无歧义由调用方处理。 */
+    /** 保护闸：疑问/否定语气、数字一致、反义词不串；歧义由调用方处理。 */
     private static boolean protectedPass(String text, String phrase) {
+        if (blockedTone(text)) return false;
         if (!digits(text).equals(digits(phrase))) return false;
+        String tc = canonicalActions(text);
+        String pc = canonicalActions(phrase);
         for (String[] pair : OPPOSITES) {
-            boolean pa = phrase.contains(pair[0]);
-            boolean pb = phrase.contains(pair[1]);
-            boolean ta = text.contains(pair[0]);
-            boolean tb = text.contains(pair[1]);
+            boolean pa = pc.contains(pair[0]);
+            boolean pb = pc.contains(pair[1]);
+            boolean ta = tc.contains(pair[0]);
+            boolean tb = tc.contains(pair[1]);
             if ((pa && tb) || (pb && ta)) return false;
         }
         return true;
+    }
+
+    private static boolean blockedTone(String text) {
+        for (String b : FUZZY_BLOCKERS) {
+            if (text.contains(b)) return true;
+        }
+        return false;
+    }
+
+    /** 同一句里同时出现开/关（或开始/停止）等互斥动作，整句放弃，防止串台。 */
+    private static boolean mixedActions(String text) {
+        String tc = canonicalActions(normalize(text));
+        for (String[] pair : OPPOSITES) {
+            if (tc.contains(pair[0]) && tc.contains(pair[1])) return true;
+        }
+        return false;
+    }
+
+    /** 同义动作词归一：关掉/关了 -> 关闭，开启/开了 -> 打开。长词优先，避免子串误替换。 */
+    private static String canonicalActions(String s) {
+        String out = s;
+        for (String[] group : ACTION_GROUPS) {
+            String canonical = group[0];
+            for (int i = group.length - 1; i >= 1; i--) {
+                if (!group[i].equals(canonical)) out = out.replace(group[i], canonical);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 语序颠倒闸：口令首尾是动作词，正文里该动作词与主体相邻（最多隔 2 个语气字），
+     * 且通过疑问/否定、数字、反义词保护。返回 true 才允许进入倒装候选。
+     */
+    private static boolean reorderPass(String text, String phrase) {
+        if (text.length() < 3 || phrase.length() < 3) return false;
+        if (blockedTone(text)) return false;
+        String tc = canonicalActions(text);
+        String pc = canonicalActions(phrase);
+        // 数字闸只在口令本身带数字时严格，避免「主卧空调打开，26度」被无关数字误杀
+        if (!digits(pc).isEmpty() && !digits(tc).equals(digits(pc))) return false;
+        for (String[] pair : OPPOSITES) {
+            boolean pa = pc.contains(pair[0]);
+            boolean pb = pc.contains(pair[1]);
+            boolean ta = tc.contains(pair[0]);
+            boolean tb = tc.contains(pair[1]);
+            if ((pa && tb) || (pb && ta)) return false;
+        }
+
+        String[] group = null;
+        String core = null;
+        for (String[] g : ACTION_GROUPS) {
+            for (String w : g) {
+                if (pc.startsWith(w) && pc.length() > w.length() + 1) {
+                    group = g;
+                    core = pc.substring(w.length());
+                    break;
+                }
+                if (pc.endsWith(w) && pc.length() > w.length() + 1) {
+                    group = g;
+                    core = pc.substring(0, pc.length() - w.length());
+                    break;
+                }
+            }
+            if (group != null) break;
+        }
+        if (group == null || core == null || core.length() < 2) return false;
+
+        int from = 0;
+        while (from <= tc.length() - core.length()) {
+            int idx = tc.indexOf(core, from);
+            if (idx < 0) return false;
+            for (String w : group) {
+                int before = tc.lastIndexOf(w, idx);
+                if (before >= 0 && idx - (before + w.length()) <= 2) return true;
+                int after = tc.indexOf(w, idx + core.length());
+                if (after >= 0 && after - (idx + core.length()) <= 2) return true;
+            }
+            from = idx + 1;
+        }
+        return false;
+    }
+
+    /** 动作词首尾互换：打开除醛仪 -> 除醛仪打开；除醛仪打开 -> 打开除醛仪。 */
+    private static String flipAction(String phrase) {
+        String pc = canonicalActions(phrase);
+        for (String[] g : ACTION_GROUPS) {
+            for (String w : g) {
+                if (pc.startsWith(w) && pc.length() > w.length() + 1) {
+                    return pc.substring(w.length()) + w;
+                }
+                if (pc.endsWith(w) && pc.length() > w.length() + 1) {
+                    return w + pc.substring(0, pc.length() - w.length());
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 倒装候选中优先「主体最长」的那条；主体长度并列且口令不同则放弃，防误触发。 */
+    private static VoiceRuleStore.Rule bestReorder(List<VoiceRuleStore.Rule> hits) {
+        VoiceRuleStore.Rule best = null;
+        int bestLen = -1;
+        boolean ambiguous = false;
+        for (VoiceRuleStore.Rule r : hits) {
+            String pc = canonicalActions(normalize(r.phrase));
+            int len = pc.length();
+            for (String[] g : ACTION_GROUPS) {
+                for (String w : g) {
+                    if (pc.startsWith(w)) len -= w.length();
+                    else if (pc.endsWith(w)) len -= w.length();
+                }
+            }
+            if (len > bestLen) {
+                bestLen = len;
+                best = r;
+                ambiguous = false;
+            } else if (len == bestLen && best != null && !r.phrase.equals(best.phrase)) {
+                ambiguous = true;
+            }
+        }
+        return ambiguous ? null : best;
     }
 
     /** 去空格标点、全角转半角、中文数字转阿拉伯、同音字归一。 */

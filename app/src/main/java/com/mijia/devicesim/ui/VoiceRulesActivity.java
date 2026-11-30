@@ -146,7 +146,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         card.addView(text(line("启用", cfg.enabled ? "是" : "否"), 14, false, C_TEXT));
         card.addView(text(line("口令条数", String.valueOf(cfg.rules.size())), 14, false, C_TEXT));
         card.addView(text(line("配置来源", sourceName(cfg.source)), 14, false, C_TEXT));
-        card.addView(text(line("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；开与关、温度数字严格区分）"),
+        card.addView(text(line("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；动词前置或后置都识别；开与关、温度数字严格区分）"),
                 14, false, C_TEXT));
         card.addView(text(line("HA 连接", haStatus()), 14, false, C_TEXT));
         card.addView(text("文件：/data/local/tmp/mijia_devicesim/voice.json", 12, false, C_SUB));
@@ -383,7 +383,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 effect = "打开 " + vals + " 模式";
                 break;
             case "POWER":
-                effect = "打开 / 关闭对应设备";
+                effect = "打开 / 关闭对应设备（倒装「" + roomTag + g.subject + "打开」也识别）";
                 break;
             case "ACTION":
                 effect = vals;
