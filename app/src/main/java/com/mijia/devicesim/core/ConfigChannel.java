@@ -328,6 +328,21 @@ public final class ConfigChannel {
         return providerPut(ctx, Consts.CALL_PUT_HOMES, null, json);
     }
 
+    /**
+     * 米家账号里真实已配设备清单，格式 {@code [{"did":"...","model":"...","name":"..."}]}。
+     * 和 rooms/homes 一样是米家写、模块界面读：新增设备页的「真设备转发映射」用它列出
+     * 账号里现成的设备并标出型号，选一台就自动填 did，不用手打。
+     */
+    public static String readRealDevs(Context ctx) {
+        String root = rootFile("realdevs.json");
+        if (root != null) return root;
+        return providerGet(ctx, Consts.CALL_GET_REALDEVS, null);
+    }
+
+    public static boolean writeRealDevs(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_REALDEVS, null, json);
+    }
+
     /** 型号名会当文件名用，必须先把路径分隔符和奇怪字符换掉。*/
     public static String safeFileName(String raw) {
         if (raw == null || raw.isEmpty()) return "_empty";

@@ -14,6 +14,9 @@ import android.view.MenuItem;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -27,6 +30,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.bridge.ForwardAligner;
+import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.MiotSpec;
@@ -71,6 +76,14 @@ public class DeviceEditActivity extends AppCompatActivity {
     /** 进页面那一刻的内容指纹：返回时拿它跟当前值对比，判断有没有动了没保存的修改。*/
     private String savedSignature;
 
+    /* 真设备转发映射卡片 */
+    private TextView fwdTargetText;
+    private TextView fwdMapSummary;
+    private EditText fwdMapField;
+    /** 选中的真设备型号（对齐要用它的 spec），仅内存态；did/map 落在 dev.extra。*/
+    private String fwdRealModel = "";
+    private String fwdRealName = "";
+
     private final ActivityResultLauncher<Intent> modelPicker =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
                 if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
@@ -111,6 +124,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         fillIdentityFields();
         setupTypeSpinner();
+        setupForwardCard();
         setupButtons();
 
         reloadSpec();
@@ -167,6 +181,10 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .append(dev.mac).append('\u0000')
                 .append(dev.online).append('\u0000')
                 .append(dev.type).append('\u0000');
+        if (dev.extra != null) {
+            sb.append("fwdDid=").append(dev.extra.get(ForwardBridge.K_FORWARD_DID)).append('|');
+            sb.append("fwdMap=").append(dev.extra.get(ForwardBridge.K_FORWARD_MAP)).append('|');
+        }
         for (Map.Entry<String, Object> e : new TreeMap<>(dev.initialProps).entrySet()) {
             sb.append(e.getKey()).append('=').append(String.valueOf(e.getValue())).append('\u0000');
         }
@@ -273,6 +291,233 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         });
         updateParentRowVisibility();
+    }
+
+    /* ---------- 米家三方设备转发映射卡片 ---------- */
+
+    private int dp(int v) {
+        return Math.round(android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 动态构建「米家三方设备映射」卡片：选一台账号里真实存在的设备，自动对齐动作编号。
+     * 配置落在 dev.extra 的 forwardDid / forwardMap，随 config.json 一起保存。
+     */
+    private void setupForwardCard() {
+        android.widget.LinearLayout box = b.forwardContainer;
+        box.removeAllViews();
+
+        TextView title = new TextView(this);
+        title.setText("米家三方设备映射（可选）");
+        title.setTextSize(15f);
+        title.setTextColor(getColor(R.color.ink));
+        box.addView(title);
+
+        TextView intro = new TextView(this);
+        intro.setText("把这台假设备的开关/动作转发给账号里一台真实设备执行。"
+                + "选好真设备后会自动对齐动作编号，也可在下面手动改。留空不转发。");
+        intro.setTextSize(12f);
+        intro.setTextColor(getColor(R.color.ink_muted));
+        intro.setPadding(0, dp(2), 0, dp(6));
+        box.addView(intro);
+
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        Button pick = new Button(this);
+        pick.setText("选择真设备");
+        pick.setOnClickListener(v -> pickRealDevice());
+        row.addView(pick);
+
+        fwdTargetText = new TextView(this);
+        fwdTargetText.setTextSize(13f);
+        fwdTargetText.setTextColor(getColor(R.color.ink));
+        fwdTargetText.setPadding(dp(10), 0, 0, 0);
+        android.widget.LinearLayout.LayoutParams lp =
+                new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        fwdTargetText.setLayoutParams(lp);
+        row.addView(fwdTargetText);
+        box.addView(row);
+
+        fwdMapSummary = new TextView(this);
+        fwdMapSummary.setTextSize(12f);
+        fwdMapSummary.setTextColor(getColor(R.color.ink_muted));
+        fwdMapSummary.setPadding(0, dp(6), 0, dp(2));
+        box.addView(fwdMapSummary);
+
+        TextView mapLabel = new TextView(this);
+        mapLabel.setText("动作映射 JSON（自动生成，可手改；留空=整台透传）");
+        mapLabel.setTextSize(12f);
+        mapLabel.setTextColor(getColor(R.color.ink_muted));
+        mapLabel.setPadding(0, dp(6), 0, dp(2));
+        box.addView(mapLabel);
+
+        fwdMapField = new EditText(this);
+        fwdMapField.setHint("[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]");
+        fwdMapField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        fwdMapField.setMinLines(2);
+        fwdMapField.setTextSize(12f);
+        fwdMapField.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        fwdMapField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.addView(fwdMapField);
+
+        // 回填已有配置
+        String did = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_DID);
+        String map = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_MAP);
+        if (map != null) fwdMapField.setText(map);
+        refreshForwardSummary(did, map);
+    }
+
+    /** 刷新卡片上的目标摘要与转发状态行。*/
+    private void refreshForwardSummary(String did, String map) {
+        boolean on = did != null && !did.trim().isEmpty();
+        if (on) {
+            fwdTargetText.setText(fwdRealName.isEmpty()
+                    ? "真设备 " + did
+                    : fwdRealName + "\n" + (fwdRealModel.isEmpty() ? "" : fwdRealModel + " · ") + did);
+        } else {
+            fwdTargetText.setText("未选择（不转发）");
+        }
+        if (!on) {
+            fwdMapSummary.setText("当前不转发：操作只改假设备本地状态。");
+        } else {
+            int n = 0;
+            String raw = map == null ? fwdMapField.getText().toString().trim() : map.trim();
+            if (!raw.isEmpty()) {
+                try { n = new JSONArray(raw).length(); } catch (Throwable ignored) { }
+            }
+            fwdMapSummary.setText(n == 0
+                    ? "整台透传：只换 did，编号原样下发（适合两台设备编号一致）。"
+                    : "已对齐 " + n + " 条映射（见下方 JSON）。");
+        }
+    }
+
+    /** 从真实设备清单里挑一台转发目标；含「不转发」选项。*/
+    private void pickRealDevice() {
+        String json = ConfigChannel.readRealDevs(this);
+        final List<String> labels = new ArrayList<>();
+        final List<String> dids = new ArrayList<>();
+        final List<String> models = new ArrayList<>();
+        labels.add("（不转发，恢复本地状态）");
+        dids.add("");
+        models.add("");
+        if (json != null) {
+            try {
+                JSONArray arr = new JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String did = o.optString("did").trim();
+                    if (did.isEmpty()) continue;
+                    String name = o.optString("name").trim();
+                    String model = o.optString("model").trim();
+                    dids.add(did);
+                    models.add(model);
+                    labels.add((name.isEmpty() ? model : name) + "  ·  " + did
+                            + (model.isEmpty() ? "" : "\n" + model));
+                }
+            } catch (Throwable t) {
+                toast("真实设备清单解析失败：" + HookMsg(t));
+            }
+        }
+        if (labels.size() == 1) {
+            toast("还没读到米家真实设备。请打开米家首页让设备列表刷新一次，再回来选。");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选一台米家真设备（转发目标）")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    String did = dids.get(which);
+                    if (did.isEmpty()) {
+                        dev.extra.remove(ForwardBridge.K_FORWARD_DID);
+                        dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+                        fwdRealModel = "";
+                        fwdRealName = "";
+                        fwdMapField.setText("");
+                        refreshForwardSummary(null, null);
+                        toast("已关闭转发");
+                        return;
+                    }
+                    dev.extra.put(ForwardBridge.K_FORWARD_DID, did);
+                    fwdRealModel = models.get(which);
+                    fwdRealName = labels.get(which).split("  ·  ")[0];
+                    refreshForwardSummary(did, null);
+                    autoAlign(did, fwdRealModel);
+                })
+                .show();
+    }
+
+    /**
+     * 选好真设备后自动对齐：拿真设备型号 spec（本地没有就在线取）与假设备 spec 比对，
+     * 生成 forwardMap 草稿填进 JSON 框。取不到 spec 时如实提示，不猜编号。
+     */
+    private void autoAlign(String realDid, String realModel) {
+        if (realModel == null || realModel.isEmpty()) {
+            fwdMapField.setText("");
+            dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+            fwdMapSummary.setText("真设备没有型号信息，无法自动对齐；可留空整台透传或手填映射。");
+            return;
+        }
+        MiotSpec realSpec = SpecRepository.forModel(this, realModel);
+        if (realSpec != null) {
+            applyAlign(realSpec, realModel);
+            return;
+        }
+        // 本地没有该真设备 spec：在线取，取回后再对齐
+        fwdMapSummary.setText("正在在线获取真设备 spec（" + realModel + "）…");
+        SpecFetcher.importByModel(this, realModel, (ok, model, payload) -> {
+            if (isFinishing() || isDestroyed()) return;
+            MiotSpec fetched = SpecRepository.forModel(this, realModel);
+            if (fetched != null) {
+                applyAlign(fetched, realModel);
+            } else {
+                fwdMapField.setText("");
+                dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+                refreshForwardSummary(realDid, null);
+                fwdMapSummary.setText("取不到该真设备的 spec（非标/射频设备常见）："
+                        + "可留空整台透传，或在下方手填映射。");
+            }
+        });
+    }
+
+    /** 用两份 spec 跑对齐，把草稿写进 JSON 框与 extra。*/
+    private void applyAlign(MiotSpec realSpec, String realModel) {
+        MiotSpec fakeSpec = spec;   // onCreate 里 reloadSpec() 已按假设备型号加载
+        ForwardAligner.Result result = ForwardAligner.align(fakeSpec, realSpec);
+        if (result.total == 0) {
+            fwdMapField.setText("");
+            dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+            fwdMapSummary.setText("假设备还没加载 spec，无法自动对齐；先确认上方型号能取到 spec。");
+            return;
+        }
+        if (result.matched == 0) {
+            fwdMapField.setText("");
+            dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+            fwdMapSummary.setText("两台设备功能对不上（多为非标设备）：建议留空整台透传，或手填映射。");
+            return;
+        }
+        fwdMapField.setText(result.mapJson);
+        dev.extra.put(ForwardBridge.K_FORWARD_MAP, result.mapJson);
+        StringBuilder sb = new StringBuilder(result.summary()).append("：\n");
+        for (ForwardAligner.Line line : result.lines) {
+            sb.append("· ").append(line.display()).append('\n');
+        }
+        if (result.matched < result.total) {
+            sb.append("未匹配的 ").append(result.total - result.matched)
+                    .append(" 项走整台透传（编号原样），如两边编号不同请手改 JSON。");
+        }
+        fwdMapSummary.setText(sb.toString().trim());
+    }
+
+    private static String HookMsg(Throwable t) {
+        String s = t == null ? "" : String.valueOf(t);
+        return s.length() > 100 ? s.substring(0, 100) : s;
     }
 
     /** 子设备才有「父网关」这一栏，WiFi 独立设备留着只会让人误填。*/
@@ -503,6 +748,15 @@ public class DeviceEditActivity extends AppCompatActivity {
             return;
         }
         dev.model = dev.model.trim();
+        // 转发映射 JSON 以输入框为准（用户可能在自动对齐后手改过）
+        if (fwdMapField != null) {
+            String fwdMap = fwdMapField.getText().toString().trim();
+            String fwdDid = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_DID);
+            if (fwdDid != null && !fwdDid.trim().isEmpty()) {
+                if (fwdMap.isEmpty()) dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+                else dev.extra.put(ForwardBridge.K_FORWARD_MAP, fwdMap);
+            }
+        }
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
         if (UiBackend.save(this, cfg)) {
             Toast.makeText(this, R.string.msg_saved, Toast.LENGTH_SHORT).show();

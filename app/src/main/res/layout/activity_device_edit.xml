@@ -115,6 +115,14 @@
                     android:text="@string/action_pick_model" />
             </LinearLayout>
 
+            <!-- 米家三方设备转发映射卡片（代码动态填充：选真设备 + 自动生成映射草稿） -->
+            <LinearLayout
+                android:id="@+id/forward_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

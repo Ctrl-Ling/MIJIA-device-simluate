@@ -38,6 +38,7 @@ import java.util.List;
  *   files/calllog.json         最近控制调用记录（Hook 层写，界面读）
  *   files/rooms.json           米家真实房间清单（米家进程写，界面读）
  *   files/homes.json           米家家庭+房间清单，按家庭分组（米家进程写，界面读）
+ *   files/realdevs.json        米家真实已配设备清单 did/model/name（米家进程写，界面读）
  * </pre>
  * 写入后 notifyChange，米家进程里注册的 ContentObserver 立刻重载，不需要重编模块或杀进程。
  */
@@ -50,6 +51,7 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_CALLLOG = "calllog.json";
     private static final String FILE_ROOMS = "rooms.json";
     private static final String FILE_HOMES = "homes.json";
+    private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String DIR_SPECS = "specs";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
@@ -190,6 +192,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_HOMES, payload));
                     notify(Consts.PATH_HOMES);
                     break;
+                case Consts.CALL_GET_REALDEVS:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REALDEVS));
+                    break;
+                case Consts.CALL_PUT_REALDEVS:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_REALDEVS, payload));
+                    notify(Consts.PATH_REALDEVS);
+                    break;
                 case "getVoice":
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_VOICE));
                     break;
@@ -241,6 +250,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_CALLLOG.equals(path)) return FILE_CALLLOG;
         if (Consts.PATH_ROOMS.equals(path)) return FILE_ROOMS;
         if (Consts.PATH_HOMES.equals(path)) return FILE_HOMES;
+        if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
