@@ -1,6 +1,7 @@
 package com.mijia.devicesim.voice;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,6 +112,58 @@ public final class VoiceMatcher {
      * @return 命中结果；未命中或有歧义返回 null
      */
     public static Match match(String text, List<VoiceRuleStore.Rule> rules) {
+        return match(text, rules, null);
+    }
+
+    /**
+     * 带自定义设备别名的匹配（v201）。
+     *
+     * <p>别名是一组「规范名 → 叫法列表」，如 {@code 除醛仪 → [除全仪, 空气净化器]}。
+     * 策略：原文先按原有四层匹配，只有没命中时才把文本里的别名替换成规范名再匹配一遍，
+     * 保证别名不影响已验证的链路；命中的仍是原始 rule，下发照旧。
+     *
+     * @param aliases 可为 null；键为规范词，值为该设备的其它叫法
+     */
+    public static Match match(String text, List<VoiceRuleStore.Rule> rules,
+                              Map<String, List<String>> aliases) {
+        Match direct = matchCore(text, rules);
+        if (direct != null) return direct;
+        if (aliases == null || aliases.isEmpty() || text == null) return null;
+        String substituted = applyAliases(text, aliases);
+        if (substituted.equals(text)) return null;
+        return matchCore(substituted, rules);
+    }
+
+    /** 把文本里出现的别名替换成规范词。长别名优先，避免短别名先替换造成错乱。 */
+    static String applyAliases(String text, Map<String, List<String>> aliases) {
+        if (text == null || aliases == null || aliases.isEmpty()) return text;
+        List<String[]> pairs = new ArrayList<String[]>(); // {别名, 规范词}
+        for (Map.Entry<String, List<String>> e : aliases.entrySet()) {
+            String canon = e.getKey() == null ? "" : e.getKey().trim();
+            if (canon.isEmpty() || e.getValue() == null) continue;
+            for (String alias : e.getValue()) {
+                if (alias == null || alias.trim().isEmpty() || alias.trim().equals(canon)) continue;
+                pairs.add(new String[]{alias.trim(), canon});
+            }
+        }
+        if (pairs.isEmpty()) return text;
+        // 别名长的先替换，防止「净化器」抢在「空气净化器」前面
+        Collections.sort(pairs, new java.util.Comparator<String[]>() {
+            @Override
+            public int compare(String[] a, String[] b) {
+                int d = b[0].length() - a[0].length();
+                return d != 0 ? d : a[0].compareTo(b[0]);
+            }
+        });
+        String out = text;
+        for (String[] p : pairs) {
+            if (out.contains(p[0])) out = out.replace(p[0], p[1]);
+        }
+        return out;
+    }
+
+    /** 原有的四层匹配主体，抽出来供别名兜底复用。 */
+    private static Match matchCore(String text, List<VoiceRuleStore.Rule> rules) {
         if (text == null || rules == null || rules.isEmpty()) return null;
         String raw = text.trim();
         if (raw.isEmpty()) return null;

@@ -14,7 +14,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 语音口令表。独立于米家设备配置，单独一份 voice.json：
@@ -76,14 +78,18 @@ public final class VoiceRuleStore {
         public final long dedupMs;
         public final List<Rule> rules;
         public final String source;
+        /** 自定义设备别名：规范词 -> 其它叫法（v201）。 */
+        public final Map<String, List<String>> aliases;
 
-        Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules, String source) {
+        Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules,
+               String source, Map<String, List<String>> aliases) {
             this.enabled = enabled;
             this.minLen = minLen;
             this.maxLen = maxLen;
             this.dedupMs = dedupMs;
             this.rules = rules;
             this.source = source;
+            this.aliases = aliases;
         }
     }
 
@@ -109,7 +115,8 @@ public final class VoiceRuleStore {
             source = Consts.SOURCE_MIRROR;
         }
         if (json == null) {
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), Consts.SOURCE_NONE);
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
+                    Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>());
         }
         try {
             JSONObject o = new JSONObject(json);
@@ -131,11 +138,75 @@ public final class VoiceRuleStore {
                             payload == null ? new JSONObject() : payload));
                 }
             }
-            Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size());
-            return new Config(enabled, minLen, maxLen, dedupMs, rules, source);
+            Map<String, List<String>> aliases = readAliases(o);
+            Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size()
+                    + " aliases=" + aliases.size());
+            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases);
         } catch (Throwable t) {
             Log.w("语音口令表解析失败: " + t);
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source);
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
+                    new LinkedHashMap<String, List<String>>());
+        }
+    }
+
+    /** 解析顶层 aliases：{"除醛仪": ["除全仪","空气净化器"], ...}，兼容数组与单个字符串。 */
+    private static Map<String, List<String>> readAliases(JSONObject o) {
+        Map<String, List<String>> out = new LinkedHashMap<String, List<String>>();
+        JSONObject a = o.optJSONObject("aliases");
+        if (a == null) return out;
+        java.util.Iterator<String> keys = a.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            if (k == null || k.trim().isEmpty()) continue;
+            List<String> vals = new ArrayList<String>();
+            Object v = a.opt(k);
+            if (v instanceof JSONArray) {
+                JSONArray arr = (JSONArray) v;
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim();
+                    if (!s.isEmpty()) vals.add(s);
+                }
+            } else if (v != null) {
+                String s = String.valueOf(v).trim();
+                if (!s.isEmpty()) vals.add(s);
+            }
+            out.put(k.trim(), vals);
+        }
+        return out;
+    }
+
+    /**
+     * 在当前 voice.json 里更新 aliases 字段并写回（保留 rules 及其它字段原样）。
+     * 界面里改别名走这里，不动口令表本身。
+     */
+    public static boolean saveAliases(Context ctx, Map<String, List<String>> aliases) {
+        String json = null;
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        if (root != null) json = root;
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        try {
+            JSONObject o = new JSONObject(json == null ? "{}" : json);
+            JSONObject a = new JSONObject();
+            for (Map.Entry<String, List<String>> e : aliases.entrySet()) {
+                if (e.getKey() == null || e.getKey().trim().isEmpty()) continue;
+                if (e.getValue() == null || e.getValue().isEmpty()) continue;
+                JSONArray arr = new JSONArray();
+                for (String s : e.getValue()) if (s != null && !s.trim().isEmpty()) arr.put(s.trim());
+                if (arr.length() > 0) a.put(e.getKey().trim(), arr);
+            }
+            // 没有别名时移除字段而不是留个空 {}，避免脏数据
+            if (a.length() > 0) o.put("aliases", a);
+            else o.remove("aliases");
+            boolean ok = write(ctx, o.toString());
+            if (ok) {
+                ConfigChannel.writeRootFile(FILE_VOICE, o.toString()); // root 优先级最高，同步更新
+                notifyChanged(ctx);
+            }
+            return ok;
+        } catch (Throwable t) {
+            Log.w("保存别名失败: " + t);
+            return false;
         }
     }
 

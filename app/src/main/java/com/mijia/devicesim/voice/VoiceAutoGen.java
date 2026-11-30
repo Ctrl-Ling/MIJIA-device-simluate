@@ -211,7 +211,12 @@ public final class VoiceAutoGen {
                 arr.put(o);
             }
             cfg.put("rules", arr);
-            Log.v(TAG + " 生成 " + uniq.size() + " 条口令");
+            // v201：别名是用户手工维护的，重新生成口令表不能把它冲掉。
+            // 从当前生效的 voice.json 里读出旧 aliases 原样带过来。
+            JSONObject oldAliases = readOldAliases(ctx);
+            if (oldAliases != null && oldAliases.length() > 0) cfg.put("aliases", oldAliases);
+            Log.v(TAG + " 生成 " + uniq.size() + " 条口令"
+                    + (oldAliases != null ? "，保留 " + oldAliases.length() + " 组别名" : ""));
             return new Result(cfg.toString(2), uniq.size(), notes);
         } catch (Throwable t) {
             return new Result(null, 0, singleton("JSON 组装失败: " + t));
@@ -222,6 +227,19 @@ public final class VoiceAutoGen {
         List<String> l = new ArrayList<String>();
         l.add(s);
         return l;
+    }
+
+    /** 读取当前 voice.json 的 aliases 字段，供重新生成时原样保留。 */
+    private static JSONObject readOldAliases(Context ctx) {
+        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        if (json == null) return null;
+        try {
+            return new JSONObject(json).optJSONObject("aliases");
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static final class Rule {

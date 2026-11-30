@@ -149,8 +149,13 @@ public class VoiceRulesActivity extends AppCompatActivity {
         card.addView(text(line("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；动词前置或后置都识别；开与关、温度数字严格区分）"),
                 14, false, C_TEXT));
         card.addView(text(line("HA 连接", haStatus()), 14, false, C_TEXT));
+        card.addView(text(line("自定义别名", cfg.aliases.isEmpty() ? "无"
+                : cfg.aliases.size() + " 组设备"), 14, false, C_TEXT));
         card.addView(text("文件：/data/local/tmp/mijia_devicesim/voice.json", 12, false, C_SUB));
         mList.addView(card);
+
+        // ---- 设备别名（v201）----
+        mList.addView(aliasCard(cfg));
 
         // ---- 实测诊断 ----
         mList.addView(section("实测诊断（喊话后看这里）"));
@@ -675,6 +680,69 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 + " 次 / 下发成功 " + ok + " 次 / 其中模糊命中 " + fuzzy + " 次\n\n"
                 + (sb.length() == 0 ? "（暂无语音记录，先对小爱说一句口令再回来看）" : sb.toString()));
         tv.setTextColor(color);
+    }
+
+    /**
+     * 设备别名卡（v201）：显示已配置的「规范词 → 叫法」，并给出编辑入口。
+     * 编辑用纯文本，一行一组：{@code 设备名=别名1,别名2}。规范词建议用口令表里的设备族名。
+     */
+    private LinearLayout aliasCard(final VoiceRuleStore.Config cfg) {
+        LinearLayout c = card();
+        c.addView(text("设备别名（喊别名也能命中）", 15, true, C_TEXT));
+
+        if (cfg.aliases.isEmpty()) {
+            c.addView(text("还没有别名。比如给「除醛仪」加叫法：除醛仪=除全仪,空气净化器，"
+                    + "之后喊「打开空气净化器」就能命中原来的口令。", 13, false, C_SUB));
+        } else {
+            for (Map.Entry<String, List<String>> e : cfg.aliases.entrySet()) {
+                String vals = join(e.getValue(), " / ");
+                c.addView(text("  " + e.getKey() + " → " + vals, 13, false, C_ACCENT));
+            }
+        }
+
+        // 预填当前别名为可编辑文本，用户在此基础上增删
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, List<String>> e : cfg.aliases.entrySet()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.getKey()).append('=').append(join(e.getValue(), ","));
+        }
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setText(sb.toString());
+        input.setTextSize(13);
+        input.setHint("设备名=别名1,别名2（每行一组）");
+        input.setMinLines(2);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        c.addView(input);
+
+        Button edit = button("保存别名");
+        edit.setOnClickListener(v -> saveAliasesFromInput(input));
+        c.addView(edit, weight(1f));
+        return c;
+    }
+
+    /** 解析输入框的「设备名=别名1,别名2」文本并保存；保存后重画。 */
+    private void saveAliasesFromInput(android.widget.EditText input) {
+        String raw = input.getText() == null ? "" : input.getText().toString();
+        Map<String, List<String>> aliases = new LinkedHashMap<>();
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int eq = s.indexOf('=');
+            if (eq <= 0) continue;
+            String key = s.substring(0, eq).trim();
+            String rest = s.substring(eq + 1).trim();
+            if (key.isEmpty() || rest.isEmpty()) continue;
+            List<String> vals = new ArrayList<>();
+            for (String part : rest.split("[,，、]")) {
+                String v = part.trim();
+                if (!v.isEmpty()) vals.add(v);
+            }
+            if (!vals.isEmpty()) aliases.put(key, vals);
+        }
+        boolean ok = VoiceRuleStore.saveAliases(this, aliases);
+        Toast.makeText(this, ok ? "别名已保存，对小爱喊一次试试" : "保存失败（配置未就绪）",
+                Toast.LENGTH_LONG).show();
+        if (ok) render();
     }
 
     private void regenerate() {
