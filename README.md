@@ -193,6 +193,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - [`HA_BRIDGE.md`](HA_BRIDGE.md) — HA 双向桥接的配置与字段说明
 - [`docs/USAGE.md`](docs/USAGE.md) — 更细的使用说明与配置格式
 - [`docs/HOOKS.md`](docs/HOOKS.md) — 钩子点清单与形状指纹
+- [`docs/VOICE_NLU_RESEARCH.md`](docs/VOICE_NLU_RESEARCH.md) — 全屋智能模糊指令方案调研（小爱 / Alexa / Siri / Google / 天猫精灵）与本模块演进建议
 - 构建：Android Studio / `gradle assembleDebug`（JDK 17 + Gradle 8.2；本项目用离线依赖，见 `settings.gradle`）
 - 发版：先 `gradle bumpVersion -Psuffix=<标记>` 自动进位（写回 `app/version.properties`），再 `assembleDebug`；不要再手工改 `build.gradle` 里的 versionCode
 
