@@ -12,6 +12,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.voice.VoiceBridge;
+import com.mijia.devicesim.voice.VoiceMatcher;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -194,15 +195,20 @@ public final class XiaoaiTextHook {
             long now = System.currentTimeMillis();
             if (t.equals(sLastText) && now - sLastFire < cfg.dedupMs) return;
 
-            for (VoiceRuleStore.Rule rule : cfg.rules) {
-                if (!rule.valid()) continue;
-                if (!t.contains(rule.phrase)) continue;
+            // 分层匹配：精确包含 → 归一化（同音/中文数字/标点）→ 受限编辑距离。
+            // 数字一致 / 反义词不串 / 多候选同分放弃 三道闸在 VoiceMatcher 内部，
+            // 保证模糊识别不会把「关闭」当成「打开」、把 24 度当成 26 度。
+            VoiceMatcher.Match hit = VoiceMatcher.match(t, cfg.rules);
+            if (hit != null) {
+                VoiceRuleStore.Rule rule = hit.rule;
+                String how = "命中 " + rule.phrase
+                        + (hit.fuzzy() ? "（" + hit.way + (hit.distance > 0 ? "·差" + hit.distance + "字" : "") + "）" : "");
                 sLastFire = now;
                 sLastText = t;
                 sLastHitPhrase = rule.phrase;
                 sLastHitTs = now;
-                Log.v(TAG + " 命中口令: " + rule.phrase + " 原文=" + t);
-                record(t, "命中 " + rule.phrase, rule.service);
+                Log.v(TAG + " 命中口令: " + how + " 原文=" + t);
+                record(t, how, rule.service);
                 VoiceBridge.fire(sCtx, rule, t);
                 return;
             }

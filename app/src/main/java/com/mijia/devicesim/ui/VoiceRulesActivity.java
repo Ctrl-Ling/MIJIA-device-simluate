@@ -118,6 +118,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
         card.addView(text(line("启用", cfg.enabled ? "是" : "否"), 14, false, C_TEXT));
         card.addView(text(line("口令条数", String.valueOf(cfg.rules.size())), 14, false, C_TEXT));
         card.addView(text(line("配置来源", sourceName(cfg.source)), 14, false, C_TEXT));
+        card.addView(text(line("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；开与关、温度数字严格区分）"),
+                14, false, C_TEXT));
         card.addView(text(line("HA 连接", haStatus()), 14, false, C_TEXT));
         card.addView(text("文件：/data/local/tmp/mijia_devicesim/voice.json", 12, false, C_SUB));
         mList.addView(card);
@@ -289,7 +291,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
     /** 读实测调用流水，过滤语音相关记录，给出诊断结论。*/
     private void fillDiagnosis(TextView tv) {
         StringBuilder sb = new StringBuilder();
-        int asr = 0, voice = 0, ok = 0, noHa = 0, failed = 0;
+        int asr = 0, voice = 0, ok = 0, noHa = 0, failed = 0, fuzzy = 0;
         try {
             String raw = ConfigChannel.readCallLog(this);
             JSONArray arr = new JSONArray(TextUtils.isEmpty(raw) ? "[]" : raw);
@@ -300,7 +302,10 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 if (o == null) continue;
                 String op = o.optString("op", "");
                 if (!"ASR".equals(op) && !"VOICE".equals(op) && !"VOICEGEN".equals(op)) continue;
-                if ("ASR".equals(op)) asr++;
+                if ("ASR".equals(op)) {
+                    asr++;
+                    if (o.optString("out", "").contains("（")) fuzzy++; // 归一化/模糊命中会在 out 里标注方式
+                }
                 if ("VOICE".equals(op)) {
                     voice++;
                     String out = o.optString("out", "");
@@ -344,7 +349,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
             color = C_WARN;
         }
         tv.setText(verdict + "\n\n抓到文本 " + asr + " 次 / 命中 " + voice
-                + " 次 / 下发成功 " + ok + " 次\n\n"
+                + " 次 / 下发成功 " + ok + " 次 / 其中模糊命中 " + fuzzy + " 次\n\n"
                 + (sb.length() == 0 ? "（暂无语音记录，先对小爱说一句口令再回来看）" : sb.toString()));
         tv.setTextColor(color);
     }
