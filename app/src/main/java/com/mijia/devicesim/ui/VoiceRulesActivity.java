@@ -1,6 +1,6 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-11-29 12:35:00 +08:00
+ * Last Modified At: 2026-11-30 09:45:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -30,15 +30,27 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 语音指令表可视化：把 voice.json 里每条口令翻译成「喊什么 → 做什么」的人话对照，
  * 并显示 Hook 实测记录（ASR 抓到文本 / VOICE 命中下发），让使用者一眼看出
  * 哪些口令能用、以及为什么某条口令没生效。
  *
- * <p>纯代码构建 UI，不额外加 layout 资源，减少改动面。
+ * <p>v199：按「设备族 + 操作类型」合并同类规则。
+ * 空调按房间区分的温度/模式/开关收敛成一张卡；
+ * 油烟机/扫地机/除醛仪/风扇等档位类设备的各档选项也收敛成一张卡，
+ * 不再一条口令一张卡刷屏。</p>
+ *
+ * <p>纯代码构建 UI，不额外加 layout 资源，减少改动面。</p>
  */
 public class VoiceRulesActivity extends AppCompatActivity {
 
@@ -47,6 +59,22 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private static final int C_SUB = Color.parseColor("#666666");
     private static final int C_ACCENT = Color.parseColor("#2E7D32");
     private static final int C_WARN = Color.parseColor("#C62828");
+
+    /** 房间词：出现在口令开头时抽出来放到「房间：」行，主体归一为设备族。*/
+    private static final String[] ROOM_WORDS = {
+            "主卧", "次卧", "客厅", "书房", "厨房", "阳台", "卫生间",
+            "儿童房", "卧室", "餐厅", "主卫", "次卫"
+    };
+    /** 扫地机/按钮类动作词，用于把动作口令拆成「设备 + 动作」。*/
+    private static final String[] ACTION_WORDS = {
+            "开始清扫", "停止清扫", "暂停清扫", "回充", "定位", "清扫", "暂停", "继续"
+    };
+    /** 常见「XX模式」用词，用于把模式口令拆成「设备 + 模式」。*/
+    private static final String[] MODE_WORDS = {
+            "智能", "睡眠", "母婴", "强力", "标准", "静音", "自动", "强效净化", "除甲醛", "净化"
+    };
+    /** 允许抽成卡标题后缀的共同词尾。*/
+    private static final String[] ALLOWED_SUFFIX = {"模式", "档位", "档", "级"};
 
     private LinearLayout mList;
     private TextView mDiagText;
@@ -134,73 +162,368 @@ public class VoiceRulesActivity extends AppCompatActivity {
         fillDiagnosis(mDiagText);
 
         // ---- 口令→效果对照 ----
-        // 同名温度规则合并展示：4 房间 × 4 温度原本 16 张卡刷屏，
-        // 按「房间空调」聚成 4 张，每张列出可用温度，清爽很多。
-        java.util.LinkedHashMap<String, java.util.List<VoiceRuleStore.Rule>> tempGroups =
-                new java.util.LinkedHashMap<>();
+        // v199：不再按 entityId 一条一条列，改成「设备族 + 操作类型」聚合。
+        // 例如 4 房间 × 4 温度 + 5 模式 + 开关 = 37 条空调口令，收敛为 3 张卡；
+        // 油烟机各档、扫地机各吸力、除醛仪各模式同样各自收敛为 1 张卡。
+        Map<String, Group> groups = new LinkedHashMap<>();
+        List<VoiceRuleStore.Rule> others = new ArrayList<>();
         for (VoiceRuleStore.Rule r : cfg.rules) {
             if (!r.valid()) continue;
-            if ("climate.set_temperature".equals(r.service)) {
-                java.util.List<VoiceRuleStore.Rule> g = tempGroups.get(r.entityId);
-                if (g == null) { g = new java.util.ArrayList<>(); tempGroups.put(r.entityId, g); }
-                g.add(r);
+            Group g = classify(r);
+            if (g == null) {
+                others.add(r);
+                continue;
+            }
+            Group exist = groups.get(g.key());
+            if (exist == null) {
+                groups.put(g.key(), g);
+            } else {
+                exist.merge(g);
             }
         }
-        java.util.Set<String> mergedEntities = new java.util.HashSet<>(tempGroups.keySet());
 
-        mList.addView(section("口令 → 效果对照（" + cfg.rules.size() + " 条口令，按设备合并）"));
+        mList.addView(section("口令 → 效果对照（" + cfg.rules.size() + " 条口令，"
+                + "合并为 " + (groups.size() + others.size()) + " 张卡）"));
         if (cfg.rules.isEmpty()) {
             LinearLayout empty = card();
             empty.addView(text("还没有口令表。点上方「重新生成指令表」，"
                     + "或在菜单里点「生成语音指令表」。", 14, false, C_WARN));
             mList.addView(empty);
         } else {
-            // 先输出合并后的温度组
-            for (java.util.Map.Entry<String, java.util.List<VoiceRuleStore.Rule>> e : tempGroups.entrySet()) {
-                mList.addView(tempGroupCard(e.getKey(), e.getValue()));
-            }
-            // 再输出其余单条规则（跳过已合并的温度）
-            for (VoiceRuleStore.Rule r : cfg.rules) {
-                if (!r.valid()) continue;
-                if (mergedEntities.contains(r.entityId)
-                        && "climate.set_temperature".equals(r.service)) continue;
-                mList.addView(ruleCard(r));
-            }
+            for (Group g : groups.values()) mList.addView(groupCard(g));
+            for (VoiceRuleStore.Rule r : others) mList.addView(ruleCard(r));
         }
     }
 
-    /** 一组同设备温度规则 = 一张卡：喊「主卧空调 22/24/26/28 度」→ 设到对应温度。*/
-    private LinearLayout tempGroupCard(String entityId, java.util.List<VoiceRuleStore.Rule> group) {
-        LinearLayout c = card();
-        // 标题：从第一条口令里抽出房间名（去掉末尾温度数字），如「主卧空调」
-        String room = roomFromPhrase(group.get(0).phrase);
-        c.addView(text("喊「" + room + " XX 度」", 15, true, C_ACCENT));
-        StringBuilder temps = new StringBuilder();
-        java.util.List<Integer> vals = new java.util.ArrayList<>();
-        for (VoiceRuleStore.Rule r : group) {
+    // ---------------- v199：通用分组引擎 ----------------
+
+    /** 一条规则的归并结果。key 相同则合成一张卡。*/
+    private static final class Group {
+        String kind;    // TEMP / CLIMATE_MODE / POWER / GEAR / MODE / ACTION / OTHER
+        String subject; // 归一后的设备族，如「空调」「油烟机」「扫地机」「除醛仪」
+        String suffix;  // 卡标题里 XX 后面的词尾：度 / 档 / 模式 / 空
+        String samplePhrase;
+        VoiceRuleStore.Rule sample;
+        final LinkedHashSet<String> variants = new LinkedHashSet<>();
+        final LinkedHashSet<String> rooms = new LinkedHashSet<>();
+        final LinkedHashSet<String> entities = new LinkedHashSet<>();
+        int ruleCount;
+
+        String key() {
+            return kind + "|" + subject;
+        }
+
+        void add(VoiceRuleStore.Rule r, String variant) {
+            if (sample == null) {
+                sample = r;
+                samplePhrase = r.phrase;
+            }
+            if (!TextUtils.isEmpty(variant)) variants.add(variant);
+            if (!TextUtils.isEmpty(r.entityId)) entities.add(r.entityId);
+            ruleCount++;
+        }
+
+        void merge(Group other) {
+            variants.addAll(other.variants);
+            rooms.addAll(other.rooms);
+            entities.addAll(other.entities);
+            if (suffix == null || suffix.isEmpty()) suffix = other.suffix;
+            ruleCount += other.ruleCount;
+        }
+    }
+
+    /**
+     * 把一条规则归类到某个设备族 + 操作类型，并抽出可变部分（温度/档位/模式/房间）。
+     * 识别不出来就返回 null，交给 ruleCard 单条展示。
+     */
+    private Group classify(VoiceRuleStore.Rule r) {
+        String svc = r.service == null ? "" : r.service.trim();
+        String ph = r.phrase == null ? "" : r.phrase.trim();
+        if (ph.isEmpty()) return null;
+
+        Group g = new Group();
+        g.sample = r;
+        g.samplePhrase = ph;
+        if (!TextUtils.isEmpty(r.entityId)) g.entities.add(r.entityId);
+
+        // 1) 空调温度：4 房间 × 4 温度 → 一张卡
+        if ("climate.set_temperature".equals(svc)) {
+            g.kind = "TEMP";
+            g.suffix = "度";
             Integer v = tempValue(r);
-            if (v != null && !vals.contains(v)) vals.add(v);
+            String base = ph.replaceAll("[0-9０-９]+\\s*度$", "").trim();
+            g.subject = normalizeRoom(base, g.rooms);
+            g.add(r, v == null ? null : String.valueOf(v));
+            return g;
         }
-        java.util.Collections.sort(vals);
-        for (Integer v : vals) {
-            if (temps.length() > 0) temps.append(" / ");
-            temps.append(v);
+
+        // 2) 空调模式：4 房间 × 5 模式 → 一张卡
+        if ("climate.set_hvac_mode".equals(svc)) {
+            g.kind = "CLIMATE_MODE";
+            Object m = r.payload == null ? null : r.payload.opt("hvac_mode");
+            if (m == null && r.payload != null) m = r.payload.opt("mode");
+            String cn = modeCn(m == null ? "" : String.valueOf(m));
+            String base = stripWord(ph, cn);
+            g.subject = normalizeRoom(base, g.rooms);
+            g.add(r, cn);
+            return g;
         }
-        c.addView(text("  → 空调设到 " + temps + " 度（说哪个温度就设哪个）", 14, false, C_TEXT));
-        c.addView(text("  共 " + vals.size() + " 档温度　实体：" + entityId, 12, false, C_SUB));
+
+        // 3) select 档位：油烟机 关/弱/强/爆炒档 → 一张卡
+        if ("select.select_option".equals(svc)) {
+            Object o = r.payload == null ? null : r.payload.opt("option");
+            String opt = o == null ? "" : String.valueOf(o).trim();
+            if (!opt.isEmpty()) {
+                g.kind = "GEAR";
+                g.subject = normalizeRoom(stripWord(ph, opt), g.rooms);
+                g.add(r, opt);
+                return g;
+            }
+        }
+
+        // 4) 风速/百分比/数值档位：扫地机 静音/标准/强力、风扇档位 → 一张卡
+        if ("vacuum.set_fan_speed".equals(svc) || "fan.set_speed".equals(svc)
+                || "fan.set_percentage".equals(svc) || "number.set_value".equals(svc)) {
+            String v = gearVariant(r);
+            if (!TextUtils.isEmpty(v)) {
+                g.kind = "GEAR";
+                g.subject = normalizeRoom(stripWord(ph, v), g.rooms);
+                g.add(r, v);
+                return g;
+            }
+        }
+
+        // 5) 模式开关：除醛仪 智能/睡眠/母婴 模式 → 一张卡
+        //    这类是 switch.turn_on 打不同实体，不是 select 档位，单独归一。
+        if (ph.endsWith("模式")
+                && ("switch.turn_on".equals(svc) || "switch.turn_off".equals(svc)
+                    || "fan.turn_on".equals(svc) || "fan.turn_off".equals(svc))) {
+            String mode = modeWordBefore("模式", ph);
+            if (!TextUtils.isEmpty(mode)) {
+                g.kind = "MODE";
+                g.suffix = "模式";
+                g.subject = normalizeRoom(stripWord(ph, mode + "模式"), g.rooms);
+                g.add(r, mode);
+                return g;
+            }
+        }
+
+        // 6) 电源开关：打开/关闭 <房间><设备> → 一张卡
+        String power = powerWord(ph);
+        boolean on = "switch.turn_on".equals(svc) || "fan.turn_on".equals(svc);
+        boolean off = "switch.turn_off".equals(svc) || "fan.turn_off".equals(svc);
+        if ((on || off) && !TextUtils.isEmpty(power)) {
+            g.kind = "POWER";
+            String core = ph.substring(power.length()).trim();
+            g.subject = normalizeRoom(core, g.rooms);
+            g.add(r, on ? "开" : "关");
+            return g;
+        }
+
+        // 7) 扫地机/按钮动作：开始清扫/停止清扫/回充/定位 → 一张卡
+        if (svc.startsWith("vacuum.") || "button.press".equals(svc)) {
+            String act = actionWord(ph);
+            if (!TextUtils.isEmpty(act)) {
+                g.kind = "ACTION";
+                g.subject = normalizeRoom(stripWord(ph, act), g.rooms);
+                g.add(r, act);
+                return g;
+            }
+        }
+
+        return null; // 认不出来就单条展示，绝不硬凑
+    }
+
+    /** 渲染合并卡：标题「喊「<设备> XX」」+ 人话效果 + 房间/数量/实体摘要。*/
+    private LinearLayout groupCard(Group g) {
+        LinearLayout c = card();
+        String roomTag = g.rooms.isEmpty() ? "" : "<房间>";
+        String suffix = TextUtils.isEmpty(g.suffix) ? commonSuffix(g.variants) : g.suffix;
+        String title;
+        switch (g.kind) {
+            case "TEMP":
+                title = "喊「" + roomTag + g.subject + " XX 度」";
+                break;
+            case "CLIMATE_MODE":
+                title = "喊「" + roomTag + g.subject + " XX」";
+                break;
+            case "GEAR":
+                title = "喊「" + g.subject + " XX"
+                        + (TextUtils.isEmpty(suffix) ? "" : " " + suffix) + "」";
+                break;
+            case "MODE":
+                title = "喊「" + g.subject + " XX 模式」";
+                break;
+            case "POWER":
+                title = "喊「打开 / 关闭 " + roomTag + g.subject + "」";
+                break;
+            case "ACTION":
+                title = "喊「" + g.subject + " XX」";
+                break;
+            default:
+                title = "喊「" + g.samplePhrase + "」";
+                break;
+        }
+        c.addView(text(title, 15, true, C_ACCENT));
+
+        String vals = join(stripSuffix(g.variants, suffix), " / ");
+        String effect;
+        switch (g.kind) {
+            case "TEMP":
+                effect = "空调设到 " + vals + " 度（说哪个温度就设哪个）";
+                break;
+            case "CLIMATE_MODE":
+                effect = "空调模式设为 " + vals + "（说哪个模式就设哪个）";
+                break;
+            case "GEAR":
+                effect = "设为 " + vals + (suffix.isEmpty() ? "" : " " + suffix)
+                        + "（说哪个档就设哪个）";
+                break;
+            case "MODE":
+                effect = "打开 " + vals + " 模式";
+                break;
+            case "POWER":
+                effect = "打开 / 关闭对应设备";
+                break;
+            case "ACTION":
+                effect = vals;
+                break;
+            default:
+                effect = g.sample == null ? "" : describe(g.sample);
+                break;
+        }
+        c.addView(text("  → " + effect, 14, false, C_TEXT));
+
+        StringBuilder foot = new StringBuilder("  共 " + g.variants.size()
+                + " 种变化 / " + g.ruleCount + " 条口令");
+        if (!g.rooms.isEmpty()) foot.append("　房间：").append(join(g.rooms, " / "));
+        if (g.entities.size() == 1) {
+            foot.append("　实体：").append(g.entities.iterator().next());
+        } else {
+            foot.append("　实体 ").append(g.entities.size()).append(" 个");
+        }
+        c.addView(text(foot.toString(), 12, false, C_SUB));
         return c;
     }
 
-    /** 口令「主卧空调22度」→「主卧空调」；抽不出则原样返回。*/
-    private String roomFromPhrase(String phrase) {
-        if (phrase == null) return "空调";
-        String p = phrase.trim();
-        int idx = -1;
-        for (int i = 0; i < p.length(); i++) {
-            char ch = p.charAt(i);
-            if (ch >= '0' && ch <= '9') { idx = i; break; }
+    /** 去掉房间前缀，把房间记到 rooms，主体归一为设备族。*/
+    private String normalizeRoom(String subject, Set<String> rooms) {
+        String s = subject == null ? "" : subject.trim();
+        for (String room : ROOM_WORDS) {
+            if (s.startsWith(room) && s.length() > room.length()) {
+                rooms.add(room);
+                return s.substring(room.length()).trim();
+            }
         }
-        return idx > 0 ? p.substring(0, idx) : p;
+        return s;
+    }
+
+    /** 把词从口令尾部剥掉，剩下设备名。剥不掉就原样返回。*/
+    private String stripWord(String phrase, String word) {
+        if (TextUtils.isEmpty(word)) return phrase;
+        String p = phrase.trim();
+        return p.endsWith(word) ? p.substring(0, p.length() - word.length()).trim() : p;
+    }
+
+    /** 从「除醛仪智能模式」里取「智能」：优先已知词表，兜底取「模式」前两字。*/
+    private String modeWordBefore(String suffix, String phrase) {
+        String core = phrase.trim();
+        if (core.endsWith(suffix)) {
+            core = core.substring(0, core.length() - suffix.length()).trim();
+        }
+        for (int i = MODE_WORDS.length - 1; i >= 0; i--) {
+            String w = MODE_WORDS[i];
+            if (core.endsWith(w)) return w;
+        }
+        return core.length() >= 2 ? core.substring(core.length() - 2) : core;
+    }
+
+    /** 取口令开头的电源词（打开/关闭/开启/关掉）。*/
+    private String powerWord(String phrase) {
+        String[] words = {"打开", "关闭", "开启", "关掉"};
+        for (String w : words) if (phrase.startsWith(w)) return w;
+        return "";
+    }
+
+    /** 取口令尾部的动作词。长词优先，避免「清扫」抢在「开始清扫」前。*/
+    private String actionWord(String phrase) {
+        String[] words = ACTION_WORDS;
+        // ACTION_WORDS 已按长词在前排列
+        for (String w : words) if (phrase.endsWith(w)) return w;
+        return "";
+    }
+
+    /** 从 payload 里取档位值，英文风速翻成中文。*/
+    private String gearVariant(VoiceRuleStore.Rule r) {
+        try {
+            JSONObject p = r.payload;
+            if (p == null) return "";
+            Object o = null;
+            String[] keys = {"option", "fan_speed", "speed", "percentage", "value"};
+            for (String k : keys) {
+                if (p.has(k)) { o = p.opt(k); break; }
+            }
+            if (o == null) return "";
+            String v = String.valueOf(o).trim();
+            switch (v) {
+                case "quiet": return "静音";
+                case "normal": return "标准";
+                case "max":
+                case "max_plus": return "强力";
+                case "low": return "低速";
+                case "medium": return "中速";
+                case "high": return "高速";
+                default: return v;
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 若所有取值共用同一个安全词尾，卡标题里只写一次 XX 词尾。*/
+    private String commonSuffix(Set<String> variants) {
+        for (String cand : ALLOWED_SUFFIX) {
+            boolean all = !variants.isEmpty();
+            for (String v : variants) {
+                if (v == null || !v.endsWith(cand)) { all = false; break; }
+            }
+            if (all) return cand;
+        }
+        return "";
+    }
+
+    private List<String> stripSuffix(Set<String> variants, String suffix) {
+        List<String> out = new ArrayList<>();
+        for (String v : variants) {
+            if (v == null) continue;
+            if (!TextUtils.isEmpty(suffix) && v.endsWith(suffix) && v.length() > suffix.length()) {
+                out.add(v.substring(0, v.length() - suffix.length()));
+            } else {
+                out.add(v);
+            }
+        }
+        Collections.sort(out);
+        return out;
+    }
+
+    private String join(Set<String> set, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : set) {
+            if (TextUtils.isEmpty(s)) continue;
+            if (sb.length() > 0) sb.append(sep);
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    private String join(List<String> list, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : list) {
+            if (TextUtils.isEmpty(s)) continue;
+            if (sb.length() > 0) sb.append(sep);
+            sb.append(s);
+        }
+        return sb.toString();
     }
 
     /** 从规则 payload 取温度值。*/
@@ -215,7 +538,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         return null;
     }
 
-    /** 一条规则 = 一张小卡：大字口令 + 人话效果 + 实体 id。*/
+    /** 一条规则 = 一张小卡（分组识别失败时的兜底）。*/
     private LinearLayout ruleCard(VoiceRuleStore.Rule r) {
         LinearLayout c = card();
         TextView phrase = text("喊「" + r.phrase + "」", 15, true, C_ACCENT);
