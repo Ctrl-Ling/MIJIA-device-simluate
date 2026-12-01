@@ -900,6 +900,10 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(this, ModelLibraryActivity.class));
             return true;
         }
+        if (id == R.id.menu_health) {
+            startActivity(new Intent(this, HealthActivity.class));
+            return true;
+        }
         if (id == R.id.menu_debug) {
             startActivity(new Intent(this, DebugActivity.class));
             return true;
@@ -921,7 +925,11 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.menu_export_config) {
-            exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp() + ".json");
+            askRedaction(redact -> {
+                exportRedacted = redact;
+                exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
+                        + (redact ? "-shared" : "-backup") + ".json");
+            });
             return true;
         }
         if (id == R.id.menu_import_clipboard) {
@@ -1114,13 +1122,45 @@ public class MainActivity extends AppCompatActivity {
             toast(getString(R.string.msg_import_failed));
             return;
         }
-        confirmImport(parsed);
+        confirmImport(parsed, HealthCheck.isRedacted(text));
+    }
+
+    /** 导入脱敏配置时先打招呼：令牌要自己补回去，否则 HA 会 401。*/
+    private void confirmImport(SimConfig parsed, boolean redacted) {
+        if (!redacted) {
+            confirmImport(parsed);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("这份配置是脱敏版")
+                .setMessage("HA 令牌和设备 token 被打码成 ***REDACTED***，导入后需要到「HA 连接设置」重新填令牌，"
+                        + "否则小爱发 HA 会 401。设备清单、别名、转发规则都正常导入。继续？")
+                .setPositiveButton("继续导入", (d, w) -> confirmImport(parsed))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void doExport(Uri uri) {
         if (uri == null) return;
-        boolean ok = UiBackend.writeText(this, uri, UiBackend.config().toJsonString(  ));
-        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
+        String json = UiBackend.config().toJsonString();
+        if (exportRedacted) json = HealthCheck.redactConfig(json);
+        boolean ok = UiBackend.writeText(this, uri, json);
+        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed)
+                + (exportRedacted ? "（令牌已脱敏，分享用）" : "（完整备份）"));
+    }
+
+    private boolean exportRedacted = true;
+
+    /** 导出前问一句：脱敏（发给别人求助）/ 完整（自己留底）。默认脱敏，避免令牌泄露。*/
+    private void askRedaction(java.util.function.Consumer<Boolean> then) {
+        new AlertDialog.Builder(this)
+                .setTitle("导出配置：要脱敏吗？")
+                .setMessage("脱敏（推荐分享）：HA 令牌、设备 token 打码，发给别人求助不会泄露密钥。\n\n"
+                        + "完整（自己备份）：保留令牌，恢复时不用重新填，但别外传。")
+                .setPositiveButton("脱敏（分享用）", (d, w) -> then.accept(true))
+                .setNegativeButton("完整（备份用）", (d, w) -> then.accept(false))
+                .setNeutralButton(android.R.string.cancel, null)
+                .show();
     }
 
     /* ---------- 剪贴板导入 / 导出 ---------- */
@@ -1132,6 +1172,7 @@ public class MainActivity extends AppCompatActivity {
         SimConfig config;
         SimDevice device;
         String mapJson;
+        String configRaw;
     }
 
     private String readClipboardText() {
@@ -1180,6 +1221,7 @@ public class MainActivity extends AppCompatActivity {
                     if (parsed != null && parsed.size() > 0) {
                         c.kind = ClipCandidate.CONFIG;
                         c.config = parsed;
+                        c.configRaw = json;
                     }
                 } else if (o.has("did") && o.has("model")) {
                     c.kind = ClipCandidate.DEVICE;
@@ -1198,6 +1240,7 @@ public class MainActivity extends AppCompatActivity {
                         if (!one.devices.isEmpty()) {
                             c.kind = ClipCandidate.CONFIG;
                             c.config = one;
+                            c.configRaw = json;
                         }
                     }
                 }
@@ -1209,17 +1252,22 @@ public class MainActivity extends AppCompatActivity {
 
     private void exportToClipboard() {
         if (cfg == null) return;
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) {
-                toast("复制失败：拿不到剪贴板");
-                return;
+        askRedaction(redact -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) {
+                    toast("复制失败：拿不到剪贴板");
+                    return;
+                }
+                String json = UiBackend.config().toJsonString();
+                if (redact) json = HealthCheck.redactConfig(json);
+                cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
+                toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
+                        + (redact ? "令牌已脱敏" : "完整备份") + "）");
+            } catch (Throwable t) {
+                toast("复制失败：" + t.getMessage());
             }
-            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", cfg.toJsonString()));
-            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备）");
-        } catch (Throwable t) {
-            toast("复制失败：" + t.getMessage());
-        }
+        });
     }
 
     /** 剪贴板导入：认出什么就直接按对应方式处理，省得用户先存文件。 */
@@ -1239,7 +1287,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void actOnCandidate(ClipCandidate c) {
         if (c.kind == ClipCandidate.CONFIG) {
-            confirmImport(c.config);
+            confirmImport(c.config, HealthCheck.isRedacted(c.configRaw == null ? "" : c.configRaw));
         } else if (c.kind == ClipCandidate.DEVICE) {
             final SimDevice d = c.device;
             java.util.Set<String> taken = new HashSet<>();
@@ -1290,12 +1338,22 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    /** 脱敏占位符不能当真令牌落库，否则 HA 请求会带着 ***REDACTED*** 发出去。*/
+    private static void scrubRedactedTokens(SimConfig cfg) {
+        if (cfg == null) return;
+        if ("***REDACTED***".equals(cfg.haToken)) cfg.haToken = "";
+        for (SimDevice d : cfg.devices) {
+            if (d != null && "***REDACTED***".equals(d.token)) d.token = "";
+        }
+    }
+
     /** 文件导入和剪贴板导入共用的确认框。 */
     private void confirmImport(final SimConfig parsed) {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_import)
                 .setMessage(getString(R.string.confirm_import_body, parsed.size()))
                 .setPositiveButton(R.string.action_import, (d, w) -> {
+                    scrubRedactedTokens(parsed);
                     if (UiBackend.save(this, parsed)) {
                         loadAndRefresh();
                         toast(getString(R.string.msg_imported) + " " + parsed.size());

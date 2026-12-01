@@ -106,6 +106,14 @@
             android:label="语音指令表"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
+        <!-- 一键体检：把配了没生效的常见原因做成自动检查 -->
+        <activity
+            android:name="com.mijia.devicesim.ui.HealthActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="一键体检"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
     </application>
 
 </manifest>

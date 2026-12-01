@@ -945,12 +945,37 @@ public class DeviceEditActivity extends AppCompatActivity {
             new AlertDialog.Builder(this)
                     .setTitle("别名与其它设备冲突")
                     .setMessage(sb.toString().trim())
-                    .setPositiveButton("仍然保存", (d, w) -> doSave())
+                    .setPositiveButton("仍然保存", (d, w) -> checkForwardThenSave())
                     .setNegativeButton("返回修改", null)
                     .show();
             return;
         }
-        doSave();
+        checkForwardThenSave();
+    }
+
+    /** 保存前预检动作映射：编号写反、目标 did 失效当场提醒，别等喊小爱没反应再回头查。*/
+    private void checkForwardThenSave() {
+        String fwdDid = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_DID);
+        String raw = fwdMapField == null ? null : fwdMapField.getText().toString().trim();
+        if (fwdDid == null || fwdDid.trim().isEmpty() || raw == null || raw.isEmpty()) {
+            doSave();
+            return;
+        }
+        final List<String> issues = HealthCheck.validateForward(dev, raw,
+                HealthCheck.realDidsOf(this), this);
+        if (issues.isEmpty()) {
+            doSave();
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String s : issues) sb.append("· ").append(s).append('\n');
+        sb.append("\n这些问题会让转发不生效或打错设备，建议先修；仍要保存也可以。");
+        new AlertDialog.Builder(this)
+                .setTitle("动作映射预检：" + issues.size() + " 处可疑")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("仍然保存", (d, w) -> doSave())
+                .setNegativeButton("返回修改", null)
+                .show();
     }
 
     /** 真正落库：设备配置 + 语音别名（两份文件）。*/
