@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 18:08:35 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -59,6 +59,8 @@ public final class RnCloudStub {
 
     /** 批量读属性（隐私授权状态也走这条）。*/
     private static final String PATH_BATCH_GET = "/device/batchdevicedatas";
+    /** 批量写属性：门锁「保存密码」就是拿这条落 s_userInfo_data。*/
+    private static final String PATH_BATCH_SET = "/v2/device/batch_set_props";
     /** 单/多属性读，页面轮询的主通道。*/
     private static final String PATH_PROP_GET = "/miotspec/prop/get";
     /** 属性写（开关、调温都走这条）。*/
@@ -77,6 +79,10 @@ public final class RnCloudStub {
 
     /** "did|key" -> value：本进程内记住插件写过的设备设置。*/
     private static final java.util.Map<String, String> sSettings =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** "did|prop" -> value：batch_set_props 写过的属性（s_userInfo_data 等），读回时原样给。*/
+    private static final java.util.Map<String, String> sProps =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     private RnCloudStub() {
@@ -107,7 +113,9 @@ public final class RnCloudStub {
                 if (PATH_BATCH_GET.equals(path)) {
                     String did = firstSimDid(params);
                     if (did == null) return; // 真设备：原样走云端
-                    body = batchGetBody(did);
+                    body = batchGetBody(did, params);
+                } else if (PATH_BATCH_SET.equals(path)) {
+                    body = batchSetBody(params);
                 } else if (PATH_PROP_GET.equals(path)) {
                     body = propGetBody(params);
                 } else if (PATH_PROP_SET.equals(path)) {
@@ -143,24 +151,90 @@ public final class RnCloudStub {
         Log.d("RN 本地应答 " + path + " → " + shorten(body));
     }
 
-    /* ---------- /device/batchdevicedatas：隐私授权 ---------- */
+    /* ---------- /device/batchdevicedatas：隐私授权 + 已写属性回读 ---------- */
 
     /**
-     * {@code {"code":0,"message":"ok","result":{"<did>":{"prop.s_auth_config":"{\"privacyAuthed\":true}"}}}}
+     * 请求：{@code [{"did":"...","props":["prop.s_auth_config","prop.s_userInfo_data"]}]}。
+     * 应答：{@code {"code":0,"message":"ok","result":{"<did>":{"<prop>":"<值>"}}}}。
+     *
+     * <p>隐私授权给默认「已授权」；其他属性若被 {@code /v2/device/batch_set_props}
+     * 写过（门锁保存密码落的就是 {@code prop.s_userInfo_data}），原样回；
+     * 没写过的键不回 —— 插件拿不到会走自己的本地文件兜底，行为跟真机一致。
      */
-    private static String batchGetBody(String did) {
+    private static String batchGetBody(String did, String params) {
         try {
-            JSONObject auth = new JSONObject();
-            auth.put("privacyAuthed", true);
-
             JSONObject props = new JSONObject();
-            props.put("prop.s_auth_config", auth.toString());
+            auth(props, "prop.s_auth_config");
+
+            JSONArray arr = paramsArray(params);
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String reqDid = o.optString("did", "");
+                    if (!did.equals(reqDid)) continue;
+                    JSONArray keys = o.optJSONArray("props");
+                    if (keys == null) continue;
+                    for (int k = 0; k < keys.length(); k++) {
+                        String key = keys.optString(k, "");
+                        if (key.isEmpty() || props.has(key)) continue;
+                        String value = sProps.get(did + "|" + key);
+                        if (value != null) props.put(key, value);
+                    }
+                }
+            }
 
             JSONObject result = new JSONObject();
             result.put(did, props);
             return envelope(result);
         } catch (Throwable t) {
             Log.w("RN 云端应答拼装失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
+    /** 隐私授权键的值。*/
+    private static void auth(JSONObject props, String key) throws Exception {
+        JSONObject auth = new JSONObject();
+        auth.put("privacyAuthed", true);
+        props.put(key, auth.toString());
+    }
+
+    /* ---------- /v2/device/batch_set_props：批量写属性（保存密码） ---------- */
+
+    /**
+     * 插件「保存密码」的落库通道：{@code Service.smarthome.batchSetDeviceDatas}
+     * → {@code MIOTRPC.standardCall("/v2/device/batch_set_props", [{did, props:{prop.xxx: 值}}])}。
+     * 假设备云端不存在，真打过去只会拿到 {@code no did ... permit}，插件随后弹
+     * 「操作失败-保存数据失败」。
+     *
+     * <p>这里按真机成功语义回 {@code {"code":0,"result":{}}}：插件收到成功后会执行
+     * {@code setDataToLocalFile} 落本地缓存，并把写过的属性记进 {@link #sProps}，
+     * 后面 {@link #PATH_BATCH_GET} 读回时原样给。请求里只要混了真设备就整包放行。
+     */
+    private static String batchSetBody(String params) {
+        JSONArray req = paramsArray(params);
+        if (req == null || req.length() == 0) return null;
+        try {
+            for (int i = 0; i < req.length(); i++) {
+                JSONObject o = req.optJSONObject(i);
+                if (o == null) continue;
+                String did = o.optString("did", "");
+                if (!Consts.isSimulatedDid(did)) return null; // 真设备：原样走云端
+                JSONObject props = o.optJSONObject("props");
+                if (props == null) continue;
+                java.util.Iterator<String> it = props.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    String value = props.optString(key, null);
+                    if (key == null || value == null) continue;
+                    sProps.put(did + "|" + key, value);
+                    Log.d("RN 属性写入: " + did + " " + key + " len=" + value.length());
+                }
+            }
+            return envelope(new JSONObject());
+        } catch (Throwable t) {
+            Log.w("RN batch_set_props 拼装失败: " + HookUtil.shortMsg(t));
             return null;
         }
     }

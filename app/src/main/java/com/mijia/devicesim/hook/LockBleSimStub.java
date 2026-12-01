@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 08:24:56 +08:00
+ * Last Modified At: 2026-12-01 17:52:10 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -51,7 +51,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *       造一条 {@code f1 + cmd + args + crc16} 的应答，通过
  *       {@code com.xiaomi.smarthome.bluetooth.character_changed} 本地广播送回 JS；</li>
  *   <li>{@code encryptLockMessage / encryptMessageXiaoMiBLE / decryptMessageXiaoMiBLE /
- *       miotBleEncrypt / miotBleDecrypt} → 原样透传（假设备没有安全芯片，也不该去连）；</li>
+ *       miotBleEncrypt / miotBleDecrypt} → 数据参数原样透传（假设备没有安全芯片，也不该去连）；
+ *       注意 native 签名是 {@code (mac, data, cb)}，必须回 {@code data}，回第一个参数会把
+ *       mac 当成帧写出去，JS 侧就永远等不到应答；</li>
  *   <li>连上之后由 {@link BleConnectStub} 通知 {@link #onSimConnected}，按 SDK 的发现事件
  *       广播服务/特征值，页面的 {@code _notify()} 才有机会执行。</li>
  * </ol>
@@ -100,6 +102,10 @@ public final class LockBleSimStub {
     /** 应答里回给 JS 的 uid 计数（两位数起步，和真锁差不多）。*/
     private static final AtomicInteger sUidSeq = new AtomicInteger(1);
 
+    /** 每个 mac 最近一次「加密前的明文帧」：JS 的 encryptMessage(frame) → writeWithoutResponse(hex)
+     *  之间帧在 native 入参里可能被挪位，用它兜底找 cmd。*/
+    private static final ConcurrentHashMap<String, String> sLastFrame = new ConcurrentHashMap<>();
+
     private static final Set<String> sLogged = ConcurrentHashMap.newKeySet();
 
     private LockBleSimStub() {
@@ -116,6 +122,11 @@ public final class LockBleSimStub {
                     new String[]{"setNotifyWithCallback"},
                     HookSniper.Shape.of(null, "String", "boolean", "String", "String", "Callback"),
                     "setNotifyWithCallback", SET_NOTIFY_OK);
+            // writeBlock(mac, hex, cb)：SDK 真正写数据帧走这里，回成功 + 造应答帧
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"writeBlock"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "writeBlock", WRITE_BLOCK_OK);
             // writeHexStringWithCallback(mac, serviceId, charId, hex, type, cb)：回成功 + 造应答帧
             n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
                     new String[]{"writeHexStringWithCallback"},
@@ -181,9 +192,19 @@ public final class LockBleSimStub {
                 if (args == null || args.length < 6) return;
                 if (!isSimCall(args, param.thisObject)) return;
 
-                String mac = args[0] instanceof String ? (String) args[0] : null;
-                String hex = args[3] instanceof String ? (String) args[3] : null;
-                Object cb = args[5];
+                StringBuilder dump = new StringBuilder("假外设 write 入参");
+                for (int i = 0; i < args.length; i++) {
+                    dump.append(' ').append(i).append('=').append(args[i]);
+                }
+                logOnce("wargs", simKey(args, param.thisObject), dump.toString());
+
+                String mac = macArg(args);
+                if (mac == null && args[0] instanceof String) mac = (String) args[0];
+                // 参数顺序各版本 SDK 有出入：直接扫全参数里的协议帧（f0/f1 开头、纯 hex、长度为偶数）
+                String hex = findFrameArg(args);
+                if (hex == null && args[3] instanceof String) hex = (String) args[3];
+                if (hex == null && mac != null) hex = sLastFrame.get(normalizeMac(mac));
+                Object cb = lastArg(args);
                 String reply = replyFor(hex);
 
                 if (cb == null || !invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
@@ -203,7 +224,40 @@ public final class LockBleSimStub {
         }
     };
 
-    /** 加解密原样透传：输入 hex → 回同一串，JS 的帧解析照常走。*/
+    /** writeBlock(mac, hex, cb)：成功回调只有一个 int code，成功后广播协议应答。*/
+    private static final XC_MethodHook WRITE_BLOCK_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args;
+                if (args == null || args.length < 3) return;
+                if (!isSimCall(args, param.thisObject)) return;
+                String mac = macArg(args);
+                if (mac == null && args[0] instanceof String) mac = (String) args[0];
+                String hex = findFrameArg(args);
+                if (hex == null && args[1] instanceof String) hex = (String) args[1];
+                if (hex == null && mac != null) hex = sLastFrame.get(normalizeMac(mac));
+                Object cb = lastArg(args);
+                if (cb == null) return;
+                logOnce("wblock:" + cmdOf(hex), simKey(args, param.thisObject),
+                        "假外设 writeBlock 入参 mac=" + mac + " hex=" + hex);
+                if (!invoke(cb, Integer.valueOf(0))) {
+                    Log.w("假外设 writeBlock: 回调 invoke 失败，放行原方法");
+                    return;
+                }
+                param.setResult(null);
+                String reply = replyFor(hex);
+                if (reply != null && mac != null) {
+                    postReply(param.thisObject, mac, reply);
+                }
+            } catch (Throwable t) {
+                Log.w("假外设 writeBlock 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 加解密原样透传：把「数据参数」原样回给 JS（不是第一个 String，那个是 mac）。*/
     private static final XC_MethodHook PASS_THROUGH_HEX = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
@@ -211,9 +265,21 @@ public final class LockBleSimStub {
                 if (!enabled()) return;
                 if (!isSimCall(param.args, param.thisObject)) return;
                 Object cb = lastArg(param.args);
-                Object hex = param.args.length > 0 ? param.args[0] : null;
-                if (cb == null || hex == null) return;
-                if (invoke(cb, Boolean.TRUE, hex)) {
+                String payload = pickPayload(param.args);
+                if (cb == null || payload == null) return;
+
+                StringBuilder dump = new StringBuilder("假外设加解密 ")
+                        .append(param.method.getName()).append(" 入参");
+                for (int i = 0; i < param.args.length; i++) {
+                    dump.append(' ').append(i).append('=').append(param.args[i]);
+                }
+                logOnce("crypt:" + param.method.getName(),
+                        simKey(param.args, param.thisObject), dump.toString());
+
+                String mac = macArg(param.args);
+                if (mac != null) sLastFrame.put(normalizeMac(mac), payload);
+
+                if (invoke(cb, Boolean.TRUE, payload)) {
                     param.setResult(null);
                 }
             } catch (Throwable t) {
@@ -247,17 +313,19 @@ public final class LockBleSimStub {
                 Intent svc = new Intent(ACTION_SERVICE_DISCOVERED);
                 svc.putExtra("emit_mac", mac);
                 svc.putExtra("emit_uuid", new String[]{UUID_SERVICE});
-                boolean ok1 = sendLocal(ctx, loader, svc);
+                // 发现事件只走米家自己的本地总线（_m_j.rcf），RNEventReceiver 的第一个
+                // filter 就是注册在这条总线上的；mm8/androidx LBM 那条它根本没收。
+                boolean ok1 = sendRcf(ctx, loader, svc);
 
                 Intent chr = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
                 chr.putExtra("emit_mac", mac);
                 chr.putExtra("emit_serviceid", UUID_SERVICE);
                 chr.putExtra("emit_uuid", new String[]{UUID_NOTIFY, UUID_LED});
-                boolean ok2 = sendLocal(ctx, loader, chr);
+                boolean ok2 = sendRcf(ctx, loader, chr);
                 // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
                 // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
                 // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
-                sendLocal(ctx, loader, new Intent(chr));
+                sendRcf(ctx, loader, new Intent(chr));
 
                 Log.d("假外设发现事件 " + mac + " service=" + ok1 + " characteristic=" + ok2);
             });
@@ -277,11 +345,24 @@ public final class LockBleSimStub {
         main.post(() -> {
             Intent it = new Intent(ACTION_CHARACTER_CHANGED);
             it.putExtra("emit_mac", mac);
+            // 真外设的 character_changed 广播用 key_device_address 携带 mac，
+            // RNEventReceiver 只认这个 key（取不到就一定丢事件），必须在网关层带上。
+            it.putExtra("key_device_address", mac);
             it.putExtra("key_service_uuid", (java.io.Serializable) UUID.fromString(UUID_SERVICE));
             it.putExtra("key_character_uuid", (java.io.Serializable) UUID.fromString(UUID_NOTIFY));
             it.putExtra("key_character_value", hexToBytes(replyHex));
             boolean ok = sendLocal(ctx, loader, it);
-            Log.d("假外设应答 " + mac + " frame=" + replyHex + " 广播=" + ok);
+            // 真外设（wz0.onCharacteristicChanged）是「全局广播 + 本地广播」双发：
+            // RNEventReceiver 的 character_changed 只走 Activity.registerReceiver 的全局广播，
+            // 只发本地广播它一条都收不到（发现事件能成是因为 SDK JS 自己在 connect 后回填了）。
+            boolean okSys = false;
+            try {
+                ctx.sendBroadcast(new Intent(it));
+                okSys = true;
+            } catch (Throwable t) {
+                Log.w("假外设应答 全局广播异常: " + HookUtil.shortMsg(t));
+            }
+            Log.d("假外设应答 " + mac + " frame=" + replyHex + " 广播=" + ok + " 全局=" + okSys);
         });
     }
 
@@ -308,6 +389,12 @@ public final class LockBleSimStub {
                 // 对时：只回成功状态
                 body = "00";
                 break;
+            case "21": {
+                // 自动升级：回 状态00 + 原样回显 method/status（getSendTxt 传的就是这两个字段）
+                String args = h.substring(4, h.length() - 4);
+                body = "00" + args;
+                break;
+            }
             default:
                 return null;
         }
@@ -318,6 +405,47 @@ public final class LockBleSimStub {
     private static String cmdOf(String hex) {
         if (hex == null || hex.length() < 4) return "?";
         return hex.substring(2, 4).toLowerCase(Locale.US);
+    }
+
+    /** 从入参里找出 mac（XX:XX:XX:XX:XX:XX）。*/
+    private static String macArg(Object[] args) {
+        if (args == null) return null;
+        for (Object a : args) {
+            if (a instanceof String && ((String) a).matches("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")) {
+                return (String) a;
+            }
+        }
+        return null;
+    }
+
+    /** 从入参里找出协议帧：f0/f1 开头、纯 hex、长度为偶数且 >= 8。*/
+    private static String findFrameArg(Object[] args) {
+        if (args == null) return null;
+        for (Object a : args) {
+            if (!(a instanceof String)) continue;
+            String s = ((String) a).trim();
+            if (s.length() >= 8 && (s.length() & 1) == 0
+                    && (s.charAt(0) == 'f' || s.charAt(0) == 'F')
+                    && s.matches("[0-9A-Fa-f]+")) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 加解密方法的「数据参数」：native 签名是 {@code (mac, data, cb)} 或 {@code (data, cb)}，
+     * 第一个 String 永远是 mac，不能当数据回给 JS（v316 的坑就在这里，JS 把 mac 当帧写出去）。
+     */
+    private static String pickPayload(Object[] args) {
+        String frame = findFrameArg(args);
+        if (frame != null) return frame;
+        if (args == null || args.length == 0) return null;
+        if (args.length >= 3 && args[args.length - 2] instanceof String) {
+            return (String) args[args.length - 2];
+        }
+        if (args[0] instanceof String) return (String) args[0];
+        return null;
     }
 
     /** 和 JS getCrc16 逐位一致的 CRC16。*/
@@ -352,6 +480,28 @@ public final class LockBleSimStub {
     }
 
     /* ---------- 本地广播 ---------- */
+
+    /**
+     * 米家自带的本地广播总线：{@code _m_j.rcf.OooO0O0(Context)} 取单例，
+     * {@code OooO0Oo(Intent)} 发事件。PluginRNActivity 的 RNEventReceiver 第一批 filter
+     * （startscan / discoverservices / discovercharacteristics / devicestatuschanged ...）
+     * 就是注册在这条总线上的，和 {@link #sendLocal} 用的 mm8（androidx LBM）不是同一条。
+     */
+    private static boolean sendRcf(Context ctx, ClassLoader loader, Intent intent) {
+        try {
+            Class<?> cls = Class.forName("_m_j.rcf", false, loader);
+            Method get = cls.getDeclaredMethod("OooO0O0", Context.class);
+            get.setAccessible(true);
+            Object mgr = get.invoke(null, ctx);
+            Method send = cls.getDeclaredMethod("OooO0Oo", Intent.class);
+            send.setAccessible(true);
+            send.invoke(mgr, intent);
+            return true;
+        } catch (Throwable t) {
+            Log.w("假外设 rcf 广播失败: " + HookUtil.shortMsg(t));
+            return sendLocal(ctx, loader, intent);
+        }
+    }
 
     /**
      * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。

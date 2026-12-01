@@ -1,9 +1,11 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:28:25 +08:00
+ * Last Modified At: 2026-12-01 17:45:41 +08:00
  */
 package com.mijia.devicesim.hook;
+
+import android.content.Intent;
 
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
@@ -44,6 +46,8 @@ public final class RnBridgeProbe {
     private static final String CL_HOST = "com.xiaomi.smarthome.framework.plugin.rn.nativemodule.MIOTHostModuleCore";
     private static final String CL_HOSTAPI = "com.xiaomi.smarthome.framework.plugin.mpk.PluginHostApiImpl";
     private static final String CL_RUNTIME = "com.xiaomi.smarthome.framework.api.provider.core.RnRuntimeProviderImpl";
+    /** 插件页的广播接收器：char_changed 到底有没有进来，就看它。*/
+    private static final String CL_RECEIVER = "com.xiaomi.smarthome.framework.plugin.rn.RNEventReceiver";
 
     private static final String PKG = "com.xiaomi.smarthome.framework.plugin.rn.nativemodule.";
     /** 同包其余 NativeModule：属性之外，JS 还可能先问服务/房间/包信息。*/
@@ -96,6 +100,11 @@ public final class RnBridgeProbe {
         hookResult(loader, CL_BASE, "getDevice", "Base.getDevice");
         hookResult(loader, CL_DEVICE, "doGetConstants", "Device.doGetConstants");
         hookResult(loader, CL_RUNTIME, "getDeviceStat", "Runtime.getDeviceStat");
+
+        // 外设应答的最后一段：广播进没进插件页接收器。进了但没 emit，说明它提前 return；
+        // 压根没这行，说明广播根本没到（发送进程/filter/flag 三者之一不对）。
+        HookSniper.hook(loader, GROUP, CL_RECEIVER, new String[]{"onReceive"},
+                HookSniper.Shape.of(null, "Context", "Intent"), "onReceive", RECEIVE);
 
         Log.d("RN 打点安装完成: " + lpparam.processName + " / " + sHooked.size() + " 个方法");
     }
@@ -167,6 +176,27 @@ public final class RnBridgeProbe {
             String module = str(param.args[0]);
             String method = str(param.args[1]);
             Log.d("RN桥 " + module + "." + method + " " + brief(param.args.length > 2 ? param.args[2] : null));
+        }
+    };
+
+    /** 接收器总入口：只看 action 和几个关键 extra，就能判断事件走到哪一步。*/
+    private static final XC_MethodHook RECEIVE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            Intent it = param.args.length > 1 && param.args[1] instanceof Intent
+                    ? (Intent) param.args[1] : null;
+            if (it == null) return;
+            String action = it.getAction();
+            StringBuilder sb = new StringBuilder("RN接收 action=").append(action);
+            Object mac = it.getStringExtra("key_device_address");
+            if (mac != null) sb.append(" mac=").append(mac);
+            Object svc = it.getSerializableExtra("key_service_uuid");
+            if (svc != null) sb.append(" svc=").append(svc);
+            Object chr = it.getSerializableExtra("key_character_uuid");
+            if (chr != null) sb.append(" chr=").append(chr);
+            byte[] val = it.getByteArrayExtra("key_character_value");
+            if (val != null) sb.append(" valLen=").append(val.length);
+            Log.d(sb.toString());
         }
     };
 
