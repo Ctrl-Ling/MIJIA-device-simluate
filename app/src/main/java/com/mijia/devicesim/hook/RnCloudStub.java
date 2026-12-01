@@ -230,6 +230,9 @@ public final class RnCloudStub {
 
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                 MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+                // 夺舍转发（v207）：RN /miotspec/prop/set 通道也要触发主动下发。
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx, dev, did,
+                        siid, piid, com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, o.opt("value"));
                 Object applied = DeviceStateStore.write(ctx, dev, spec, siid, piid, o.opt("value"));
 
                 JSONObject item = new JSONObject();
@@ -264,6 +267,15 @@ public final class RnCloudStub {
             if (one == null) return null;
             if (!Consts.isSimulatedDid(one.optString("did", ""))) return null;
             Log.d("RN 动作请求: " + shorten(params));
+            // 夺舍转发（v207）：RN /miotspec/action 单动作通道也要触发主动下发。
+            try {
+                String did = one.optString("did", "");
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(DeviceListHook.context(),
+                        ConfigRepository.current().findEnabledByDid(did), did,
+                        one.optInt("siid", -1), one.optInt("aiid", one.optInt("actionId", -1)),
+                        com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, one.opt("in"));
+            } catch (Throwable ignored) {
+            }
             try {
                 return envelope(new JSONObject());
             } catch (Throwable t) {
@@ -278,6 +290,19 @@ public final class RnCloudStub {
             if (!Consts.isSimulatedDid(o.optString("did", ""))) return null;
         }
         Log.d("RN 动作请求: " + shorten(params));
+        // 夺舍转发（v207）：RN /miotspec/action 批量动作通道也要触发主动下发。
+        for (int i = 0; i < req.length(); i++) {
+            JSONObject o = req.optJSONObject(i);
+            if (o == null) continue;
+            try {
+                String did = o.optString("did", "");
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(DeviceListHook.context(),
+                        ConfigRepository.current().findEnabledByDid(did), did,
+                        o.optInt("siid", -1), o.optInt("aiid", o.optInt("actionId", -1)),
+                        com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, o.opt("in"));
+            } catch (Throwable ignored) {
+            }
+        }
         try {
             return envelope(new JSONArray());
         } catch (Throwable t) {

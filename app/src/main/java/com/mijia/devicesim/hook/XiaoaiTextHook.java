@@ -8,6 +8,7 @@ import android.app.Application;
 import android.content.Context;
 import android.widget.TextView;
 
+import com.mijia.devicesim.bridge.LocalForwardDispatcher;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
@@ -198,7 +199,7 @@ public final class XiaoaiTextHook {
             // 分层匹配：精确包含 → 归一化（同音/中文数字/标点）→ 受限编辑距离。
             // 数字一致 / 反义词不串 / 多候选同分放弃 三道闸在 VoiceMatcher 内部，
             // 保证模糊识别不会把「关闭」当成「打开」、把 24 度当成 26 度。
-            VoiceMatcher.Match hit = VoiceMatcher.match(t, cfg.rules);
+            VoiceMatcher.Match hit = VoiceMatcher.match(t, cfg.rules, cfg.aliases);
             if (hit != null) {
                 VoiceRuleStore.Rule rule = hit.rule;
                 String how = "命中 " + rule.phrase
@@ -209,7 +210,11 @@ public final class XiaoaiTextHook {
                 sLastHitTs = now;
                 Log.v(TAG + " 命中口令: " + how + " 原文=" + t);
                 record(t, how, rule.service);
+                // 两条路线并行：① 发 HA（原有）② 本地米家转发（v206）
                 VoiceBridge.fire(sCtx, rule, t);
+                if (rule.hasLocalForward()) {
+                    LocalForwardDispatcher.enqueue(sCtx, rule.localForward, t);
+                }
                 return;
             }
             // 记录候选文本，方便真机确认小爱是否走了 TextView（命中前的诊断）

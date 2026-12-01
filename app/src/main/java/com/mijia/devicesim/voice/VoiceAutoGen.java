@@ -172,6 +172,13 @@ public final class VoiceAutoGen {
                     genOne(nick, r, all, notes);
                 }
             }
+            // v206：带 localForward 的口令是「语音走本地米家转发」的配置，重新生成口令表
+            // 不能把它冲掉（和 aliases 同理，属于用户手工维护的内容）。原样读回来参与去重。
+            List<Rule> oldLocal = readOldLocalRules(ctx);
+            if (!oldLocal.isEmpty()) {
+                all.addAll(oldLocal);
+                notes.add("保留 " + oldLocal.size() + " 条本地米家转发口令");
+            }
         } catch (Throwable t) {
             Log.w(TAG + " 生成异常: " + t);
             return new Result(null, 0, singleton("生成异常: " + t));
@@ -181,7 +188,8 @@ public final class VoiceAutoGen {
         List<Rule> uniq = new ArrayList<Rule>();
         Map<String, Boolean> seen = new LinkedHashMap<String, Boolean>();
         for (Rule r : all) {
-            String k = r.phrase + "|" + r.service + "|" + r.entity;
+            String k = r.phrase + "|" + r.service + "|" + r.entity
+                    + "|" + (r.localForward == null ? "" : r.localForward.toString());
             if (seen.containsKey(k)) continue;
             seen.put(k, Boolean.TRUE);
             uniq.add(r);
@@ -208,10 +216,18 @@ public final class VoiceAutoGen {
                 o.put("service", r.service);
                 o.put("entityId", r.entity);
                 o.put("payload", r.payload == null ? new JSONObject() : r.payload);
+                if (r.localForward != null && r.localForward.length() > 0) {
+                    o.put("localForward", r.localForward);
+                }
                 arr.put(o);
             }
             cfg.put("rules", arr);
-            Log.v(TAG + " 生成 " + uniq.size() + " 条口令");
+            // v201：别名是用户手工维护的，重新生成口令表不能把它冲掉。
+            // 从当前生效的 voice.json 里读出旧 aliases 原样带过来。
+            JSONObject oldAliases = readOldAliases(ctx);
+            if (oldAliases != null && oldAliases.length() > 0) cfg.put("aliases", oldAliases);
+            Log.v(TAG + " 生成 " + uniq.size() + " 条口令"
+                    + (oldAliases != null ? "，保留 " + oldAliases.length() + " 组别名" : ""));
             return new Result(cfg.toString(2), uniq.size(), notes);
         } catch (Throwable t) {
             return new Result(null, 0, singleton("JSON 组装失败: " + t));
@@ -224,25 +240,78 @@ public final class VoiceAutoGen {
         return l;
     }
 
+    /** 读取当前 voice.json 的 aliases 字段，供重新生成时原样保留。 */
+    private static JSONObject readOldAliases(Context ctx) {
+        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        if (json == null) return null;
+        try {
+            return new JSONObject(json).optJSONObject("aliases");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 读取旧 voice.json 里带 localForward 的口令，供重新生成时原样保留。 */
+    private static List<Rule> readOldLocalRules(Context ctx) {
+        List<Rule> out = new ArrayList<>();
+        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        if (json == null) return out;
+        try {
+            JSONArray arr = new JSONObject(json).optJSONArray("rules");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject lf = r.optJSONObject("localForward");
+                if (lf == null || lf.optString("did", "").trim().isEmpty()) continue;
+                JSONObject payload = r.optJSONObject("payload");
+                out.add(new Rule(
+                        r.optString("phrase", ""),
+                        r.optString("service", ""),
+                        r.optString("entityId", ""),
+                        payload == null ? new JSONObject() : payload,
+                        lf));
+            }
+        } catch (Throwable t) {
+            Log.v(TAG + " 读旧本地转发口令失败: " + t);
+        }
+        return out;
+    }
+
     private static final class Rule {
         final String phrase;
         final String service;
         final String entity;
         final JSONObject payload;
+        final JSONObject localForward;
 
-        Rule(String phrase, String service, String entity, JSONObject payload) {
+        Rule(String phrase, String service, String entity, JSONObject payload, JSONObject localForward) {
             this.phrase = phrase;
             this.service = service;
             this.entity = entity;
             this.payload = payload;
+            this.localForward = localForward;
         }
     }
 
     private static void add(List<Rule> out, String phrase, String service, String entity, JSONObject payload) {
+        addLocal(out, phrase, service, entity, payload, null);
+    }
+
+    private static void addLocal(List<Rule> out, String phrase, String service, String entity,
+                                 JSONObject payload, JSONObject localForward) {
         if (phrase == null || phrase.trim().isEmpty()) return;
-        if (service == null || service.trim().isEmpty()) return;
-        if (entity == null || entity.trim().isEmpty()) return;
-        out.add(new Rule(phrase, service, entity, payload == null ? new JSONObject() : payload));
+        // 发 HA 需要 service+entity；只有 localForward 的口令允许两者为空
+        boolean ha = service != null && !service.trim().isEmpty()
+                && entity != null && !entity.trim().isEmpty();
+        boolean local = localForward != null && localForward.optString("did", "").trim().length() > 0;
+        if (!ha && !local) return;
+        out.add(new Rule(phrase, service == null ? "" : service, entity == null ? "" : entity,
+                payload == null ? new JSONObject() : payload, localForward));
     }
 
     private static void genOne(String nick, JSONObject r, List<Rule> out, List<String> notes) {

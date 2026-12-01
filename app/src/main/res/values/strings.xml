@@ -57,9 +57,10 @@
     <string name="label_type">接入类型</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>
-    <string name="label_props">属性初值</string>
-    <string name="label_token">token</string>
-    <string name="label_mac">MAC</string>
+    <string name="label_props">属性初值 / 属性处置</string>
+    <string name="label_props_hint">点标题展开或折叠（属性多时折叠可让页面滑动更流畅）</string>
+    <string name="label_token">Device token</string>
+    <string name="label_mac">MAC 地址</string>
 
     <string name="hint_no_device">还没有模拟设备。点右上角「新增设备」，从设备库里挑一个型号开始。</string>
     <string name="msg_saved_relaunch">已保存。米家首页下次读取列表时生效（若已打开，请下拉刷新或重进米家）。</string>

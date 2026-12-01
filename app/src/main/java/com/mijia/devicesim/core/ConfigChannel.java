@@ -298,6 +298,27 @@ public final class ConfigChannel {
     }
 
     /**
+     * 语音本地转发命令：小爱进程写、米家进程读。
+     * 单条命令 JSON（含 seq 去抖），米家侧靠 ContentObserver 监听 PATH_VOICECMD 变化即时执行。
+     */
+    public static String readVoiceCmd(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_VOICECMD, null);
+    }
+
+    public static boolean writeVoiceCmd(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_VOICECMD, null, json);
+    }
+
+    /** 喊一嗓子让米家进程重读 voicecmd（Provider 写入自身会 notify，这里是显式兜底）。*/
+    public static void notifyVoiceCmd(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getContentResolver().notifyChange(uri(Consts.PATH_VOICECMD), null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
      * 米家的真实房间清单，格式 {@code [{"id":"...","name":"客厅"}]}。
      *
      * <p>方向和其他数据相反：这份是**米家进程写、模块界面读**。米家进程的
@@ -326,6 +347,21 @@ public final class ConfigChannel {
 
     public static boolean writeHomes(Context ctx, String json) {
         return providerPut(ctx, Consts.CALL_PUT_HOMES, null, json);
+    }
+
+    /**
+     * 米家账号里真实已配设备清单，格式 {@code [{"did":"...","model":"...","name":"..."}]}。
+     * 和 rooms/homes 一样是米家写、模块界面读：新增设备页的「真设备转发映射」用它列出
+     * 账号里现成的设备并标出型号，选一台就自动填 did，不用手打。
+     */
+    public static String readRealDevs(Context ctx) {
+        String root = rootFile("realdevs.json");
+        if (root != null) return root;
+        return providerGet(ctx, Consts.CALL_GET_REALDEVS, null);
+    }
+
+    public static boolean writeRealDevs(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_REALDEVS, null, json);
     }
 
     /** 型号名会当文件名用，必须先把路径分隔符和奇怪字符换掉。*/

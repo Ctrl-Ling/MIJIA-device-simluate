@@ -39,20 +39,8 @@ android {
         buildConfig true
     }
 
-    signingConfigs {
-        // 无密码签名：keystore 由 openssl 生成，storepass / keypass 都是空串，
-        // 编译时不用任何口令（Java 的 PKCS12 实现接受空口令，已实测能取出私钥）。
-        release {
-            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release-nopass.p12")
-            storePassword ""
-            keyAlias "mijia-sim"
-            keyPassword ""
-        }
-    }
-
     buildTypes {
         release {
-            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -95,8 +83,7 @@ tasks.register('bumpVersion') {
 android.applicationVariants.all { variant ->
     variant.outputs.all { output ->
         variant.assembleProvider.get().doLast {
-            def dirName = variant.buildType.name == 'release' ? 'debug' : variant.name
-            def outputDir = file("${rootProject.projectDir}/build/${dirName}")
+            def outputDir = file("${rootProject.projectDir}/build/${variant.name}")
             outputDir.mkdirs()
             copy {
                 from output.outputFile

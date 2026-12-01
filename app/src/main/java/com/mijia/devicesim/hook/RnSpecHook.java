@@ -155,6 +155,10 @@ public final class RnSpecHook {
                 MiotSpec.Prop prop = spec.findProp(siid, piid);
                 Object value = prop == null ? raw : spec.coerce(prop, raw);
                 Context ctx = DeviceListHook.context();
+                // 夺舍转发（v207）：RN 详情页单属性写是本类设备开关真正走的路径，
+                // 必须在这里也触发主动下发，否则挂灯等 RN 插件设备真设备收不到命令。
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx, dev, did,
+                        siid, piid, com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, value);
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 param.setResult(null);

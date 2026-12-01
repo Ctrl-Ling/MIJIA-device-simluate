@@ -14,7 +14,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 语音口令表。独立于米家设备配置，单独一份 voice.json：
@@ -54,18 +56,36 @@ public final class VoiceRuleStore {
         public final String service;
         public final String entityId;
         public final JSONObject payload;
+        /**
+         * 可选的「本地米家转发」目标（v206）：命中后除发 HA 外，还经跨进程命令让米家 App
+         * 借宿主 API 驱动真设备。格式：
+         * <pre>
+         * {"did":"假设备did","key":"2:1","kind":"property|action","value":true}
+         * </pre>
+         * did 填假设备 did，米家进程据此找到 forwardDid/forwardMap，按 key 查转发规则。
+         * value 可选（属性写入值 / 动作按值分派用）。为 null 时只走默认透传。
+         */
+        public final JSONObject localForward;
 
-        Rule(String phrase, String service, String entityId, JSONObject payload) {
+        Rule(String phrase, String service, String entityId, JSONObject payload,
+             JSONObject localForward) {
             this.phrase = phrase;
             this.service = service;
             this.entityId = entityId;
             this.payload = payload;
+            this.localForward = localForward;
         }
 
+        public boolean hasLocalForward() {
+            return localForward != null && localForward.optString("did", "").trim().length() > 0;
+        }
+
+        /** HA 三要素齐全才算一条有效的 HA 指令；只有 localForward 的口令也能独立成立。*/
         public boolean valid() {
-            return phrase != null && !phrase.trim().isEmpty()
-                    && service != null && !service.trim().isEmpty()
+            if (phrase == null || phrase.trim().isEmpty()) return false;
+            boolean ha = service != null && !service.trim().isEmpty()
                     && entityId != null && !entityId.trim().isEmpty();
+            return ha || hasLocalForward();
         }
     }
 
@@ -76,14 +96,18 @@ public final class VoiceRuleStore {
         public final long dedupMs;
         public final List<Rule> rules;
         public final String source;
+        /** 自定义设备别名：规范词 -> 其它叫法（v201）。 */
+        public final Map<String, List<String>> aliases;
 
-        Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules, String source) {
+        Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules,
+               String source, Map<String, List<String>> aliases) {
             this.enabled = enabled;
             this.minLen = minLen;
             this.maxLen = maxLen;
             this.dedupMs = dedupMs;
             this.rules = rules;
             this.source = source;
+            this.aliases = aliases;
         }
     }
 
@@ -109,7 +133,8 @@ public final class VoiceRuleStore {
             source = Consts.SOURCE_MIRROR;
         }
         if (json == null) {
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), Consts.SOURCE_NONE);
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
+                    Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>());
         }
         try {
             JSONObject o = new JSONObject(json);
@@ -124,18 +149,150 @@ public final class VoiceRuleStore {
                     JSONObject r = arr.optJSONObject(i);
                     if (r == null) continue;
                     JSONObject payload = r.optJSONObject("payload");
+                    JSONObject lf = r.optJSONObject("localForward");
                     rules.add(new Rule(
                             r.optString("phrase", ""),
                             r.optString("service", ""),
                             r.optString("entityId", ""),
-                            payload == null ? new JSONObject() : payload));
+                            payload == null ? new JSONObject() : payload,
+                            lf));
                 }
             }
-            Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size());
-            return new Config(enabled, minLen, maxLen, dedupMs, rules, source);
+            Map<String, List<String>> aliases = readAliases(o);
+            Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size()
+                    + " aliases=" + aliases.size());
+            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases);
         } catch (Throwable t) {
             Log.w("语音口令表解析失败: " + t);
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source);
+            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
+                    new LinkedHashMap<String, List<String>>());
+        }
+    }
+
+    /** 只读取当前别名表（供设备编辑页做冲突检测用，不触发写镜像）。 */
+    public static Map<String, List<String>> aliases(Context ctx) {
+        return read(ctx).aliases;
+    }
+
+    /** 解析顶层 aliases：{"除醛仪": ["除全仪","空气净化器"], ...}，兼容数组与单个字符串。 */
+    private static Map<String, List<String>> readAliases(JSONObject o) {
+        Map<String, List<String>> out = new LinkedHashMap<String, List<String>>();
+        JSONObject a = o.optJSONObject("aliases");
+        if (a == null) return out;
+        java.util.Iterator<String> keys = a.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            if (k == null || k.trim().isEmpty()) continue;
+            List<String> vals = new ArrayList<String>();
+            Object v = a.opt(k);
+            if (v instanceof JSONArray) {
+                JSONArray arr = (JSONArray) v;
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "").trim();
+                    if (!s.isEmpty()) vals.add(s);
+                }
+            } else if (v != null) {
+                String s = String.valueOf(v).trim();
+                if (!s.isEmpty()) vals.add(s);
+            }
+            out.put(k.trim(), vals);
+        }
+        return out;
+    }
+
+    /**
+     * 在当前 voice.json 里更新 aliases 字段并写回（保留 rules 及其它字段原样）。
+     * 界面里改别名走这里，不动口令表本身。
+     */
+    public static boolean saveAliases(Context ctx, Map<String, List<String>> aliases) {
+        String json = null;
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        if (root != null) json = root;
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        try {
+            JSONObject o = new JSONObject(json == null ? "{}" : json);
+            JSONObject a = new JSONObject();
+            for (Map.Entry<String, List<String>> e : aliases.entrySet()) {
+                if (e.getKey() == null || e.getKey().trim().isEmpty()) continue;
+                if (e.getValue() == null || e.getValue().isEmpty()) continue;
+                JSONArray arr = new JSONArray();
+                for (String s : e.getValue()) if (s != null && !s.trim().isEmpty()) arr.put(s.trim());
+                if (arr.length() > 0) a.put(e.getKey().trim(), arr);
+            }
+            // 没有别名时移除字段而不是留个空 {}，避免脏数据
+            if (a.length() > 0) o.put("aliases", a);
+            else o.remove("aliases");
+            boolean ok = write(ctx, o.toString());
+            if (ok) {
+                ConfigChannel.writeRootFile(FILE_VOICE, o.toString()); // root 优先级最高，同步更新
+                notifyChanged(ctx);
+            }
+            return ok;
+        } catch (Throwable t) {
+            Log.w("保存别名失败: " + t);
+            return false;
+        }
+    }
+
+    /**
+     * 删除一台假设备时，顺手清掉 voice.json 里跟它绑定的内容：
+     * ① 指向该 did 的本地米家转发口令（localForward.did）；
+     * ② 以该设备名为键的别名组。
+     * HA 规则（service+entityId）不按设备记 did，无法可靠归属，保留不动。
+     * 返回是否发生了写回。
+     */
+    public static boolean removeForDevice(Context ctx, String did, String deviceName) {
+        if (ctx == null) return false;
+        String json = null;
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        if (root != null) json = root;
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        if (json == null) return false;
+        try {
+            JSONObject o = new JSONObject(json);
+            boolean changed = false;
+
+            // ① localForward.did 指向这台设备的口令
+            JSONArray rules = o.optJSONArray("rules");
+            if (rules != null && did != null && !did.trim().isEmpty()) {
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < rules.length(); i++) {
+                    Object item = rules.opt(i);
+                    JSONObject r = item instanceof JSONObject ? (JSONObject) item : null;
+                    JSONObject lf = r == null ? null : r.optJSONObject("localForward");
+                    String lfDid = lf == null ? null : lf.optString("did", "");
+                    if (did.trim().equals(lfDid)) {
+                        changed = true;   // 丢弃这条
+                    } else {
+                        kept.put(item);
+                    }
+                }
+                if (changed) o.put("rules", kept);
+            }
+
+            // ② 别名表里以设备名为键的组
+            if (deviceName != null && !deviceName.trim().isEmpty()) {
+                JSONObject aliases = o.optJSONObject("aliases");
+                if (aliases != null && aliases.has(deviceName.trim())) {
+                    aliases.remove(deviceName.trim());
+                    changed = true;
+                    if (aliases.length() == 0) o.remove("aliases");
+                    else o.put("aliases", aliases);
+                }
+            }
+
+            if (!changed) return false;
+            boolean ok = write(ctx, o.toString());
+            if (ok) {
+                ConfigChannel.writeRootFile(FILE_VOICE, o.toString());
+                notifyChanged(ctx);
+            }
+            return ok;
+        } catch (Throwable t) {
+            Log.w("删除设备清理语音配置失败: " + t);
+            return false;
         }
     }
 

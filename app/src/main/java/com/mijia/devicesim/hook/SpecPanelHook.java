@@ -165,6 +165,29 @@ public final class SpecPanelHook {
                 Object want = XposedHelpers.callMethod(pp, "getValue");
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 Context ctx = DeviceListHook.context();
+
+                // 夺舍转发（v205 主动下发）：按值分派到真设备动作
+                com.mijia.devicesim.bridge.ForwardBridge.ActiveRule ar =
+                        com.mijia.devicesim.bridge.ForwardBridge.activeRuleFor(dev, siid, piid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, want);
+                if (ar != null && com.mijia.devicesim.bridge.ForwardBridge.fire(ctx, ar)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.propKey(siid, piid) + "=" + brief(want),
+                            com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
+                    succeed(param.args[2], pp);
+                    param.setResult(null);
+                    return;
+                }
+                // 夺舍转发（同构设备）：改写参数 did/编号后放行米家原生链路驱动真设备。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, piid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(pp, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.propKey(siid, piid), fr);
+                    return;
+                }
+
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 succeed(param.args[2], pp);
@@ -189,6 +212,32 @@ public final class SpecPanelHook {
                 if (dev == null) return;
                 int siid = intOf(ap, "getSiid");
                 int aiid = intOf(ap, "getAiid");
+
+                // 夺舍转发（v205 主动下发）：动作翻译成真设备的另一个 action
+                Object actIn = null;
+                try { actIn = XposedHelpers.callMethod(ap, "getIn"); } catch (Throwable ignored) { }
+                com.mijia.devicesim.bridge.ForwardBridge.ActiveRule ar =
+                        com.mijia.devicesim.bridge.ForwardBridge.activeRuleFor(dev, siid, aiid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, actIn);
+                if (ar != null && com.mijia.devicesim.bridge.ForwardBridge.fire(
+                        DeviceListHook.context(), ar)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(DeviceListHook.context(), dev, did,
+                            Consts.actionKey(siid, aiid),
+                            com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
+                    succeed(param.args[2], ap);
+                    param.setResult(null);
+                    return;
+                }
+                // 夺舍转发（同构设备）：动作改参数 did/编号后放行米家原生链路驱动真设备。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, aiid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(ap, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(DeviceListHook.context(), dev, did,
+                            Consts.actionKey(siid, aiid), fr);
+                    return;
+                }
+
                 // 动作的副作用（比如 toggle 翻转开关）能推出来的就顺手推，推不出来就只回成功
                 applyActionEffect(dev, did, siid, aiid, ap);
                 // 米家 -> HA：动作也下发（toggle 翻转的开关状态由 applyActionEffect 写入后带上）。

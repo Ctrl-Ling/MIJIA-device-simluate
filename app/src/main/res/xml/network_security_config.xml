@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- 允许 HTTP 明文：HA 连接地址是 http://IP:8123，
+         禁用明文会让管理 App 进程的「测试连接」和 HA 请求被系统拦截（米家进程不受此配置影响）。 -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

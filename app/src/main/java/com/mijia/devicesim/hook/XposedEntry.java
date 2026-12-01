@@ -174,6 +174,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ConfigRepository.init(ctx);
             DeviceStateStore.init(ctx);
             com.mijia.devicesim.bridge.HaBridge.init(ctx);
+            // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
+            com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

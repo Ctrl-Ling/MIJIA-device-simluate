@@ -755,6 +755,65 @@ public final class HaBridge {
         return s.length() > 120 ? s.substring(0, 120) : s;
     }
 
+    /* ---------- 连接测试（给管理界面「测试连接」按钮用） ---------- */
+
+    /** 测试结果：ok 是否连通并认证通过；code HTTP 码（0=网络层失败）；detail 给用户看的说明。 */
+    public static final class TestResult {
+        public final boolean ok;
+        public final int code;
+        public final String detail;
+        public TestResult(boolean ok, int code, String detail) {
+            this.ok = ok;
+            this.code = code;
+            this.detail = detail;
+        }
+    }
+
+    /**
+     * 用传入的地址/令牌直接测 HA 连接——刻意不依赖 sBaseUrl/sToken，
+     * 因为管理 App 进程里这两个全局量没初始化，且用户可能还没保存输入框里的新值。
+     * GET /api/ 是 HA 认证探针：200=通且令牌有效，401=令牌错，404=地址不是 HA。
+     * 同步方法，调用方必须在子线程执行。
+     */
+    public static TestResult testConnection(String baseUrl, String token) {
+        if (baseUrl == null || baseUrl.trim().isEmpty())
+            return new TestResult(false, 0, "请先填 HA 地址");
+        if (token == null || token.trim().isEmpty())
+            return new TestResult(false, 0, "请先填长期访问令牌");
+        String url = baseUrl.trim();
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(url + "/api/").openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(3500);
+            c.setReadTimeout(3500);
+            c.setDoInput(true);
+            c.setUseCaches(false);
+            c.setRequestProperty("Authorization", "Bearer " + token.trim());
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            if (code >= 200 && code < 300) {
+                return new TestResult(true, code, "连接成功 · 令牌有效（HTTP " + code + "）");
+            }
+            if (code == 401 || code == 403) {
+                return new TestResult(false, code, "令牌无效（HTTP " + code + "）——请重新生成长期访问令牌");
+            }
+            if (code == 404) {
+                return new TestResult(false, code, "地址不是 Home Assistant（HTTP 404）——检查端口是否为 8123");
+            }
+            return new TestResult(false, code, "HA 返回 HTTP " + code);
+        } catch (Throwable t) {
+            String m = t.getMessage();
+            if (m == null || m.trim().isEmpty()) m = String.valueOf(t);
+            String hint = m.length() > 90 ? m.substring(0, 90) : m;
+            return new TestResult(false, 0, "连不上：" + hint);
+        } finally {
+            close(c);
+        }
+    }
+
     /* ---------- tiny HTTP helper ---------- */
 
     private static HttpURLConnection open(String method, String path, String body) throws Exception {

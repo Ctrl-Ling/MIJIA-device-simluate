@@ -137,10 +137,58 @@ public final class CallLog {
         fh.removeCallbacksAndMessages(null);
         fh.postDelayed(() -> {
             try {
-                ConfigChannel.writeCallLog(ctx, snapshotJson());
+                // 多进程合并：米家主进程 / pushservice / 小爱进程各自持有一份内存流水，
+                // 若各自整份覆盖写回，后写的会把别人的记录冲掉（真机日志里只剩 INJECT 就是这个原因）。
+                // 写回前先读 Provider 里现有的记录，按 (ts+op+did+key+in) 去重合并后再写。
+                String merged = mergeWithStored(ctx, snapshotJson());
+                ConfigChannel.writeCallLog(ctx, merged);
             } catch (Throwable t) {
                 Log.v("调用流水写回失败: " + t);
             }
         }, 800L);
+    }
+
+    /** 把本进程流水与 Provider 里已有的流水按唯一键合并，新的在前，最多 CAP 条。 */
+    private static String mergeWithStored(Context ctx, String mineJson) {
+        try {
+            java.util.LinkedHashMap<String, JSONObject> byKey = new java.util.LinkedHashMap<>();
+            // 先放已有的（其它进程写的），再放本进程的；同键以本进程为准覆盖
+            String stored = ConfigChannel.readCallLog(ctx);
+            collect(byKey, stored);
+            collect(byKey, mineJson);
+            java.util.List<JSONObject> list = new java.util.ArrayList<>(byKey.values());
+            java.util.Collections.sort(list, new java.util.Comparator<JSONObject>() {
+                @Override
+                public int compare(JSONObject a, JSONObject b) {
+                    long ta = a.optLong("ts", 0), tb = b.optLong("ts", 0);
+                    return tb > ta ? 1 : (tb < ta ? -1 : 0);
+                }
+            });
+            JSONArray out = new JSONArray();
+            int n = 0;
+            for (JSONObject o : list) {
+                if (n++ >= CAP) break;
+                out.put(o);
+            }
+            return out.toString();
+        } catch (Throwable t) {
+            return mineJson;  // 合并失败就用本进程的，至少不丢
+        }
+    }
+
+    private static void collect(java.util.Map<String, JSONObject> byKey, String json) {
+        if (json == null || json.trim().isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String k = o.optLong("ts", 0) + "|" + o.optString("op", "")
+                        + "|" + o.optString("did", "") + "|" + o.optString("key", "")
+                        + "|" + o.optString("in", "");
+                byKey.put(k, o);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

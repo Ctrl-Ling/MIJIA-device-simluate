@@ -225,6 +225,35 @@ public final class HostApiPanelHook {
                 int siid = intOf(pp, "getSiid");
                 int piid = intOf(pp, "getPiid");
                 Object want = XposedHelpers.callMethod(pp, "getValue");
+
+                // 夺舍转发（v205 主动下发）：异构设备按值分派——如晾衣机 2:3 写 1=上升、
+                // 写 2=下降，分别转成真射频控制器的 A/B 键 action（带控制器编号入参）。
+                com.mijia.devicesim.bridge.ForwardBridge.ActiveRule ar =
+                        com.mijia.devicesim.bridge.ForwardBridge.activeRuleFor(
+                                dev, siid, piid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, want);
+                if (ar != null) {
+                    if (com.mijia.devicesim.bridge.ForwardBridge.fire(ctx, ar)) {
+                        com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                                Consts.propKey(siid, piid) + "=" + brief(want),
+                                com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
+                        // 消费事件：命令已由米家原生链路发给真设备，不再改本地状态
+                        succeed(param.args[2], pp);
+                        param.setResult(null);
+                        return;
+                    }
+                }
+                // 夺舍转发（同构设备）：把参数 did/编号改成真设备后放行原方法。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, piid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(pp, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.propKey(siid, piid), fr);
+                    // 放行原方法 param.args[1]（已被改写）→ 米家自己下发到真设备
+                    return;
+                }
+
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 setValueIn(pp, stored);
@@ -253,6 +282,32 @@ public final class HostApiPanelHook {
                 Context ctx = DeviceListHook.context();
                 int siid = intOf(ap, "getSiid");
                 int aiid = intOf(ap, "getAiid");
+
+                // 夺舍转发（v205 主动下发）：动作也可翻译成真设备的另一个 action
+                Object actIn = null;
+                try { actIn = XposedHelpers.callMethod(ap, "getIn"); } catch (Throwable ignored) { }
+                com.mijia.devicesim.bridge.ForwardBridge.ActiveRule ar =
+                        com.mijia.devicesim.bridge.ForwardBridge.activeRuleFor(
+                                dev, siid, aiid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, actIn);
+                if (ar != null && com.mijia.devicesim.bridge.ForwardBridge.fire(ctx, ar)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.actionKey(siid, aiid),
+                            com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
+                    succeed(param.args[2], ap);
+                    param.setResult(null);
+                    return;
+                }
+                // 夺舍转发（同构设备）：改参数 did/编号后放行米家原生链路驱动真设备。
+                com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                        com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, aiid,
+                                com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION);
+                if (fr != null && com.mijia.devicesim.bridge.ForwardBridge.rewrite(ap, fr, did)) {
+                    com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
+                            Consts.actionKey(siid, aiid), fr);
+                    return;
+                }
+
                 SpecPanelHook.applyActionEffect(dev, did, siid, aiid, ap);
                 com.mijia.devicesim.bridge.HaBridge.onAction(ctx, did, siid, aiid);
                 succeed(param.args[2], ap);

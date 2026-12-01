@@ -4,25 +4,34 @@
  */
 package com.mijia.devicesim.ui;
 
-import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 
+import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.voice.AliasUtil;
 import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 
@@ -54,11 +63,11 @@ import java.util.Set;
  */
 public class VoiceRulesActivity extends AppCompatActivity {
 
-    private static final int C_BG = Color.parseColor("#F5F6F8");
-    private static final int C_TEXT = Color.parseColor("#222222");
-    private static final int C_SUB = Color.parseColor("#666666");
-    private static final int C_ACCENT = Color.parseColor("#2E7D32");
-    private static final int C_WARN = Color.parseColor("#C62828");
+    // 统一走模块液态玻璃色板：跟编辑页/详情页同一套 ink/accent，不再各页一套灰白。
+    private int C_TEXT;   // ink
+    private int C_SUB;    // ink_muted
+    private int C_ACCENT; // accent_deep
+    private int C_WARN;   // call_set
 
     /** 房间词：出现在口令开头时抽出来放到「房间：」行，主体归一为设备族。*/
     private static final String[] ROOM_WORDS = {
@@ -105,8 +114,14 @@ public class VoiceRulesActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setTitle("语音指令表");
 
+        // 与模块其余页面共用同一套色板（见 colors.xml）
+        C_TEXT = ContextCompat.getColor(this, R.color.ink);
+        C_SUB = ContextCompat.getColor(this, R.color.ink_muted);
+        C_ACCENT = ContextCompat.getColor(this, R.color.accent_deep);
+        C_WARN = ContextCompat.getColor(this, R.color.call_set);
+
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(C_BG);
+        sv.setBackgroundResource(R.drawable.bg_liquid);
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(14);
@@ -139,18 +154,22 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
         VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);
 
-        // ---- 状态卡 ----
+        // ---- 状态卡：灰标签 + 深色值，跟编辑页字段行同一套层次 ----
         LinearLayout card = card();
         TextView title = text("状态", 16, true, C_TEXT);
         card.addView(title);
-        card.addView(text(line("启用", cfg.enabled ? "是" : "否"), 14, false, C_TEXT));
-        card.addView(text(line("口令条数", String.valueOf(cfg.rules.size())), 14, false, C_TEXT));
-        card.addView(text(line("配置来源", sourceName(cfg.source)), 14, false, C_TEXT));
-        card.addView(text(line("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；动词前置或后置都识别；开与关、温度数字严格区分）"),
-                14, false, C_TEXT));
-        card.addView(text(line("HA 连接", haStatus()), 14, false, C_TEXT));
-        card.addView(text("文件：/data/local/tmp/mijia_devicesim/voice.json", 12, false, C_SUB));
+        card.addView(kv("启用", cfg.enabled ? "是" : "否"));
+        card.addView(kv("口令条数", String.valueOf(cfg.rules.size())));
+        card.addView(kv("配置来源", sourceName(cfg.source)));
+        card.addView(kv("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；动词前置或后置都识别；开与关、温度数字严格区分）"));
+        card.addView(kv("HA 连接", haStatus()));
+        card.addView(kv("自定义别名", cfg.aliases.isEmpty() ? "无"
+                : cfg.aliases.size() + " 组设备"));
+        card.addView(kv("文件", "/data/local/tmp/mijia_devicesim/voice.json", 12));
         mList.addView(card);
+
+        // ---- 设备别名（v201）----
+        mList.addView(aliasCard(cfg));
 
         // ---- 实测诊断 ----
         mList.addView(section("实测诊断（喊话后看这里）"));
@@ -671,10 +690,194 @@ public class VoiceRulesActivity extends AppCompatActivity {
                     + "检查 HA 地址/令牌和 HA 是否可达。";
             color = C_WARN;
         }
-        tv.setText(verdict + "\n\n抓到文本 " + asr + " 次 / 命中 " + voice
+        // 只有结论首句带状态色（成功绿/失败红），明细走深色，跟编辑页正文一个层次
+        String rest = "\n\n抓到文本 " + asr + " 次 / 命中 " + voice
                 + " 次 / 下发成功 " + ok + " 次 / 其中模糊命中 " + fuzzy + " 次\n\n"
-                + (sb.length() == 0 ? "（暂无语音记录，先对小爱说一句口令再回来看）" : sb.toString()));
-        tv.setTextColor(color);
+                + (sb.length() == 0 ? "（暂无语音记录，先对小爱说一句口令再回来看）" : sb.toString());
+        SpannableString out = new SpannableString(verdict + rest);
+        out.setSpan(new ForegroundColorSpan(color), 0, verdict.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        out.setSpan(new ForegroundColorSpan(C_TEXT), verdict.length(), out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        out.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, verdict.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        tv.setText(out);
+    }
+
+    /**
+     * 设备别名卡（v201）：显示已配置的「规范词 → 叫法」，并给出编辑入口。
+     * 编辑用纯文本，一行一组：{@code 设备名=别名1,别名2}。规范词建议用口令表里的设备族名。
+     */
+    private LinearLayout aliasCard(final VoiceRuleStore.Config cfg) {
+        LinearLayout c = card();
+        c.addView(text("设备别名（喊别名也能命中）", 15, true, C_TEXT));
+        TextView hint = text("提示：更推荐在「已注入设备 → 编辑设备」里为每台设备单独填别名，"
+                + "那里会自动检查跟别的设备重名。此处仍可批量编辑；序号与设备表顺序一致。", 12, false, C_SUB);
+        hint.setPadding(0, dp(6), 0, dp(4));
+        c.addView(hint);
+
+        // 总表顺序 = 当前设备表顺序（首页排序会落库到 cfg.devices，这里直接用它的列表顺序），
+        // 每台设备单独一行并带序号；不在设备表里的历史别名统一排到末尾，用「·」标记。
+        List<AliasLine> lines = orderedAliasLines(cfg);
+        if (lines.isEmpty()) {
+            c.addView(text("还没有别名。比如给「除醛仪」加叫法：除醛仪=除全仪,空气净化器，"
+                    + "之后喊「打开空气净化器」就能命中原来的口令。", 13, false, C_SUB));
+        } else {
+            for (AliasLine line : lines) c.addView(aliasRow(line));
+        }
+
+        // 预填当前别名为可编辑文本：一行一台设备，顺序与设备表一致，改完直接保存
+        StringBuilder sb = new StringBuilder();
+        for (AliasLine line : lines) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line.canon).append('=').append(join(line.vals, ","));
+        }
+        final EditText input = new EditText(this);
+        input.setText(sb.toString());
+        input.setTextSize(13);
+        input.setTextColor(C_TEXT);
+        input.setHintTextColor(C_SUB);
+        input.setHint("设备名=别名1,别名2（每行一组，顺序同设备表）");
+        // 每台设备一行：保险起见显式放开多行，别让软键盘的换行把两台设备并成一组
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setSingleLine(false);
+        input.setHorizontallyScrolling(false);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        // 全圆角药丸输入框：跟编辑页每一格用同一张底（bg_glass_pill_input），不再是一块方角白框
+        input.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = dp(6);
+        input.setLayoutParams(inputLp);
+        c.addView(input);
+
+        Button edit = button("保存别名");
+        edit.setOnClickListener(v -> saveAliasesFromInput(input));
+        // 别名卡是垂直 LinearLayout：用 MATCH_PARENT 宽度，别用 weight(1f)
+        // （weight 参数是给横向按钮栏的，垂直布局里会把按钮压成 0 高度导致看不见）
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        editLp.topMargin = dp(12); // 跟输入框拉开，参考卡片内各字段之间的间隔
+        edit.setLayoutParams(editLp);
+        c.addView(edit);
+        return c;
+    }
+
+    /** 总表的一行：一台设备 + 它的别名；mark 是设备表序号，「·」表示不在设备表里的历史别名。 */
+    private static final class AliasLine {
+        final String mark;
+        final String canon;
+        final List<String> vals;
+
+        AliasLine(String mark, String canon, List<String> vals) {
+            this.mark = mark;
+            this.canon = canon;
+            this.vals = vals;
+        }
+    }
+
+    /**
+     * 按设备表当前顺序整理别名行。首页排序会直接改 cfg.devices 的顺序并落库，
+     * 所以这里遍历 devices 的列表顺序，就是用户现在看到的设备表顺序；不在表里的别名排末尾。
+     */
+    private List<AliasLine> orderedAliasLines(VoiceRuleStore.Config cfg) {
+        List<AliasLine> out = new ArrayList<>();
+        Set<String> used = new LinkedHashSet<>();
+        SimConfig devCfg = ConfigRepository.current();
+        List<SimDevice> devices = devCfg == null ? new ArrayList<>() : devCfg.devices;
+        int pos = 0;
+        for (SimDevice d : devices) {
+            if (d == null) continue;
+            pos++;
+            String name = d.name == null ? "" : d.name.trim();
+            if (name.isEmpty()) continue;
+            List<String> vals = cfg.aliases.get(name);
+            String key = name;
+            if (vals == null || vals.isEmpty()) {
+                // 兼容 # 前缀：分设备编辑存的是 dev.name，这里两种名字都认
+                String plain = SimDevice.plainName(d.name, "");
+                if (!plain.isEmpty()) {
+                    vals = cfg.aliases.get(plain);
+                    key = plain;
+                }
+            }
+            if (vals == null || vals.isEmpty()) continue;
+            out.add(new AliasLine(String.valueOf(pos), name, vals));
+            used.add(key);
+        }
+        for (Map.Entry<String, List<String>> e : cfg.aliases.entrySet()) {
+            if (!used.contains(e.getKey())) out.add(new AliasLine("·", e.getKey(), e.getValue()));
+        }
+        return out;
+    }
+
+    /** 别名总表的一行：序号绿加粗、设备名灰、别名深色；长别名由 TextView 自然换行。 */
+    private TextView aliasRow(AliasLine line) {
+        boolean orphan = "·".equals(line.mark);
+        String mark = orphan ? "·" : line.mark + ".";
+        String prefix = mark + " " + line.canon + "：";
+        SpannableString s = new SpannableString(prefix + join(line.vals, "、"));
+        s.setSpan(new ForegroundColorSpan(orphan ? C_SUB : C_ACCENT), 0, mark.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, mark.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(C_SUB), mark.length(), prefix.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(C_TEXT), prefix.length(), s.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextSize(13);
+        tv.setLineSpacing(dp(2), 1.15f);
+        tv.setPadding(0, dp(3), 0, dp(3));
+        return tv;
+    }
+
+    /** 解析输入框的「设备名=别名1,别名2」文本并保存；保存后重画。 */
+    private void saveAliasesFromInput(android.widget.EditText input) {
+        String raw = input.getText() == null ? "" : input.getText().toString();
+        Map<String, List<String>> aliases = new LinkedHashMap<>();
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int eq = s.indexOf('=');
+            if (eq <= 0) continue;
+            String key = s.substring(0, eq).trim();
+            String rest = s.substring(eq + 1).trim();
+            if (key.isEmpty() || rest.isEmpty()) continue;
+            // 中英文逗号、顿号、分号都当分隔符，去重保序
+            List<String> vals = AliasUtil.splitAliases(rest);
+            if (!vals.isEmpty()) aliases.put(key, vals);
+        }
+        // 批量保存也做一次跨设备冲突检测，提醒用户（不阻断，批量表本就允许手工维护）
+        SimConfig cfg = ConfigRepository.current();
+        StringBuilder warn = new StringBuilder();
+        for (Map.Entry<String, List<String>> e : aliases.entrySet()) {
+            List<AliasUtil.Conflict> cs = AliasUtil.findConflicts(
+                    cfg == null ? new ArrayList<>() : cfg.devices, null, e.getKey(), e.getValue(), aliases);
+            for (AliasUtil.Conflict c : cs) {
+                if (!"本机同名".equals(c.kind) && warn.indexOf(c.detail) < 0) {
+                    if (warn.length() > 0) warn.append('\n');
+                    warn.append(c.detail);
+                }
+            }
+        }
+        if (warn.length() > 0) {
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("别名有重复")
+                    .setMessage(warn.toString() + "\n\n仍按当前内容保存？")
+                    .setPositiveButton("保存", (d, w) -> persistAliases(aliases))
+                    .setNegativeButton("返回修改", null)
+                    .show();
+            return;
+        }
+        persistAliases(aliases);
+    }
+
+    private void persistAliases(Map<String, List<String>> aliases) {
+        boolean ok = VoiceRuleStore.saveAliases(this, aliases);
+        Toast.makeText(this, ok ? "别名已保存，对小爱喊一次试试" : "保存失败（配置未就绪）",
+                Toast.LENGTH_LONG).show();
+        if (ok) render();
     }
 
     private void regenerate() {
@@ -697,8 +900,22 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
     // ---------- UI 辅助 ----------
 
-    private String line(String k, String v) {
-        return k + "：" + v;
+    /** 字段行：标签灰、值深色。跟编辑页「型号 / 接入类型」那类字段一个观感。 */
+    private TextView kv(String k, String v) {
+        return kv(k, v, 14);
+    }
+
+    private TextView kv(String k, String v, int sp) {
+        SpannableString s = new SpannableString(k + "：" + v);
+        int colon = k.length() + 1;
+        s.setSpan(new ForegroundColorSpan(C_SUB), 0, colon, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(C_TEXT), colon, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextSize(sp);
+        tv.setLineSpacing(dp(2), 1.15f);
+        tv.setPadding(0, dp(3), 0, dp(3));
+        return tv;
     }
 
     private String sourceName(String source) {
@@ -725,8 +942,9 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackgroundColor(Color.WHITE);
-        int p = dp(12);
+        // 跟设备编辑页表单卡用同一张底：bg_glass_card_faint（更透，能透出背景色斑）
+        c.setBackgroundResource(R.drawable.bg_glass_card_faint);
+        int p = dp(14);
         c.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -739,8 +957,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
         TextView tv = text(title, 15, true, C_SUB);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(8);
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(6);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -755,10 +973,17 @@ public class VoiceRulesActivity extends AppCompatActivity {
         return tv;
     }
 
+    /** 药丸按钮：跟编辑页保存/取消/选房间同一套玻璃皮肤。手动设背景与字色，避免不同机型 defStyle 差异。 */
     private Button button(String s) {
         Button b = new Button(this);
         b.setText(s);
         b.setTextSize(13);
+        b.setBackgroundResource(R.drawable.bg_glass_pill);
+        b.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
+        b.setAllCaps(false);
+        b.setMinHeight(dp(40));
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setStateListAnimator(null);
         return b;
     }
 
