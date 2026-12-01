@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 08:37:38 +08:00
+ * Last Modified At: 2026-12-01 14:18:20 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -225,10 +225,10 @@ public final class DeviceAcceptor {
         }
         String beanModel = model == null ? modelOf(bean) : model;
         if (beanModel != null && (d.model == null || d.model.isEmpty())) d.model = beanModel;
-        // 走米家「添加设备」落地时也得带「#」前缀；用户自己改过的名字不覆盖
+        // 走米家「添加设备」落地的新设备带「#」前缀；用户自己改过的名字不覆盖
         if (d.name == null || d.name.trim().isEmpty()) {
             String human = humanNameOf(bean);
-            d.name = SimDevice.plainName(human, beanModel == null || beanModel.isEmpty() ? did : beanModel);
+            d.name = SimDevice.taggedName(human, beanModel == null || beanModel.isEmpty() ? did : beanModel);
         }
         if (d.token == null || d.token.isEmpty()) d.token = SimDevice.newToken();
         if (d.mac == null || d.mac.isEmpty()) d.mac = SimDevice.newMac();

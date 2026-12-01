@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 08:41:15 +08:00
+ * Last Modified At: 2026-12-01 14:42:25 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -332,8 +332,10 @@ public final class ScanPageHook {
                 Object r = param.getResult();
                 if (!(r instanceof String)) return;
                 String title = ((String) r).trim();
-                // 默认不带 # 前缀；若老版本已加过则去掉，扫描页显示名与落库名统一
-                if (title.startsWith(SimDevice.NAME_PREFIX)) param.setResult(title.substring(1).trim());
+                // 模拟设备卡片一律带 # 前缀；已经带过的不重复加，真空串不动
+                if (!title.isEmpty() && !title.startsWith(SimDevice.NAME_PREFIX)) {
+                    param.setResult(SimDevice.NAME_PREFIX + title);
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -435,19 +437,23 @@ public final class ScanPageHook {
                 }
             }
         }
-        if (d == null) {
+        // 注意：向导现场合成的 RequestedModel 记录本身不是 null，但它还没进清单，
+        // 这时必须按「清单里有没有」判断是不是新添加，否则名字会漏掉 # 前缀。
+        boolean fresh = d == null || cfg.findByDid(d.did) == null;
+        if (fresh) {
             d = new SimDevice();
             d.model = model;
             d.did = SimDevice.newDid(didsOf(cfg));
             d.token = SimDevice.newToken();
             d.mac = SimDevice.newMac();
         }
-        // 走米家「添加设备」加进来的这一类统一带「#」前缀：清单里一眼认出是模拟的。
+        // 走米家「添加设备」新加进来的这一类统一带「#」前缀：清单里一眼认出是模拟的。
         // 名字用米家自己的官方中文名（names.bin），拿不到才退 spec 类型名/型号 ——
         // 以前这里直接拿 model 当名字，落库就成了「#mibx5.fridge.bd47m」。
+        // 已经存在的记录（重复添加）保持原名字，不强行补前缀。
         String base = baseNameOf(ctx, model);
         String shown = (d.name == null || d.name.trim().isEmpty()) ? base : d.name.trim();
-        d.name = SimDevice.plainName(shown, model);
+        d.name = fresh ? SimDevice.taggedName(shown, model) : SimDevice.plainName(shown, model);
         d.model = model;
         d.type = Consts.TYPE_WIFI;
         d.enabled = true;

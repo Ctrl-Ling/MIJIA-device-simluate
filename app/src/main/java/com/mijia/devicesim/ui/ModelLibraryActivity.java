@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 09:30:00 +08:00
+ * Last Modified At: 2026-12-01 14:17:10 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -1134,7 +1134,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
         DeviceCatalog.Item item = catalog == null ? null : catalog.find(model);
         String base = item != null && !item.name.isEmpty() ? item.name
                 : (spec == null ? "模拟设备" : spec.category());
-        d.name = SimDevice.plainName(base, model);
+        // 新添加的模拟设备统一带「#」前缀，和其它添加入口保持一致
+        d.name = SimDevice.taggedName(base, model);
         d.type = guessType(spec);
         d.token = SimDevice.newToken();
         d.mac = SimDevice.newMac();

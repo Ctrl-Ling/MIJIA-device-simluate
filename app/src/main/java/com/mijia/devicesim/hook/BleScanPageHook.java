@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 14:26:15 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -259,7 +259,7 @@ public final class BleScanPageHook {
         // 名字同一套命名，一眼分得出这是模拟的那台。拿不到中文名才退回型号。
         String shown = ScanPageHook.baseNameOf(DeviceListHook.context(), model);
         if (shown.isEmpty()) shown = model;
-        shown = SimDevice.plainName(shown, model);
+        shown = SimDevice.taggedName(shown, model);
         HookUtil.setFieldQuiet(group, "model", model);
         HookUtil.setFieldQuiet(group, "mac", mac);
         HookUtil.setFieldQuiet(group, "name", shown);
@@ -470,7 +470,9 @@ public final class BleScanPageHook {
                 }
             }
         }
-        if (d == null) {
+        // 同 Wi-Fi 链路：RequestedModel 记录不是 null 但还没进清单，也算新添加，要补 # 前缀。
+        boolean fresh = d == null || cfg.findByDid(d.did) == null;
+        if (fresh) {
             d = new SimDevice();
             d.model = model;
             d.did = SimDevice.newDid(didsOf(cfg));
@@ -478,7 +480,7 @@ public final class BleScanPageHook {
             d.mac = sFakeMac;
         }
         if (d.mac == null || d.mac.isEmpty()) d.mac = sFakeMac;
-        // 和 Wi-Fi 那条链路一致：落库的名字统一带「#」前缀。
+        // 和 Wi-Fi 那条链路一致：新添加的设备名字统一带「#」前缀，重复添加的保持原样。
         // 页面给的名字、已有名字都只当「用户可读名」用；一旦它其实就是型号（或空），
         // 换成米家官方中文名，别再让「#型号」当设备名。
         String shown = name == null ? "" : name.trim();
@@ -488,7 +490,7 @@ public final class BleScanPageHook {
         if (shown.isEmpty() || shown.equals(model) || shown.equals(SimDevice.NAME_PREFIX + model)) {
             shown = ScanPageHook.baseNameOf(ctx, model);
         }
-        d.name = SimDevice.plainName(shown, model);
+        d.name = fresh ? SimDevice.taggedName(shown, model) : SimDevice.plainName(shown, model);
         d.model = model;
         // 普通型号走蓝牙链路就是 BLE；少数钉死 Wi-Fi 的型号（热水器这类）这里不能盖成 ble，
         // 否则下次读配置还得纠正一遍（纠正规则见 Consts#fixedType）

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 14:15:30 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -24,7 +24,7 @@ public class SimDevice {
 
     public static final int CURRENT_VERSION = 1;
 
-    /** 模拟设备名字的统一前缀：清单里一眼认出是假的，又不挤掉型号名。*/
+    /** 新添加的模拟设备名字前缀：清单里一眼认出是假的，又不挤掉型号名。*/
     public static final String NAME_PREFIX = "#";
 
     /** 保留段 did：9 开头的 10 位数字，见 {@link Consts#SIM_DID_PREFIX}。*/
@@ -74,8 +74,8 @@ public class SimDevice {
     /**
      * 给模拟设备名字打上 {@link #NAME_PREFIX} 前缀。
      *
-     * <p>大白话：以前是「型号名 + 空格 + 模拟设备」，后缀太长还会把型号名挤成省略号；
-     * 现在统一改成名字前面一个「#」，清单里扫一眼就分得出真假。
+     * <p>大白话：新添加的模拟设备名字统一在前面加一个「#」，清单里扫一眼就分得出真假。
+     * 只在新设备落库时调用；老设备 / 用户手改过的名字保持原样，不强行补前缀。
      * 已经带前缀的不重复加（编辑页回填、重复添加都安全），名字为空就用 fallback
      * （一般是型号）顶上 —— 返回的永远是能显示的字符串。
      */
@@ -89,9 +89,8 @@ public class SimDevice {
     /**
      * 落库/显示用的名字：只做 trim + 空值兜底，<b>不加任何前缀</b>。
      *
-     * <p>新设备默认就叫官方中文名（或型号），不再自带 {@link #NAME_PREFIX}。
-     * 用户想要 # 标记可以自己在编辑页敲；{@link #NAME_PREFIX} 仍留在
-     * {@link #taggedName(String, String)} 里给米家自动化场景做身份标记用。
+     * <p>用于编辑页回填 / 老配置读取：名字是用户自己的，不能因为读一次就擅自加前缀。
+     * 新设备落库请用 {@link #taggedName(String, String)}。
      */
     public static String plainName(String name, String fallback) {
         String n = name == null ? "" : name.trim();

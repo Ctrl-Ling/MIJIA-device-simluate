@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 08:37:38 +08:00
+ * Last Modified At: 2026-12-01 14:42:25 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -489,7 +489,10 @@ public final class AddFlowHook {
             json.put("sn", d.did);
             json.put("public_key", "");
             Object bean = factory.invoke(null, json, true);
-            if (bean != null) Log.v("扫描条目已构造: " + d.did + " " + d.model);
+            if (bean != null) {
+                tagEntryName(bean, d);
+                Log.v("扫描条目已构造: " + d.did + " " + d.model);
+            }
             return bean;
         } catch (Throwable t) {
             Log.v("PushBindEntity 构造失败(" + HookUtil.shortMsg(t) + ")，退回克隆");
@@ -536,6 +539,190 @@ public final class AddFlowHook {
         return false;
     }
 
+    /**
+     * 「发现的设备」卡片上的名字不是 JSON 里的，也不是配置里的 {@code d.name}，
+     * 而是 {@code PushBindEntity} 里那个 {@code PluginDeviceInfo} 字段的本地化名。
+     * 11.10.623 的渲染现场（dexdump 实证）：
+     * {@code ChooseConnectDeviceAdapter.getView} 对插件条目调
+     * {@code pushBindEntity.<PluginDeviceInfo>.OooOoO()} 后 {@code setText}，
+     * 而 {@code OooOoO()} 读的就是 {@code PluginDeviceInfo.o0OOo0o}（型号是 {@code OooOo()}）。
+     * 那个对象是全局型号缓存，直接改名会把同型号的真机卡片一起改掉，所以这里
+     * <b>复制一份</b>插件记录、只挂给模拟设备这条条目，再把复制体的名字加上 #；
+     * 型号字段（{@code OooOo()} 读的那一个）绝对不碰。
+     * 字段名对不上就静默跳过：卡片退回原名，注入本身照常。
+     */
+    private static void tagEntryName(Object bean, SimDevice d) {
+        if (bean == null || d == null) return;
+        try {
+            Field infoField = findPluginInfoField(bean);
+            if (infoField == null) {
+                Log.d("条目没有 PluginDeviceInfo 字段，跳过着色: " + d.did);
+                return;
+            }
+            infoField.setAccessible(true);
+            Object info = infoField.get(bean);
+            if (info == null) {
+                Log.d("条目 PluginDeviceInfo 为空，跳过着色: " + d.did);
+                return;
+            }
+
+            Object copy = info.getClass().getDeclaredConstructor().newInstance();
+            copyEveryField(info, copy);
+
+            Field nameField = locateDisplayNameField(copy);
+            if (nameField == null) {
+                Log.d("PluginDeviceInfo 名字字段没对上，卡片保持原名: " + d.did);
+                return;
+            }
+            nameField.setAccessible(true);
+            Object old = nameField.get(copy);
+            String before = old instanceof String ? (String) old : null;
+            String shown = (before == null || before.trim().isEmpty()) ? d.model : before;
+            shown = SimDevice.taggedName(shown, d.model);
+            nameField.set(copy, shown);
+            infoField.set(bean, copy);
+            Log.d("条目展示名已加 #: " + d.did + " '" + before + "' → '" + shown
+                    + "' 字段=" + nameField.getName());
+        } catch (Throwable t) {
+            Log.d("条目展示名加 # 失败(" + d.did + "): " + t.getClass().getName() + " " + t.getMessage());
+        }
+    }
+
+    /** 按类型找条目里那个 {@code PluginDeviceInfo} 字段，字段名混淆了也不影响。*/
+    private static Field findPluginInfoField(Object bean) {
+        Class<?> c = bean.getClass();
+        while (c != null && c != Object.class) {
+            Field[] fields;
+            try {
+                fields = c.getDeclaredFields();
+            } catch (Throwable t) {
+                return null;
+            }
+            for (Field f : fields) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                if (f.getType().getName().endsWith("PluginDeviceInfo")) return f;
+            }
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    /** 上一次探出来的名字字段名；文档型号的 PluginDeviceInfo 字段名各版本都不一样，探一次就够。*/
+    private static volatile String sNameFieldName;
+
+    /**
+     * 现场问出「哪个字段才是卡片上显示的那个名字」。
+     * 字段名不能写死：11.9.705 叫 {@code OooOoOO}，11.10.623 整批改名成了 {@code o0OOo0o} 这一套。
+     *
+     * <p>做法：先按 <b>getter 名</b>精确盯 {@code OooOoO()} —— 11.10.623 的
+     * {@code ChooseConnectDeviceAdapter} 绑卡时 setText 的就是它，返回值直接上屏；
+     * 给拷贝上的每个 String 字段依次塞哨兵值，看哪个字段能让 {@code OooOoO()} 吐出哨兵。
+     * 以后米家把 {@code OooOoO} 也改名了，再退回「任意 getter 能读出哨兵、且原值不像型号」
+     * 的那个字段（型号本身由 {@code OooOo()} 提供，必须保持原样，绝不能选它）。
+     * 只动我们私有拷贝，测完同一轮就复原；真机共享的那份 PluginDeviceInfo 一个字节都不碰。
+     */
+    private static Field locateDisplayNameField(Object copy) {
+        String cached = sNameFieldName;
+        if (cached != null) {
+            Field f = HookUtil.findField(copy.getClass(), cached);
+            if (f != null) return f;
+        }
+        String sentinel = "\u0001mijia.sim.name.probe";
+        List<Method> getters = stringGetters(copy.getClass());
+        Method exact = null;
+        for (Method m : getters) {
+            if ("OooOoO".equals(m.getName())) {
+                exact = m;
+                break;
+            }
+        }
+        Field fallback = null;
+        Class<?> c = copy.getClass();
+        while (c != null && c != Object.class) {
+            Field[] fields;
+            try {
+                fields = c.getDeclaredFields();
+            } catch (Throwable t) {
+                return fallback;
+            }
+            for (Field f : fields) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                if (f.getType() != String.class) continue;
+                Object old;
+                try {
+                    f.setAccessible(true);
+                    old = f.get(copy);
+                    f.set(copy, sentinel);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                boolean hitExact = false;
+                boolean hitAny = false;
+                for (Method m : getters) {
+                    try {
+                        if (!sentinel.equals(m.invoke(copy))) continue;
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    hitAny = true;
+                    if (m == exact) {
+                        hitExact = true;
+                        break;
+                    }
+                    if (exact == null) break;
+                }
+                try {
+                    f.set(copy, old);
+                } catch (Throwable ignored) {
+                }
+                if (hitExact) {
+                    sNameFieldName = f.getName();
+                    Log.d("展示名字段探明(精确 OooOoO) = " + f.getName() + " 原值=" + old);
+                    return f;
+                }
+                if (fallback == null && hitAny && old instanceof String) {
+                    String s = (String) old;
+                    if (!s.trim().isEmpty()
+                            && !com.mijia.devicesim.core.DeviceAcceptor.looksLikeModel(s)) {
+                        fallback = f;
+                    }
+                }
+            }
+            c = c.getSuperclass();
+        }
+        if (fallback != null) {
+            sNameFieldName = fallback.getName();
+            Log.d("展示名字段探明(回退) = " + fallback.getName());
+        }
+        return fallback;
+    }
+
+    /** 类上所有无参 String getter（含继承），探测名字字段用。*/
+    private static List<Method> stringGetters(Class<?> clazz) {
+        List<Method> out = new ArrayList<>();
+        Class<?> c = clazz;
+        while (c != null && c != Object.class) {
+            Method[] methods;
+            try {
+                methods = c.getDeclaredMethods();
+            } catch (Throwable t) {
+                break;
+            }
+            for (Method m : methods) {
+                if (Modifier.isStatic(m.getModifiers())) continue;
+                if (m.getParameterCount() != 0) continue;
+                if (m.getReturnType() != String.class) continue;
+                try {
+                    m.setAccessible(true);
+                } catch (Throwable ignored) {
+                }
+                out.add(m);
+            }
+            c = c.getSuperclass();
+        }
+        return out;
+    }
+
     /* ---------- 退路：照着现有元素克隆 ---------- */
 
     private static Object cloneAs(Object template, SimDevice d) {
@@ -543,6 +730,7 @@ public final class AddFlowHook {
             Object copy = XposedHelpers.newInstance(template.getClass());
             copyEveryField(template, copy);
             applyIdentity(copy, d);
+            tagEntryName(copy, d);
             return copy;
         } catch (Throwable t) {
             Log.v("扫描条目克隆失败(" + template.getClass().getSimpleName() + "): " + HookUtil.shortMsg(t));

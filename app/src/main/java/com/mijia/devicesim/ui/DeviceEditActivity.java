@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 14:17:10 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -104,9 +104,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                 String pickedName = r.getData().getStringExtra(ModelLibraryActivity.EXTRA_PICKED_NAME);
                 if (model != null && !model.isEmpty()) {
                     b.inputModel.setText(model);
-                    // 型号库里带中文名时，顺手把设备名填成「#米家扫地机器人6Pro」
+                    // 型号库里带中文名时，顺手把设备名填成「#米家扫地机器人6Pro」。
+                    // 只有新设备（名字还空着 / 已带 #）才补前缀，老设备用户改过的名字不动。
                     if (pickedName != null && !pickedName.isEmpty()) {
-                        dev.name = SimDevice.plainName(pickedName, pickedName);
+                        String cur = dev.name == null ? "" : dev.name.trim();
+                        dev.name = (cur.isEmpty() || cur.startsWith(SimDevice.NAME_PREFIX))
+                                ? SimDevice.taggedName(pickedName, pickedName)
+                                : SimDevice.plainName(pickedName, pickedName);
                         b.inputName.setText(dev.name);
                     }
                     reloadSpec();

@@ -69,3 +69,4 @@ recon/_res_*.txt
 recon/tca.db
 # 从设备拉回的临时取证 JSON（report/calllog/config 副本）
 .tmp_*.json
+recon/

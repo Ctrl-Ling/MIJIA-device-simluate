@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 14:17:10 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -704,7 +704,7 @@ public class MainActivity extends AppCompatActivity {
         for (SimDevice d : cfg.devices) taken.add(d.did);
         SimDevice d = new SimDevice();
         d.did = SimDevice.newDid(taken);
-        d.name = SimDevice.plainName("模拟设备 " + (cfg.size() + 1), null);
+        d.name = SimDevice.taggedName("模拟设备 " + (cfg.size() + 1), null);
         d.type = Consts.TYPE_WIFI;
         d.token = SimDevice.newToken();
         d.mac = SimDevice.newMac();
@@ -1386,7 +1386,7 @@ public class MainActivity extends AppCompatActivity {
             d.did = SimDevice.newDid(taken);
             d.token = SimDevice.newToken();
             d.mac = SimDevice.newMac();
-            d.name = SimDevice.plainName(d.name, d.model);
+            d.name = SimDevice.taggedName(d.name, d.model);
             d.sort = cfg.size() + 1;
             d.addedAt = System.currentTimeMillis();
             new AlertDialog.Builder(this)
