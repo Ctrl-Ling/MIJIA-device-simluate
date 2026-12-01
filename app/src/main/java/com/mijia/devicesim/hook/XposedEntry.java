@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:53:16 +08:00
+ * Last Modified At: 2026-12-01 15:51:04 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -139,6 +139,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
             BleGatewayStub.install(lpparam);
+            // 门锁这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
+            // 模拟 mac 一律回「已连接」，否则点「添加用户」弹「蓝牙未连接」（见 BleConnectStub）
+            BleConnectStub.install(lpparam);
             // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
             // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
             LockPasswordBypass.install(lpparam);
