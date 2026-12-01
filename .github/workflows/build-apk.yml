@@ -1,0 +1,56 @@
+name: Build Debug APK
+
+# 推送到 main 或手动触发都会在云端编译，并把 APK 挂到本次运行的 Artifacts 上。
+# 下载：Actions → 最新一次 Build Debug APK → Artifacts → mijia-sim-apk
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # ubuntu-latest 已预装 Android SDK，直接用自带的 sdkmanager，
+      # 不依赖第三方 setup-android action（Node 版本升级时容易挂）。
+      - name: Install SDK platform 34 and build-tools
+        run: |
+          SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "SDKROOT=$SDKROOT"
+          SDKMANAGER="$(find "$SDKROOT" -name sdkmanager -type f -perm -u+x 2>/dev/null | head -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDKROOT" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.2'
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Locate APK
+        run: find . -name '*.apk' -type f -print
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mijia-sim-apk
+          path: |
+            build/debug/*.apk
+            app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30

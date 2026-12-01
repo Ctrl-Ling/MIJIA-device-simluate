@@ -68,6 +68,29 @@ final class UiBackend {
         return ActivationProbe.isActive();
     }
 
+    /**
+     * 小爱进程语音 Hook 是否实测工作：读调用流水里 ASR/VOICE 记录条数。
+     * 小爱的 Hook 跑在 com.miui.voiceassist 进程，和米家那份 report 完全独立，
+     * 米家 report 停在旧版不影响语音；所以状态卡必须单独显示这一路。
+     */
+    static int voiceCaptures(Context ctx) {
+        try {
+            String raw = ConfigChannel.readCallLog(ctx);
+            if (raw == null || raw.isEmpty()) return 0;
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            int n = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String op = o.optString("op", "");
+                if ("ASR".equals(op) || "VOICE".equals(op)) n++;
+            }
+            return n;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     /** Provider 是否可达；不可达时界面写不进配置，Hook 侧也读不到。*/
     static boolean providerAlive(Context ctx) {
         return ConfigChannel.providerAlive(ctx);
@@ -111,26 +134,32 @@ final class UiBackend {
      * 数据全部来自 Hook 进程写进 Provider 的报告，界面只是转述，不猜。
      */
     static String hostStatus(Context ctx) {
+        // 本机版本永远显示当前 APK，这是唯一权威；不能用米家 report 里的版本号，
+        // 那份是米家进程启动那一刻的旧 Hook 版本，用户装了新版没重启米家就会一直显示旧号。
+        String mine = moduleVersion(ctx);
+        StringBuilder head = new StringBuilder();
+        head.append("本机模块版本：").append(mine).append("（当前已安装）");
+
         org.json.JSONObject r = hostReport(ctx);
-        if (r == null) return ctx.getString(R.string.msg_host_missing_report);
+        if (r == null) return head.append("\n").append(ctx.getString(R.string.msg_host_missing_report)).toString();
         String source = r.optString("configSource", Consts.SOURCE_NONE);
-        StringBuilder sb = new StringBuilder();
-        sb.append(ctx.getString(R.string.lbl_host_report)).append("：")
+        String reported = r.optString("moduleVersion", "?");
+        StringBuilder sb = new StringBuilder(head);
+        sb.append("\n米家进程 Hook：");
+        if (!"?".equals(mine) && !mine.equals(reported)) {
+            sb.append("报告版本 ").append(reported).append("（旧进程，重启米家后更新为 ")
+                    .append(mine).append("）。此版本差不影响小爱语音。");
+        } else {
+            sb.append("已是当前版本 ").append(reported);
+        }
+        sb.append("\n").append(ctx.getString(R.string.lbl_host_report)).append("：")
                 .append(ctx.getString(R.string.lbl_host_source)).append('=')
                 .append(Labels.sourceText(ctx, source)).append("　")
                 .append(ctx.getString(R.string.lbl_host_devices)).append('=')
                 .append(r.optInt("injectDevices")).append(" 台　")
                 .append("注入开关=").append(r.optInt("injectEnabled", 1) == 1 ? "开" : "关").append("　")
-                .append("正在请求的型号=").append(
-                        r.optString("requestedModel", "").isEmpty() ? "无（没在添加流程里）"
-                                : r.optString("requestedModel")).append("　")
-                .append(ctx.getString(R.string.lbl_process)).append("：").append(r.optString("process")).append("　")
-                .append(ctx.getString(R.string.lbl_version)).append("：").append(r.optString("moduleVersion"));
-        String mine = moduleVersion(ctx);
-        String reported = r.optString("moduleVersion", "?");
-        if (!"?".equals(mine) && !mine.equals(reported)) {
-            sb.append("\n报告来自旧版本 ").append(reported).append("：米家还挂着老模块，完全退出米家再进。");
-        } else if (Consts.SOURCE_NONE.equals(source)) {
+                .append(ctx.getString(R.string.lbl_process)).append("：").append(r.optString("process"));
+        if (Consts.SOURCE_NONE.equals(source)) {
             sb.append('\n').append(ctx.getString(R.string.msg_host_none));
         } else if (Consts.SOURCE_MIRROR.equals(source)) {
             sb.append('\n').append(ctx.getString(R.string.msg_host_mirror));

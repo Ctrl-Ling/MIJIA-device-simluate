@@ -306,7 +306,8 @@ public class DebugActivity extends AppCompatActivity {
             root.put("exportedAt", System.currentTimeMillis());
             root.put("moduleActive", UiBackend.moduleActive());
             root.put("providerAlive", UiBackend.providerAlive(this));
-            root.put("config", new JSONObject(cfg.toJsonString()));
+            // 调试包常被直接发到群里/工单里：令牌类字段一律打码，保留"有没有配、是不是JWT"的可诊断性
+            root.put("config", redactSecrets(new JSONObject(cfg.toJsonString())));
             root.put("state", new JSONObject(textOr(ConfigChannel.readState(this), "{}")));
             root.put("report", new JSONObject(UiBackend.readReport(this)));
             root.put("callLog", new JSONArray(UiBackend.readCallLog(this)));
@@ -315,6 +316,42 @@ public class DebugActivity extends AppCompatActivity {
         } catch (Throwable t) {
             Toast.makeText(this, "导出失败：" + t, Toast.LENGTH_SHORT).show();
         }
+    }
+
+    /* ---------- 导出脱敏 ---------- */
+
+    /** 递归把 token / password / secret 字段打码，其余结构原样保留。*/
+    private static Object redactSecrets(Object node) throws org.json.JSONException {
+        if (node instanceof JSONObject) {
+            JSONObject src = (JSONObject) node;
+            JSONObject dst = new JSONObject();
+            java.util.Iterator<String> it = src.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = src.opt(k);
+                if (isSecretKey(k) && v instanceof String) dst.putOpt(k, maskSecret((String) v));
+                else dst.putOpt(k, redactSecrets(v));
+            }
+            return dst;
+        }
+        if (node instanceof JSONArray) {
+            JSONArray src = (JSONArray) node;
+            JSONArray dst = new JSONArray();
+            for (int i = 0; i < src.length(); i++) dst.put(redactSecrets(src.opt(i)));
+            return dst;
+        }
+        return node;
+    }
+
+    private static boolean isSecretKey(String key) {
+        String k = key == null ? "" : key.toLowerCase(Locale.ROOT);
+        return k.contains("token") || k.contains("password") || k.contains("secret") || k.contains("passwd");
+    }
+
+    private static String maskSecret(String v) {
+        if (v == null || v.isEmpty()) return v;
+        if (v.length() <= 12) return "****";
+        return v.substring(0, 6) + "****" + v.substring(v.length() - 4);
     }
 
     /* ---------- 小工具 ---------- */

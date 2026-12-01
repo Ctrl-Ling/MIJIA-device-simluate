@@ -332,8 +332,8 @@ public final class ScanPageHook {
                 Object r = param.getResult();
                 if (!(r instanceof String)) return;
                 String title = ((String) r).trim();
-                if (title.startsWith(SimDevice.NAME_PREFIX)) return;
-                param.setResult(SimDevice.NAME_PREFIX + title);
+                // 默认不带 # 前缀；若老版本已加过则去掉，扫描页显示名与落库名统一
+                if (title.startsWith(SimDevice.NAME_PREFIX)) param.setResult(title.substring(1).trim());
             } catch (Throwable ignored) {
             }
         }
@@ -447,7 +447,7 @@ public final class ScanPageHook {
         // 以前这里直接拿 model 当名字，落库就成了「#mibx5.fridge.bd47m」。
         String base = baseNameOf(ctx, model);
         String shown = (d.name == null || d.name.trim().isEmpty()) ? base : d.name.trim();
-        d.name = SimDevice.taggedName(shown, model);
+        d.name = SimDevice.plainName(shown, model);
         d.model = model;
         d.type = Consts.TYPE_WIFI;
         d.enabled = true;

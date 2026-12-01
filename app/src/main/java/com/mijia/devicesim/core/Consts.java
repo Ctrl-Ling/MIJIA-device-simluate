@@ -15,13 +15,30 @@ public final class Consts {
 
     /** 注入目标：米家。*/
     public static final String TARGET_PACKAGE = "com.xiaomi.smarthome";
+    /** 语音注入目标：手机小爱同学（多个包名/进程，按 LSPosed 勾到的实际进程匹配）。*/
+    public static final String[] VOICE_PACKAGES = {
+            "com.miui.voiceassist",
+            "com.miui.voiceassistProxy",
+            "com.xiaomi.voiceassistant",
+            "com.xiaomi.mibrain.speech"
+    };
     /** 本模块自身包名，用于 LSPosed 里的「模块是否生效」自挂检测。*/
     public static final String MODULE_PACKAGE = "com.mijia.devicesim";
     /** logcat / LSPosed 日志里的统一前缀，方便 {@code logcat | grep} 过滤。*/
     public static final String LOG_TAG = "MijiaSim";
 
-    /** 仓库地址：只在这里维护一份，「关于」页展示 / 复制 / 跳转都用它。*/
-    public static final String REPO_URL = "https://github.com/Ctrl-Ling/MIJIA-device-simluate";
+    /**
+     * 仓库地址：只在这里维护一份，「关于」页展示 / 复制 / 跳转都用它。
+     *
+     * <p>开源合规：本仓库 fork 自 Ctrl-Ling/MIJIA-device-simluate，两者都未声明 License
+     * （GitHub API license=null）。因此这里同时保留 fork 与上游地址、标注原作者，
+     * 不虚构任何开源协议名。
+     */
+    public static final String REPO_URL = "https://github.com/shinnaluo/MIJIA-device-simluate";
+    /** 上游仓库：fork 来源，保留署名与跳转，符合 GitHub fork 的引用惯例。*/
+    public static final String UPSTREAM_REPO_URL = "https://github.com/Ctrl-Ling/MIJIA-device-simluate";
+    /** 上游作者：源码文件头 Author: Ctrl-Ling，关于页与说明里保留署名。*/
+    public static final String UPSTREAM_AUTHOR = "Ctrl-Ling";
 
     public static final String PROVIDER_AUTHORITY = "com.mijia.devicesim.provider";
     public static final String PROVIDER_BASE = "content://" + PROVIDER_AUTHORITY;
@@ -38,6 +55,15 @@ public final class Consts {
     public static final String PATH_CALLLOG = "/calllog";
     /** 米家的真实房间清单（米家写、模块界面读，供「所属房间」选择器用）。*/
     public static final String PATH_ROOMS = "/rooms";
+    /** 米家的家庭+房间清单（按家庭分组，米家写、模块界面读）。*/
+    public static final String PATH_HOMES = "/homes";
+    /** 米家账号里真实已配设备清单 did/model/name（米家写、模块界面读，供「真设备转发」选择）。*/
+    public static final String PATH_REALDEVS = "/realdevs";
+    /**
+     * 语音本地转发命令队列：小爱进程命中口令后写入，米家进程监听并借宿主 API 下发真设备。
+     * 与 HA 路线并行，两者互不干扰（voice.json 的 rule 可同时带 HA 实体与 localForward）。
+     */
+    public static final String PATH_VOICECMD = "/voicecmd";
 
     /**
      * 无 root 场景的兜底目录。Magisk 环境下用户可以用 adb/终端把同一份 JSON 放进去，
@@ -61,6 +87,12 @@ public final class Consts {
     public static final String CALL_GET_CALLLOG = "getCallLog";
     public static final String CALL_PUT_ROOMS = "putRooms";
     public static final String CALL_GET_ROOMS = "getRooms";
+    public static final String CALL_PUT_HOMES = "putHomes";
+    public static final String CALL_GET_HOMES = "getHomes";
+    public static final String CALL_PUT_REALDEVS = "putRealDevs";
+    public static final String CALL_GET_REALDEVS = "getRealDevs";
+    public static final String CALL_PUT_VOICECMD = "putVoiceCmd";
+    public static final String CALL_GET_VOICECMD = "getVoiceCmd";
 
     /* ---------- 假设备身份约定 ---------- */
     /**

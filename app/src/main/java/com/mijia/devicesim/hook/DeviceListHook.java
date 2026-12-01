@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -218,6 +219,7 @@ public final class DeviceListHook {
                 Object result = param.getResult();
                 if (!(result instanceof java.util.Map)) return;
                 java.util.Map map = (java.util.Map) result;
+                captureRealDevices(map.values());
 
                 SimConfig cfg = ConfigRepository.current();
                 if (!cfg.injectEnabled || cfg.devices.isEmpty()) return;
@@ -346,7 +348,11 @@ public final class DeviceListHook {
     @SuppressWarnings("unchecked")
     private static void appendDevices(XC_MethodHook.MethodHookParam param) {
         try {
+            // 旁路采集真实设备清单（在塞假设备之前，param.getResult() 还是纯真机列表）
+            Object rawResult = param.getResult();
+            if (rawResult instanceof Collection) captureRealDevices((Collection<?>) rawResult);
             SimConfig cfg = ConfigRepository.current();
+            com.mijia.devicesim.bridge.HaBridge.pollThrottled(context());
             if (!cfg.injectEnabled || cfg.devices.isEmpty()) return;
             List<SimDevice> targets = cfg.enabledDevices();
             List<Object> fakes = new ArrayList<>();
@@ -502,7 +508,36 @@ public final class DeviceListHook {
         // 不用再手打房间名（方向是米家写、模块读，见 ConfigChannel#writeRooms）
         HookSniper.hook(loader, GROUP_HOME, "com.xiaomi.smarthome.homeroom.model.Home",
                 new String[]{"getRoomList"}, HookSniper.Shape.noArgs(null), PUSH_ROOM_LIST);
+        // 多家庭：Home 对象被访问时把 id/名字登记进家庭表，界面才知道有哪些家庭可选。
+        HookSniper.hook(loader, GROUP_HOME, "com.xiaomi.smarthome.homeroom.model.Home",
+                new String[]{"getId", "getRoomList", "getAllDids"}, HookSniper.Shape.anyArgs(null), CAPTURE_HOME);
     }
+
+    /** Home 对象一露面就登记 id/名字（不去写米家的字段，纯读）。*/
+    private static final XC_MethodHook CAPTURE_HOME = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                Object home = param.thisObject;
+                if (home == null) return;
+                String id = strField(home, "id");
+                if (id == null || id.trim().isEmpty()) return;
+                String name = firstNonEmpty(home, "name", "homeName", "title", "desc");
+                // 触发者本身就是 getRoomList 时直接用它的返回值，别再反射调一次（会递归进本钩子）
+                Object rooms;
+                if ("getRoomList".equals(methodName(param))) {
+                    rooms = param.getResult();
+                } else {
+                    rooms = HookUtil.invokeQuiet(home, home.getClass(), "getRoomList", new Class<?>[0]);
+                }
+                String roomsStr = roomsJson(rooms instanceof List ? (List<?>) rooms : null);
+                JSONArray arr = roomsStr == null ? null : new JSONArray(roomsStr);
+                HomeScope.captureHome(context(), id, name, arr);
+            } catch (Throwable t) {
+                Log.v("家庭登记跳过: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
 
     /** 上一次成功推给模块界面的房间清单，内容没变就不重复写。*/
     private static volatile String sRoomsJson;
@@ -595,8 +630,7 @@ public final class DeviceListHook {
                 Set<String> rooms = all ? null : homeRoomNames(param.thisObject);
                 List<String> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
-                    if (d.homeId != null && !d.homeId.isEmpty() && homeId != null && !homeId.isEmpty()
-                            && !d.homeId.equals(homeId)) continue;
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!all && rooms != null && rooms.contains(normalizeRoom(Consts.effectiveRoom(d.roomName)))) {
                         // 有对应房间的设备由 Room#getDids 负责，不再进「未分配」
                         continue;
@@ -643,11 +677,15 @@ public final class DeviceListHook {
             try {
                 SimConfig cfg = ConfigRepository.current();
                 if (!cfg.injectEnabled) return;
-                String roomName = firstNonEmpty(param.thisObject, "name", "roomName", "desc");
+                Object room = param.thisObject;
+                String roomName = firstNonEmpty(room, "name", "roomName", "desc");
                 if (roomName == null) return;
                 String wantRoom = normalizeRoom(roomName);
+                String roomId = strField(room, "id");
+                String homeId = HomeScope.homeIdOfRoom(room, roomId);
                 List<String> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (wantRoom.equals(normalizeRoom(Consts.effectiveRoom(d.roomName)))) want.add(d.did);
                 }
                 appendStrings(param, want, "room:" + roomName);
@@ -727,8 +765,9 @@ public final class DeviceListHook {
         protected void afterHookedMethod(MethodHookParam param) {
             try {
                 SimConfig cfg = ConfigRepository.current();
-                if (!cfg.injectEnabled) return;
                 Object result = param.getResult();
+                if (result instanceof Collection) captureRealDevices((Collection<?>) result);
+                if (!cfg.injectEnabled) return;
                 List<Object> stats = new ArrayList<>();
                 List<String> statsDids = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
@@ -827,6 +866,56 @@ public final class DeviceListHook {
             if (did != null) out.add(did);
         }
         return out;
+    }
+
+    /* ---------- 真实设备清单推送（米家写、模块界面读，供「真设备转发映射」选择） ---------- */
+
+    /** 上一次成功推给界面的真实设备清单 JSON，内容没变就不重复写 Provider。*/
+    private static volatile String sRealDevsJson;
+
+    /**
+     * 从设备集合里采出账号真实已配设备（did/model/name），推给模块界面。
+     *
+     * <p>纯旁路只读：不改集合、不碰米家对象，只在设备列表/映射被读取时顺手扫一遍。
+     * 自动过滤掉本模块造的假 did（9 开头 10 位），只留真设备；没名字/型号的跳过。
+     * 内容变了才写一次，避免每次首页刷新都跨进程写文件。
+     */
+    static void captureRealDevices(Collection<?> devices) {
+        if (devices == null || devices.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray();
+            Set<String> seen = new HashSet<>();
+            for (Object o : devices) {
+                if (o == null || !looksLikeDeviceBean(o)) continue;
+                String did = strField(o, "did");
+                if (did == null || did.isEmpty() || Consts.isSimulatedDid(did) || !seen.add(did)) continue;
+                String model = firstNonEmpty(o, "model", "deviceModel", "productModel");
+                String name = firstNonEmpty(o, "name", "deviceName", "alias", "title");
+                if (name == null || name.isEmpty()) name = callString(o, "getName");
+                if (model == null || model.isEmpty()) model = callString(o, "getModel");
+                if (name == null || name.isEmpty()) name = did;
+                JSONObject row = new JSONObject();
+                row.put("did", did);
+                row.put("model", model == null ? "" : model);
+                row.put("name", name);
+                arr.put(row);
+            }
+            if (arr.length() == 0) return;
+            String json = arr.toString();
+            if (json.equals(sRealDevsJson)) return;
+            if (ConfigChannel.writeRealDevs(context(), json)) {
+                sRealDevsJson = json;
+                Log.d("真实设备清单已推给模块界面: " + arr.length() + " 台");
+            }
+        } catch (Throwable t) {
+            Log.v("真实设备清单采集跳过: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /** 反射调无参 String 方法（如 getName/getModel），失败返回 null；不触发本模块的钩子。*/
+    private static String callString(Object target, String method) {
+        Object v = HookUtil.invokeQuiet(target, target.getClass(), method, new Class<?>[0]);
+        return v == null ? null : String.valueOf(v);
     }
 
     static String strField(Object target, String name) {

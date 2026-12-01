@@ -11,7 +11,9 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
@@ -35,6 +37,9 @@ import java.util.List;
  *   files/report.json          钩子命中报告（Hook 层写，界面读）
  *   files/calllog.json         最近控制调用记录（Hook 层写，界面读）
  *   files/rooms.json           米家真实房间清单（米家进程写，界面读）
+ *   files/homes.json           米家家庭+房间清单，按家庭分组（米家进程写，界面读）
+ *   files/realdevs.json        米家真实已配设备清单 did/model/name（米家进程写，界面读）
+ *   files/voicecmd.json        语音命中后的本地米家转发命令（小爱进程写，米家进程读并执行）
  * </pre>
  * 写入后 notifyChange，米家进程里注册的 ContentObserver 立刻重载，不需要重编模块或杀进程。
  */
@@ -46,9 +51,55 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REPORT = "report.json";
     private static final String FILE_CALLLOG = "calllog.json";
     private static final String FILE_ROOMS = "rooms.json";
+    private static final String FILE_HOMES = "homes.json";
+    private static final String FILE_REALDEVS = "realdevs.json";
+    private static final String FILE_VOICE = "voice.json";
+    private static final String FILE_VOICECMD = "voicecmd.json";
     private static final String DIR_SPECS = "specs";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
+
+    /**
+     * 白名单：只有这些进程可以读写本 Provider。
+     * config.json 里带 HA 长期令牌，exported="true" 又不能关（米家/小爱在各自进程里跨进程调用），
+     * 所以在入口按 callingUid 校验，堵住手机上任意 App 读写配置。
+     * 米家 + 小爱四个包与 Consts.VOICE_PACKAGES 完全一致，避免语音链路被挡在门外。
+     */
+    private static final String[] TRUSTED_PACKAGES = {
+            "com.mijia.devicesim",          // 模块自身（管理界面 / 生成口令表）
+            Consts.TARGET_PACKAGE,          // com.xiaomi.smarthome 米家注入 + 上报房间
+            "com.miui.voiceassist",         // 超级小爱：读口令表 + HA 配置
+            "com.miui.voiceassistProxy",    // 超级小爱 Proxy
+            "com.xiaomi.voiceassistant",    // 小爱备用进程
+            "com.xiaomi.mibrain.speech",    // 小爱语音备用进程
+            "com.android.shell"             // adb shell 调试通道
+    };
+
+    /** 入口鉴权：同进程直接放行；跨进程按 uid 反查包名比对白名单。*/
+    private boolean callerTrusted(String method) {
+        try {
+            int uid = Binder.getCallingUid();
+            if (uid == Process.myUid()) return true;
+            // MIUI 的系统应用（如超级小爱）可能跑在 system uid 而非独立 uid，
+            // 放行以免白名单漏包打断已验证的语音链路；系统 UID 应用本身已是高信任级。
+            if (uid == 1000) return true;
+            String[] pkgs = getContext() == null ? null
+                    : getContext().getPackageManager().getPackagesForUid(uid);
+            if (pkgs != null) {
+                for (String p : pkgs) {
+                    for (String t : TRUSTED_PACKAGES) {
+                        if (t.equals(p)) return true;
+                    }
+                }
+            }
+            Log.w("Provider 拒绝未授权调用 uid=" + uid + " method=" + method
+                    + " pkgs=" + (pkgs == null ? "null" : Arrays.toString(pkgs)));
+            return false;
+        } catch (Throwable t) {
+            Log.w("Provider 鉴权异常，拒绝 " + method + ": " + t);
+            return false;
+        }
+    }
 
     @Override
     public boolean onCreate() {
@@ -64,6 +115,7 @@ public class ConfigProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         String path = uri.getPath();
         MatrixCursor cursor = new MatrixCursor(new String[]{"path", "payload"});
+        if (!callerTrusted("query:" + path)) return cursor;
         if (Consts.PATH_SPEC.equals(path)) {
             for (String model : listSpecModels()) cursor.addRow(new Object[]{model, null});
             return cursor;
@@ -75,6 +127,11 @@ public class ConfigProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle reply = new Bundle();
+        if (!callerTrusted(method)) {
+            // 不返回任何 payload；写入方拿到 ok=false，读取方拿到 null 后走 root/镜像兜底
+            reply.putBoolean(ConfigChannel.EXTRA_OK, false);
+            return reply;
+        }
         String payload = extras == null ? null : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
         try {
             switch (method == null ? "" : method) {
@@ -130,6 +187,34 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_ROOMS, payload));
                     notify(Consts.PATH_ROOMS);
                     break;
+                case Consts.CALL_GET_HOMES:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_HOMES));
+                    break;
+                case Consts.CALL_PUT_HOMES:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_HOMES, payload));
+                    notify(Consts.PATH_HOMES);
+                    break;
+                case Consts.CALL_GET_REALDEVS:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REALDEVS));
+                    break;
+                case Consts.CALL_PUT_REALDEVS:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_REALDEVS, payload));
+                    notify(Consts.PATH_REALDEVS);
+                    break;
+                case "getVoice":
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_VOICE));
+                    break;
+                case "putVoice":
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICE, payload));
+                    notify("/voice");
+                    break;
+                case Consts.CALL_GET_VOICECMD:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_VOICECMD));
+                    break;
+                case Consts.CALL_PUT_VOICECMD:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICECMD, payload));
+                    notify(Consts.PATH_VOICECMD);
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -173,6 +258,10 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_REPORT.equals(path)) return FILE_REPORT;
         if (Consts.PATH_CALLLOG.equals(path)) return FILE_CALLLOG;
         if (Consts.PATH_ROOMS.equals(path)) return FILE_ROOMS;
+        if (Consts.PATH_HOMES.equals(path)) return FILE_HOMES;
+        if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
+        if (Consts.PATH_VOICECMD.equals(path)) return FILE_VOICECMD;
+        if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
         return FILE_CONFIG;

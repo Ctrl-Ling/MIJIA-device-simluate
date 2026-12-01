@@ -12,11 +12,18 @@
 
     <string name="provider_authority">com.mijia.devicesim.provider</string>
 
-    <!-- 作用域：主进程 + 米家的插件/工具子进程都要注入，否则控制面板所在进程读不到假设备。
-         第二条是本模块自己：只有把自己也放进作用域，界面进程才能用「自挂探针」证明 Hook 框架真的在跑。 -->
+    <!-- 推荐作用域（LSPosed 通过 AndroidManifest 的 xposedscope meta-data 读取并自动勾选）：
+         1) 米家：注入入口，插件/工具子进程也要进，否则控制面板读不到假设备；
+         2) 本模块自己：界面进程靠「自挂探针」判断框架是否真的启用；
+         3) 主小爱：v185 起有 XiaoaiTextHook，不勾它语音口令整条链路不生效。
+         只列真机上确实存在的 com.miui.voiceassist；其余语音包名变体
+         （voiceassistProxy / com.xiaomi.voiceassistant / mibrain.speech）由
+         XposedEntry 遍历 Consts.VOICE_PACKAGES 兜底匹配，用户手动勾了照样生效，
+         不放进推荐列表是为了免得 LSPosed 里出现一堆「未安装」项干扰。 -->
     <string-array name="xposed_scope">
         <item>com.xiaomi.smarthome</item>
         <item>com.mijia.devicesim</item>
+        <item>com.miui.voiceassist</item>
     </string-array>
 
     <string name="tab_devices">模拟设备</string>
@@ -41,12 +48,19 @@
     <string name="label_model">型号 (model)</string>
     <string name="label_name">设备名称</string>
     <string name="label_room">所属房间</string>
+    <string name="label_home">所属家庭</string>
+    <string name="hint_home">留空=所有家庭；点右侧选具体家庭</string>
+    <string name="action_pick_home">选家庭</string>
+    <string name="title_pick_home">选择所属家庭</string>
+    <string name="msg_homes_empty">还没读到米家的家庭列表：先打开一次米家首页（让模块读到家庭），再回来选。也可以直接在输入框里粘家庭 ID。</string>
+    <string name="home_all">所有家庭</string>
     <string name="label_type">接入类型</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>
-    <string name="label_props">属性初值</string>
-    <string name="label_token">token</string>
-    <string name="label_mac">MAC</string>
+    <string name="label_props">属性初值 / 属性处置</string>
+    <string name="label_props_hint">点标题展开或折叠（属性多时折叠可让页面滑动更流畅）</string>
+    <string name="label_token">Device token</string>
+    <string name="label_mac">MAC 地址</string>
 
     <string name="hint_no_device">还没有模拟设备。点右上角「新增设备」，从设备库里挑一个型号开始。</string>
     <string name="msg_saved_relaunch">已保存。米家首页下次读取列表时生效（若已打开，请下拉刷新或重进米家）。</string>
@@ -103,8 +117,11 @@
     <string name="about_version_short">%1$s · versionCode %2$d</string>
     <string name="about_changelog_title">最近一次更新 · %1$s · %2$s</string>
     <string name="about_changelog_missing">最近一次更新：暂无更新日志</string>
-    <string name="about_repo_title">GitHub 仓库</string>
+    <string name="about_repo_title">本仓库（fork）</string>
+    <string name="about_upstream_title">上游仓库（Ctrl-Ling）</string>
+    <string name="about_license_note">Fork 自 Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling。上游与本 fork 均未声明 License；转载或再分发请保留署名与上游链接。</string>
     <string name="msg_repo_copied">仓库地址已复制</string>
+    <string name="msg_upstream_copied">上游仓库地址已复制</string>
 
     <string name="title_more_switches">全局开关</string>
     <string name="label_cloud_guard">云同步隔离（下发列表不冲掉假设备）</string>
@@ -153,7 +170,7 @@
     <string name="title_import">导入配置</string>
     <string name="confirm_import_body">这份配置里有 %1$d 台设备，导入会替换当前全部清单。继续？</string>
     <string name="title_usage">使用说明</string>
-    <string name="usage_text">1) LSPosed 里启用本模块，作用域勾「米家」+「米家设备模拟」自身，然后完全退出并重启米家。\n\n2) 本页「新增设备」→ 填型号（设备库里挑或手输）→ 保存并生效。假设备出现在米家首页列表；已经打开的首页要下拉刷新或重进一次。\n\n3) 点假设备进控制面板：开关、亮度等全部走本地状态机，不联网；改完的值会持久化，重启米家还是那个值。\n\n4) 「实时调试」页看：框架挂上了哪些钩子（绿/黄/红）、每台设备属性当前值、最近 get/set/action 流水。点状态行可直接改值观察联动。\n\n5) 想临时让某台设备消失：把行尾开关关掉，数据还留着。\n\n6) 面板读数不动：见 docs/USAGE.md 的「propInfo 形状」一节，那是唯一需要按新版米家调整的地方。\n\n7) 米家升级后列表空了：开「更多开关 → 详细日志」，去调试页看哪一行红了，把对应钩子点按新类名补进 docs/HOOKS.md 清单。</string>
+    <string name="usage_text">1) LSPosed 里启用本模块，作用域勾「米家」+「米家设备模拟」自身；要用小爱语音再勾小爱同学。改完作用域点菜单「重启小爱/米家」：只强制停止进程，不会自动打开任何应用，下次你打开米家/小爱时才加载新 Hook。\n\n2) 本页「新增设备」→ 填型号（设备库里挑或手输）→ 保存并生效。假设备出现在米家首页列表；已经打开的首页要下拉刷新或重进一次。\n\n3) 点假设备进控制面板：开关、亮度等全部走本地状态机，不联网；改完的值会持久化，重启米家还是那个值。\n\n4) 「HA 连接设置」填 HA 地址和 token；设备编辑页的「多实体映射」把假设备指向 HA 实体，即可用米家面板控制 HA 设备。\n\n5) 菜单「生成语音指令表」：从当前设备配置自动生成小爱口令表，门锁解锁、童锁等高危项自动排除；随后对小爱说一句口令即可下发到 HA（需 LSPosed 勾小爱 + 本模块获得 root）。\n\n6) 「实时调试」页看：框架挂上了哪些钩子（绿/黄/红）、每台设备属性当前值、最近 get/set/action 流水。点状态行可直接改值观察联动。\n\n7) 想临时让某台设备消失：把行尾开关关掉，数据还留着。\n\n8) 配置传递：文件用菜单「导入配置/导出配置」；剪贴板用「剪贴板导入/剪贴板导出」，可识别整份配置、单台设备、haMap 数组。\n\n9) 米家升级后列表空了：开「更多开关 → 详细日志」，去调试页看哪一行红了，按 docs/HOOKS.md 补候选类名。\n\n10) 开源与署名：本仓库 github.com/shinnaluo/MIJIA-device-simluate fork 自 github.com/Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling。两个仓库均未声明 License；转载或再分发请保留原作者署名与上游链接，不要冒用其他开源协议。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>

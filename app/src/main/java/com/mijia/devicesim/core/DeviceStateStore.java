@@ -163,6 +163,18 @@ public final class DeviceStateStore {
         }
         per.put(Consts.propKey(siid, piid), applied);
         if (ConfigRepository.current().persistState) schedulePersist(ctx);
+
+        // 米家 -> HA 的根治触发点：任何一条写通道（HostApi / SpecPanel / RN setProperty /
+        // RN set_properties）最终都会落到这个 write()。把下发挂在这里，就再也不用猜
+        // 详情页到底走哪条 Hook、也不会漏掉新出现的通道。
+        // 无条件记一条诊断流水：导出里能看到「开关到底有没有被写、写成了什么」。
+        try {
+            CallLog.record(ctx, CallLog.OP_SET, dev.did, dev.model, Consts.propKey(siid, piid),
+                    String.valueOf(value), String.valueOf(applied), 0L, "state.write -> HA");
+            com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, dev.did, siid, piid, applied);
+        } catch (Throwable t) {
+            Log.v("state.write 触发 HA 下发失败: " + t);
+        }
         return applied;
     }
 
@@ -199,6 +211,34 @@ public final class DeviceStateStore {
             Log.e("propInfo 构造失败", t);
         }
         return root;
+    }
+
+    /** HA 回写：只改状态机并持久化，绝不反向调用 HA，避免形成回环。 */
+    public static void applyRemote(Context ctx, String did, String key, Object value) {
+        if (ctx == null || did == null || key == null || value == null) return;
+        ensureLoaded(ctx);
+        Object applied = value;
+        try {
+            SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+            MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
+            String[] parts = key.split(":");
+            if (spec != null && parts.length == 2) {
+                MiotSpec.Prop def = spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+                if (def != null) applied = spec.coerce(def, value);
+            }
+        } catch (Throwable t) {
+            Log.v("HA 状态校正跳过: " + t);
+        }
+        if (applied == null) return;
+        Map<String, Object> per = sState.get(did);
+        if (per == null) {
+            per = new ConcurrentHashMap<>();
+            sState.put(did, per);
+        }
+        Object old = per.get(key);
+        if (old != null && old.equals(applied)) return;
+        per.put(key, normalize(applied));
+        if (ConfigRepository.current().persistState) schedulePersist(ctx);
     }
 
     public static void resetDevice(Context ctx, String did) {

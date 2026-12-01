@@ -45,12 +45,19 @@
                 android:orientation="vertical">
 
             <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/label_did"
+                android:textColor="@color/ink_muted"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/edit_did"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:textColor="@color/ink_muted"
-                android:textSize="13sp" />
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -74,6 +81,14 @@
                 android:textColor="@color/ink"
                 android:textColorHint="@color/ink_muted"
                 android:textSize="14sp" />
+
+            <!-- 语音别名卡片（代码动态填充：别名输入 + 实时冲突提示） -->
+            <LinearLayout
+                android:id="@+id/alias_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="vertical" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -114,6 +129,14 @@
                     android:layout_marginStart="8dp"
                     android:text="@string/action_pick_model" />
             </LinearLayout>
+
+            <!-- 米家三方设备转发映射卡片（代码动态填充：选真设备 + 自动生成映射草稿） -->
+            <LinearLayout
+                android:id="@+id/forward_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -207,6 +230,47 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingTop="8dp"
+                android:text="@string/label_home"
+                android:textColor="@color/ink_muted"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/input_home"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_glass_pill_input"
+                    android:gravity="center_vertical"
+                    android:hint="@string/hint_home"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:minHeight="44dp"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:textColor="@color/ink"
+                    android:textColorHint="@color/ink_muted"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btn_pick_home"
+                    style="@style/Widget.MijiaSim.Button.Pill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/action_pick_home"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
                 android:text="@string/label_room"
                 android:textColor="@color/ink_muted"
                 android:textSize="13sp" />
@@ -244,12 +308,27 @@
                     android:textSize="14sp" />
             </LinearLayout>
 
+            <!-- 动作映射 JSON：从转发卡片挪到所属房间下方（代码动态填充 fwdMapField） -->
+            <LinearLayout
+                android:id="@+id/fwd_map_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:text="@string/label_token"
+                android:textColor="@color/ink_muted"
+                android:textSize="13sp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingTop="8dp">
+                android:paddingTop="2dp">
 
                 <EditText
                     android:id="@+id/input_token"
@@ -279,12 +358,20 @@
                     android:text="@string/action_random" />
             </LinearLayout>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:text="@string/label_mac"
+                android:textColor="@color/ink_muted"
+                android:textSize="13sp" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingTop="8dp">
+                android:paddingTop="2dp">
 
                 <EditText
                     android:id="@+id/input_mac"
@@ -362,20 +449,49 @@
                     android:text="@string/action_reset_state" />
             </LinearLayout>
 
-            <TextView
+            <LinearLayout
+                android:id="@+id/prop_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
                 android:paddingTop="12dp"
-                android:text="@string/label_props"
-                android:textColor="@color/ink"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?attr/selectableItemBackground">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/label_props"
+                    android:textColor="@color/ink"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/prop_toggle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/status_arrow_open"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/prop_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/label_props_hint"
+                android:textColor="@color/ink_muted"
+                android:textSize="11sp" />
 
             <LinearLayout
                 android:id="@+id/prop_container"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:orientation="vertical"
+                android:visibility="gone" />
 
             </LinearLayout>
         </ScrollView>

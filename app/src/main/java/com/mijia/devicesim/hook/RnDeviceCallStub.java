@@ -7,6 +7,8 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -82,6 +84,32 @@ public final class RnDeviceCallStub {
                 if (!Consts.isSimulatedDid(did) || method == null) return;
 
                 String lower = method.toLowerCase();
+
+                // 夺舍转发：写属性 / 动作类方法若配了转发目标，把 did 与 params 改成真设备后
+                // 放行原方法，让米家走云端下发到真设备（这类方法本地应答会吞掉下发，故必须放行）。
+                boolean isWrite = lower.contains("set_properties") || lower.equals("setproperties");
+                boolean isAction = lower.contains("action");
+                if (isWrite || isAction) {
+                    SimDevice fdev = ConfigRepository.current().findEnabledByDid(did);
+                    if (fdev != null && com.mijia.devicesim.bridge.ForwardBridge.enabled(fdev)) {
+                        String kind = isAction
+                                ? com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION
+                                : com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY;
+                        // 逐条找规则；RN 一条 params 可能含多个属性，取第一条命中项改写整串
+                        com.mijia.devicesim.bridge.ForwardBridge.Rule fr =
+                                firstRuleOf(fdev, params, kind);
+                        if (fr != null) {
+                            String newParams = com.mijia.devicesim.bridge.ForwardBridge
+                                    .rewriteRnParams(params, fr, did);
+                            param.args[0] = fr.toDid;
+                            param.args[2] = newParams;
+                            com.mijia.devicesim.bridge.ForwardBridge.record(
+                                    DeviceListHook.context(), fdev, did, method, fr);
+                            return; // 放行原方法 → 米家原生链路用真 did 下发
+                        }
+                    }
+                }
+
                 JSONObject body = null;
                 if (lower.contains("get_properties") || lower.equals("getproperties")) {
                     body = propsBody(did, params);
@@ -109,6 +137,33 @@ public final class RnDeviceCallStub {
         }
     };
 
+    /**
+     * 从 RN 的 params 里取第一条 (siid, piid/aiid)，查转发规则。
+     * 转发规则是按 from="siid:编号" 匹配的，RN 参数(JSON)没有现成的 did 对象可改，
+     * 所以这里先按第一条定位规则，再用 ForwardBridge.rewriteRnParams 改写整串。
+     */
+    private static com.mijia.devicesim.bridge.ForwardBridge.Rule firstRuleOf(
+            SimDevice dev, String params, String kind) {
+        JSONArray req = paramsArray(params);
+        if (req == null || req.length() == 0) {
+            // 无法定位编号时返回默认透传规则（只换 did）
+            return com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, -1, -1, kind);
+        }
+        for (int i = 0; i < req.length(); i++) {
+            JSONObject o = req.optJSONObject(i);
+            if (o == null) continue;
+            int siid = o.optInt("siid", -1);
+            int sub = kind.equals(com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION)
+                    ? o.optInt("aiid", o.optInt("actionId", -1))
+                    : o.optInt("piid", -1);
+            if (siid < 0 || sub < 0) continue;
+            com.mijia.devicesim.bridge.ForwardBridge.Rule r =
+                    com.mijia.devicesim.bridge.ForwardBridge.ruleFor(dev, siid, sub, kind);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
     private static void logOnce(String did, String method, String body) {
         String key = did + "|" + method;
         synchronized (sLogged) {
@@ -123,6 +178,9 @@ public final class RnDeviceCallStub {
         JSONArray req = paramsArray(params);
         if (req == null) return null;
         Context ctx = DeviceListHook.context();
+        // HA -> 米家：RN 详情页每几秒轮询一次属性，借这次轮询把 HA 状态拉进本地状态机
+        // （节流在 HaBridge 内部；不接这条，HA 改了开关米家面板要等到首页列表刷新才变）。
+        HaBridge.pollThrottled(ctx);
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
         MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
         JSONArray result = new JSONArray();
@@ -174,7 +232,11 @@ public final class RnDeviceCallStub {
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
                 if (siid < 0 || piid < 0) continue;
+                // 夺舍转发（v207）：RN set_properties 通道也要触发主动下发。
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx, dev, did,
+                        siid, piid, com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, o.opt("value"));
                 Object applied = DeviceStateStore.write(ctx, dev, spec, siid, piid, o.opt("value"));
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 JSONObject item = new JSONObject();
                 item.put("did", did);
                 item.put("siid", siid);
@@ -185,6 +247,8 @@ public final class RnDeviceCallStub {
                 Log.d("RN 设备写属性: " + did + " " + siid + "." + piid + "=" + applied);
             }
             if (result.length() == 0) return null;
+            CallLog.record(ctx, CallLog.OP_SET, did, dev == null ? "" : dev.model,
+                    "rn:set_properties", req.length(), result.length(), 0, "rn-device-call");
             return envelope(result);
         } catch (Throwable t) {
             Log.w("RN 设备写属性拼装失败: " + HookUtil.shortMsg(t));
@@ -197,8 +261,37 @@ public final class RnDeviceCallStub {
     private static JSONObject actionBody(String did, String params) {
         Log.d("RN 设备动作请求: " + did + " " + shorten(params));
         try {
+            JSONArray req = paramsArray(params);
+            Context ctx = DeviceListHook.context();
+            int sent = 0;
+            if (req != null) {
+                for (int i = 0; i < req.length(); i++) {
+                    JSONObject o = req.optJSONObject(i);
+                    if (o == null) continue;
+                    int siid = o.optInt("siid", -1);
+                    int aiid = o.optInt("aiid", o.optInt("actionId", -1));
+                    if (siid < 0 || aiid < 0) continue;
+                    // 夺舍转发（v207）：RN action 通道也要触发主动下发（动作型开关如 toggle）。
+                    com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx,
+                            ConfigRepository.current().findEnabledByDid(did), did,
+                            siid, aiid, com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, null);
+                    HaBridge.onAction(ctx, did, siid, aiid);
+                    sent++;
+                }
+            }
+            CallLog.record(ctx, CallLog.OP_ACTION, did, "", "rn:action",
+                    req == null ? 0 : req.length(), sent, 0, "rn-device-call");
             return envelope(new JSONArray());
         } catch (Throwable t) {
+            Log.w("RN 设备动作拼装失败: " + HookUtil.shortMsg(t));
+            return envelopeQuiet();
+        }
+    }
+
+    private static JSONObject envelopeQuiet() {
+        try {
+            return envelope(new JSONArray());
+        } catch (Throwable ignored) {
             return null;
         }
     }

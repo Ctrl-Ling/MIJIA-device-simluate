@@ -1,15 +1,22 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 17:02:40 +08:00
+ * Last Modified At: 2026-11-27 16:46:12 +08:00
  */
 plugins {
     id 'com.android.application'
 }
 
 // 版本号带编译时刻：1.<年两位>.<月日时分>，和 BYD 工程同一套规则。
-// versionCode 仍然手工加，Android 用它判断能否覆盖安装。
+// versionCode / versionName 集中放在 version.properties，发版跑 bumpVersion 自动进位，
+// 不再手工改 build.gradle（改漏会导致新 APK 装不上/覆盖不了旧版）。
 def compiledAt = new Date()
+def versionPropsFile = file('version.properties')
+def versionProps = new Properties()
+if (versionPropsFile.canRead()) versionProps.load(new FileInputStream(versionPropsFile))
+def thisVersionCode = (versionProps.getProperty('versionCode') ?: '194').toInteger()
+def thisVersionName = versionProps.getProperty('versionName')
+        ?: "1.${compiledAt.format('yy')}.${compiledAt.format('MMddHHmm')}"
 
 android {
     namespace 'com.mijia.devicesim'
@@ -22,8 +29,8 @@ android {
         targetSdk 34
         // 英文标识 MU→MI 那次改名把 applicationId 一起换了：安卓视为另一个 App，
         // 必须卸载旧包名模块再装新 apk、在 LSPosed 重选作用域，versionCode 相应进位。
-        versionCode 172
-        versionName System.getenv('VERSION_NAME') ?: "1.${compiledAt.format('yy')}.${compiledAt.format('MMddHHmm')}"
+        versionCode thisVersionCode
+        versionName thisVersionName
         resourceConfigurations += ['zh', 'en']
     }
 
@@ -32,20 +39,8 @@ android {
         buildConfig true
     }
 
-    signingConfigs {
-        // 无密码签名：keystore 由 openssl 生成，storepass / keypass 都是空串，
-        // 编译时不用任何口令（Java 的 PKCS12 实现接受空口令，已实测能取出私钥）。
-        release {
-            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release-nopass.p12")
-            storePassword ""
-            keyAlias "mijia-sim"
-            keyPassword ""
-        }
-    }
-
     buildTypes {
         release {
-            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -70,13 +65,25 @@ dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.1.0'
 }
 
-// 编译完把 apk 收到仓库根 build/ 下，省得每次去 intermediates 里翻。
-// release 按用户要求统一落到 build/debug。
+// 发版一键进位：gradle bumpVersion -Psuffix=authfix
+// 自动 versionCode +1，并按当前时间生成 versionName 写回 version.properties。
+tasks.register('bumpVersion') {
+    doLast {
+        def nextCode = (versionProps.getProperty('versionCode') ?: '194').toInteger() + 1
+        def suffix = project.findProperty('suffix') ?: 'release'
+        def nextName = "1.${compiledAt.format('yy')}.${compiledAt.format('MMddHHmm')}-v${nextCode}-${suffix}"
+        versionProps.setProperty('versionCode', nextCode.toString())
+        versionProps.setProperty('versionName', nextName)
+        versionProps.store(versionPropsFile.newWriter('UTF-8'), null)
+        println "bumped: versionCode=${nextCode}, versionName=${nextName}"
+    }
+}
+
+// 编译完把 apk 收到仓库根 build/ 下，省得每次去 intermediates 里翻
 android.applicationVariants.all { variant ->
     variant.outputs.all { output ->
         variant.assembleProvider.get().doLast {
-            def dirName = variant.buildType.name == 'release' ? 'debug' : variant.name
-            def outputDir = file("${rootProject.projectDir}/build/${dirName}")
+            def outputDir = file("${rootProject.projectDir}/build/${variant.name}")
             outputDir.mkdirs()
             copy {
                 from output.outputFile

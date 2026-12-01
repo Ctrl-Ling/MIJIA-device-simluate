@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
@@ -121,6 +122,8 @@ public final class RnSpecHook {
                 int siid = (Integer) param.args[1];
                 int piid = (Integer) param.args[2];
                 Context ctx = DeviceListHook.context();
+                // HA -> 米家：RN 详情页单属性读时顺带拉 HA（节流）
+                HaBridge.pollThrottled(ctx);
                 Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
                 String text = value == null ? "" : String.valueOf(value);
                 if (!invokeCallback(param.args[3], Boolean.TRUE, text)) return;
@@ -152,7 +155,12 @@ public final class RnSpecHook {
                 MiotSpec.Prop prop = spec.findProp(siid, piid);
                 Object value = prop == null ? raw : spec.coerce(prop, raw);
                 Context ctx = DeviceListHook.context();
-                DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
+                // 夺舍转发（v207）：RN 详情页单属性写是本类设备开关真正走的路径，
+                // 必须在这里也触发主动下发，否则挂灯等 RN 插件设备真设备收不到命令。
+                com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx, dev, did,
+                        siid, piid, com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, value);
+                Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
+                // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 param.setResult(null);
                 Log.d("详情页写属性(RN): " + dev.model + " " + siid + "." + piid + "=" + value);
                 CallLog.record(ctx, CallLog.OP_SET, did, dev.model, Consts.propKey(siid, piid),
@@ -255,6 +263,11 @@ public final class RnSpecHook {
         if (did == null) return;
         if (Consts.isSimulatedDid(did)) sLastSimDid = did;
         flushPending(Consts.isSimulatedDid(did) ? did : null);
+    }
+
+    /** 本进程是否认出过模拟设备（安全密码绕过等全局 Hook 用它划安全边界）。*/
+    public static boolean hasSeenSimDevice() {
+        return sLastSimDid != null;
     }
 
     /* ---------- 扣住 spec 回调，等认出设备再回 ---------- */

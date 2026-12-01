@@ -1,0 +1,80 @@
+# HA 双向同步桥接（Home Assistant ↔ 米家模拟设备）
+
+本 fork 在原版 MIJIA-device-simluate 基础上增加了一个桥接层：让米家 App 里的模拟设备与 Home Assistant 的实体双向同步。这样在 HA 里改了状态，米家面板能看到；在米家面板点开关，HA 里的真实设备会跟着动作。语音入口（小爱）另说，这一层只负责"假设备 ↔ HA"的状态打通。
+
+提交：`56e73ad`（桥接核心）、`b0df997`（文档）、后续提交（app 内可视化配置）。完整历史见 `git log`。
+
+## 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java` | 新增。核心桥接类 |
+| `core/DeviceStateStore.java` | 新增 `applyRemote()`：HA 回写只改状态机、不回调 HA，避免回环 |
+| `hook/HostApiPanelHook.java` | 面板写属性 / 触发动作后，调 `HaBridge.onPropertyWritten` / `onAction` 下发到 HA |
+| `hook/DeviceListHook.java` | 米家读设备列表时调 `HaBridge.pollThrottled`，轮询挂在米家进程，不怕 MIUI 杀模块进程 |
+| `hook/XposedEntry.java` | bootstrap 时调 `HaBridge.init` |
+| `core/SimConfig.java` | 增加 `haEnabled` / `haBaseUrl` / `haToken` / `haPollMs`，随 `config.json` 走 Provider 通道 |
+| `ui/MainActivity.java`、`res/menu/menu_main.xml` | 新增「HA 连接设置」菜单和「HA 映射」长按项，全部在 app 里点选填写 |
+
+每台设备的映射仍复用现有 `SimDevice.extra` 字段（界面长按即可编辑），没有新增数据模型。所有网络失败都被吞掉，绝不影响真设备。
+
+## 怎么用
+
+### 1. 编译
+
+```bash
+./gradlew assembleDebug
+```
+
+需要 JDK 17 + Android SDK。装到手机后 LSPosed 启用本模块，作用域勾米家，重启米家。
+
+### 2. 配置 HA 连接（App 内完成，无需 adb / root）
+
+1. HA → 个人资料 → 安全 → 生成长期访问令牌。
+2. 打开模块管理界面 → 右上角菜单 → **HA 连接设置**：
+   - 勾选「启用 HA 双向同步」
+   - HA 地址：`http://192.168.1.10:8123`
+   - 粘贴长期访问令牌
+   - 轮询间隔默认 1500ms（最小 500ms）
+3. 点**保存**。配置写进 `config.json`，经 ContentProvider `notifyChange` 让米家进程当场热重载——不用重启米家，不用 push 文件。
+
+> 兼容性：老版本 push 的 `/data/local/tmp/mijia_devicesim/ha.json` 仍作为兜底可读；但一旦在 app 里填了 HA 地址，就以 app 配置为准（界面点「清空」可切回文件兜底）。
+
+### 3. 给假设备加映射（App 内完成）
+
+模块管理界面**长按**对应设备 → **HA 映射**，逐项填写：
+
+| 字段 | 说明 |
+|---|---|
+| `haEntityId` | **必填**，HA 实体 id，如 `light.living_room` |
+| `haProp` | 状态写到假设备的哪个属性，默认 `2:1` |
+| `haOn` / `haOff` | 开关类服务，如 `light.turn_on` / `light.turn_off`；不填则按实体 domain 自动拼 `turn_on`/`turn_off` |
+| `haAttr` | 从 HA attributes 取值（如 `brightness`），不填则取 `state` |
+| `haNumService` / `haNumAttr` | 数值属性回写：服务名 + 参数名，如 `light.turn_on` + `brightness` |
+| `haActionService` | 按钮动作对应的服务 |
+| `haActionPayload` | 动作的额外参数，JSON 字符串，如 `{"brightness_pct": 50}` |
+
+留空的字段会自动清除，点「清空映射」可一键移除。参考 `sim_devices_example.json`（灯 + 插座两台示例）了解字段取值。
+
+### 4. 验证
+
+- 米家面板点开关 → HA 实体变化
+- HA 里改实体状态 → 米家面板约 1.5 秒内刷新
+- LSPosed 日志里搜 `HaBridge` 能看到载入、命令下发等记录
+
+## 同步上游后如何重打补丁
+
+上游更新后，本 fork 的桥接改动可能冲突。工作区里的 `apply_ha_bridge_patch.py` 是幂等的补丁脚本：
+
+```bash
+python apply_ha_bridge_patch.py <上游仓库根路径>
+```
+
+已打过的锚点会自动 SKIP，未打的会补上并备份原文件为 `*.ha-bridge-orig`。脚本兼容 CRLF/LF 两种换行符。
+
+## 限制
+
+- 语音入口不在这层：喊小爱 → HA 的口令映射由独立的 `voice/` + `hook/XiaoaiTextHook.java` 实现，见 README「小爱语音控制」章节。这一层仍只负责假设备 ↔ HA 的状态同步。
+- HA 与手机要同局域网
+- 假设备仍只在这台装了 LSPosed 的手机的米家里可见
+- 本机无 JDK/Android SDK，**未做完整编译验证**，需要你在自己环境编译一次真机验证

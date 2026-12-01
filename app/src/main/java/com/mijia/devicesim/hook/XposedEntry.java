@@ -49,6 +49,14 @@ public class XposedEntry implements IXposedHookLoadPackage {
             hookSelf();
             return;
         }
+        // 手机小爱：只挂系统 TextView.setText，拿用户说的话 -> 口令表 -> HA。
+        // 与米家那条链路完全独立，不注入米家时也能单独生效（LSPosed 只勾小爱即可）。
+        for (String voicePkg : Consts.VOICE_PACKAGES) {
+            if (voicePkg.equals(lpparam.packageName)) {
+                XiaoaiTextHook.install(lpparam);
+                return;
+            }
+        }
         if (!Consts.TARGET_PACKAGE.equals(lpparam.packageName)) return;
         if (sTargetInstalled) return;
         sTargetInstalled = true;
@@ -129,6 +137,13 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
             BleGatewayStub.install(lpparam);
+            // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
+            // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
+            LockPasswordBypass.install(lpparam);
+            // 账号级「验证安全密码」弹窗（PaymentCheckPasswordActivity）绕过：
+            // 真机定位确认门锁那个密码框是账号支付级校验、不是蓝牙密码，v180 挂错链。
+            // 这条走 Activity 成功路径直接放行，让门锁详情页不再被挡（见 SecurityPasswordBypass 注释）
+            SecurityPasswordBypass.install(lpparam);
             // 「更多操作」的标准插件候选兜底：本机元配置白名单里有型号，但服务端 category 映射没下发时补上候选
             StdPluginRouteHook.install(lpparam);
             CloudSyncGuard.install(lpparam);
@@ -158,6 +173,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ModuleContext.of(ctx);
             ConfigRepository.init(ctx);
             DeviceStateStore.init(ctx);
+            com.mijia.devicesim.bridge.HaBridge.init(ctx);
+            // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
+            com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

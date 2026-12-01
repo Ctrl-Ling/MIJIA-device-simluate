@@ -9,17 +9,35 @@
         android:id="@+id/menu_more_switches"
         android:title="@string/action_more_switches" />
     <item
+        android:id="@+id/menu_ha_settings"
+        android:title="HA 连接设置" />
+    <item
         android:id="@+id/menu_model_library"
         android:title="@string/title_model_library" />
     <item
         android:id="@+id/menu_debug"
         android:title="@string/title_debug_panel" />
     <item
+        android:id="@+id/menu_view_voice"
+        android:title="查看语音指令表" />
+    <item
+        android:id="@+id/menu_gen_voice"
+        android:title="生成语音指令表" />
+    <item
+        android:id="@+id/menu_restart_apps"
+        android:title="重启小爱/米家" />
+    <item
         android:id="@+id/menu_import_config"
         android:title="@string/action_import" />
     <item
         android:id="@+id/menu_export_config"
         android:title="@string/action_export" />
+    <item
+        android:id="@+id/menu_import_clipboard"
+        android:title="剪贴板导入" />
+    <item
+        android:id="@+id/menu_export_clipboard"
+        android:title="剪贴板导出" />
     <item
         android:id="@+id/menu_usage"
         android:title="@string/action_usage" />

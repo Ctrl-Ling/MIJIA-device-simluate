@@ -16,6 +16,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -26,6 +27,11 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -41,12 +47,16 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.databinding.ActivityMainBinding;
 import com.mijia.devicesim.databinding.ItemDeviceBinding;
+import com.mijia.devicesim.voice.VoiceAutoGen;
+import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -317,29 +327,38 @@ public class MainActivity extends AppCompatActivity {
     private void refreshStatus() {
         boolean self = UiBackend.moduleActive();
         boolean host = UiBackend.hostInjected(this);
-        // 真正起作用的是米家进程那份；自己的探针只说明作用域有没有勾模块自身
-        boolean active = host || self;
+        int voiceN = UiBackend.voiceCaptures(this);
+        boolean voiceAlive = voiceN > 0;
+        // 三条独立通路：米家注入 / 模块自身探针 / 小爱语音 Hook（抓到过语音记录即为活）。
+        // 语音这条和米家 report 无关——用户勾了小爱就能用语音，米家 report 停旧版不影响它。
+        boolean active = host || self || voiceAlive;
         boolean provider = UiBackend.providerAlive(this);
         boolean installed = UiBackend.targetInstalled(this);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(getString(R.string.lbl_active)).append("：").append(Labels.yesNo(this, active))
-                .append(host ? "（" + getString(R.string.lbl_host_reported) + "）"
-                        : "（" + getString(R.string.lbl_host_not_reported) + "）")
+        // 三条通路分别点名，不再用一个笼统的「框架生效：是/否」误导：
+        // 模块自身钩子 / 米家注入 / 小爱语音，各有各的作用域，任一活着就是好用的。
+        sb.append("模块状态：").append(active ? "已生效" : "未生效")
                 .append("　")
                 .append(getString(R.string.lbl_provider)).append("：").append(Labels.okFail(this, provider)).append("　")
                 .append(getString(R.string.lbl_target)).append("：")
                 .append(installed ? getString(R.string.lbl_installed) : getString(R.string.lbl_missing)).append('\n');
+        sb.append("LSPosed 生效：").append(self ? "是（模块自身已被挂钩）"
+                : "未勾模块自身作用域（不影响小爱/米家注入，可忽略）").append('\n');
+        sb.append("米家注入：").append(host ? "生效" : "未生效（米家进程未上报，需重启米家）").append('\n');
+        sb.append("小爱语音：").append(voiceAlive
+                ? ("生效（抓到 " + voiceN + " 条语音记录）")
+                : "未抓到语音（勾小爱作用域并对小爱喊口令后才有）").append('\n');
         sb.append(getString(R.string.lbl_devices)).append("：").append(cfg.size()).append(" 台（启用 ")
                 .append(cfg.enabledDevices().size()).append("）　")
                 .append(getString(R.string.lbl_last_saved)).append("：").append(UiBackend.timeText(cfg.updatedAt));
         if (!installed) sb.append('\n').append(getString(R.string.msg_not_installed));
-        if (!active) sb.append('\n').append(getString(R.string.msg_module_inactive));
+        if (!active) sb.append('\n').append("未在 LSPosed 中生效：请在 LSPosed 里启用本模块并勾选小爱/米家，然后重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         sb.append('\n').append(UiBackend.hostStatus(this));
         b.statusText.setText(sb.toString());
-        b.statusSummary.setText(getString(R.string.lbl_active) + "：" + Labels.yesNo(this, active)
+        b.statusSummary.setText("模块状态：" + (active ? "已生效" : "未生效")
                 + "　" + getString(R.string.lbl_devices) + "：" + cfg.size() + " 台");
 
         // 计数只留一个比值：分母 = 配置里的全部设备，分子 = 真会注入的（启用且型号有效）。
@@ -376,6 +395,250 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
+
+    private static final String[] HA_EXTRA_KEYS = {
+            "haMap",
+            "haEntityId", "haProp", "haOn", "haOff", "haAttr",
+            "haNumService", "haNumAttr", "haActionService", "haActionPayload"
+    };
+    private static final String[] HA_EXTRA_HINTS = {
+            "多实体映射 JSON 数组（一台设备控多个实体，见下方说明）",
+            "HA 实体 ID（必填），如 light.living_room",
+            "状态写到假设备的属性键，默认 2:1",
+            "开启服务，如 light.turn_on（留空自动按 domain 拼）",
+            "关闭服务，如 light.turn_off",
+            "从 HA attributes 取值的键，如 brightness",
+            "数值服务，如 light.turn_on",
+            "数值参数名，如 brightness",
+            "按钮动作服务，如 homeassistant.run_script",
+            "动作额外参数 JSON，如 {\"brightness_pct\":50}"
+    };
+
+    /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
+    private void showHaSettings() {
+        if (cfg == null) return;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        CheckBox on = new CheckBox(this);
+        on.setText("启用 HA 双向同步");
+        on.setChecked(cfg.haEnabled);
+        box.addView(on);
+
+        EditText url = haField(box, "HA 地址", "http://192.168.1.10:8123",
+                cfg.haBaseUrl, InputType.TYPE_TEXT_VARIATION_URI);
+        EditText token = haField(box, "长期访问令牌", "HA → 个人资料 → 安全 → 长期访问令牌",
+                cfg.haToken, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText poll = haField(box, "轮询间隔（毫秒）", "1500",
+                String.valueOf(cfg.haPollMs > 0 ? cfg.haPollMs : 1500L), InputType.TYPE_CLASS_NUMBER);
+
+        // 测试连接：用输入框当前值直测，不依赖米家进程里的全局 token；结果显示在下方，不关闭对话框
+        TextView testHint = new TextView(this);
+        testHint.setText("测试连接（用上方地址与令牌，无需先保存）");
+        testHint.setTextSize(13f);
+        testHint.setTextColor(0xFF666666);
+        testHint.setPadding(0, dp(12), 0, dp(2));
+        box.addView(testHint);
+        Button btnTest = new Button(this);
+        btnTest.setText("测试连接");
+        btnTest.setBackgroundResource(R.drawable.bg_glass_pill);
+        btnTest.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
+        btnTest.setAllCaps(false);
+        box.addView(btnTest);
+        TextView testResult = new TextView(this);
+        testResult.setText("200=通 · 401=令牌错 · 连不上=地址/网络问题");
+        testResult.setTextSize(12f);
+        testResult.setTextColor(0xFF888888);
+        testResult.setPadding(0, dp(4), 0, dp(4));
+        box.addView(testResult);
+        btnTest.setOnClickListener(v -> {
+            btnTest.setEnabled(false);
+            final String u = url.getText().toString().trim();
+            final String t = token.getText().toString().trim();
+            testResult.setText("正在测试…");
+            testResult.setTextColor(0xFF888888);
+            new Thread(() -> {
+                final HaBridge.TestResult r = HaBridge.testConnection(u, t);
+                runOnUiThread(() -> {
+                    btnTest.setEnabled(true);
+                    testResult.setText(r.detail);
+                    testResult.setTextColor(r.ok ? 0xFF2E7D32 : 0xFFC62828);
+                });
+            }).start();
+        });
+
+        new AlertDialog.Builder(this)
+                .setTitle("Home Assistant 连接")
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    cfg.haEnabled = on.isChecked();
+                    cfg.haBaseUrl = url.getText().toString().trim();
+                    cfg.haToken = token.getText().toString().trim();
+                    try {
+                        cfg.haPollMs = Math.max(500L, Long.parseLong(poll.getText().toString().trim()));
+                    } catch (Exception ignored) {
+                        cfg.haPollMs = 1500L;
+                    }
+                    persist();
+                })
+                .setNeutralButton("清空", (d, w) -> {
+                    cfg.haEnabled = false;
+                    cfg.haBaseUrl = "";
+                    cfg.haToken = "";
+                    cfg.haPollMs = 1500L;
+                    persist();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 单台设备的 HA 映射：直接编辑 dev.extra，随同一份 config.json 生效。 */
+    private void showHaMapping(SimDevice dev) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        EditText[] fields = new EditText[HA_EXTRA_KEYS.length];
+        for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
+            String old = dev.extra == null ? null : dev.extra.get(HA_EXTRA_KEYS[i]);
+            int type = ("haMap".equals(HA_EXTRA_KEYS[i]))
+                    ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+                    : InputType.TYPE_CLASS_TEXT;
+            fields[i] = haField(box, HA_EXTRA_KEYS[i], HA_EXTRA_HINTS[i], old, type);
+        }
+
+        TextView mapHelp = new TextView(this);
+        mapHelp.setTextSize(12f);
+        mapHelp.setTextColor(0xFF666666);
+        mapHelp.setPadding(0, dp(14), 0, dp(4));
+        mapHelp.setText("haMap 格式（一台设备控多个实体）：\n"
+                + "[{\"prop\":\"2:1\",\"entity\":\"switch.电源\"},"
+                + "{\"prop\":\"2:4\",\"entity\":\"climate.温控器\","
+                + "\"numService\":\"climate.set_temperature\",\"numAttr\":\"temperature\"},"
+                + "{\"prop\":\"2:2\",\"entity\":\"climate.温控器\",\"attr\":\"hvac_mode\","
+                + "\"numService\":\"climate.set_hvac_mode\",\"numAttr\":\"hvac_mode\","
+                + "\"enumMap\":\"2:cool,3:dry,4:fan_only,5:heat,6:auto\"},"
+                + "{\"prop\":\"4:7\",\"entity\":\"sensor.室温\"}]\n"
+                + "prop=米家属性(siid:piid)，entity=HA实体ID；"
+                + "布尔自动按 domain 拼 turn_on/off；数值填 numService+numAttr；"
+                + "枚举(模式/风速)再加 enumMap=\"米家整数:HA字符串,...\" 双向转换；"
+                + "只读实体加 \"read\":false 禁止回写。留空则用下面的单映射。");
+        box.addView(mapHelp);
+
+        new AlertDialog.Builder(this)
+                .setTitle("HA 映射 · " + dev.name)
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
+                        String v = fields[i].getText().toString().trim();
+                        if (v.isEmpty()) dev.extra.remove(HA_EXTRA_KEYS[i]);
+                        else dev.extra.put(HA_EXTRA_KEYS[i], v);
+                    }
+                    persist();
+                })
+                .setNeutralButton("清空映射", (d, w) -> {
+                    for (String k : HA_EXTRA_KEYS) dev.extra.remove(k);
+                    persist();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 弹窗里的一行标签 + 输入框。*/
+    private EditText haField(LinearLayout box, String label, String hint, String value, int inputType) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(13f);
+        t.setPadding(0, dp(10), 0, dp(2));
+        box.addView(t);
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setInputType(inputType);
+        if (value != null) e.setText(value);
+        box.addView(e);
+        return e;
+    }
+
+    /**
+     * 夺舍转发配置：把这台假设备的操作转发给一台真米家设备执行（不走 HA）。
+     * 配置写进 dev.extra（forwardDid / forwardMap），随同一份 config.json 生效。
+     */
+    private void showForwardMapping(SimDevice dev) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        scroll.addView(box);
+
+        TextView intro = new TextView(this);
+        intro.setTextSize(13f);
+        intro.setTextColor(0xFF444444);
+        intro.setText("把这台假设备的开关/动作转发给一台真米家设备执行。\n"
+                + "米家会把命令发到真 did，界面仍显示这台假设备（窗帘/语音入口等）。");
+        box.addView(intro);
+
+        EditText didField = haField(box, "真设备 did", "如 1234567890（米家里已存在的设备）",
+                dev.extra == null ? null : dev.extra.get("forwardDid"), InputType.TYPE_CLASS_NUMBER);
+        EditText mapField = haField(box, "映射规则（可选，留空=整台透传）",
+                "[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]",
+                dev.extra == null ? null : dev.extra.get("forwardMap"),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+
+        TextView help = new TextView(this);
+        help.setTextSize(12f);
+        help.setTextColor(0xFF666666);
+        help.setPadding(0, dp(14), 0, dp(4));
+        help.setText("说明：\n"
+                + "· 真 did 必填；留空即关闭转发，恢复本地状态机/HA 链路。\n"
+                + "· 整台透传：只把 did 换成真设备，属性/动作编号原样下发——"
+                + "适合假设备型号与真设备编号一致的情况。\n"
+                + "· 精确映射：from/to 都是「siid:编号」，kind=property(属性piid) 或 action(动作aiid)；"
+                + "还可给单项加 \"toDid\":\"另一个真did\"。\n"
+                + "· 例：假窗帘开合(2:1)控制真射频开关 → "
+                + "[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]。\n"
+                + "· 射频/红外类多为单向发码，没有状态回读；读数仍靠本地状态机，"
+                + "界面显示与真实状态可能不同步。");
+        box.addView(help);
+
+        new AlertDialog.Builder(this)
+                .setTitle("真设备转发 · " + dev.name)
+                .setView(scroll)
+                .setPositiveButton(R.string.action_save, (d, w) -> {
+                    String fwdDid = didField.getText().toString().trim();
+                    String fwdMap = mapField.getText().toString().trim();
+                    if (fwdDid.isEmpty()) {
+                        dev.extra.remove("forwardDid");
+                        dev.extra.remove("forwardMap");
+                        toast("已关闭转发");
+                    } else {
+                        dev.extra.put("forwardDid", fwdDid);
+                        if (fwdMap.isEmpty()) dev.extra.remove("forwardMap");
+                        else dev.extra.put("forwardMap", fwdMap);
+                        toast("已保存转发 → " + fwdDid);
+                    }
+                    persist();
+                })
+                .setNeutralButton("关闭转发", (d, w) -> {
+                    dev.extra.remove("forwardDid");
+                    dev.extra.remove("forwardMap");
+                    persist();
+                    toast("已关闭转发");
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private int dp(int v) {
+        return Math.round(android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
     /* ---------- 增删改 ---------- */
 
     /**
@@ -387,7 +650,7 @@ public class MainActivity extends AppCompatActivity {
         for (SimDevice d : cfg.devices) taken.add(d.did);
         SimDevice d = new SimDevice();
         d.did = SimDevice.newDid(taken);
-        d.name = SimDevice.taggedName("模拟设备 " + (cfg.size() + 1), null);
+        d.name = SimDevice.plainName("模拟设备 " + (cfg.size() + 1), null);
         d.type = Consts.TYPE_WIFI;
         d.token = SimDevice.newToken();
         d.mac = SimDevice.newMac();
@@ -442,6 +705,8 @@ public class MainActivity extends AppCompatActivity {
                     // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
                     adapter.reload();
                     StateBridge.resetDevice(this, d.did);
+                    // 顺手清掉语音表里指向这台设备的本地转发口令和别名，避免留孤儿规则
+                    VoiceRuleStore.removeForDevice(this, d.did, d.name);
                     toast(getString(R.string.msg_deleted));
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -455,6 +720,8 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
+                "HA 映射",
+                "真设备转发",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -465,6 +732,10 @@ public class MainActivity extends AppCompatActivity {
                     else if (which == 3) confirmDelete(d);
                     else if (which == 4) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
+                    } else if (which == 5) {
+                        showHaMapping(d);
+                    } else if (which == 6) {
+                        showForwardMapping(d);
                     }
                 })
                 .show();
@@ -621,6 +892,10 @@ public class MainActivity extends AppCompatActivity {
             showMoreSwitches();
             return true;
         }
+        if (id == R.id.menu_ha_settings) {
+            showHaSettings();
+            return true;
+        }
         if (id == R.id.menu_model_library) {
             startActivity(new Intent(this, ModelLibraryActivity.class));
             return true;
@@ -629,12 +904,32 @@ public class MainActivity extends AppCompatActivity {
             startActivity(new Intent(this, DebugActivity.class));
             return true;
         }
+        if (id == R.id.menu_view_voice) {
+            startActivity(new Intent(this, VoiceRulesActivity.class));
+            return true;
+        }
+        if (id == R.id.menu_gen_voice) {
+            generateVoiceRules();
+            return true;
+        }
+        if (id == R.id.menu_restart_apps) {
+            confirmRestartApps();
+            return true;
+        }
         if (id == R.id.menu_import_config) {
             importLauncher.launch("application/json");
             return true;
         }
         if (id == R.id.menu_export_config) {
             exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp() + ".json");
+            return true;
+        }
+        if (id == R.id.menu_import_clipboard) {
+            importFromClipboard();
+            return true;
+        }
+        if (id == R.id.menu_export_clipboard) {
+            exportToClipboard();
             return true;
         }
         if (id == R.id.menu_usage) {
@@ -653,6 +948,73 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
+     * 从当前米家设备配置（每台的 HA 映射 haMap）自动生成小爱语音口令表，
+     * 写入 Provider；小爱进程读到后会自动固化一份到 /data/local/tmp。
+     * 门锁解锁、童锁等高危项已在生成器里排除。
+     */
+    private void generateVoiceRules() {
+        final int[] result = {-2};
+        final String[] err = {""};
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    result[0] = VoiceAutoGen.generateAndInstall(MainActivity.this);
+                } catch (Throwable t) {
+                    err[0] = String.valueOf(t);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String title;
+                        String msg;
+                        if (result[0] > 0) {
+                            title = "已生成 " + result[0] + " 条口令";
+                            msg = "已从当前设备配置生成语音指令表，写入模块配置。\n\n"
+                                    + "下一步：让小爱说一句口令，模块进程读到后会自动固化到 "
+                                    + "/data/local/tmp/mijia_devicesim/voice.json。\n\n"
+                                    + "门锁解锁、童锁等高危项已自动排除。";
+                        } else if (result[0] == -1) {
+                            title = "生成失败";
+                            msg = "口令表写入失败，请确认模块已激活、配置已导入。"
+                                    + (err[0].isEmpty() ? "" : "\n" + err[0]);
+                        } else {
+                            title = "生成失败";
+                            msg = "没有可用的设备配置。" + err[0];
+                        }
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(title)
+                                .setMessage(msg)
+                                .setPositiveButton(android.R.string.ok, null)
+                                .show();
+                    }
+                });
+            }
+        }, "gen-voice").start();
+    }
+
+    /** 一键重启小爱/米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
+    private void confirmRestartApps() {
+        new AlertDialog.Builder(this)
+                .setTitle("重启小爱和米家")
+                .setMessage("会强制停止小爱同学和米家的全部进程，不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
+                        + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
+                        + "当前未保存的编辑不会丢失。\n\n"
+                        + "需要本模块已获得 root 授权。继续？")
+                .setPositiveButton("重启", (d, w) -> restartApps())
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void restartApps() {
+        toast("正在重启…");
+        new Thread(() -> {
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> toast(r.ok ? "已重启，下次打开生效" : r.message));
+        }, "restart-apps").start();
+    }
+
+    /**
      * 关于：白卡弹窗。第一行是名字/版本，中间是最近一次更新日志，底部 GitHub 整行可点。
      * 更新日志读 assets/changelog.json 的第一条，文件坏了只降级成「暂无」，不影响主界面。
      */
@@ -663,9 +1025,14 @@ public class MainActivity extends AppCompatActivity {
         fillChangelog(view.findViewById(R.id.about_log_title), view.findViewById(R.id.about_log_body));
         TextView url = view.findViewById(R.id.about_repo_url);
         url.setText(Consts.REPO_URL.replaceFirst("^https?://", ""));
+        TextView upstreamUrl = view.findViewById(R.id.about_upstream_url);
+        upstreamUrl.setText(Consts.UPSTREAM_REPO_URL.replaceFirst("^https?://", ""));
 
         AlertDialog dlg = new AlertDialog.Builder(this).setView(view).create();
-        view.findViewById(R.id.about_repo_row).setOnClickListener(v -> openRepo());
+        view.findViewById(R.id.about_repo_row).setOnClickListener(
+                v -> openUrl(Consts.REPO_URL, R.string.msg_repo_copied));
+        view.findViewById(R.id.about_upstream_row).setOnClickListener(
+                v -> openUrl(Consts.UPSTREAM_REPO_URL, R.string.msg_upstream_copied));
         view.findViewById(R.id.about_close).setOnClickListener(v -> dlg.dismiss());
         dlg.setOnShowListener(d -> {
             Window w = dlg.getWindow();
@@ -717,20 +1084,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void openRepo() {
+    /** 打开仓库地址（本 fork 或上游）；没有浏览器就直接复制，并给出对应提示。 */
+    private void openUrl(String target, int copiedMsgRes) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Consts.REPO_URL)));
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
         } catch (Exception ex) {
             Log.w("没有能打开仓库地址的应用，改为复制：" + ex);
-            copyRepo();
+            copyUrl(target, copiedMsgRes);
         }
     }
 
-    private void copyRepo() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) return;
-        cm.setPrimaryClip(ClipData.newPlainText("GitHub", Consts.REPO_URL));
-        toast(getString(R.string.msg_repo_copied));
+    private void copyUrl(String target, int copiedMsgRes) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return;
+            cm.setPrimaryClip(ClipData.newPlainText("GitHub", target));
+            toast(getString(copiedMsgRes));
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
     }
 
     /** 导入：整份配置替换，导入前确认数量，坏 JSON 直接拒。*/
@@ -742,6 +1114,184 @@ public class MainActivity extends AppCompatActivity {
             toast(getString(R.string.msg_import_failed));
             return;
         }
+        confirmImport(parsed);
+    }
+
+    private void doExport(Uri uri) {
+        if (uri == null) return;
+        boolean ok = UiBackend.writeText(this, uri, UiBackend.config().toJsonString(  ));
+        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
+    }
+
+    /* ---------- 剪贴板导入 / 导出 ---------- */
+
+    /** 剪贴板里识别出来的东西：整份配置 / 单台设备 / haMap 映射数组。 */
+    private static final class ClipCandidate {
+        static final int NONE = 0, CONFIG = 1, DEVICE = 2, MAP = 3;
+        int kind = NONE;
+        SimConfig config;
+        SimDevice device;
+        String mapJson;
+    }
+
+    private String readClipboardText() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return null;
+            ClipData.Item item = cm.getPrimaryClip().getItemAt(0);
+            CharSequence cs = item == null ? null : item.getText();
+            return cs == null ? null : cs.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 容忍 ```json 代码块和前后说明文字：只取第一个 { 或 [ 到最后一个 } 或 ]。 */
+    private static String stripFences(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.startsWith("```")) {
+            int nl = t.indexOf('\n');
+            if (nl > 0) t = t.substring(nl + 1);
+            int end = t.lastIndexOf("```");
+            if (end > 0) t = t.substring(0, end);
+        }
+        return t.trim();
+    }
+
+    /** 智能识别剪贴板内容，返回识别结果（NONE = 没认出来）。 */
+    private ClipCandidate recognizeClipboard(String raw) {
+        ClipCandidate c = new ClipCandidate();
+        String text = stripFences(raw);
+        if (text == null || text.isEmpty()) return c;
+        int brace = text.indexOf('{'), brack = text.indexOf('[');
+        int start;
+        if (brace >= 0 && (brack < 0 || brace < brack)) start = brace;
+        else if (brack >= 0) start = brack;
+        else return c;
+        int end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+        if (end <= start) return c;
+        String json = text.substring(start, end + 1);
+        try {
+            if (json.charAt(0) == '{') {
+                JSONObject o = new JSONObject(json);
+                if (o.has("devices") && (o.has("version") || o.has("haEnabled") || o.has("injectEnabled"))) {
+                    SimConfig parsed = SimConfig.parse(json);
+                    if (parsed != null && parsed.size() > 0) {
+                        c.kind = ClipCandidate.CONFIG;
+                        c.config = parsed;
+                    }
+                } else if (o.has("did") && o.has("model")) {
+                    c.kind = ClipCandidate.DEVICE;
+                    c.device = SimDevice.fromJson(o);
+                }
+            } else {
+                JSONArray arr = new JSONArray(json);
+                if (arr.length() > 0) {
+                    JSONObject first = arr.optJSONObject(0);
+                    if (first != null && first.has("prop") && first.has("entity")) {
+                        c.kind = ClipCandidate.MAP;
+                        c.mapJson = json;
+                    } else if (first != null && first.has("did")) {
+                        SimConfig one = new SimConfig();
+                        one.devices = SimDevice.listFromJson(arr);
+                        if (!one.devices.isEmpty()) {
+                            c.kind = ClipCandidate.CONFIG;
+                            c.config = one;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return c;
+    }
+
+    private void exportToClipboard() {
+        if (cfg == null) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                toast("复制失败：拿不到剪贴板");
+                return;
+            }
+            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", cfg.toJsonString()));
+            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备）");
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
+    }
+
+    /** 剪贴板导入：认出什么就直接按对应方式处理，省得用户先存文件。 */
+    private void importFromClipboard() {
+        String raw = readClipboardText();
+        if (raw == null || raw.trim().isEmpty()) {
+            toast("剪贴板是空的");
+            return;
+        }
+        ClipCandidate c = recognizeClipboard(raw);
+        if (c.kind == ClipCandidate.NONE) {
+            toast("剪贴板里没识别到配置 JSON");
+            return;
+        }
+        actOnCandidate(c);
+    }
+
+    private void actOnCandidate(ClipCandidate c) {
+        if (c.kind == ClipCandidate.CONFIG) {
+            confirmImport(c.config);
+        } else if (c.kind == ClipCandidate.DEVICE) {
+            final SimDevice d = c.device;
+            java.util.Set<String> taken = new HashSet<>();
+            for (SimDevice x : cfg.devices) taken.add(x.did);
+            d.did = SimDevice.newDid(taken);
+            d.token = SimDevice.newToken();
+            d.mac = SimDevice.newMac();
+            d.name = SimDevice.plainName(d.name, d.model);
+            d.sort = cfg.size() + 1;
+            d.addedAt = System.currentTimeMillis();
+            new AlertDialog.Builder(this)
+                    .setTitle("导入单台设备")
+                    .setMessage("将新增「" + d.name + "」到当前清单（did/token 已重新生成避免冲突）。继续？")
+                    .setPositiveButton(R.string.action_import, (dd, ww) -> {
+                        cfg.devices.add(d);
+                        persist();
+                        adapter.reload();
+                        toast("已新增：" + d.name);
+                    })
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .show();
+        } else if (c.kind == ClipCandidate.MAP) {
+            pickDeviceForMap(c.mapJson);
+        }
+    }
+
+    /** haMap 数组不知道往哪台写，列出来让用户挑。 */
+    private void pickDeviceForMap(final String mapJson) {
+        if (cfg.devices.isEmpty()) {
+            toast("清单里还没有设备，先新增一台");
+            return;
+        }
+        CharSequence[] names = new CharSequence[cfg.devices.size()];
+        for (int i = 0; i < cfg.devices.size(); i++) {
+            SimDevice d = cfg.devices.get(i);
+            names[i] = (d.name.isEmpty() ? d.model : d.name) + " / " + d.did;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("把映射写到哪台设备？")
+                .setItems(names, (d, which) -> {
+                    SimDevice dev = cfg.devices.get(which);
+                    if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+                    dev.extra.put("haMap", mapJson);
+                    persist();
+                    toast("已写入 haMap：" + dev.name);
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 文件导入和剪贴板导入共用的确认框。 */
+    private void confirmImport(final SimConfig parsed) {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_import)
                 .setMessage(getString(R.string.confirm_import_body, parsed.size()))
@@ -755,12 +1305,6 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
-    }
-
-    private void doExport(Uri uri) {
-        if (uri == null) return;
-        boolean ok = UiBackend.writeText(this, uri, UiBackend.config().toJsonString(  ));
-        toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed));
     }
 
     /* ---------- 列表 ---------- */

@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -72,10 +73,12 @@ public final class RoomDidsHook {
                 SimConfig cfg = ConfigRepository.current();
                 if (cfg == null || !cfg.injectEnabled) return;
                 String want = normalize(roomName);
+                String homeId = HomeScope.homeIdOfRoom(room, DeviceListHook.strField(room, "id"));
 
                 List<String> extra = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (d == null || d.did == null || d.did.isEmpty()) continue;
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!want.equals(normalize(Consts.effectiveRoom(d.roomName)))) continue;
                     extra.add(d.did);
                 }
@@ -95,10 +98,12 @@ public final class RoomDidsHook {
                 SimConfig cfg = ConfigRepository.current();
                 if (cfg == null || !cfg.injectEnabled) return;
 
+                String homeId = DeviceListHook.strField(home, "id");
                 Set<String> rooms = roomNames(home);
                 List<String> extra = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (d == null || d.did == null || d.did.isEmpty()) continue;
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     String room = normalize(Consts.effectiveRoom(d.roomName));
                     if (rooms.contains(room)) continue; // 已归属某房间的由 ROOM_DIDS 负责
                     extra.add(d.did);

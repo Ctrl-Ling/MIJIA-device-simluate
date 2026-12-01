@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -110,9 +111,11 @@ public final class HomeRoomDeviceHook {
                 String roomName = DeviceListHook.strField(room, "name");
                 if (roomName == null || roomName.trim().isEmpty()) return;
                 String wantRoom = normalize(roomName);
+                String homeId = HomeScope.homeIdOfRoom(room, DeviceListHook.strField(room, "id"));
 
                 List<Object> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!wantRoom.equals(normalize(Consts.effectiveRoom(d.roomName)))) continue;
                     Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d,
                             DeviceListHook.specOf(d), DeviceListHook.stamp(cfg));
