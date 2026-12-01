@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:29:55 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -152,8 +152,13 @@ public final class NormalRoomDeviceHook {
                 List<Object> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    if (!aggregate && !normalize(wantRoom)
-                            .equals(normalize(Consts.effectiveRoom(d.roomName)))) continue;
+                    if (!aggregate) {
+                        // roomId 优先，名字兜底：房间改名不影响已绑定 id 的设备
+                        boolean hit = d.roomId != null && !d.roomId.isEmpty()
+                                ? d.roomId.equals(roomId)
+                                : normalize(wantRoom).equals(normalize(Consts.effectiveRoom(d.roomName)));
+                        if (!hit) continue;
+                    }
                     Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d,
                             DeviceListHook.specOf(d), DeviceListHook.stamp(cfg));
                     if (bean != null) want.add(bean);

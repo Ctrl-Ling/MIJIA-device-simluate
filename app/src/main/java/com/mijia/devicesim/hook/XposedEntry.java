@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 15:41:33 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -74,6 +74,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             HookScout.install(lpparam);
             HookRegistry.install(lpparam);
             DeviceListHook.install(lpparam);
+            // 米家侧删除/解绑假设备 → 写墓碑，模块界面收到后确认同步（官方删除语义）
+            DeviceRemovalHook.install(lpparam);
             // 新版首页房间列表的出口兜底：HomeManager 的 (Room)->List 返回后按房间补假设备
             // （新版首页不再读 Home#getDids，而是按 did 解析 Device 后过滤，见 HomeRoomDeviceHook 注释）
             HomeRoomDeviceHook.install(lpparam);
@@ -176,6 +178,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             com.mijia.devicesim.bridge.HaBridge.init(ctx);
             // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
             com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
+            // 本地定时/倒计时：官方 on_time 语义（北京时间、分钟精度），模块侧直接驱动状态机
+            LocalTimerRunner.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

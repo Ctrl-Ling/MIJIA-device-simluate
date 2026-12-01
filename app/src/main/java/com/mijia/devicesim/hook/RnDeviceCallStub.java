@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 15:28:39 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -13,6 +13,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MiioCode;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -190,7 +191,7 @@ public final class RnDeviceCallStub {
                 if (o == null) continue;
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
-                if (siid < 0 || piid < 0) continue;
+                if (!MiioCode.validProp(siid, piid)) continue;
                 Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
                 if (value == null) {
                     // 型号没有本地 spec（比如 viomi.waterheater.u34）时不知道属性类型，
@@ -203,7 +204,7 @@ public final class RnDeviceCallStub {
                 item.put("did", did);
                 item.put("siid", siid);
                 item.put("piid", piid);
-                item.put("code", 0);
+                item.put("code", MiioCode.OK);
                 item.put("value", value == null ? JSONObject.NULL : value);
                 item.put("updateTime", System.currentTimeMillis());
                 result.put(item);
@@ -231,7 +232,7 @@ public final class RnDeviceCallStub {
                 if (o == null || !o.has("value")) continue;
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
-                if (siid < 0 || piid < 0) continue;
+                if (!MiioCode.validProp(siid, piid)) continue;
                 // 夺舍转发（v207）：RN set_properties 通道也要触发主动下发。
                 com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(ctx, dev, did,
                         siid, piid, com.mijia.devicesim.bridge.ForwardBridge.KIND_PROPERTY, o.opt("value"));
@@ -241,7 +242,7 @@ public final class RnDeviceCallStub {
                 item.put("did", did);
                 item.put("siid", siid);
                 item.put("piid", piid);
-                item.put("code", 0);
+                item.put("code", MiioCode.OK);
                 if (applied != null) item.put("value", applied);
                 result.put(item);
                 Log.d("RN 设备写属性: " + did + " " + siid + "." + piid + "=" + applied);
@@ -300,7 +301,7 @@ public final class RnDeviceCallStub {
 
     private static JSONObject envelope(Object result) throws Exception {
         JSONObject body = new JSONObject();
-        body.put("code", 0);
+        body.put("code", MiioCode.OK);
         body.put("message", "ok");
         body.put("result", result);
         return body;

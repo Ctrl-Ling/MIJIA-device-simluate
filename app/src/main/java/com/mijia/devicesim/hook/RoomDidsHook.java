@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:29:55 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -73,13 +73,18 @@ public final class RoomDidsHook {
                 SimConfig cfg = ConfigRepository.current();
                 if (cfg == null || !cfg.injectEnabled) return;
                 String want = normalize(roomName);
-                String homeId = HomeScope.homeIdOfRoom(room, DeviceListHook.strField(room, "id"));
+                String roomId = DeviceListHook.strField(room, "id");
+                String homeId = HomeScope.homeIdOfRoom(room, roomId);
 
                 List<String> extra = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (d == null || d.did == null || d.did.isEmpty()) continue;
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    if (!want.equals(normalize(Consts.effectiveRoom(d.roomName)))) continue;
+                    // 有 roomId 就按稳定 id 认（房间改名不断链）；老配置没 id 时才回退按名字
+                    boolean hit = d.roomId != null && !d.roomId.isEmpty()
+                            ? d.roomId.equals(roomId)
+                            : want.equals(normalize(Consts.effectiveRoom(d.roomName)));
+                    if (!hit) continue;
                     extra.add(d.did);
                 }
                 merge(param, extra, "room=" + roomName);
@@ -104,6 +109,14 @@ public final class RoomDidsHook {
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (d == null || d.did == null || d.did.isEmpty()) continue;
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
+                    if (d.roomId != null && !d.roomId.isEmpty()) {
+                        // 有 roomId 的设备：roomId 属于这个家庭就说明已归入某房间，交给 ROOM_DIDS；
+                        // 不属于任何已知家庭才按未分配补，避免同一台设备在两个出口重复出现
+                        String rh = HomeScope.homeIdOfRoomId(d.roomId);
+                        if (homeId != null && homeId.equals(rh)) continue;
+                        extra.add(d.did);
+                        continue;
+                    }
                     String room = normalize(Consts.effectiveRoom(d.roomName));
                     if (rooms.contains(room)) continue; // 已归属某房间的由 ROOM_DIDS 负责
                     extra.add(d.did);

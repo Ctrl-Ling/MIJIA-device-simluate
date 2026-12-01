@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-10 02:28:13 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -43,6 +43,11 @@ public class SimConfig {
     public boolean persistState = true;
     /** 详细日志（定位新版米家钩子失效时打开）。*/
     public boolean verboseLog = false;
+    /**
+     * 门锁/账号安全密码绕过。官方语义：这是账号级支付密码校验，不是设备能力，
+     * 默认关闭；只有明确要在模拟门锁场景里跳过的用户才打开（米家开关里也有同一个闸）。
+     */
+    public boolean passwordBypass = false;
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -89,6 +94,7 @@ public class SimConfig {
         o.put("acceptShortCircuit", acceptShortCircuit);
         o.put("persistState", persistState);
         o.put("verboseLog", verboseLog);
+        o.put("passwordBypass", passwordBypass);
         o.put("updatedAt", updatedAt);
         o.put("haEnabled", haEnabled);
         o.put("haBaseUrl", haBaseUrl == null ? "" : haBaseUrl);
@@ -108,6 +114,7 @@ public class SimConfig {
         c.acceptShortCircuit = o.optBoolean("acceptShortCircuit", true);
         c.persistState = o.optBoolean("persistState", true);
         c.verboseLog = o.optBoolean("verboseLog", false);
+        c.passwordBypass = o.optBoolean("passwordBypass", false);
         c.updatedAt = o.optLong("updatedAt");
         c.haEnabled = o.optBoolean("haEnabled", false);
         c.haBaseUrl = o.optString("haBaseUrl", "");

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-29 10:35:00 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -77,14 +77,21 @@ public final class SecurityPasswordBypass {
         }
     }
 
-    /** 默认开；persist.mijia.secpwd=0 关闭。*/
+    /**
+     * 默认关（账号级支付密码不应无条件绕过）。
+     * 显式开关：persist.mijia.secpwd=1 强开 / =0 强关；未设置时跟随模块设置里的
+     * 「安全密码绕过」开关（config.passwordBypass）。
+     */
     private static boolean enabled() {
         try {
             Class<?> sp = Class.forName("android.os.SystemProperties");
-            Object v = sp.getMethod("get", String.class).invoke(null, "persist.mijia.secpwd");
-            return !"0".equals(String.valueOf(v));
+            String v = String.valueOf(sp.getMethod("get", String.class)
+                    .invoke(null, "persist.mijia.secpwd"));
+            if ("1".equals(v)) return true;
+            if ("0".equals(v)) return false;
+            return ConfigRepository.current().passwordBypass;
         } catch (Throwable t) {
-            return true;
+            return false;
         }
     }
 

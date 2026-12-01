@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 09:30:00 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -264,6 +264,8 @@ public final class BleScanPageHook {
         HookUtil.setFieldQuiet(group, "mac", mac);
         HookUtil.setFieldQuiet(group, "name", shown);
         if (child != null) HookUtil.setFieldQuiet(child, "name", shown);
+        applyAuthType(group, model);
+        if (child != null) applyAuthType(child, model);
         sFake = group;
         sFakeModel = model;
         sFakeMac = mac;
@@ -288,8 +290,29 @@ public final class BleScanPageHook {
         }
     }
 
-    /** 身份优先取向导里已经生成的那台，保证扫描卡和落库的 mac 是同一个。*/
-    private static String macFor(String model) {
+    /**
+     * 蓝牙身份认证类型（官方 BLE 配网页字段，取值 0–6）：
+     * 门锁类走 1（安全认证），Mesh 子设备走 5，其余普通 BLE 没有 FE95 广播 → 3。
+     * 只写我们造的对象；真机扫到的条目一个字段都不动。
+     */
+    private static void applyAuthType(Object target, String model) {
+        if (target == null) return;
+        int auth = 3;
+        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
+        if (m.contains("mesh")) auth = 5;
+        else if (m.contains("lock") || m.contains("mjml") || m.contains("门锁")
+                || m.contains("mjsxj") && m.contains("lock")) auth = 1;
+        try {
+            RequestedModel.Record rec = RequestedModel.get();
+            if (rec != null && rec.device != null && Consts.TYPE_BLE_MESH.equals(rec.device.type)) auth = 5;
+        } catch (Throwable ignored) {
+        }
+        for (String field : new String[]{"authType", "auth_type", "mAuthType", "bleAuthType", "authTypeValue"}) {
+            HookUtil.setFieldQuiet(target, field, auth);
+        }
+    }
+
+    /** 身份优先取向导里已经生成的那台，保证扫描卡和落库的 mac 是同一个。*/    private static String macFor(String model) {
         RequestedModel.Record rec = RequestedModel.get();
         if (rec != null && model.equals(rec.model) && rec.device != null
                 && rec.device.mac != null && !rec.device.mac.isEmpty()) {

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 12:10:23 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -48,7 +48,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceHistory;
+import com.mijia.devicesim.core.LocalTimers;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
@@ -57,6 +60,9 @@ import com.mijia.devicesim.databinding.ActivityMainBinding;
 import com.mijia.devicesim.databinding.ItemDeviceBinding;
 import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceRuleStore;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -220,6 +226,52 @@ public class MainActivity extends AppCompatActivity {
         // 界面能显示 = 模块进程活着；趁这个窗口喊米家把配置重读一遍
         UiBackend.wakeHost(this);
         loadAndRefresh();
+        syncRemovedFromHost();
+    }
+
+    /* ---------- 米家侧删除反向同步 ---------- */
+
+    /**
+     * 米家界面删掉假设备后，hook 会写一条墓碑；这里读到就确认一次，把本地配置同步掉。
+     * 官方语义：删除 = 云端解绑，关联自动化会失效，所以文案要写清楚。
+     */
+    private void syncRemovedFromHost() {
+        if (cfg == null) return;
+        try {
+            String json = ConfigChannel.readRemoved(this);
+            if (json == null) return;
+            JSONArray arr = new JSONArray(json);
+            final java.util.List<SimDevice> hits = new java.util.ArrayList<>();
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < arr.length(); i++) {
+                String did = arr.optString(i);
+                SimDevice d = cfg.findByDid(did);
+                if (d == null) continue;
+                hits.add(d);
+                if (names.length() > 0) names.append('\n');
+                names.append(d.name).append(" / ").append(did);
+            }
+            // 先清空墓碑：不管用户这次选什么，都不该每次 onResume 重复弹
+            ConfigChannel.writeRemoved(this, "[]");
+            if (hits.isEmpty()) return;
+            new AlertDialog.Builder(this)
+                    .setTitle("米家侧已删除 " + hits.size() + " 台模拟设备")
+                    .setMessage(names + "\n\n是否同步删除模块配置？删除后关联自动化会失效。")
+                    .setPositiveButton("同步删除", (d, w) -> {
+                        for (SimDevice dev : hits) {
+                            cfg.devices.remove(dev);
+                            StateBridge.resetDevice(this, dev.did);
+                            VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
+                        }
+                        persist();
+                        loadAndRefresh();
+                        toast("已同步删除 " + hits.size() + " 台");
+                    })
+                    .setNegativeButton("保留设备", null)
+                    .show();
+        } catch (Throwable t) {
+            Log.w("删除墓碑处理失败: " + t);
+        }
     }
 
     /* ---------- 刷新 ---------- */
@@ -378,8 +430,9 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.label_scan_injection),
                 getString(R.string.label_persist_state),
                 getString(R.string.label_verbose),
+                "安全密码绕过（账号级，默认关）",
         };
-        boolean[] state = {cfg.cloudGuard, cfg.scanInjection, cfg.persistState, cfg.verboseLog};
+        boolean[] state = {cfg.cloudGuard, cfg.scanInjection, cfg.persistState, cfg.verboseLog, cfg.passwordBypass};
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_more_switches)
                 .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
@@ -388,6 +441,7 @@ public class MainActivity extends AppCompatActivity {
                     cfg.scanInjection = state[1];
                     cfg.persistState = state[2];
                     cfg.verboseLog = state[3];
+                    cfg.passwordBypass = state[4];
                     Log.setVerbose(state[3]);
                     persist();
                 })
@@ -701,13 +755,15 @@ public class MainActivity extends AppCompatActivity {
                 .setMessage(getString(R.string.confirm_delete_title) + "\n" + d.name + " / " + d.did)
                 .setPositiveButton(R.string.action_delete, (x, y) -> {
                     cfg.devices.remove(d);
+                    if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
                     persist();
                     // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
                     adapter.reload();
+                    // 删除级联：本地状态机 + HA/转发映射（随 extra 一起消失）+ 语音口令/别名
                     StateBridge.resetDevice(this, d.did);
-                    // 顺手清掉语音表里指向这台设备的本地转发口令和别名，避免留孤儿规则
                     VoiceRuleStore.removeForDevice(this, d.did, d.name);
-                    toast(getString(R.string.msg_deleted));
+                    // 官方删除语义：删除 = 云端解绑，引用这台设备的自动化会失效（本地场景列表里也会消失）
+                    toast(getString(R.string.msg_deleted) + "\n关联自动化会失效（官方删除语义）");
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -722,6 +778,8 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.action_reset_state),
                 "HA 映射",
                 "真设备转发",
+                "属性历史",
+                "本地定时",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -736,8 +794,89 @@ public class MainActivity extends AppCompatActivity {
                         showHaMapping(d);
                     } else if (which == 6) {
                         showForwardMapping(d);
+                    } else if (which == 7) {
+                        showHistory(d);
+                    } else if (which == 8) {
+                        showTimers(d);
                     }
                 })
+                .show();
+    }
+
+    /* ---------- 属性历史（本地 SDS） ---------- */
+
+    private void showHistory(SimDevice d) {
+        java.util.List<DeviceHistory.Entry> list = DeviceHistory.load(this, d.did);
+        if (list.isEmpty()) {
+            toast("这台设备还没有历史记录；在面板上改过属性后会按秒采样");
+            return;
+        }
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.CHINA);
+        StringBuilder sb = new StringBuilder();
+        int from = Math.max(0, list.size() - 80);
+        for (int i = from; i < list.size(); i++) {
+            DeviceHistory.Entry e = list.get(i);
+            sb.append(fmt.format(new java.util.Date(e.time)))
+                    .append("  ").append(e.key).append(" = ").append(e.valueText())
+                    .append('\n');
+        }
+        sb.append("\n本地保留上限：1000 条 / 185 天");
+        new AlertDialog.Builder(this)
+                .setTitle("属性历史 · " + d.name)
+                .setMessage(sb.toString())
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /* ---------- 本地定时（官方 on_time 语义，分钟精度） ---------- */
+
+    private void showTimers(SimDevice d) {
+        java.util.List<LocalTimers.Timer> timers = LocalTimers.list(d);
+        String[] items = new String[timers.size() + 1];
+        items[0] = "添加开关定时（主开关 2.1）…";
+        for (int i = 0; i < timers.size(); i++) {
+            items[i + 1] = "删除：" + timers.get(i).label();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("本地定时 · " + d.name)
+                .setItems(items, (dlg, which) -> {
+                    if (which == 0) {
+                        addTimerFlow(d);
+                    } else {
+                        LocalTimers.remove(d, timers.get(which - 1));
+                        persist();
+                        toast("已删除该定时");
+                    }
+                })
+                .show();
+    }
+
+    private void addTimerFlow(SimDevice d) {
+        android.widget.TimePicker picker = new android.widget.TimePicker(this);
+        picker.setIs24HourView(true);
+        picker.setCurrentHour(7);
+        picker.setCurrentMinute(30);
+        new AlertDialog.Builder(this)
+                .setTitle("选择时间（北京时间）")
+                .setView(picker)
+                .setPositiveButton("下一步", (d1, w) -> {
+                    String hhmm = String.format(java.util.Locale.ROOT, "%02d:%02d",
+                            picker.getHour(), picker.getMinute());
+                    new AlertDialog.Builder(this)
+                            .setTitle(hhmm + " 执行什么？")
+                            .setItems(new String[]{"打开", "关闭"}, (d2, which) -> {
+                                LocalTimers.Timer t = LocalTimers.add(d, hhmm, 2, 1, which == 0, false);
+                                if (t == null) {
+                                    toast("定时保存失败");
+                                } else {
+                                    persist();
+                                    toast("已添加：" + t.label());
+                                }
+                            })
+                            .show();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 

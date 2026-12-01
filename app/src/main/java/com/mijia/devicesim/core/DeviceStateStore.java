@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-10 10:35:40 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -175,6 +175,8 @@ public final class DeviceStateStore {
         } catch (Throwable t) {
             Log.v("state.write 触发 HA 下发失败: " + t);
         }
+        // 官方 SDS 的本地替代：按秒采样，单设备 1000 条 / 185 天，界面可回放
+        DeviceHistory.record(ctx, dev.did, Consts.propKey(siid, piid), applied);
         return applied;
     }
 
@@ -239,11 +241,13 @@ public final class DeviceStateStore {
         if (old != null && old.equals(applied)) return;
         per.put(key, normalize(applied));
         if (ConfigRepository.current().persistState) schedulePersist(ctx);
+        DeviceHistory.record(ctx, did, key, applied);
     }
 
     public static void resetDevice(Context ctx, String did) {
         ensureLoaded(ctx);
         sState.remove(did);
+        DeviceHistory.forget(did);
         schedulePersist(ctx);
     }
 

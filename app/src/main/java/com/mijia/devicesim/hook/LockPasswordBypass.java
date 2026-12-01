@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-29 09:40:00 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -73,7 +73,11 @@ public final class LockPasswordBypass {
         HookReport.ok(GROUP, CL_CORE, "verifyLockPassword 挂载 " + n + " 处，开关=" + enabled());
     }
 
-    /** 是否启用绕过：默认开；persist.mijia.lockpw=0 关闭。*/
+    /**
+     * 是否启用绕过：默认关（官方语义里这是账号安全密码，不是设备能力）。
+     * 显式开关优先级：系统属性 persist.mijia.lockpw=1 强开、=0 强关，
+     * 都没设时读模块设置里的「安全密码绕过」开关。
+     */
     private static boolean enabled() {
         try {
             String v = System.getProperty("persist.mijia.lockpw");
@@ -81,9 +85,11 @@ public final class LockPasswordBypass {
                 // System.getProperty 读不到 android 属性，用反射兜底
                 v = androidProp("persist.mijia.lockpw");
             }
-            return !"0".equals(v);
+            if ("1".equals(v)) return true;
+            if ("0".equals(v)) return false;
+            return ConfigRepository.current().passwordBypass;
         } catch (Throwable t) {
-            return true;
+            return false;
         }
     }
 

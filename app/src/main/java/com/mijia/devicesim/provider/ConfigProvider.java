@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-12 12:12:20 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -24,6 +24,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -40,6 +43,8 @@ import java.util.List;
  *   files/homes.json           米家家庭+房间清单，按家庭分组（米家进程写，界面读）
  *   files/realdevs.json        米家真实已配设备清单 did/model/name（米家进程写，界面读）
  *   files/voicecmd.json        语音命中后的本地米家转发命令（小爱进程写，米家进程读并执行）
+ *   files/removed.json         米家侧已删除的模拟设备 did 墓碑（米家写、界面读后清理）
+ *   files/history.json         属性历史（按 did 分组的秒级采样，界面回放）
  * </pre>
  * 写入后 notifyChange，米家进程里注册的 ContentObserver 立刻重载，不需要重编模块或杀进程。
  */
@@ -55,6 +60,8 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String FILE_VOICECMD = "voicecmd.json";
+    private static final String FILE_REMOVED = "removed.json";
+    private static final String FILE_HISTORY = "history.json";
     private static final String DIR_SPECS = "specs";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
@@ -215,6 +222,20 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICECMD, payload));
                     notify(Consts.PATH_VOICECMD);
                     break;
+                case Consts.CALL_GET_REMOVED:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REMOVED));
+                    break;
+                case Consts.CALL_PUT_REMOVED:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_REMOVED, payload));
+                    notify(Consts.PATH_REMOVED);
+                    break;
+                case Consts.CALL_GET_HISTORY:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, readHistoryFor(arg));
+                    break;
+                case Consts.CALL_APPEND_HISTORY:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, appendHistory(arg, payload));
+                    notify(Consts.PATH_HISTORY);
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -271,6 +292,71 @@ public class ConfigProvider extends ContentProvider {
         return DIR_SPECS + File.separator + ConfigChannel.safeFileName(model) + ".json";
     }
 
+    /* ---------- 属性历史（SDS 本地版） ---------- */
+
+    /** 官方 SDS 上限语义：单设备保留 1000 条 / 185 天，超出按时间淘汰。*/
+    private static final int HISTORY_MAX_PER_DEVICE = 1000;
+    private static final long HISTORY_RETENTION_MS = 185L * 24L * 3600L * 1000L;
+    private static final Object HISTORY_LOCK = new Object();
+
+    /** 读某台设备的属性历史数组；did 为空时返回整份。*/
+    private String readHistoryFor(String did) {
+        String all = read(FILE_HISTORY);
+        if (all == null) return null;
+        if (did == null || did.isEmpty()) return all;
+        try {
+            JSONArray arr = new JSONObject(all).optJSONArray(did);
+            return arr == null ? null : arr.toString();
+        } catch (Throwable t) {
+            Log.w("历史读取失败 did=" + did + ": " + t);
+            return null;
+        }
+    }
+
+    /**
+     * 追加一批采样点（payload 是 JSON 数组，元素 {"t":毫秒,"k":"siid:piid","v":值}），
+     * 同时做 185 天 / 1000 条两级裁剪。写入走 .tmp+rename，不在米家进程里做重活。
+     */
+    private boolean appendHistory(String did, String payload) {
+        if (did == null || did.isEmpty() || payload == null) return false;
+        JSONArray add;
+        try {
+            add = new JSONArray(payload);
+        } catch (Throwable t) {
+            Log.w("历史追加参数非法 did=" + did + ": " + t);
+            return false;
+        }
+        synchronized (HISTORY_LOCK) {
+            try {
+                JSONObject root;
+                String all = read(FILE_HISTORY);
+                root = all == null ? new JSONObject() : new JSONObject(all);
+                JSONArray arr = root.optJSONArray(did);
+                if (arr == null) arr = new JSONArray();
+
+                long cutoff = System.currentTimeMillis() - HISTORY_RETENTION_MS;
+                // 先塞新点，再整体按时间淘汰，保证顺序稳定
+                for (int i = 0; i < add.length(); i++) {
+                    JSONObject one = add.optJSONObject(i);
+                    if (one != null) arr.put(one);
+                }
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject one = arr.optJSONObject(i);
+                    if (one == null) continue;
+                    if (one.optLong("t", 0L) < cutoff) continue;
+                    kept.put(one);
+                }
+                while (kept.length() > HISTORY_MAX_PER_DEVICE) kept.remove(0);
+                root.put(did, kept);
+                return write(FILE_HISTORY, root.toString());
+            } catch (Throwable t) {
+                Log.e("历史追加失败 did=" + did, t);
+                return false;
+            }
+        }
+    }
+
     private String read(String rel) {
         if (rel == null) return null;
         File f = new File(root(), rel);
@@ -288,8 +374,7 @@ public class ConfigProvider extends ContentProvider {
         }
     }
 
-    private boolean write(String rel, String payload) {
-        if (payload == null) return false;
+    private boolean write(String rel, String payload) {        if (payload == null) return false;
         if (payload.getBytes(UTF8).length > MAX_BYTES) {
             Log.w("Provider 拒绝写入超大内容 " + rel);
             return false;

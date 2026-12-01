@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-18 17:51:20 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -41,6 +41,13 @@ public class SimDevice {
      * {@link Consts#effectiveRoom(String)} 归一成客厅。
      */
     public String roomName = Consts.DEFAULT_ROOM;
+    /**
+     * 房间 id（官方 Home#getRoomList 里的稳定 id）。
+     *
+     * <p>为什么加这个：之前只存房间名，用户在米家里给房间改个名，按名字匹配的注入就全断了。
+     * 有 id 时优先按 id 认房间，名字只做兜底（老配置没有 id 也不会丢设备）。
+     */
+    public String roomId = "";
     /** 多 households 时指定归属；留空 = 当前默认家庭。*/
     public String homeId = "";
     /** {@link Consts} 里的 TYPE_* 之一。*/
@@ -136,6 +143,7 @@ public class SimDevice {
         o.put("model", model);
         o.put("name", name);
         o.put("roomName", roomName);
+        o.put("roomId", roomId);
         o.put("homeId", homeId);
         o.put("type", type);
         o.put("parentDid", parentDid);
@@ -156,6 +164,7 @@ public class SimDevice {
         d.model = o.optString("model");
         d.name = o.optString("name");
         d.roomName = o.optString("roomName");
+        d.roomId = o.optString("roomId");
         d.homeId = o.optString("homeId");
         d.type = o.optString("type", Consts.TYPE_WIFI);
         d.parentDid = o.optString("parentDid");

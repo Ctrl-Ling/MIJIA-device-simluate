@@ -460,8 +460,34 @@ public final class HaBridge {
 
     /* ---------- Mi Home -> HA ---------- */
 
-    /** Called after HostApiPanelHook accepts setPropertyValue. */
-    public static void onPropertyWritten(Context ctx, String did, int siid, int piid, Object value) {
+    /**
+     * 写属性 → HA 的合并入口（官方「本地节流/去抖」语义）。
+     *
+     * <p>为什么合并：RGB/色温滑条一次拖动会连发几十条 set，逐条 POST 会把 HA 和米家
+     * 主线程一起拖慢，而且中间值没有意义。这里同一 (did, siid:piid) 180ms 内的多次
+     * 写入只保留最后一次（后到的 generation 覆盖先到的），再真正发 HTTP。
+     */
+    public static void onPropertyWritten(final Context ctx, final String did, final int siid, final int piid, final Object value) {
+        final String slot = did + "|" + siid + ":" + piid;
+        Integer prev = sWriteGen.get(slot);
+        final int gen = prev == null ? 1 : prev + 1;
+        sWriteGen.put(slot, gen);
+        sWriteHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                Integer now = sWriteGen.get(slot);
+                if (now == null || now != gen) return; // 已经有更新的值排队，这次丢掉
+                onPropertyWrittenNow(ctx, did, siid, piid, value);
+            }
+        }, 180L);
+    }
+
+    private static final java.util.Map<String, Integer> sWriteGen = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final android.os.Handler sWriteHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+
+    /** 真正的下发实现（合并窗口结束后调用）。*/
+    private static void onPropertyWrittenNow(Context ctx, String did, int siid, int piid, Object value) {
         reloadConfigIfChanged();
         if (!ready()) return;
         SimDevice dev = device(did);

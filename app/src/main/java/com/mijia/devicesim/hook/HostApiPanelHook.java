@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:29:55 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -136,8 +136,90 @@ public final class HostApiPanelHook {
                 HookSniper.Shape.of(null, (String) null), "getDeviceProp", GET_DEVICE_PROP);
         n += HookSniper.hookOnClass(impl, GROUP, new String[]{"callMethod"},
                 HookSniper.Shape.of(null, null, null, null, null, null), "callMethod", CALL_METHOD);
-        HookReport.ok(GROUP, name, "属性/动作入口 " + n + " 个");
+        // 固件升级：官方语义下云端不存在 → 统一回「无新固件」，避免详情页红点/升级入口
+        for (String nm : new String[]{"checkFirmwareUpdate", "checkOTA", "getNewFirmware",
+                "getFirmwareUpdateInfo", "queryFirmwareUpdate"}) {
+            n += HookSniper.hookOnClass(impl, GROUP + "-ota", new String[]{nm},
+                    HookSniper.Shape.anyArgs(null), nm, OTA_NONE);
+        }
+        // 百科/详情：用本地 catalog 的详情字段回给页面，不走云端（离线也有介绍）
+        int desc = 0;
+        for (String nm : new String[]{"getDeviceDesc", "getDeviceDescription",
+                "getDeviceIntroduction", "getDeviceWiki"}) {
+            desc += HookSniper.hookOnClass(impl, GROUP + "-desc", new String[]{nm},
+                    HookSniper.Shape.anyArgs(null), nm, DESC);
+        }
+        HookReport.ok(GROUP, name, "属性/动作入口 " + n + " 个，百科 " + desc + " 个");
         Log.d("Host API 层已接入: " + name + "（" + n + " 个挂点）");
+    }
+
+    /* ---------- 固件升级 / 百科 ---------- */
+
+    /**
+     * 固件检查：假设备云端没有 OTA 记录，页面却会去查、查不到就亮红点或弹升级入口。
+     * 这里对假设备统一回 null（= 无新固件/已是最新）。只改非基本类型返回值，
+     * void / boolean 这类方法不碰，避免把调用方的流程改坏。
+     */
+    private static final XC_MethodHook OTA_NONE = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                String did = simDidInArgs(param.args);
+                if (did == null) return;
+                if (!(param.method instanceof Method)) return;
+                Class<?> rt = ((Method) param.method).getReturnType();
+                if (rt == void.class || rt.isPrimitive()) return;
+                if (param.getResult() == null) return;
+                param.setResult(null);
+                Log.d("固件检查回无新固件: " + did + " @" + ((Method) param.method).getName());
+            } catch (Throwable t) {
+                Log.v("固件检查放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /**
+     * 设备百科/介绍：官方文档要求详情页可离线展示产品说明。这里优先用 catalog 详情字段，
+     * 没有就回「名字（型号）」，保证页面有内容、不发云端请求。
+     */
+    private static final XC_MethodHook DESC = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                String did = simDidInArgs(param.args);
+                if (did == null) return;
+                if (!(param.method instanceof Method)) return;
+                if (((Method) param.method).getReturnType() != String.class) return;
+                SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                if (dev == null) return;
+                String text = "";
+                JSONObject fields = com.mijia.devicesim.core.DeviceCatalog
+                        .detailFields(ConfigRepository.context(), dev.model);
+                if (fields != null) {
+                    for (String k : new String[]{"desc", "description", "introduction", "intro"}) {
+                        String v = fields.optString(k, "").trim();
+                        if (!v.isEmpty()) {
+                            text = v;
+                            break;
+                        }
+                    }
+                }
+                if (text.isEmpty()) text = dev.name + "（" + dev.model + "）";
+                param.setResult(text);
+                Log.d("百科本地应答: " + dev.model + " len=" + text.length());
+            } catch (Throwable t) {
+                Log.v("百科应答放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 参数里第一个命中模拟设备配置的 did。*/
+    private static String simDidInArgs(Object[] args) {
+        if (args == null) return null;
+        for (Object a : args) {
+            if (a instanceof String && isOurDevice((String) a)) return (String) a;
+        }
+        return null;
     }
 
     /* ---------- 读：批量属性 ---------- */

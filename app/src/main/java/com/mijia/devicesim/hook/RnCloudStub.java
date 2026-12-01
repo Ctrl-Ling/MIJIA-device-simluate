@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:28:25 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -12,8 +12,8 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
-import com.mijia.devicesim.core.MiotSpec;
-import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.MiioCode;
+import com.mijia.devicesim.core.MiotSpec;import com.mijia.devicesim.core.SimDevice;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -186,7 +186,7 @@ public final class RnCloudStub {
                 if (!Consts.isSimulatedDid(did)) return null; // 混了真设备：不接管
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
-                if (siid < 0 || piid < 0) continue;
+                if (!MiioCode.validProp(siid, piid)) continue;
 
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                 MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
@@ -196,7 +196,7 @@ public final class RnCloudStub {
                 item.put("did", did);
                 item.put("siid", siid);
                 item.put("piid", piid);
-                item.put("code", 0);
+                item.put("code", MiioCode.OK);
                 item.put("value", value == null ? JSONObject.NULL : value);
                 item.put("updateTime", System.currentTimeMillis());
                 result.put(item);
@@ -225,7 +225,7 @@ public final class RnCloudStub {
                 if (!Consts.isSimulatedDid(did)) return null;
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
-                if (siid < 0 || piid < 0) continue;
+                if (!MiioCode.validProp(siid, piid)) continue;
                 if (!o.has("value")) continue;
 
                 SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
@@ -239,7 +239,7 @@ public final class RnCloudStub {
                 item.put("did", did);
                 item.put("siid", siid);
                 item.put("piid", piid);
-                item.put("code", 0);
+                item.put("code", MiioCode.OK);
                 if (applied != null) item.put("value", applied);
                 result.put(item);
                 Log.d("RN 详情页写属性: " + did + " " + siid + "." + piid + "=" + applied);
@@ -405,7 +405,7 @@ public final class RnCloudStub {
 
     private static String envelope(Object result) throws Exception {
         JSONObject body = new JSONObject();
-        body.put("code", 0);
+        body.put("code", MiioCode.OK);
         body.put("message", "ok");
         body.put("result", result);
         return body.toString();

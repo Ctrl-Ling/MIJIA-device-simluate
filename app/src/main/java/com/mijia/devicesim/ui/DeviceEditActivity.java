@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 16:37:14 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -254,7 +254,12 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         b.inputName.addTextChangedListener(once((s) -> dev.name = s));
         b.inputHome.addTextChangedListener(once((s) -> dev.homeId = s.trim()));
-        b.inputRoom.addTextChangedListener(once((s) -> dev.roomName = s));
+        b.inputRoom.addTextChangedListener(once((s) -> {
+            // 手动输入房间名 = 解除房间 id 绑定（id 只在「选择房间」时写入，
+            // 这样米家给房间改名后仍能按 id 跟随）
+            dev.roomId = "";
+            dev.roomName = s;
+        }));
         b.inputParentDid.addTextChangedListener(once((s) -> dev.parentDid = s));
         b.inputToken.addTextChangedListener(once((s) -> dev.token = s.toUpperCase(java.util.Locale.ROOT)));
         b.inputMac.addTextChangedListener(once((s) -> dev.mac = s.toUpperCase(java.util.Locale.ROOT)));
@@ -781,6 +786,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     // 换了家庭，原来填的房间可能不在新家庭里：清空并提示重新选
                     if (which > 0 && !dev.roomName.isEmpty()) {
                         dev.roomName = "";
+                        dev.roomId = "";
                         b.inputRoom.setText("");
                     }
                 })
@@ -793,6 +799,7 @@ public class DeviceEditActivity extends AppCompatActivity {
      */
     private void pickRoom() {
         List<String> names = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
         String json = ConfigChannel.readHomes(this);
         String homeId = dev.homeId == null ? "" : dev.homeId.trim();
         if (json != null) {
@@ -808,7 +815,10 @@ public class DeviceEditActivity extends AppCompatActivity {
                         JSONObject o = rooms.optJSONObject(j);
                         if (o == null) continue;
                         String name = o.optString("name").trim();
-                        if (!name.isEmpty() && !names.contains(name)) names.add(name);
+                        if (!name.isEmpty() && !names.contains(name)) {
+                            names.add(name);
+                            ids.add(o.optString("id"));
+                        }
                     }
                 }
             } catch (Throwable ignored) {
@@ -824,7 +834,10 @@ public class DeviceEditActivity extends AppCompatActivity {
                         JSONObject o = arr.optJSONObject(i);
                         if (o == null) continue;
                         String name = o.optString("name").trim();
-                        if (!name.isEmpty() && !names.contains(name)) names.add(name);
+                        if (!name.isEmpty() && !names.contains(name)) {
+                            names.add(name);
+                            ids.add(o.optString("id"));
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -838,7 +851,9 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .setTitle(R.string.title_pick_room)
                 .setItems(names.toArray(new String[0]), (d, which) -> {
                     dev.roomName = names.get(which);
+                    // 程序化回填不触发 TextWatcher（filling 闸），回填后再落 id
                     b.inputRoom.setText(dev.roomName);
+                    dev.roomId = ids.get(which) == null ? "" : ids.get(which);
                 })
                 .show();
     }

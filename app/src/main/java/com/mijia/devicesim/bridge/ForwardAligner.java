@@ -1,6 +1,6 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-12-01 08:00:00 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -201,12 +201,9 @@ public final class ForwardAligner {
 
     /** 从 type urn 取语义键；不是 urn 时退回官方中文名/描述。*/
     private static String semanticKey(String type, String comment, String description) {
-        String seg = MiotSpec.typeSegment(type);
-        if (!seg.isEmpty() && !"property".equals(seg) && !"action".equals(seg) && !"service".equals(seg)) {
-            return seg.toLowerCase(Locale.ROOT);
-        }
         String fallback = comment != null && !comment.isEmpty() ? comment : description;
-        return fallback == null ? "" : fallback.trim().toLowerCase(Locale.ROOT);
+        // 语义键解析统一收敛到 SpecKeys：urn 解析只有一份实现，语音/转发/自动化共用同一把键
+        return com.mijia.devicesim.core.SpecKeys.legacy(type, fallback);
     }
 
     /** 展示标签：官方中文名优先，其次英文 name。*/

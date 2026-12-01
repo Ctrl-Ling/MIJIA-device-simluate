@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 09:30:00 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -64,6 +64,13 @@ public final class Consts {
      * 与 HA 路线并行，两者互不干扰（voice.json 的 rule 可同时带 HA 实体与 localForward）。
      */
     public static final String PATH_VOICECMD = "/voicecmd";
+    /**
+     * 米家侧删除/解绑假设备的墓碑清单（米家进程写、模块界面读）。
+     * 官方语义：删除 = 云端解绑，关联自动化会失效；模块只负责把本地配置同步掉。
+     */
+    public static final String PATH_REMOVED = "/removed";
+    /** 属性历史（SDS 本地版）：米家进程按秒采样写入，界面按 did 回放。*/
+    public static final String PATH_HISTORY = "/history";
 
     /**
      * 无 root 场景的兜底目录。Magisk 环境下用户可以用 adb/终端把同一份 JSON 放进去，
@@ -93,6 +100,10 @@ public final class Consts {
     public static final String CALL_GET_REALDEVS = "getRealDevs";
     public static final String CALL_PUT_VOICECMD = "putVoiceCmd";
     public static final String CALL_GET_VOICECMD = "getVoiceCmd";
+    public static final String CALL_PUT_REMOVED = "putRemoved";
+    public static final String CALL_GET_REMOVED = "getRemoved";
+    public static final String CALL_GET_HISTORY = "getHistory";
+    public static final String CALL_APPEND_HISTORY = "appendHistory";
 
     /* ---------- 假设备身份约定 ---------- */
     /**

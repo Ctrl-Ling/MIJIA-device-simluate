@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-12 18:31:53 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -316,6 +316,28 @@ public final class ConfigChannel {
             ctx.getContentResolver().notifyChange(uri(Consts.PATH_VOICECMD), null);
         } catch (Throwable ignored) {
         }
+    }
+
+    /* ---------- 米家侧删除墓碑 / 属性历史 ---------- */
+
+    /** 米家侧删除的模拟设备 did 列表（JSON 数组）；没有返回 null。*/
+    public static String readRemoved(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_REMOVED, null);
+    }
+
+    /** 覆盖写墓碑列表；界面处理完写空数组即可清空。*/
+    public static boolean writeRemoved(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_REMOVED, null, json);
+    }
+
+    /** 某台设备的属性历史（JSON 数组，元素 {"t","k","v"}）；没有返回 null。*/
+    public static String readHistory(Context ctx, String did) {
+        return providerGet(ctx, Consts.CALL_GET_HISTORY, did);
+    }
+
+    /** 追加采样点（JSON 数组），Provider 侧负责 185 天 / 1000 条裁剪。*/
+    public static boolean appendHistory(Context ctx, String did, String entriesJson) {
+        return providerPut(ctx, Consts.CALL_APPEND_HISTORY, did, entriesJson);
     }
 
     /**
