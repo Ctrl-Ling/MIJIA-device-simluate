@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 17:52:10 +08:00
+ * Last Modified At: 2026-12-01 19:26:40 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -58,6 +58,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *       广播服务/特征值，页面的 {@code _notify()} 才有机会执行。</li>
  * </ol>
  *
+ * <p>发现事件按「服务族」广播（见 {@link #DISCOVERY_PROFILES}）：小米锁认
+ * {@code 00000100-...}（特征值 0102 notify / 0101 write），Lumi 锁（lumi.lock.mcn01 等）
+ * 认 {@code 0000FF60-...}（特征值 FF62/FF61/FF64/FF63）。Lumi 的 BleConnectManager 只有收齐
+ * 四个特征值事件、{@code bluetoothDiscoverSucceededCount > 3} 才置
+ * {@code PlugGlobalDefined.directConnectFlag = true}；这个标志不置位，所有页面点「添加密码」
+ * 一律 toast「蓝牙未连接」。两套一起播，插件各认各的，互不影响；真设备不进这里。
+ *
  * <p>应答帧格式来自门锁插件 bundle（Protocol.codeBleData/encodeBleData）：
  * 头 {@code f0}=发送 / {@code f1}=应答，cmd 两位，args 若干，末 4 位 CRC16
  * （多项式表与 JS 的 {@code getCrc16} 逐位一致）。本次用到：
@@ -81,10 +88,27 @@ public final class LockBleSimStub {
     private static final String CL_TINY =
             "com.xiaomi.smarthome.framework.plugin.tiny.nativemodule.MIOTBluetoothModuleTiny";
 
-    /** 门锁插件的服务/特征值 UUID（来自 lock bundle 的 UUID_* 常量）。*/
+    /** 小米锁 0100 家族（lock bundle / lumi bundle 的 LUMI_* 配置都是这一套）。*/
     private static final String UUID_SERVICE = "00000100-0065-6C62-2E74-6F696D2E696D";
     private static final String UUID_LED = "00000101-0065-6C62-2E74-6F696D2E696D";
     private static final String UUID_NOTIFY = "00000102-0065-6C62-2E74-6F696D2E696D";
+
+    /** Lumi 直连家族（lumi.lock.mcn01 的 BleConnectManager 只认这一套：FF60+FF62/61/64/63）。*/
+    private static final String UUID_LUMI_SERVICE = "0000FF60-2333-5B1E-9D7C-C687FD2F04F2";
+    private static final String UUID_LUMI_WRITE = "0000FF61-2333-5B1E-9D7C-C687FD2F04F2";
+    private static final String UUID_LUMI_NOTIFY = "0000FF62-2333-5B1E-9D7C-C687FD2F04F2";
+    private static final String UUID_LUMI_OTA_WRITE = "0000FF63-2333-5B1E-9D7C-C687FD2F04F2";
+    private static final String UUID_LUMI_OTA_NOTIFY = "0000FF64-2333-5B1E-9D7C-C687FD2F04F2";
+
+    /**
+     * 发现事件要广播的服务族：第一个元素是服务 UUID，其余是该服务下的特征值。
+     * 一家门锁插件只挑自己认识的那套（小米锁认 0100，Lumi 认 FF60），多播不冲突；
+     * 新增门锁品牌时往这张表里加一行就行，不用再改连接逻辑。
+     */
+    private static final String[][] DISCOVERY_PROFILES = {
+            {UUID_SERVICE, UUID_NOTIFY, UUID_LED},
+            {UUID_LUMI_SERVICE, UUID_LUMI_NOTIFY, UUID_LUMI_WRITE, UUID_LUMI_OTA_NOTIFY, UUID_LUMI_OTA_WRITE},
+    };
 
     /** 本地广播 action（RNEventReceiver 转成 bluetooth.* 事件）。*/
     private static final String ACTION_SERVICE_DISCOVERED = "discoverservices_callback";
@@ -310,24 +334,33 @@ public final class LockBleSimStub {
             ClassLoader loader = module.getClass().getClassLoader();
             Handler main = new Handler(Looper.getMainLooper());
             main.post(() -> {
-                Intent svc = new Intent(ACTION_SERVICE_DISCOVERED);
-                svc.putExtra("emit_mac", mac);
-                svc.putExtra("emit_uuid", new String[]{UUID_SERVICE});
-                // 发现事件只走米家自己的本地总线（_m_j.rcf），RNEventReceiver 的第一个
-                // filter 就是注册在这条总线上的；mm8/androidx LBM 那条它根本没收。
-                boolean ok1 = sendRcf(ctx, loader, svc);
+                // 逐族广播：0100 给小米锁，FF60 给 Lumi 锁（mcn01 等）。
+                // 每族都先发服务、再发特征值，特征值发两遍（SDK 建表前的那一遍插件可能收不到）。
+                for (String[] profile : DISCOVERY_PROFILES) {
+                    String service = profile[0];
+                    String[] chars = new String[profile.length - 1];
+                    System.arraycopy(profile, 1, chars, 0, chars.length);
 
-                Intent chr = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
-                chr.putExtra("emit_mac", mac);
-                chr.putExtra("emit_serviceid", UUID_SERVICE);
-                chr.putExtra("emit_uuid", new String[]{UUID_NOTIFY, UUID_LED});
-                boolean ok2 = sendRcf(ctx, loader, chr);
-                // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
-                // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
-                // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
-                sendRcf(ctx, loader, new Intent(chr));
+                    Intent svc = new Intent(ACTION_SERVICE_DISCOVERED);
+                    svc.putExtra("emit_mac", mac);
+                    svc.putExtra("emit_uuid", new String[]{service});
+                    // 发现事件只走米家自己的本地总线（_m_j.rcf），RNEventReceiver 的第一个
+                    // filter 就是注册在这条总线上的；mm8/androidx LBM 那条它根本没收。
+                    boolean ok1 = sendRcf(ctx, loader, svc);
 
-                Log.d("假外设发现事件 " + mac + " service=" + ok1 + " characteristic=" + ok2);
+                    Intent chr = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
+                    chr.putExtra("emit_mac", mac);
+                    chr.putExtra("emit_serviceid", service);
+                    chr.putExtra("emit_uuid", chars);
+                    boolean ok2 = sendRcf(ctx, loader, chr);
+                    // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
+                    // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
+                    // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
+                    sendRcf(ctx, loader, new Intent(chr));
+
+                    Log.d("假外设发现事件 " + mac + " " + service
+                            + " service=" + ok1 + " characteristic=" + ok2);
+                }
             });
         } catch (Throwable t) {
             Log.w("假外设发现事件异常: " + HookUtil.shortMsg(t));
