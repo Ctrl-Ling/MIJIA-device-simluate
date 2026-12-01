@@ -1,0 +1,529 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-01 08:24:56 +08:00
+ */
+package com.mijia.devicesim.hook;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.SimDevice;
+
+import java.lang.reflect.Method;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+/**
+ * 假门锁的「虚拟蓝牙外设」应答层（只对启用中的模拟设备生效）。
+ *
+ * <p>现场日志（模拟门锁 did 9793577555 / mac 28:6C:07:5C:DE:62，v312 之后）：
+ * <pre>
+ * addUserWithPw enter params ...
+ * isEnabled enter: false
+ * isConnected ... true
+ * writeDataToBle notify error
+ * batteryAndDoorStatus error:{"code":"0b00","msg":"手机蓝牙连接异常，请关闭蓝牙后重新开启"} result:false
+ * </pre>
+ * 第三步「添加密码」点「下一步」没反应，是因为 JS 侧 BleManager 的 {@code _notifyState}
+ * 一直是 {@code notifyError}：世界上没有这把锁，特征值 setNotify 永远失败，于是
+ * {@code writeDataToBle} 一进门就 return，getBattery 的 promise 直接 reject，
+ * addUserWithPw 静默失败，页面自然纹丝不动。
+ *
+ * <p>本层补的是「虚拟外设」这一整条链路，全部在 native 模块出口完成，不碰 JS、
+ * 不加任何延迟/定时器：
+ * <ol>
+ *   <li>{@code setNotifyWithCallback} → 直接回 {@code (TRUE, 0)}，JS 认为 setNotify 成功
+ *       （_notifyState = notifyOk）；</li>
+ *   <li>{@code writeHexStringWithCallback} → 回 {@code (TRUE, 0)}，并按帧里的 cmd
+ *       造一条 {@code f1 + cmd + args + crc16} 的应答，通过
+ *       {@code com.xiaomi.smarthome.bluetooth.character_changed} 本地广播送回 JS；</li>
+ *   <li>{@code encryptLockMessage / encryptMessageXiaoMiBLE / decryptMessageXiaoMiBLE /
+ *       miotBleEncrypt / miotBleDecrypt} → 原样透传（假设备没有安全芯片，也不该去连）；</li>
+ *   <li>连上之后由 {@link BleConnectStub} 通知 {@link #onSimConnected}，按 SDK 的发现事件
+ *       广播服务/特征值，页面的 {@code _notify()} 才有机会执行。</li>
+ * </ol>
+ *
+ * <p>应答帧格式来自门锁插件 bundle（Protocol.codeBleData/encodeBleData）：
+ * 头 {@code f0}=发送 / {@code f1}=应答，cmd 两位，args 若干，末 4 位 CRC16
+ * （多项式表与 JS 的 {@code getCrc16} 逐位一致）。本次用到：
+ * <ul>
+ *   <li>batteryInfo {@code 0b}：state(00) + doorState(00) + battery(64=100%) +
+ *       workDays(012c) + lockState(00) + usbState(40=锂电池在位) +
+ *       lithiumBattery(64) + lithiumDay(0064)；</li>
+ *   <li>addPassword {@code 03}：state(00) + uid(4 位十六进制，自增)。</li>
+ * </ul>
+ *
+ * <p>开关：默认开启；{@code adb shell setprop persist.mijia.lockble 0} 后重启米家可关。
+ */
+public final class LockBleSimStub {
+
+    private static final String GROUP = "lock-ble-sim";
+
+    /** 大插件 RN 原生模块（门锁 :plugin0 走这条）。*/
+    private static final String CL_CORE =
+            "com.xiaomi.smarthome.framework.plugin.rn.nativemodule.MIOTBluetoothModuleCore";
+    /** 轻量插件（tiny）原生模块，接口同款。*/
+    private static final String CL_TINY =
+            "com.xiaomi.smarthome.framework.plugin.tiny.nativemodule.MIOTBluetoothModuleTiny";
+
+    /** 门锁插件的服务/特征值 UUID（来自 lock bundle 的 UUID_* 常量）。*/
+    private static final String UUID_SERVICE = "00000100-0065-6C62-2E74-6F696D2E696D";
+    private static final String UUID_LED = "00000101-0065-6C62-2E74-6F696D2E696D";
+    private static final String UUID_NOTIFY = "00000102-0065-6C62-2E74-6F696D2E696D";
+
+    /** 本地广播 action（RNEventReceiver 转成 bluetooth.* 事件）。*/
+    private static final String ACTION_SERVICE_DISCOVERED = "discoverservices_callback";
+    private static final String ACTION_CHARACTERISTIC_DISCOVERED = "discovercharacteristics_callback";
+    private static final String ACTION_CHARACTER_CHANGED = "com.xiaomi.smarthome.bluetooth.character_changed";
+
+    /** 门锁插件 CRC16 查表（与 JS crctab16 完全一致）。*/
+    private static final int[] CRC_TAB = {
+            0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401,
+            0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400
+    };
+
+    private static volatile boolean sInstalled;
+
+    /** 应答里回给 JS 的 uid 计数（两位数起步，和真锁差不多）。*/
+    private static final AtomicInteger sUidSeq = new AtomicInteger(1);
+
+    private static final Set<String> sLogged = ConcurrentHashMap.newKeySet();
+
+    private LockBleSimStub() {
+    }
+
+    public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (sInstalled) return;
+        sInstalled = true;
+
+        int n = 0;
+        for (String cls : new String[]{CL_CORE, CL_TINY}) {
+            // setNotifyWithCallback(mac, enable, serviceId, charId, cb)：直接回成功
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"setNotifyWithCallback"},
+                    HookSniper.Shape.of(null, "String", "boolean", "String", "String", "Callback"),
+                    "setNotifyWithCallback", SET_NOTIFY_OK);
+            // writeHexStringWithCallback(mac, serviceId, charId, hex, type, cb)：回成功 + 造应答帧
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"writeHexStringWithCallback"},
+                    HookSniper.Shape.of(null, "String", "String", "String", "String", "int", "Callback"),
+                    "writeHexStringWithCallback", WRITE_OK);
+            // 加解密：原样透传（假设备没有安全芯片）
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"encryptMessageXiaoMiBLE"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "encryptMessageXiaoMiBLE", PASS_THROUGH_HEX);
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"decryptMessageXiaoMiBLE"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "decryptMessageXiaoMiBLE", PASS_THROUGH_HEX);
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"miotBleEncrypt"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "miotBleEncrypt", PASS_THROUGH_HEX);
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"miotBleDecrypt"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "miotBleDecrypt", PASS_THROUGH_HEX);
+        }
+        // 门锁专用的加密封装（只有大插件模块有）
+        n += HookSniper.hook(lpparam.classLoader, GROUP, CL_CORE,
+                new String[]{"encryptLockMessage"},
+                HookSniper.Shape.of(null, "String", "Callback"),
+                "encryptLockMessage", PASS_THROUGH_HEX);
+
+        Log.d("门锁虚拟外设安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关"));
+        HookReport.ok(GROUP, CL_CORE, "虚拟外设应答挂载 " + n + " 处，开关=" + enabled());
+    }
+
+    /* ---------- 虚拟外设回调 ---------- */
+
+    /** setNotify 一律成功：JS 的 _notifyState 只有 notifyOk 才允许写数据。*/
+    private static final XC_MethodHook SET_NOTIFY_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                if (!isSimCall(param.args, param.thisObject)) return;
+                Object cb = lastArg(param.args);
+                if (cb == null) return;
+                if (invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
+                    param.setResult(null);
+                    logOnce("setNotify", simKey(param.args, param.thisObject),
+                            "假外设 setNotify → 成功");
+                }
+            } catch (Throwable t) {
+                Log.w("假外设 setNotify 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 写入一律成功，并按 cmd 造一条应答帧广播回 JS。*/
+    private static final XC_MethodHook WRITE_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args;
+                if (args == null || args.length < 6) return;
+                if (!isSimCall(args, param.thisObject)) return;
+
+                String mac = args[0] instanceof String ? (String) args[0] : null;
+                String hex = args[3] instanceof String ? (String) args[3] : null;
+                Object cb = args[5];
+                String reply = replyFor(hex);
+
+                if (cb == null || !invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
+                    Log.w("假外设 write: 回调 invoke 失败，放行原方法");
+                    return;
+                }
+                param.setResult(null);
+                logOnce("write:" + cmdOf(hex), simKey(args, param.thisObject),
+                        "假外设 write 成功 cmd=" + cmdOf(hex) + " hex=" + hex);
+
+                if (reply != null && mac != null) {
+                    postReply(param.thisObject, mac, reply);
+                }
+            } catch (Throwable t) {
+                Log.w("假外设 write 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 加解密原样透传：输入 hex → 回同一串，JS 的帧解析照常走。*/
+    private static final XC_MethodHook PASS_THROUGH_HEX = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                if (!isSimCall(param.args, param.thisObject)) return;
+                Object cb = lastArg(param.args);
+                Object hex = param.args.length > 0 ? param.args[0] : null;
+                if (cb == null || hex == null) return;
+                if (invoke(cb, Boolean.TRUE, hex)) {
+                    param.setResult(null);
+                }
+            } catch (Throwable t) {
+                Log.w("假外设加解密异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /* ---------- 连接成功 → 广播服务/特征值 ---------- */
+
+    /**
+     * 由 {@link BleConnectStub} 在「模拟设备假连接成功」后调用：
+     * 广播服务与特征值发现事件，JS 的 BleManager 收到后才会执行 _notify()。
+     */
+    static void onSimConnected(Object module, Object[] args) {
+        if (!enabled()) return;
+        try {
+            String mac = findMac(module, args);
+            if (mac == null) {
+                Log.w("假外设发现事件: 找不到模拟 mac，跳过");
+                return;
+            }
+            Context ctx = reactContext(module);
+            if (ctx == null) {
+                Log.w("假外设发现事件: 拿不到 Context，跳过");
+                return;
+            }
+            ClassLoader loader = module.getClass().getClassLoader();
+            Handler main = new Handler(Looper.getMainLooper());
+            main.post(() -> {
+                Intent svc = new Intent(ACTION_SERVICE_DISCOVERED);
+                svc.putExtra("emit_mac", mac);
+                svc.putExtra("emit_uuid", new String[]{UUID_SERVICE});
+                boolean ok1 = sendLocal(ctx, loader, svc);
+
+                Intent chr = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
+                chr.putExtra("emit_mac", mac);
+                chr.putExtra("emit_serviceid", UUID_SERVICE);
+                chr.putExtra("emit_uuid", new String[]{UUID_NOTIFY, UUID_LED});
+                boolean ok2 = sendLocal(ctx, loader, chr);
+                // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
+                // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
+                // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
+                sendLocal(ctx, loader, new Intent(chr));
+
+                Log.d("假外设发现事件 " + mac + " service=" + ok1 + " characteristic=" + ok2);
+            });
+        } catch (Throwable t) {
+            Log.w("假外设发现事件异常: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    private static void postReply(Object module, String mac, String replyHex) {
+        Context ctx = reactContext(module);
+        if (ctx == null) {
+            Log.w("假外设应答: 拿不到 Context");
+            return;
+        }
+        ClassLoader loader = module.getClass().getClassLoader();
+        Handler main = new Handler(Looper.getMainLooper());
+        main.post(() -> {
+            Intent it = new Intent(ACTION_CHARACTER_CHANGED);
+            it.putExtra("emit_mac", mac);
+            it.putExtra("key_service_uuid", (java.io.Serializable) UUID.fromString(UUID_SERVICE));
+            it.putExtra("key_character_uuid", (java.io.Serializable) UUID.fromString(UUID_NOTIFY));
+            it.putExtra("key_character_value", hexToBytes(replyHex));
+            boolean ok = sendLocal(ctx, loader, it);
+            Log.d("假外设应答 " + mac + " frame=" + replyHex + " 广播=" + ok);
+        });
+    }
+
+    /* ---------- 应答帧 ---------- */
+
+    /** 发出去的帧是 {@code f0 + cmd + args + crc}；按 cmd 造 {@code f1 + cmd + args + crc}。*/
+    private static String replyFor(String sendHex) {
+        if (sendHex == null) return null;
+        String h = sendHex.trim().toLowerCase(Locale.US);
+        if (h.length() < 8 || !h.startsWith("f0")) return null;
+        String cmd = h.substring(2, 4);
+        String body;
+        switch (cmd) {
+            case "0b":
+                // state 00 + doorState 00 + battery 64(100%) + workDays 012c + lockState 00
+                // + usbState 40(锂电池在位) + lithiumBattery 64(100%) + lithiumDay 0064
+                body = "00" + "00" + "64" + "012c" + "00" + "40" + "64" + "0064";
+                break;
+            case "03":
+                // state 00 + uid(4 hex)
+                body = "00" + String.format(Locale.US, "%04x", sUidSeq.getAndIncrement() & 0xffff);
+                break;
+            case "02":
+                // 对时：只回成功状态
+                body = "00";
+                break;
+            default:
+                return null;
+        }
+        String frame = "f1" + cmd + body;
+        return frame + crc16(frame);
+    }
+
+    private static String cmdOf(String hex) {
+        if (hex == null || hex.length() < 4) return "?";
+        return hex.substring(2, 4).toLowerCase(Locale.US);
+    }
+
+    /** 和 JS getCrc16 逐位一致的 CRC16。*/
+    private static String crc16(String hex) {
+        int res = 0xffff;
+        for (int i = 0; i + 1 < hex.length(); i += 2) {
+            int b;
+            try {
+                b = Integer.parseInt(hex.substring(i, i + 2), 16);
+            } catch (NumberFormatException e) {
+                return "0000";
+            }
+            res = CRC_TAB[(b ^ res) & 15] ^ (res >>> 4);
+            res = CRC_TAB[((b >>> 4) ^ res) & 15] ^ (res >>> 4);
+        }
+        return String.format(Locale.US, "%04x", res & 0xffff);
+    }
+
+    private static byte[] hexToBytes(String hex) {
+        if (hex == null) return new byte[0];
+        String h = hex.trim();
+        if ((h.length() & 1) != 0) h = h.substring(0, h.length() - 1);
+        byte[] out = new byte[h.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            try {
+                out[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+            } catch (NumberFormatException ignored) {
+                out[i] = 0;
+            }
+        }
+        return out;
+    }
+
+    /* ---------- 本地广播 ---------- */
+
+    /**
+     * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
+     * 反射失败时退化成普通 sendBroadcast（RNEventReceiver 若是全局注册也能收到）。
+     */
+    private static boolean sendLocal(Context ctx, ClassLoader loader, Intent intent) {
+        try {
+            Class<?> cls = Class.forName("_m_j.mm8", false, loader);
+            Method get = cls.getDeclaredMethod("OooO0O0", Context.class);
+            get.setAccessible(true);
+            Object mgr = get.invoke(null, ctx);
+            Method send = cls.getDeclaredMethod("OooO0Oo", Intent.class);
+            send.setAccessible(true);
+            send.invoke(mgr, intent);
+            return true;
+        } catch (Throwable ignored) {
+            // 混淆名变了就退到标准 LocalBroadcastManager
+        }
+        for (String cl : new String[]{
+                "androidx.localbroadcastmanager.content.LocalBroadcastManager",
+                "android.support.v4.content.LocalBroadcastManager"}) {
+            try {
+                Class<?> cls = Class.forName(cl, false, loader);
+                Object mgr = cls.getMethod("getInstance", Context.class).invoke(null, ctx);
+                cls.getMethod("sendBroadcast", Intent.class).invoke(mgr, intent);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            ctx.sendBroadcast(intent);
+            return true;
+        } catch (Throwable t2) {
+            Log.w("假外设广播失败: " + HookUtil.shortMsg(t2));
+            return false;
+        }
+    }
+
+    /**
+     * native 成功回调的第二个参数：和 provider 一样用
+     * {@code XmBluetoothManager$Code.toString(0)}，取不到就退回整数 0。
+     */
+    private static Object codeOk(ClassLoader loader) {
+        try {
+            Class<?> c = Class.forName("com.xiaomi.smarthome.bluetooth.XmBluetoothManager$Code", false, loader);
+            Method m = c.getMethod("toString", int.class);
+            Object v = m.invoke(null, 0);
+            if (v != null) return v;
+        } catch (Throwable ignored) {
+        }
+        return Integer.valueOf(0);
+    }
+
+    /* ---------- 识别模拟设备 ---------- */
+
+    private static boolean isSimCall(Object[] args, Object module) {
+        if (args != null) {
+            for (Object a : args) {
+                if (a instanceof String && isSimMac((String) a)) return true;
+            }
+        }
+        return BleConnectStub.isSimModule(module);
+    }
+
+    private static String findMac(Object module, Object[] args) {
+        if (args != null) {
+            for (Object a : args) {
+                if (a instanceof String && isSimMac((String) a)) return (String) a;
+            }
+        }
+        String did = boundDid(module);
+        if (did == null) return null;
+        for (SimDevice d : ConfigRepository.current().devices) {
+            if (d != null && d.enabled && did.equals(d.did) && d.mac != null && !d.mac.isEmpty()) {
+                return d.mac;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSimMac(String mac) {
+        String norm = normalizeMac(mac);
+        if (norm.isEmpty()) return false;
+        for (SimDevice d : ConfigRepository.current().devices) {
+            if (d == null || !d.enabled) continue;
+            if (norm.equals(normalizeMac(d.mac))) return true;
+        }
+        return false;
+    }
+
+    private static String boundDid(Object module) {
+        if (module == null) return null;
+        try {
+            String did = RnSpecHook.didOf(XposedHelpers.callMethod(module, "getDevice"));
+            if (did != null) return did;
+        } catch (Throwable ignored) {
+        }
+        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
+            try {
+                String did = RnSpecHook.didOf(XposedHelpers.callMethod(module, name));
+                if (did != null) return did;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Context reactContext(Object module) {
+        try {
+            Object ctx = XposedHelpers.callMethod(module, "getReactApplicationContext");
+            if (ctx instanceof Context) return (Context) ctx;
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String simKey(Object[] args, Object module) {
+        if (args != null) {
+            for (Object a : args) {
+                if (a instanceof String && isSimMac((String) a)) return (String) a;
+            }
+        }
+        String did = boundDid(module);
+        return did != null ? did : "sim";
+    }
+
+    private static String normalizeMac(String mac) {
+        if (mac == null) return "";
+        StringBuilder sb = new StringBuilder(mac.length());
+        for (int i = 0; i < mac.length(); i++) {
+            char c = mac.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+            else if (c >= 'a' && c <= 'f') sb.append(c);
+            else if (c >= 'A' && c <= 'F') sb.append((char) (c + 32));
+        }
+        return sb.toString();
+    }
+
+    /* ---------- RN 回调 ---------- */
+
+    private static Object lastArg(Object[] args) {
+        return args == null || args.length == 0 ? null : args[args.length - 1];
+    }
+
+    private static boolean invoke(Object callback, Object... values) {
+        if (callback == null) return false;
+        try {
+            Method m = callback.getClass().getMethod("invoke", Object[].class);
+            m.setAccessible(true);
+            m.invoke(callback, (Object) values);
+            return true;
+        } catch (Throwable t) {
+            Log.w("假外设 invoke 失败: " + HookUtil.shortMsg(t));
+            return false;
+        }
+    }
+
+    private static void logOnce(String api, String key, String msg) {
+        String k = api + "|" + (key == null ? "" : normalizeMac(key));
+        if (sLogged.add(k)) Log.d(msg);
+    }
+
+    /* ---------- 开关 ---------- */
+
+    private static boolean enabled() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method m = sp.getMethod("get", String.class);
+            Object v = m.invoke(null, "persist.mijia.lockble");
+            return !"0".equals(v);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+}

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 15:51:04 +08:00
+ * Last Modified At: 2026-12-01 08:19:50 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -142,6 +142,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 门锁这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
             // 模拟 mac 一律回「已连接」，否则点「添加用户」弹「蓝牙未连接」（见 BleConnectStub）
             BleConnectStub.install(lpparam);
+            // 门锁这类直连 BLE 的插件页：补「虚拟外设」应答层 —— 连上后广播服务/特征值发现，
+            // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
+            // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）
+            LockBleSimStub.install(lpparam);
             // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
             // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
             LockPasswordBypass.install(lpparam);

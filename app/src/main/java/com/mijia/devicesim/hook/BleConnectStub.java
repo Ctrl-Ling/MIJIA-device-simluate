@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 15:51:04 +08:00
+ * Last Modified At: 2026-12-01 08:19:50 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -109,6 +109,8 @@ public final class BleConnectStub {
                 Object body = emptyMap(param);
                 if (invoke(cb, Boolean.TRUE, body)) {
                     param.setResult(null);
+                    // 连上之后补发服务/特征值发现事件，页面才会走 setNotify（见 LockBleSimStub）
+                    LockBleSimStub.onSimConnected(param.thisObject, param.args);
                     logOnce(param.method.getName(), simKey(param.args, param.thisObject),
                             "蓝牙直连应答 " + param.method.getName() + " → 已连接");
                 } else {
@@ -192,6 +194,11 @@ public final class BleConnectStub {
 
     private static boolean isSimDid(String did) {
         return Consts.isSimulatedDid(did) && ConfigRepository.current().findEnabledByDid(did) != null;
+    }
+
+    /** 给其它蓝牙桩用：当前 RN 模块绑定的设备是不是「启用中的模拟设备」。*/
+    static boolean isSimModule(Object module) {
+        return isSimDid(boundDid(module));
     }
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/
