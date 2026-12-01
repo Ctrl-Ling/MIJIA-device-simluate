@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-01 14:53:16 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -146,6 +146,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 真机定位确认门锁那个密码框是账号支付级校验、不是蓝牙密码，v180 挂错链。
             // 这条走 Activity 成功路径直接放行，让门锁详情页不再被挡（见 SecurityPasswordBypass 注释）
             SecurityPasswordBypass.install(lpparam);
+            // 插件宿主自带的「设备 PIN」判断（PluginHostActivity.doCreate → openVerfyPincode）：
+            // 模拟门锁进门锁操作页时被拉去「验证安全密码」，这里在判断出口吞掉调用（见 DevicePinVerifyBypass 注释）
+            DevicePinVerifyBypass.install(lpparam);
             // 「更多操作」的标准插件候选兜底：本机元配置白名单里有型号，但服务端 category 映射没下发时补上候选
             StdPluginRouteHook.install(lpparam);
             CloudSyncGuard.install(lpparam);
