@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 18:08:35 +08:00
+ * Last Modified At: 2026-12-02 19:02:06 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -71,6 +71,10 @@ public final class RnCloudStub {
     private static final String PATH_SETTING_GET = "/v2/device/getsettingv2";
     /** 设备设置写。*/
     private static final String PATH_SETTING_SET = "/device/setsetting";
+    /** 旧架构门锁的用户组云端存储读（{@code getThirdUserConfigsForOneKey}）。*/
+    private static final String PATH_THIRD_USER_GET = "/user/get_third_user_config";
+    /** 同上，写回（{@code setThirdUserConfigsForOneKey}）。*/
+    private static final String PATH_THIRD_USER_SET = "/user/set_third_user_config";
 
     private static volatile boolean sInstalled;
 
@@ -85,6 +89,10 @@ public final class RnCloudStub {
     private static final java.util.Map<String, String> sProps =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** "model|key" -> data：旧架构门锁的用户组（third user config），读回时原样给。*/
+    private static final java.util.Map<String, String> sThirdUser =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private RnCloudStub() {
     }
 
@@ -96,7 +104,13 @@ public final class RnCloudStub {
                 new String[]{"callSmartHomeAPI"},
                 HookSniper.Shape.of(null, "String", "String", "Callback"),
                 "callSmartHomeAPI", CALL);
-        Log.d("RN 云端应答安装: callSmartHomeAPI=" + ok);
+        // 同一个方法还有 ReadableMap 参数的重载：旧门锁插件的 getThirdUserConfigsForOneKey
+        // 走的是这一版，只挂 String 版本会漏（用户组读不到就永远「未添加用户」）。
+        int okMap = HookSniper.hook(lpparam.classLoader, GROUP, CL_SERVICE,
+                new String[]{"callSmartHomeAPI"},
+                HookSniper.Shape.of(null, "String", "ReadableMap", "Callback"),
+                "callSmartHomeAPI", CALL);
+        Log.d("RN 云端应答安装: callSmartHomeAPI=" + (ok + okMap) + "(str=" + ok + ",map=" + okMap + ")");
     }
 
     private static final XC_MethodHook CALL = new XC_MethodHook() {
@@ -105,7 +119,7 @@ public final class RnCloudStub {
             try {
                 if (param.args == null || param.args.length < 3) return;
                 String path = (String) param.args[0];
-                String params = (String) param.args[1];
+                String params = paramsToJson(param.args[1]);
                 Object cb = param.args[2];
                 if (path == null) return;
 
@@ -126,6 +140,10 @@ public final class RnCloudStub {
                     body = settingGetBody(params);
                 } else if (PATH_SETTING_SET.equals(path)) {
                     body = settingSetBody(params);
+                } else if (PATH_THIRD_USER_GET.equals(path)) {
+                    body = thirdUserGetBody(params);
+                } else if (PATH_THIRD_USER_SET.equals(path)) {
+                    body = thirdUserSetBody(params);
                 } else {
                     return;
                 }
@@ -409,11 +427,30 @@ public final class RnCloudStub {
         JSONArray keys = req.optJSONArray("settings");
         JSONObject settings = new JSONObject();
         try {
-            if (keys != null) {
+            if (keys == null || keys.length() == 0) {
+                // 不带 keys = 真机返回整包设置。插件用这份数据判断「有没有添加过用户」
+                // （settings 里只要出现 keyid_* 就算添加过），所以本进程写过的全部回给插件；
+                // 默认用户状态下再补一个凭证键，保证「未添加用户」不再误报。
+                java.util.Iterator<java.util.Map.Entry<String, String>> it =
+                        sSettings.entrySet().iterator();
+                while (it.hasNext()) {
+                    java.util.Map.Entry<String, String> e = it.next();
+                    String k = e.getKey();
+                    if (k == null || !k.startsWith(did + "|")) continue;
+                    String plain = k.substring(did.length() + 1);
+                    if (plain.isEmpty() || plain.equals("null")) continue;
+                    settings.put(plain, e.getValue());
+                }
+                if (isSimLockDid(did) && !hasKeyId(settings)) {
+                    settings.put(DEFAULT_KEYID_KEY, DEFAULT_KEYID_VALUE);
+                }
+            } else {
                 for (int i = 0; i < keys.length(); i++) {
                     String key = keys.optString(i, "");
                     if (key.isEmpty()) continue;
-                    settings.put(key, settingValue(did, key));
+                    String value = settingValue(did, key);
+                    if (value == null && DEFAULT_KEYID_KEY.equals(key)) value = DEFAULT_KEYID_VALUE;
+                    settings.put(key, value);
                 }
             }
             JSONObject result = new JSONObject();
@@ -423,6 +460,19 @@ public final class RnCloudStub {
             Log.w("RN settings 读拼装失败: " + HookUtil.shortMsg(t));
             return null;
         }
+    }
+
+    /** 默认用户对应的凭证设置键：格式与真机 {@code 'keyid_' + parseInt(hex,16) + '_ali'} 一致。*/
+    private static final String DEFAULT_KEYID_KEY = "keyid_2147614721_ali";
+    /** 真机这个键存的是推送里的使用者名；值本身不影响「是否添加过用户」的判断。*/
+    private static final String DEFAULT_KEYID_VALUE = "我";
+
+    private static boolean hasKeyId(JSONObject settings) {
+        java.util.Iterator<String> it = settings.keys();
+        while (it.hasNext()) {
+            if (it.next().contains("keyid_")) return true;
+        }
+        return false;
     }
 
     /**
@@ -465,7 +515,152 @@ public final class RnCloudStub {
         return null;
     }
 
+    /* ---------- /user/get|set_third_user_config：旧架构门锁的用户组 ---------- */
+
+    /**
+     * 旧架构（MCN01 等）把用户组存在 third user config 里，实测请求：
+     * <pre>
+     * 读 {"model":"lumi.lock.mcn01","keys":[5500]}
+     * 写 [{"model":"lumi.lock.mcn01","key":5500,"data":"{\"<did>\":{\"userGroupList\":[…]}}"}]
+     * </pre>
+     * 假设备云端没有这条记录，插件退到本地存储，两边都空就显示「未添加用户」。
+     * 这里按真机语义接管：写过的原样记住、读回；从没写过就给一份默认用户
+     * （1 个管理员 + 1 个开锁密码），页面立刻有用户可管。
+     */
+    private static String thirdUserGetBody(String params) {
+        JSONObject req = objectOf(params);
+        if (req == null) return null;
+        String model = req.optString("model", "");
+        if (!isSimLockModel(model)) return null; // 真门锁：原样走云端
+        int key = 5500;
+        JSONArray keys = req.optJSONArray("keys");
+        if (keys != null && keys.length() > 0) key = keys.optInt(0, 5500);
+        try {
+            String data = sThirdUser.get(model + "|" + key);
+            if (data == null) data = defaultLockUserData(model);
+            // 真云端这条接口把内容放在顶层 data（插件 fetchThirdUserConfig 直接读 res.data，
+            // SDK 的 _parseMainkeysValue 才会自己剥 result）。放进 result 里插件拿不到，
+            // 用户组永远是空表 —— 用户管理页一片空白、首页一直「未添加用户」。
+            JSONObject body = new JSONObject();
+            body.put("code", MiioCode.OK);
+            body.put("message", "ok");
+            body.put("data", data);
+            Log.d("RN 用户组读应答 " + model + " key=" + key + " len=" + data.length());
+            return body.toString();
+        } catch (Throwable t) {
+            Log.w("RN 用户组读拼装失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
+    private static String thirdUserSetBody(String params) {
+        JSONArray req = paramsArray(params);
+        if (req == null || req.length() == 0) return null;
+        try {
+            for (int i = 0; i < req.length(); i++) {
+                JSONObject o = req.optJSONObject(i);
+                if (o == null) continue;
+                if (!isSimLockModel(o.optString("model", ""))) return null; // 混了真门锁：整包放行
+            }
+            for (int i = 0; i < req.length(); i++) {
+                JSONObject o = req.optJSONObject(i);
+                if (o == null) continue;
+                String model = o.optString("model", "");
+                int key = o.optInt("key", 5500);
+                String data = o.optString("data", null);
+                if (data == null) continue;
+                sThirdUser.put(model + "|" + key, data);
+                Log.d("RN 用户组写入 " + model + " key=" + key + " len=" + data.length());
+            }
+            return envelope(new JSONObject());
+        } catch (Throwable t) {
+            Log.w("RN 用户组写拼装失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
+    /** 默认用户：1 个管理员，带 1 个开锁密码；结构与插件自己写回来的 deviceData 一致。*/
+    private static String defaultLockUserData(String model) throws Exception {
+        JSONObject password = new JSONObject();
+        password.put("groupId", 1);
+        password.put("id", 1);
+        password.put("name", "密码 01");
+        password.put("number", 1);
+        password.put("authority", 1);
+        password.put("type", 2);
+        password.put("timeInternal", 0);
+
+        JSONObject group = new JSONObject();
+        group.put("userGroupId", 1);
+        group.put("userGroupType", 1);
+        group.put("passwordList", new JSONArray().put(password));
+        group.put("fingerprintList", new JSONArray());
+        group.put("nfcList", new JSONArray());
+
+        JSONObject deviceData = new JSONObject();
+        deviceData.put("userGroupList", new JSONArray().put(group));
+
+        JSONObject byDid = new JSONObject();
+        byDid.put(simDidOfModel(model), deviceData);
+        return byDid.toString();
+    }
+
+    /** 该 did 是不是「模拟 + 门锁」。*/
+    private static boolean isSimLockDid(String did) {
+        try {
+            com.mijia.devicesim.core.SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+            return dev != null && dev.model != null && dev.model.contains(".lock.");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 该 model 下有没有模拟门锁设备。*/
+    private static boolean isSimLockModel(String model) {
+        if (model == null || !model.contains(".lock.")) return false;
+        try {
+            for (com.mijia.devicesim.core.SimDevice d : ConfigRepository.current().devices) {
+                if (d != null && d.enabled && model.equals(d.model)) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 型号对应的第一台模拟设备 did；找不到给空串（结构仍然合法）。*/
+    private static String simDidOfModel(String model) {
+        try {
+            for (com.mijia.devicesim.core.SimDevice d : ConfigRepository.current().devices) {
+                if (d != null && d.enabled && model.equals(d.model)) return d.did;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
     /* ---------- 小工具 ---------- */
+
+    /**
+     * 参数可能是 String，也可能是 RN 的 {@code ReadableMap}/{@code ReadableArray}
+     * （插件不同调用点用了不同重载）。统一转成 JSON 文本，后面的解析只认文本。
+     */
+    private static String paramsToJson(Object arg) {
+        if (arg == null) return null;
+        if (arg instanceof String) return (String) arg;
+        try {
+            Method toMap = arg.getClass().getMethod("toHashMap");
+            Object map = toMap.invoke(arg);
+            if (map instanceof java.util.Map) return new JSONObject((java.util.Map<?, ?>) map).toString();
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method toList = arg.getClass().getMethod("toArrayList");
+            Object list = toList.invoke(arg);
+            if (list instanceof java.util.List) return new JSONArray((java.util.List<?>) list).toString();
+        } catch (Throwable ignored) {
+        }
+        return arg.toString();
+    }
 
     private static JSONObject objectOf(String params) {
         if (params == null || params.isEmpty()) return null;
