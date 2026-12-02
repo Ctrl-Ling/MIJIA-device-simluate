@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 18:29:28 +08:00
+ * Last Modified At: 2026-12-02 19:54:24 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -120,6 +120,14 @@ public final class LockBleSimStub {
             {UUID_LUMI_SERVICE, UUID_LUMI_NOTIFY, UUID_LUMI_WRITE, UUID_LUMI_OTA_NOTIFY, UUID_LUMI_OTA_WRITE},
     };
 
+    /**
+     * 给 {@link BleConnectStub} 用：connect 成功回调的 {@code data.services} 里要填的
+     * 服务/特征值列表，和广播发现事件用同一张表，保证两条投递路径口径一致。
+     */
+    static String[][] discoveryProfiles() {
+        return DISCOVERY_PROFILES;
+    }
+
     /** 本地广播 action（RNEventReceiver 转成 bluetooth.* 事件）。*/
     private static final String ACTION_SERVICE_DISCOVERED = "discoverservices_callback";
     private static final String ACTION_CHARACTERISTIC_DISCOVERED = "discovercharacteristics_callback";
@@ -209,6 +217,21 @@ public final class LockBleSimStub {
                     new String[]{"writeHexStringWithCallback"},
                     HookSniper.Shape.of(null, "String", "String", "String", "String", "int", "Callback"),
                     "writeHexStringWithCallback", WRITE_OK);
+            // discoverServices(mac, uuids)：SDK 去「找服务」。假设备没有射频，直接按请求
+            // 回服务发现广播，并掐掉真 native 调用（真调用只会等蓝牙栈超时）。
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"discoverServices"},
+                    HookSniper.Shape.of(null, "String", "ReadableArray"),
+                    "discoverServices", DISCOVER_SERVICES_STUB);
+            // discoverCharacteristics(mac, uuids, serviceUUID)：SDK 去「找特征值」。
+            // 这是页面 BleConnectManager 收齐 4 个特征值的唯一入口：它收到服务发现后
+            // 调 startDiscoverCharacteristics(FF62,FF61,FF64,FF63)，native 必须把
+            // 「特征值已发现」按广播回给 JS，否则 bluetoothDiscoverSucceededCount
+            // 永远到不了 4，页面一直停在「未连接 / 请尽量靠近门锁」。
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"discoverCharacteristics"},
+                    HookSniper.Shape.of(null, "String", "ReadableArray", "String"),
+                    "discoverCharacteristics", DISCOVER_CHAR_STUB);
             // 加解密：原样透传（假设备没有安全芯片）
             n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
                     new String[]{"encryptMessageXiaoMiBLE"},
@@ -261,8 +284,15 @@ public final class LockBleSimStub {
                 if (cb == null) return;
                 if (invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
                     param.setResult(null);
-                    logOnce("setNotify", simKey(param.args, param.thisObject),
-                            "假外设 setNotify → 成功");
+                    // 参数顺序 (mac, enable, serviceId, charId, cb)：把 charId 打出来。
+                    // BleConnectManager 只有在「特征值收齐 > 3 个」后才会对 FF64（OTA notify）
+                    // 也开 notify；SDK 自己的握手只开 FF62。日志里出现 FF64 就说明管理器确实
+                    // 走到了 discoverSucceeded，红口白牙，不用再猜。
+                    String svcId = param.args.length > 2 ? String.valueOf(param.args[2]) : "?";
+                    String charId = param.args.length > 3 ? String.valueOf(param.args[3]) : "?";
+                    logOnce("setNotify:" + charId, simKey(param.args, param.thisObject),
+                            "假外设 setNotify char=" + charId + " svc=" + svcId
+                                    + " enable=" + param.args[1] + " → 成功");
                 }
             } catch (Throwable t) {
                 Log.w("假外设 setNotify 异常: " + HookUtil.shortMsg(t));
@@ -270,7 +300,59 @@ public final class LockBleSimStub {
         }
     };
 
-    /** 写入一律成功，并按 cmd 造一条应答帧广播回 JS。*/
+    /** 假设备「服务发现」：不碰蓝牙栈，直接按 SDK 请求的 uuid 回服务发现广播。*/
+    private static final XC_MethodHook DISCOVER_SERVICES_STUB = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args;
+                if (args == null || args.length < 2) return;
+                if (!(args[0] instanceof String) || !isSimMac((String) args[0])) return;
+                String mac = (String) args[0];
+                String[] services = strings(args[1]);
+                Context ctx = reactContext(param.thisObject);
+                if (ctx == null) return;
+                ClassLoader loader = param.method.getDeclaringClass().getClassLoader();
+                for (String service : services) {
+                    sendDiscovery(ctx, loader, serviceIntent(mac, service));
+                }
+                param.setResult(null);
+                logOnce("discoverServices", mac,
+                        "假外设 discoverServices mac=" + mac + " 服务=" + join(services) + " → 已回广播");
+            } catch (Throwable t) {
+                Log.w("假外设 discoverServices 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 假设备「特征值发现」：把请求的特征值原样回广播，BleConnectManager 才会累计到 4。*/
+    private static final XC_MethodHook DISCOVER_CHAR_STUB = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args;
+                if (args == null || args.length < 3) return;
+                if (!(args[0] instanceof String) || !isSimMac((String) args[0])) return;
+                String mac = (String) args[0];
+                String[] chars = strings(args[1]);
+                String service = args[2] instanceof String ? (String) args[2] : "";
+                Context ctx = reactContext(param.thisObject);
+                if (ctx == null) return;
+                ClassLoader loader = param.method.getDeclaringClass().getClassLoader();
+                sendDiscovery(ctx, loader, characteristicIntent(mac, service, chars));
+                param.setResult(null);
+                logOnce("discoverCharacteristics:" + service, mac,
+                        "假外设 discoverCharacteristics mac=" + mac + " svc=" + service
+                                + " 特征值=" + join(chars) + " → 已回广播");
+            } catch (Throwable t) {
+                Log.w("假外设 discoverCharacteristics 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+
     private static final XC_MethodHook WRITE_OK = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
@@ -438,22 +520,20 @@ public final class LockBleSimStub {
                     String[] chars = new String[profile.length - 1];
                     System.arraycopy(profile, 1, chars, 0, chars.length);
 
-                    Intent svc = new Intent(ACTION_SERVICE_DISCOVERED);
-                    svc.putExtra("emit_mac", mac);
-                    svc.putExtra("emit_uuid", new String[]{service});
-                    // 发现事件只走米家自己的本地总线（_m_j.rcf），RNEventReceiver 的第一个
-                    // filter 就是注册在这条总线上的；mm8/androidx LBM 那条它根本没收。
-                    boolean ok1 = sendRcf(ctx, loader, svc);
+                    // 发现事件必须走 mm8（LocalBroadcastManager）：PluginRNActivity 注册
+                    // RNEventReceiver 时是 mm8.OooO0O0(ctx).OooO0OO(receiver, filter)，
+                    // filter 里才有 discoverservices_callback / discovercharacteristics_callback
+                    // 这两个 action；rcf 那条总线上没有接收者，发过去等于扔进黑洞。
+                    // 且必须用 CommonApplication 这个 Context 去取 mm8（和系统自己
+                    // 在 PluginRNActivity.OooOOo 里发发现事件的方式一致），否则拿到的是
+                    // 另一份实例，广播没有接收者。见 sendDiscovery。
+                    boolean ok1 = sendDiscovery(ctx, loader, serviceIntent(mac, service));
 
-                    Intent chr = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
-                    chr.putExtra("emit_mac", mac);
-                    chr.putExtra("emit_serviceid", service);
-                    chr.putExtra("emit_uuid", chars);
-                    boolean ok2 = sendRcf(ctx, loader, chr);
+                    boolean ok2 = sendDiscovery(ctx, loader, characteristicIntent(mac, service, chars));
                     // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
                     // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
                     // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
-                    sendRcf(ctx, loader, new Intent(chr));
+                    sendDiscovery(ctx, loader, characteristicIntent(mac, service, chars));
 
                     Log.d("假外设发现事件 " + mac + " " + service
                             + " service=" + ok1 + " characteristic=" + ok2);
@@ -949,10 +1029,9 @@ public final class LockBleSimStub {
     /* ---------- 本地广播 ---------- */
 
     /**
-     * 米家自带的本地广播总线：{@code _m_j.rcf.OooO0O0(Context)} 取单例，
-     * {@code OooO0Oo(Intent)} 发事件。PluginRNActivity 的 RNEventReceiver 第一批 filter
-     * （startscan / discoverservices / discovercharacteristics / devicestatuschanged ...）
-     * 就是注册在这条总线上的，和 {@link #sendLocal} 用的 mm8（androidx LBM）不是同一条。
+     * 米家自带的另一条本地总线：{@code _m_j.rcf.OooO0O0(Context)} 取单例，
+     * {@code OooO0Oo(Intent)} 发事件。只作 {@link #sendLocal} 失败时的兜底——
+     * RNEventReceiver 的 filter 是注册在 mm8 上的，这条线上没有它的接收者。
      */
     private static boolean sendRcf(Context ctx, ClassLoader loader, Intent intent) {
         try {
@@ -972,7 +1051,8 @@ public final class LockBleSimStub {
 
     /**
      * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
-     * 反射失败时退化成普通 sendBroadcast（RNEventReceiver 若是全局注册也能收到）。
+     * RNEventReceiver 的服务/特征值发现 filter 就注册在这条总线上，发现事件必须走这里。
+     * 反射失败时退化成普通 sendBroadcast。
      */
     private static boolean sendLocal(Context ctx, ClassLoader loader, Intent intent) {
         try {
@@ -1005,6 +1085,117 @@ public final class LockBleSimStub {
             Log.w("假外设广播失败: " + HookUtil.shortMsg(t2));
             return false;
         }
+    }
+
+    /** 服务发现广播：{@code emit_mac + emit_uuid=[service]}。*/
+    private static Intent serviceIntent(String mac, String service) {
+        Intent it = new Intent(ACTION_SERVICE_DISCOVERED);
+        it.putExtra("emit_mac", mac);
+        it.putExtra("emit_uuid", new String[]{service});
+        return it;
+    }
+
+    /** 特征值发现广播：{@code emit_mac + emit_serviceid + emit_uuid=chars}。*/
+    private static Intent characteristicIntent(String mac, String service, String[] chars) {
+        Intent it = new Intent(ACTION_CHARACTERISTIC_DISCOVERED);
+        it.putExtra("emit_mac", mac);
+        it.putExtra("emit_serviceid", service);
+        it.putExtra("emit_uuid", chars);
+        return it;
+    }
+
+    /** RN 的 ReadableArray（String 数组）→ String[]；拿不到就回空数组。*/
+    private static String[] strings(Object arr) {
+        if (arr == null) return new String[0];
+        try {
+            int n = (Integer) XposedHelpers.callMethod(arr, "size");
+            String[] out = new String[n];
+            for (int i = 0; i < n; i++) {
+                Object v = XposedHelpers.callMethod(arr, "getString", i);
+                out[i] = v == null ? "" : String.valueOf(v);
+            }
+            return out;
+        } catch (Throwable t) {
+            Log.w("假外设读 ReadableArray 失败: " + HookUtil.shortMsg(t));
+            return new String[0];
+        }
+    }
+
+    private static String join(String[] arr) {
+        if (arr == null || arr.length == 0) return "[]";
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < arr.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(arr[i]);
+        }
+        return sb.append(']').toString();
+    }
+
+    /**
+     * 发服务/特征值发现事件：必须用「CommonApplication」这个 Context 去取 mm8。
+     *
+     * <p>现场坐实（c11.txt 43de3c 的 PluginRNActivity.OooOOo）：
+     * 系统自己发发现事件时是
+     * {@code mm8.OooO0O0(CommonApplication).OooO0Oo(intent)}，
+     * 用的是 Application 级 Context；用 ReactApplicationContext（插件进程自己的
+     * ContextWrapper）去取 mm8，拿到的是另一份实例/另一份 LocalBroadcastManager，
+     * 广播发出去没有任何接收者 —— logcat 里只有我们「已发出」的日志，
+     * RNEventReceiver 一条 discoverservices_callback 都收不到。
+     *
+     * <p>所以顺序：Application 级 mm8 → 当前 Context 的 mm8 → rcf。
+     */
+    private static boolean sendDiscovery(Context ctx, ClassLoader loader, Intent intent) {
+        // 1) 进程级 Application（CommonApplication）——RNEventReceiver 就是挂在它那份
+        //    LocalBroadcastManager 上。plugin0 进程里 ymh 不一定会被插件 loader 看到，
+        //    所以先从 ReactContext.getApplicationContext() 拿，失败再反射 ymh。
+        Context app = null;
+        try {
+            app = ctx != null ? ctx.getApplicationContext() : null;
+        } catch (Throwable ignored) {
+        }
+        if (app == null) app = appContext(loader);
+        if (app != null && app != ctx && sendLocal(app, loader, intent)) {
+            logOnce("discovery:route", "app", "发现事件出口: CommonApplication 的 mm8");
+            return true;
+        }
+        if (app == ctx && sendLocal(app, loader, intent)) {
+            logOnce("discovery:route", "app-same", "发现事件出口: CommonApplication 的 mm8（同 ctx）");
+            return true;
+        }
+        if (sendLocal(ctx, loader, intent)) {
+            logOnce("discovery:route", "ctx", "发现事件出口: 当前 Context 的 mm8");
+            return true;
+        }
+        boolean ok = sendRcf(ctx, loader, intent);
+        logOnce("discovery:route", "rcf", "发现事件出口: rcf=" + ok);
+        return ok;
+    }
+
+    /**
+     * 取米家的 Application 单例：{@code L_m_j/ymh;.OooO0o0:Lcom/xiaomi/smarthome/application/CommonApplication;}。
+     * 混淆名变了就按类型扫 CommonApplication 的静态字段兜底。
+     */
+    private static Context appContext(ClassLoader loader) {
+        try {
+            Class<?> holder = Class.forName("_m_j.ymh", false, loader);
+            java.lang.reflect.Field f = holder.getDeclaredField("OooO0o0");
+            f.setAccessible(true);
+            Object v = f.get(null);
+            if (v instanceof Context) return (Context) v;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> app = Class.forName("com.xiaomi.smarthome.application.CommonApplication", false, loader);
+            for (java.lang.reflect.Field f : app.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                if (!app.isAssignableFrom(f.getType())) continue;
+                f.setAccessible(true);
+                Object v = f.get(null);
+                if (v instanceof Context) return (Context) v;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /**
