@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 17:45:41 +08:00
+ * Last Modified At: 2026-12-02 10:04:18 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -175,7 +175,10 @@ public final class RnBridgeProbe {
         protected void beforeHookedMethod(MethodHookParam param) {
             String module = str(param.args[0]);
             String method = str(param.args[1]);
-            Log.d("RN桥 " + module + "." + method + " " + brief(param.args.length > 2 ? param.args[2] : null));
+            Object payload = param.args.length > 2 ? param.args[2] : null;
+            // 门锁验收页的推进脉搏：JSTimers 定时器拍 + 触摸（页面自己的事件流，不额外加定时器）
+            LockBleSimStub.onBridgeEvent(module, method, payload);
+            Log.d("RN桥 " + module + "." + method + " " + brief(payload));
         }
     };
 

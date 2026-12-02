@@ -1,14 +1,16 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 01:19:24 +08:00
+ * Last Modified At: 2026-12-02 10:04:18 +08:00
  */
 package com.mijia.devicesim.hook;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
@@ -18,6 +20,7 @@ import com.mijia.devicesim.core.SimDevice;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -89,6 +92,12 @@ public final class LockBleSimStub {
     private static final String CL_TINY =
             "com.xiaomi.smarthome.framework.plugin.tiny.nativemodule.MIOTBluetoothModuleTiny";
 
+    /** RN 服务桥（云端 RPC 的总出口）：门锁验收页挂载时先问 getsettingv2 拿 SN。*/
+    private static final String CL_SVC_CORE =
+            "com.xiaomi.smarthome.framework.plugin.rn.nativemodule.MIOTServiceModuleCore";
+    private static final String CL_SVC_TINY =
+            "com.xiaomi.smarthome.framework.plugin.tiny.nativemodule.MIOTServiceModuleTiny";
+
     /** 小米锁 0100 家族（lock bundle / lumi bundle 的 LUMI_* 配置都是这一套）。*/
     private static final String UUID_SERVICE = "00000100-0065-6C62-2E74-6F696D2E696D";
     private static final String UUID_LED = "00000101-0065-6C62-2E74-6F696D2E696D";
@@ -126,6 +135,46 @@ public final class LockBleSimStub {
 
     /** 应答里回给 JS 的 uid 计数（两位数起步，和真锁差不多）。*/
     private static final AtomicInteger sUidSeq = new AtomicInteger(1);
+
+    /* ---------- 「门锁验收 (n/7)」舌位上报驱动 ---------- */
+
+    /** 挂载时 08 应答里的初始舌位：jiao=1、xie=1（0x44）。
+     *  页面 start(-1) 要求「斜舌+方舌都伸出」才允许进入第 1 步。*/
+    private static final String GUIDE_INITIAL_STATUS = "44";
+
+    /** 读设备信息回的 1 字节内容（hex）：SN 解析拿不到 SN 就返回空，正好。*/
+    private static final String DEVICE_INFO_HEX = "00";
+
+    /**
+     * 7 步验收的舌位字节序列（每两个 hex = 一个 bit 域：jiao/fang/xie/reverse）。
+     * 与 FastGuidePage 的状态机一一对应：
+     * <pre>
+     * 0x04 xie          → 第 1 步（斜舌伸出）自动过
+     * 0x05 xie+reverse  → 第 2 步「下一步」的点按闸门（checkLocked 要 reverse）
+     * 0x40 jiao         → 第 3 步（方舌缩回）自动过
+     * 0x10 fang         → 第 4 步（方舌伸出）自动过
+     * 0x04 / 0x40       → 第 5 步（斜舌再伸出 + 缩回）两段闸门
+     * 0x04 / 0x44       → 第 6 步（关门后才认钥匙插入，触发 2A 检测）
+     * </pre>
+     */
+    private static final String[] GUIDE_STATUS_SEQ = {"04", "05", "40", "10", "04", "40", "04", "44"};
+    /** 序列里需要「用户点下一步」之后才能推的那一步（0x40，第 3 步入口）。*/
+    private static final int GUIDE_NEXT_TAP_INDEX = 2;
+    /** 两次上报的最小间隔：页面每个定时器 tick（1s）推进一格。*/
+    private static final long GUIDE_EMIT_GAP_MS = 1000L;
+
+    private static final int PHASE_OFF = 0;
+    private static final int PHASE_AWAIT_START = 1;
+    private static final int PHASE_RUN = 2;
+    private static final int PHASE_DONE = 3;
+
+    private static final Object GUIDE_LOCK = new Object();
+    private static volatile int sGuidePhase = PHASE_OFF;
+    private static int sGuideCursor;
+    private static boolean sNextTapSeen;
+    private static long sLastEmitAt;
+    private static volatile Object sGuideModule;
+    private static volatile String sGuideMac;
 
     /** 每个 mac 最近一次「加密前的明文帧」：JS 的 encryptMessage(frame) → writeWithoutResponse(hex)
      *  之间帧在 native 入参里可能被挪位，用它兜底找 cmd。*/
@@ -180,6 +229,17 @@ public final class LockBleSimStub {
                 new String[]{"encryptLockMessage"},
                 HookSniper.Shape.of(null, "String", "Callback"),
                 "encryptLockMessage", PASS_THROUGH_HEX);
+
+        // 「门锁验收」页挂载第一句就是 getLockSN → 云端 getsettingv2；
+        // 假设备云端查无此锁，这个 RPC 会一直不回调，await 永远停在原地，
+        // 后面的 setLockWorkMode / 订阅一个都发不出来（v325 现场：整段挂载零写入）。
+        // 只拦「settings 里要 sn」的那一条，其余 RPC 原样放行。
+        for (String cls : new String[]{CL_SVC_CORE, CL_SVC_TINY}) {
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"callSmartHomeAPI"},
+                    HookSniper.Shape.of(null, "String", "String", "Callback"),
+                    "callSmartHomeAPI", RPC_SN_STUB);
+        }
 
         Log.d("门锁虚拟外设安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关"));
         HookReport.ok(GROUP, CL_CORE, "虚拟外设应答挂载 " + n + " 处，开关=" + enabled());
@@ -242,6 +302,7 @@ public final class LockBleSimStub {
 
                 if (mac != null) {
                     for (String reply : replies) postReply(param.thisObject, mac, reply);
+                    noteWrite(param.thisObject, mac, hex);
                 }
             } catch (Throwable t) {
                 Log.w("假外设 write 异常: " + HookUtil.shortMsg(t));
@@ -273,6 +334,7 @@ public final class LockBleSimStub {
                 param.setResult(null);
                 if (mac != null) {
                     for (String reply : buildReplies(hex)) postReply(param.thisObject, mac, reply);
+                    noteWrite(param.thisObject, mac, hex);
                 }
             } catch (Throwable t) {
                 Log.w("假外设 writeBlock 异常: " + HookUtil.shortMsg(t));
@@ -311,8 +373,41 @@ public final class LockBleSimStub {
         }
     };
 
-    /* ---------- 连接成功 → 广播服务/特征值 ---------- */
+    /* ---------- 云端 RPC：getsettingv2(sn) 本地应答 ---------- */
 
+    /**
+     * {@code MIOTService.callSmartHomeAPI("/v2/device/getsettingv2", {"did":…,"settings":["sn"]}, cb)}：
+     * 模拟设备在云端不存在，真实 RPC 会挂着不回调；这里直接回「成功、设置是空对象」，
+     * 让 {@code getLockSN} 走「云端没 SN → 继续读设备信息」的分支。
+     * 其余 path / 真实设备一律放行。
+     */
+    private static final XC_MethodHook RPC_SN_STUB = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args;
+                if (args == null || args.length < 3) return;
+                String path = args[0] instanceof String ? (String) args[0] : "";
+                String params = args[1] instanceof String ? (String) args[1] : "";
+                Object cb = args[2];
+                if (cb == null || !path.contains("getsettingv2")) return;
+                if (!params.contains("\"sn\"")) return;
+                if (!BleConnectStub.isSimModule(param.thisObject) && !isSimCall(args, param.thisObject)) return;
+                if (!invoke(cb, Boolean.TRUE, "{\"code\":0,\"result\":{\"settings\":{}}}")) {
+                    Log.w("假设备 RPC: 回调 invoke 失败，放行原方法");
+                    return;
+                }
+                param.setResult(null);
+                logOnce("rpc:getsettingv2", simKey(args, param.thisObject),
+                        "假设备 getsettingv2(sn) → 本地空设置");
+            } catch (Throwable t) {
+                Log.w("假设备 RPC 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /* ---------- 连接成功 → 广播服务/特征值 ---------- */
     /**
      * 由 {@link BleConnectStub} 在「模拟设备假连接成功」后调用：
      * 广播服务与特征值发现事件，JS 的 BleManager 收到后才会执行 _notify()。
@@ -409,6 +504,179 @@ public final class LockBleSimStub {
         });
     }
 
+    /* ---------- 「门锁验收」舌位上报驱动 ---------- */
+
+    /**
+     * RN 桥上的两条现成脉搏（由 {@link RnBridgeProbe} 转发，不额外加任何定时器）：
+     * <ul>
+     *   <li>{@code JSTimers.callTimers}：JS 运行时每个定时器/动画帧都会走到这里，
+     *       验收页倒计时就是 1Hz 的 setTimeout，天然一拍一格；</li>
+     *   <li>{@code RCTEventEmitter.receiveTouches}：用户每次触摸都会经过这里，
+     *       用 pageY 分辨底部大按钮（开始 / 下一步）和勾选框。</li>
+     * </ul>
+     * 只驱动「验收页自己发了 setLockWorkMode(true)」之后的状态，其它页面一律不碰。
+     */
+    static void onBridgeEvent(String module, String method, Object payload) {
+        if (sGuidePhase == PHASE_OFF) return;
+        try {
+            if ("JSTimers".equals(module)) {
+                onGuideHeartbeat();
+                return;
+            }
+            if ("RCTEventEmitter".equals(module) && "receiveTouches".equals(method)) {
+                onGuideTouches(payload);
+            }
+        } catch (Throwable t) {
+            Log.w("门锁验收事件异常: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /** 模块每次写帧都过一眼：0129 01 = 验收页进入安装模式，0129 00 = 退出。*/
+    private static void noteWrite(Object module, String mac, String hex) {
+        if (hex == null) return;
+        String h = hex.toLowerCase(Locale.US);
+        if (!h.startsWith("0129") || h.length() < 6) return;
+        boolean install = "01".equals(h.substring(4, 6));
+        synchronized (GUIDE_LOCK) {
+            if (install) {
+                sGuideModule = module;
+                sGuideMac = mac;
+                sGuidePhase = PHASE_AWAIT_START;
+                sGuideCursor = 0;
+                sNextTapSeen = false;
+                sLastEmitAt = 0;
+                Log.d("门锁验收: 挂载完成（0129 01），等待「开始」");
+            } else if (sGuidePhase != PHASE_OFF) {
+                sGuidePhase = PHASE_OFF;
+                Log.d("门锁验收: 已退出安装模式（0129 00）");
+            }
+        }
+    }
+
+    /** 定时器脉搏：按节拍把下一条舌位上报推给页面，一次一格。*/
+    private static void onGuideHeartbeat() {
+        if (sGuidePhase != PHASE_RUN) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - sLastEmitAt < GUIDE_EMIT_GAP_MS) return;
+
+        Object module;
+        String mac;
+        String status;
+        synchronized (GUIDE_LOCK) {
+            if (sGuidePhase != PHASE_RUN) return;
+            if (sGuideCursor >= GUIDE_STATUS_SEQ.length) {
+                sGuidePhase = PHASE_DONE;
+                return;
+            }
+            if (now - sLastEmitAt < GUIDE_EMIT_GAP_MS) return;
+            // 第 3 步要先等用户点「下一步」，否则页面还在第 2 步的检查点。
+            if (sGuideCursor == GUIDE_NEXT_TAP_INDEX && !sNextTapSeen) return;
+            status = GUIDE_STATUS_SEQ[sGuideCursor];
+            sGuideCursor++;
+            sLastEmitAt = now;
+            module = sGuideModule;
+            mac = sGuideMac;
+        }
+        if (module == null || mac == null) return;
+        postReply(module, mac, "0109" + status + "00");
+        Log.d("门锁验收: 注入舌位上报 0109" + status + "（第 " + sGuideCursor + "/" + GUIDE_STATUS_SEQ.length + " 拍）");
+    }
+
+    /** 触摸：只认底部大按钮（pageY ≥ 屏高 82%），其余（比如勾选框）不参与推进。*/
+    private static void onGuideTouches(Object payload) {
+        int phase = sGuidePhase;
+        if (phase != PHASE_AWAIT_START && phase != PHASE_RUN) return;
+        if (payload == null) return;
+        try {
+            // 两种形态都兜：NativeArray 的官方读口（getString/getArray）优先，
+            // toArrayList 在部分 RN 版本上不可用，只做后备。
+            String ev = null;
+            Object touches = null;
+            try {
+                ev = (String) XposedHelpers.callMethod(payload, "getString", 0);
+                touches = XposedHelpers.callMethod(payload, "getArray", 1);
+            } catch (Throwable ignored) {
+            }
+            if (touches == null) {
+                Object raw = XposedHelpers.callMethod(payload, "toArrayList");
+                if (raw instanceof List) {
+                    List<?> list = (List<?>) raw;
+                    if (list.size() >= 2) {
+                        if (ev == null) ev = String.valueOf(list.get(0));
+                        touches = list.get(1);
+                    }
+                }
+            }
+            if (!"topTouchEnd".equals(ev)) return;
+            if (touches == null) {
+                Log.d("门锁验收: 触摸负载取不到触点列表");
+                return;
+            }
+
+            double maxY = -1;
+            if (touches instanceof List) {
+                for (Object o : (List<?>) touches) {
+                    if (!(o instanceof Map)) continue;
+                    Object y = ((Map<?, ?>) o).get("pageY");
+                    if (y instanceof Number) maxY = Math.max(maxY, ((Number) y).doubleValue());
+                }
+            } else {
+                // NativeArray：size() + getMap(i)
+                int n = ((Number) XposedHelpers.callMethod(touches, "size")).intValue();
+                for (int i = 0; i < n; i++) {
+                    Object m;
+                    try {
+                        m = XposedHelpers.callMethod(touches, "getMap", i);
+                    } catch (Throwable t) {
+                        continue;
+                    }
+                    if (m == null) continue;
+                    try {
+                        if (Boolean.FALSE.equals(XposedHelpers.callMethod(m, "hasKey", "pageY"))) continue;
+                        Object y = XposedHelpers.callMethod(m, "getDouble", "pageY");
+                        if (y instanceof Number) maxY = Math.max(maxY, ((Number) y).doubleValue());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (maxY < 0) {
+                Log.d("门锁验收: 触摸负载里没有 pageY");
+                return;
+            }
+            // pageY 单位是 dp，和 UI 里的 getPx 一致；底部按钮离屏底约 24dp。
+            double limit = 0.82 * screenHeightDp();
+            Log.d(String.format(Locale.US, "门锁验收: 触摸 pageY=%.1f 阈值=%.1f 阶段=%d",
+                    maxY, limit, sGuidePhase));
+            if (maxY < limit) return;
+
+            synchronized (GUIDE_LOCK) {
+                if (sGuidePhase == PHASE_AWAIT_START) {
+                    sGuidePhase = PHASE_RUN;
+                    sGuideCursor = 0;
+                    sNextTapSeen = false;
+                    sLastEmitAt = SystemClock.uptimeMillis();
+                    Log.d("门锁验收: 收到「开始」，开始推进 7 步");
+                } else if (sGuidePhase == PHASE_RUN
+                        && sGuideCursor >= GUIDE_NEXT_TAP_INDEX && !sNextTapSeen) {
+                    sNextTapSeen = true;
+                    sLastEmitAt = SystemClock.uptimeMillis();
+                    Log.d("门锁验收: 收到「下一步」");
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("门锁验收触摸解析异常: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    private static double screenHeightDp() {
+        try {
+            android.util.DisplayMetrics dm = Resources.getSystem().getDisplayMetrics();
+            if (dm.density > 0) return dm.heightPixels / (double) dm.density;
+        } catch (Throwable ignored) {
+        }
+        return 800d;
+    }
+
     /* ---------- 应答帧 ---------- */
 
     /**
@@ -420,8 +688,9 @@ public final class LockBleSimStub {
      *       用户添加（子命令 01/13）还要补一条「用户 ID 变更上报」，页面靠它跳到
      *       「添加成功」——只回应答不推上报，页面会一直停在密码页。</li>
      * </ul>
-     * 系统域命令故意不回应：页面读电量/锁状态的解析都对固定长度有依赖，
-     * 拿空包体去解会算出 NaN；保持「不回」让它走原来的超时兜底，行为与 v323 之前一致。
+     * 系统域只回三条「门锁验收」挂载链必需的：08（读舌位）、29（工作模式）、2A（钥匙插入检测）。
+     * 其余系统命令维持不回，交给页面自己的超时兜底，不改变其它页面的既有行为。
+     * 日志域只回 0A（读设备信息），按长包协议：先回长度通告 83，再回单包数据 3F。
      */
     private static List<String> buildReplies(String sendHex) {
         List<String> out = new java.util.ArrayList<>();
@@ -445,6 +714,30 @@ public final class LockBleSimStub {
             }
             return out;
         }
+
+        if ("01".equals(mainCmd)) {
+            // 系统域：验收页 componentDidMount 里 await 的三条，缺一条挂载链就断。
+            if ("08".equals(subCmd)) {
+                // 读锁舌状态：状态 00 + 舌位字节（见 GUIDE_STATUS_*）。
+                out.add("8108" + "00" + GUIDE_INITIAL_STATUS);
+            } else if ("29".equals(subCmd)) {
+                // setLockWorkMode(true/false)：页面只判状态位。
+                out.add("8129" + "00");
+            } else if ("2a".equals(subCmd)) {
+                // getKeyInsert：状态 00 + 「钥匙已插入/已上提」01，第 5 步靠它对下一关。
+                out.add("812a" + "00" + "01");
+            }
+            return out;
+        }
+
+        if ("03".equals(mainCmd) && "0a".equals(subCmd)) {
+            // 读设备信息（READ_DEVICE_INFO）走长包：先回长度通告，再回一个末包。
+            // 长度字段按字节倒序解析再 ×2，回 "0100" 即 1 字节 → 2 个 hex 字符。
+            out.add("830a" + "00" + "0100");
+            out.add("3f" + "0a" + "ff" + DEVICE_INFO_HEX);
+            return out;
+        }
+
         String m30 = replyFor(h);
         if (m30 != null) out.add(m30);
         return out;
