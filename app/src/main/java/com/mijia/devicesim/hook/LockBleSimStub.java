@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 19:26:40 +08:00
+ * Last Modified At: 2026-12-01 21:16:32 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -16,6 +16,7 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -224,12 +225,12 @@ public final class LockBleSimStub {
 
                 String mac = macArg(args);
                 if (mac == null && args[0] instanceof String) mac = (String) args[0];
-                // 参数顺序各版本 SDK 有出入：直接扫全参数里的协议帧（f0/f1 开头、纯 hex、长度为偶数）
+                // 参数顺序各版本 SDK 有出入：直接扫全参数里的数据帧（纯 hex、长度偶数）。
+                // 注意 Lumi 帧是 02xx… 开头，不是老米家锁的 f0，不能只看 f 打头。
                 String hex = findFrameArg(args);
-                if (hex == null && args[3] instanceof String) hex = (String) args[3];
                 if (hex == null && mac != null) hex = sLastFrame.get(normalizeMac(mac));
                 Object cb = lastArg(args);
-                String reply = replyFor(hex);
+                List<String> replies = buildReplies(hex);
 
                 if (cb == null || !invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
                     Log.w("假外设 write: 回调 invoke 失败，放行原方法");
@@ -239,8 +240,8 @@ public final class LockBleSimStub {
                 logOnce("write:" + cmdOf(hex), simKey(args, param.thisObject),
                         "假外设 write 成功 cmd=" + cmdOf(hex) + " hex=" + hex);
 
-                if (reply != null && mac != null) {
-                    postReply(param.thisObject, mac, reply);
+                if (mac != null) {
+                    for (String reply : replies) postReply(param.thisObject, mac, reply);
                 }
             } catch (Throwable t) {
                 Log.w("假外设 write 异常: " + HookUtil.shortMsg(t));
@@ -260,7 +261,6 @@ public final class LockBleSimStub {
                 String mac = macArg(args);
                 if (mac == null && args[0] instanceof String) mac = (String) args[0];
                 String hex = findFrameArg(args);
-                if (hex == null && args[1] instanceof String) hex = (String) args[1];
                 if (hex == null && mac != null) hex = sLastFrame.get(normalizeMac(mac));
                 Object cb = lastArg(args);
                 if (cb == null) return;
@@ -271,9 +271,8 @@ public final class LockBleSimStub {
                     return;
                 }
                 param.setResult(null);
-                String reply = replyFor(hex);
-                if (reply != null && mac != null) {
-                    postReply(param.thisObject, mac, reply);
+                if (mac != null) {
+                    for (String reply : buildReplies(hex)) postReply(param.thisObject, mac, reply);
                 }
             } catch (Throwable t) {
                 Log.w("假外设 writeBlock 异常: " + HookUtil.shortMsg(t));
@@ -367,6 +366,12 @@ public final class LockBleSimStub {
         }
     }
 
+    /**
+     * 把一条应答帧按「两个服务族」各广播一次：0100/0102 给小米锁，FF60/FF62 给 Lumi 锁。
+     * 真外设的 notify 必须同时命中 (service, characteristic) 注册表
+     * （BleCharacterChangedManager.CharacterChangedReceiver 按这两元组找监听者），
+     * 发错族就等于没发，插件只会等到 5 秒超时（错误码 -2）。
+     */
     private static void postReply(Object module, String mac, String replyHex) {
         Context ctx = reactContext(module);
         if (ctx == null) {
@@ -376,30 +381,116 @@ public final class LockBleSimStub {
         ClassLoader loader = module.getClass().getClassLoader();
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
-            Intent it = new Intent(ACTION_CHARACTER_CHANGED);
-            it.putExtra("emit_mac", mac);
-            // 真外设的 character_changed 广播用 key_device_address 携带 mac，
-            // RNEventReceiver 只认这个 key（取不到就一定丢事件），必须在网关层带上。
-            it.putExtra("key_device_address", mac);
-            it.putExtra("key_service_uuid", (java.io.Serializable) UUID.fromString(UUID_SERVICE));
-            it.putExtra("key_character_uuid", (java.io.Serializable) UUID.fromString(UUID_NOTIFY));
-            it.putExtra("key_character_value", hexToBytes(replyHex));
-            boolean ok = sendLocal(ctx, loader, it);
-            // 真外设（wz0.onCharacteristicChanged）是「全局广播 + 本地广播」双发：
-            // RNEventReceiver 的 character_changed 只走 Activity.registerReceiver 的全局广播，
-            // 只发本地广播它一条都收不到（发现事件能成是因为 SDK JS 自己在 connect 后回填了）。
-            boolean okSys = false;
-            try {
-                ctx.sendBroadcast(new Intent(it));
-                okSys = true;
-            } catch (Throwable t) {
-                Log.w("假外设应答 全局广播异常: " + HookUtil.shortMsg(t));
+            for (String[] pair : new String[][]{
+                    {UUID_SERVICE, UUID_NOTIFY},
+                    {UUID_LUMI_SERVICE, UUID_LUMI_NOTIFY}}) {
+                Intent it = new Intent(ACTION_CHARACTER_CHANGED);
+                it.putExtra("emit_mac", mac);
+                // 真外设的 character_changed 广播用 key_device_address 携带 mac，
+                // RNEventReceiver 只认这个 key（取不到就一定丢事件），必须在网关层带上。
+                it.putExtra("key_device_address", mac);
+                it.putExtra("key_service_uuid", (java.io.Serializable) UUID.fromString(pair[0]));
+                it.putExtra("key_character_uuid", (java.io.Serializable) UUID.fromString(pair[1]));
+                it.putExtra("key_character_value", hexToBytes(replyHex));
+                boolean ok = sendLocal(ctx, loader, it);
+                // 真外设（wz0.onCharacteristicChanged）是「全局广播 + 本地广播」双发：
+                // RNEventReceiver 的 character_changed 只走 Activity.registerReceiver 的全局广播，
+                // 只发本地广播它一条都收不到（发现事件能成是因为 SDK JS 自己在 connect 后回填了）。
+                boolean okSys = false;
+                try {
+                    ctx.sendBroadcast(new Intent(it));
+                    okSys = true;
+                } catch (Throwable t) {
+                    Log.w("假外设应答 全局广播异常: " + HookUtil.shortMsg(t));
+                }
+                Log.d("假外设应答 " + mac + " frame=" + replyHex + " service=" + pair[0]
+                        + " 广播=" + ok + " 全局=" + okSys);
             }
-            Log.d("假外设应答 " + mac + " frame=" + replyHex + " 广播=" + ok + " 全局=" + okSys);
         });
     }
 
     /* ---------- 应答帧 ---------- */
+
+    /**
+     * 按发出的明文帧造应答（可以多条）。两条协议并存：
+     * <ul>
+     *   <li>老米家锁：{@code f0 cmd …} → {@code f1 cmd … + crc}；</li>
+     *   <li>Lumi 锁（lumi.lock.mcn01 等）：主命令 01=系统 / 02=用户 / 03=日志 / 04=告警，
+     *       应答主命令加 0x80（81/82/83/84），内容 = 子命令 + 状态码 00 + 数据。
+     *       用户添加（子命令 01/13）还要补一条「用户 ID 变更上报」，页面靠它跳到
+     *       「添加成功」——只回应答不推上报，页面会一直停在密码页。</li>
+     * </ul>
+     * 系统域命令故意不回应：页面读电量/锁状态的解析都对固定长度有依赖，
+     * 拿空包体去解会算出 NaN；保持「不回」让它走原来的超时兜底，行为与 v323 之前一致。
+     */
+    private static List<String> buildReplies(String sendHex) {
+        List<String> out = new java.util.ArrayList<>();
+        if (sendHex == null) return out;
+        String h = sendHex.trim();
+        if (h.length() < 4 || (h.length() & 1) != 0 || !h.matches("[0-9A-Fa-f]+")) return out;
+        h = h.toLowerCase(Locale.US);
+        String mainCmd = h.substring(0, 2);
+        String subCmd = h.substring(2, 4);
+
+        if ("02".equals(mainCmd)) {
+            // 用户域：子命令原样回显 + 状态 00（addPassword 的 send() 靠它 resolve）。
+            out.add("82" + subCmd + "00");
+            if ("01".equals(subCmd) || "13".equals(subCmd)) {
+                // ADD_USER（老架构）/ ADD_USER_DM5（新架构）：补推「用户ID变更上报」。
+                out.addAll(buildUserReports());
+            }
+            return out;
+        }
+        String m30 = replyFor(h);
+        if (m30 != null) out.add(m30);
+        return out;
+    }
+
+    /**
+     * Lumi「用户 ID 变更上报」（新增凭证后必须推，页面靠它跳成功页）。
+     * 两种架构的帧格式不同，全推一遍：插件只订阅自己那一种键，另一种会被直接忽略。
+     * <ul>
+     *   <li>老架构（mcn01 等，键 {@code 0206}）：状态(2) 类型字节(2) 组(2) 凭证id(4,小端)
+     *       + 时间(8,小端) + 编号(2,小端)；类型字节高 2 位=权限、低 3 位=凭证类型；</li>
+     *   <li>新架构 DM5（BMCN05 等，键 {@code 0215}）：见 {@link #buildUserIdReportDm5()}。</li>
+     * </ul>
+     */
+    private static List<String> buildUserReports() {
+        List<String> out = new java.util.ArrayList<>();
+        int id = sUidSeq.getAndIncrement() & 0xffff;
+        String credId = swapBytes(String.format(Locale.US, "%04x", id));
+        String number = String.format(Locale.US, "%02x", id & 0xff);
+        // 0x42 = 权限 ADMIN(01) + 凭证类型 密码(010)，与 addUserID 里拼的位串一致。
+        String typeByte = "42";
+        out.add("02" + "06"
+                + "00"          // status：成功
+                + typeByte      // 高2位权限 + 低3位凭证类型
+                + "01"          // groupId：主用户组
+                + credId        // 凭证 id（小端 2 字节）
+                + "00000000"    // timeInternal
+                + number);      // 凭证编号（小端 1 字节）
+        out.add(buildUserIdReportDm5(credId));
+        return out;
+    }
+
+    private static String buildUserIdReportDm5(String credId) {
+        return "02" + "15"
+                + "00"          // status：成功
+                + "01"          // userGroupType：管理员
+                + "02"          // 凭证类型：密码（高 2 位 prop = 0）
+                + "00"          // operateType：新增
+                + "01"          // groupId：主用户组
+                + credId        // 凭证 id（小端）
+                + "00000000"    // timeInternal
+                + "00";         // credentialNumber（小端）
+    }
+
+    /** 4/8 位十六进制按字节倒序（大端 ↔ 小端）。*/
+    private static String swapBytes(String hex) {
+        StringBuilder sb = new StringBuilder(hex.length());
+        for (int i = hex.length() - 2; i >= 0; i -= 2) sb.append(hex, i, i + 2);
+        return sb.toString();
+    }
 
     /** 发出去的帧是 {@code f0 + cmd + args + crc}；按 cmd 造 {@code f1 + cmd + args + crc}。*/
     private static String replyFor(String sendHex) {
@@ -451,15 +542,13 @@ public final class LockBleSimStub {
         return null;
     }
 
-    /** 从入参里找出协议帧：f0/f1 开头、纯 hex、长度为偶数且 >= 8。*/
+    /** 从入参里找出数据帧：纯 hex、偶数长度、至少 3 字节（f0… 老协议、02… Lumi 协议都算）。*/
     private static String findFrameArg(Object[] args) {
         if (args == null) return null;
         for (Object a : args) {
             if (!(a instanceof String)) continue;
             String s = ((String) a).trim();
-            if (s.length() >= 8 && (s.length() & 1) == 0
-                    && (s.charAt(0) == 'f' || s.charAt(0) == 'F')
-                    && s.matches("[0-9A-Fa-f]+")) {
+            if (s.length() >= 6 && (s.length() & 1) == 0 && s.matches("[0-9A-Fa-f]+")) {
                 return s;
             }
         }
