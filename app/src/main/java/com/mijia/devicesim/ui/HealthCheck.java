@@ -1,0 +1,550 @@
+/*
+ * Author: WorkBuddy
+ * Last Modified At: 2026-12-01 13:30:00 +08:00
+ */
+package com.mijia.devicesim.ui;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+import com.mijia.devicesim.BuildConfig;
+import com.mijia.devicesim.R;
+import com.mijia.devicesim.bridge.ForwardBridge;
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.voice.AliasUtil;
+import com.mijia.devicesim.voice.VoiceRuleStore;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 一键体检：把这几天反复踩过的坑固化成可自动跑的检查项。
+ *
+ * <p>设计原则：只读、不写配置、不联网（HA 那项由界面在后台线程单独测完传进来）。
+ * 每条给「人话结论 + 怎么修」，红色项点一下能跳到对应设置页。
+ */
+public final class HealthCheck {
+
+    private HealthCheck() {
+    }
+
+    public static final int OK = 0;
+    public static final int WARN = 1;
+    public static final int FAIL = 2;
+
+    public static final class Check {
+        public final int level;
+        public final String title;
+        public final String detail;
+        /** 点击后要做的动作：ha / forward:<did> / voice / debug / restart，null = 不可点。*/
+        public final String action;
+
+        Check(int level, String title, String detail, String action) {
+            this.level = level;
+            this.title = title;
+            this.detail = detail;
+            this.action = action;
+        }
+    }
+
+    /** 一次体检的完整结果：检查项 + 顺带算出的 did 漂移，给诊断包共用。*/
+    public static final class Result {
+        public final List<Check> checks = new ArrayList<Check>();
+        public final List<Drift> drifts = new ArrayList<Drift>();
+        public int okCount() {
+            int n = 0;
+            for (Check c : checks) if (c.level == OK) n++;
+            return n;
+        }
+        public int warnCount() {
+            int n = 0;
+            for (Check c : checks) if (c.level == WARN) n++;
+            return n;
+        }
+        public int failCount() {
+            int n = 0;
+            for (Check c : checks) if (c.level == FAIL) n++;
+            return n;
+        }
+    }
+
+    /** 跑全量检查。HA 连接单独在后台测，结果通过 haResult 传进来（null = 未启用/未测）。*/
+    public static Result run(Context ctx, SimConfig cfg, HaBridge.TestResult haResult) {
+        Result r = new Result();
+        if (cfg == null) cfg = ConfigRepository.current();
+
+        // ① 模块是否真的在跑：自挂探针 + 米家进程报告，两个信号分开说
+        boolean self = UiBackend.moduleActive();
+        boolean host = UiBackend.hostInjected(ctx);
+        if (self || host) {
+            r.checks.add(new Check(OK, "模块已生效",
+                    (self ? "框架已给本模块下钩子" : "框架未勾模块自身（不影响注入）")
+                            + "；米家进程" + (host ? "已载入模块" : "暂无报告，重启米家后更新"), null));
+        } else {
+            r.checks.add(new Check(FAIL, "模块未生效",
+                    "LSPosed 里启用本模块、勾选米家，然后重启米家。", "restart"));
+        }
+
+        // ② Provider：读写配置的总通道
+        boolean provider = UiBackend.providerAlive(ctx);
+        r.checks.add(new Check(provider ? OK : FAIL, "配置通道",
+                provider ? "Provider 可达，改完配置能立刻生效。"
+                        : "Provider 不可达：配置写不进、米家也读不到。检查模块是否完整启用。", null));
+
+        // ③ 配置是否导入 + 有没有启用中的假设备
+        int enabled = cfg.enabledDevices().size();
+        if (ConfigRepository.loaded() && enabled > 0) {
+            String src = ConfigRepository.source();
+            r.checks.add(new Check(OK, "设备清单",
+                    "已读到 " + cfg.size() + " 台（启用 " + enabled + " 台），来源：" + sourceName(src), null));
+        } else if (enabled == 0) {
+            r.checks.add(new Check(WARN, "没有启用中的假设备",
+                    "清单里 " + cfg.size() + " 台但都没启用，或型号没填。到设备编辑页检查。", null));
+        } else {
+            r.checks.add(new Check(FAIL, "配置没读到",
+                    "打开一次模块界面，或到安全中心给本模块开自启动。", null));
+        }
+
+        // ④ HA 连接（界面已异步测好传进来）
+        if (haResult == null) {
+            r.checks.add(new Check(WARN, "HA 未配置或未开启",
+                    "小爱语音走本地米家路线不受影响；要发 HA 需填地址与令牌。", "ha"));
+        } else if (haResult.ok) {
+            r.checks.add(new Check(OK, "HA 连接", haResult.detail, "ha"));
+        } else {
+            r.checks.add(new Check(haResult.code == 401 || haResult.code == 403 ? FAIL : WARN,
+                    "HA 连接失败", haResult.detail, "ha"));
+        }
+
+        // ⑤ 转发目标 did 是否还在真设备清单里；顺带算出可一键迁移的漂移
+        r.drifts.addAll(findDrifts(ctx, cfg));
+        Set<String> realDids = realDids(ctx);
+        List<SimDevice> fwd = new ArrayList<SimDevice>();
+        for (SimDevice d : cfg.devices) if (d.enabled && ForwardBridge.enabled(d)) fwd.add(d);
+        if (fwd.isEmpty()) {
+            r.checks.add(new Check(OK, "真设备转发", "当前没有配置转发目标，无需检查。", null));
+        } else {
+            int missing = 0;
+            StringBuilder bad = new StringBuilder();
+            for (SimDevice d : fwd) {
+                String did = d.extra.get(ForwardBridge.K_FORWARD_DID).trim();
+                if (!realDids.contains(did)) {
+                    missing++;
+                    if (bad.length() < 160) bad.append(d.name.isEmpty() ? d.did : d.name).append(" → ").append(did).append("；");
+                }
+            }
+            if (!realDids.isEmpty() && missing > 0) {
+                String fix = r.drifts.isEmpty() ? "到编辑页重新选真设备。"
+                        : "检测到 " + r.drifts.size() + " 台疑似 did 漂移，可在下方一键迁移。";
+                r.checks.add(new Check(FAIL, "转发目标失联 " + missing + " 台",
+                        bad + " " + fix, "forward:" + fwd.get(0).did));
+            } else if (realDids.isEmpty()) {
+                r.checks.add(new Check(WARN, "真设备清单为空",
+                        "没拉到真设备清单，无法核对转发目标。进一次米家首页再回来。", null));
+            } else {
+                r.checks.add(new Check(OK, "真设备转发", fwd.size() + " 台转发目标都在真设备清单里。", null));
+            }
+        }
+
+        // ⑥ 别名冲突：全表两两检查，找出撞名/撞别名的组
+        Map<String, List<String>> aliases;
+        try {
+            aliases = VoiceRuleStore.aliases(ctx);
+        } catch (Throwable t) {
+            aliases = new HashMap<String, List<String>>();
+        }
+        int conflicts = 0;
+        StringBuilder cb = new StringBuilder();
+        Set<String> seenAlias = new HashSet<String>();
+        for (Map.Entry<String, List<String>> e : aliases.entrySet()) {
+            String canon = e.getKey();
+            List<AliasUtil.Conflict> conflictsHere = AliasUtil.findConflicts(cfg.devices, null, canon,
+                    e.getValue() == null ? new ArrayList<String>() : e.getValue(), aliases);
+            for (AliasUtil.Conflict c : conflictsHere) {
+                if ("本机同名".equals(c.kind)) continue; // 提示级，不算硬冲突
+                String k = c.alias + "|" + c.withDevice;
+                if (seenAlias.add(k)) {
+                    conflicts++;
+                    if (cb.length() < 160) cb.append(c.detail).append("；");
+                }
+            }
+        }
+        if (conflicts > 0) {
+            r.checks.add(new Check(WARN, "别名冲突 " + conflicts + " 处",
+                    cb + " 喊的时候可能指向错的设备。", "voice"));
+        } else {
+            r.checks.add(new Check(OK, "别名检查", "没有发现撞名/撞别名的别名。", "voice"));
+        }
+
+        // ⑦ 转发映射格式：toAction 必须是 siid:aiid，toProperty 必须是 siid:piid
+        List<String> mapIssues = validateAllForwardMaps(ctx, cfg);
+        if (mapIssues.isEmpty()) {
+            r.checks.add(new Check(OK, "动作映射格式", "forwardMap 里的编号格式都正确。", null));
+        } else {
+            StringBuilder mb = new StringBuilder();
+            for (String s : mapIssues) {
+                if (mb.length() >= 160) break;
+                mb.append(s).append("；");
+            }
+            r.checks.add(new Check(WARN, "动作映射有 " + mapIssues.size() + " 处可疑", mb.toString(), null));
+        }
+
+        // ⑧ 钩子报告里有没有 FAIL（黄色 SKIP 是版本自适应正常现象，不算病）
+        JSONObject report = UiBackend.hostReport(ctx);
+        if (report == null) {
+            r.checks.add(new Check(WARN, "钩子报告", "米家还没上报，重启米家后再体检。", "debug"));
+        } else {
+            int fails = 0;
+            JSONArray rows = report.optJSONArray("rows");
+            if (rows != null) {
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject row = rows.optJSONObject(i);
+                    if (row != null && HookReport.FAIL.equals(row.optString("status"))) fails++;
+                }
+            }
+            r.checks.add(new Check(fails == 0 ? OK : WARN, "钩子命中",
+                    fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
+        }
+
+        return r;
+    }
+
+    private static String sourceName(String src) {
+        if (Consts.SOURCE_ROOT.equals(src)) return "root 文件";
+        if (Consts.SOURCE_PROVIDER.equals(src)) return "模块配置";
+        if (Consts.SOURCE_MIRROR.equals(src)) return "进程镜像";
+        return "无";
+    }
+
+    /* ---------- ④ did 漂移 ---------- */
+
+    /** 一台真设备的清单条目。*/
+    public static final class RealDevice {
+        public final String did, name, model, room;
+        RealDevice(String did, String name, String model, String room) {
+            this.did = did;
+            this.name = name;
+            this.model = model;
+            this.room = room;
+        }
+    }
+
+    public static List<RealDevice> realDevices(Context ctx) {
+        List<RealDevice> out = new ArrayList<RealDevice>();
+        String json = ConfigChannel.readRealDevs(ctx);
+        if (json == null) return out;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String did = o.optString("did", "").trim();
+                if (did.isEmpty()) continue;
+                out.add(new RealDevice(did, o.optString("name", "").trim(),
+                        o.optString("model", "").trim(), o.optString("roomName", "").trim()));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** 编辑页预检用：真设备清单里所有 did。*/
+    public static Set<String> realDidsOf(Context ctx) {
+        return realDids(ctx);
+    }
+
+    private static Set<String> realDids(Context ctx) {
+        Set<String> s = new HashSet<String>();
+        for (RealDevice d : realDevices(ctx)) s.add(d.did);
+        return s;
+    }
+
+    /** 疑似 did 漂移：配置里指向的旧 did 不在清单，但按型号+房间能找到唯一一台新设备。*/
+    public static final class Drift {
+        public final SimDevice fake;
+        public final String oldDid;
+        public final RealDevice candidate;
+        Drift(SimDevice fake, String oldDid, RealDevice candidate) {
+            this.fake = fake;
+            this.oldDid = oldDid;
+            this.candidate = candidate;
+        }
+        public String title() {
+            return (fake.name.isEmpty() ? fake.did : fake.name) + "：" + oldDid + " → " + candidate.did;
+        }
+        public String sub() {
+            return (candidate.name.isEmpty() ? candidate.model : candidate.name)
+                    + (candidate.room.isEmpty() ? "" : " · " + candidate.room);
+        }
+    }
+
+    public static List<Drift> findDrifts(Context ctx, SimConfig cfg) {
+        List<Drift> out = new ArrayList<Drift>();
+        List<RealDevice> reals = realDevices(ctx);
+        if (reals.isEmpty()) return out;
+        Set<String> live = new HashSet<String>();
+        for (RealDevice d : reals) live.add(d.did);
+        if (cfg == null) return out;
+        for (SimDevice d : cfg.devices) {
+            if (d.enabled && ForwardBridge.enabled(d)) {
+                String old = d.extra.get(ForwardBridge.K_FORWARD_DID).trim();
+                if (old.isEmpty() || live.contains(old)) continue;
+                RealDevice best = null;
+                int bestScore = 0;
+                for (RealDevice r : reals) {
+                    int score = 0;
+                    if (!r.model.isEmpty() && r.model.equals(d.model)) score += 2;
+                    if (!r.room.isEmpty() && !d.roomName.isEmpty() && r.room.equals(d.roomName)) score += 1;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = r;
+                    }
+                }
+                if (bestScore >= 2) out.add(new Drift(d, old, best));
+            }
+        }
+        return out;
+    }
+
+    /** 应用选定的迁移：改 forwardDid 与 forwardMap 里所有 toDid，保存配置。*/
+    public static int applyDrifts(Context ctx, SimConfig cfg, List<Drift> picked) {
+        if (cfg == null || picked == null || picked.isEmpty()) return 0;
+        int n = 0;
+        for (Drift d : picked) {
+            SimDevice fake = cfg.findByDid(d.fake.did);
+            if (fake == null) continue;
+            fake.extra.put(ForwardBridge.K_FORWARD_DID, d.candidate.did);
+            String raw = fake.extra.get(ForwardBridge.K_FORWARD_MAP);
+            if (raw != null && !raw.trim().isEmpty()) {
+                try {
+                    JSONArray arr = new JSONArray(raw);
+                    boolean changed = false;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        if (d.oldDid.equals(o.optString("toDid", "").trim())) {
+                            o.put("toDid", d.candidate.did);
+                            changed = true;
+                        }
+                    }
+                    if (changed) fake.extra.put(ForwardBridge.K_FORWARD_MAP, arr.toString());
+                } catch (Throwable ignored) {
+                }
+            }
+            n++;
+        }
+        if (n > 0) {
+            ConfigRepository.save(ctx, cfg);
+            ConfigChannel.notifyConfigChanged(ctx);
+        }
+        return n;
+    }
+
+    /* ---------- ⑤ 转发映射预检 ---------- */
+
+    /** 检查一台设备的 forwardMap：目标 did 是否在清单、toAction/toProperty 编号格式与 spec 归属。*/
+    public static List<String> validateForward(SimDevice dev, String rawMap, Set<String> realDids, Context ctx) {
+        List<String> issues = new ArrayList<String>();
+        if (dev == null || rawMap == null || rawMap.trim().isEmpty()) return issues;
+        String defaultDid = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_DID);
+        MiotSpec fakeSpec = SpecRepository.forModel(ctx, dev.model);
+        MiotSpec realSpec = null;
+        if (defaultDid != null && !defaultDid.trim().isEmpty()) {
+            for (RealDevice r : realDevices(ctx)) {
+                if (defaultDid.trim().equals(r.did) && !r.model.isEmpty()) {
+                    realSpec = SpecRepository.forModel(ctx, r.model);
+                    break;
+                }
+            }
+        }
+        try {
+            JSONArray arr = new JSONArray(rawMap);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String tag = "映射[" + (i + 1) + "]";
+                String from = o.optString("from", "").trim();
+                if (!keyOk(from)) issues.add(tag + " from 编号格式应为 siid:piid");
+                String toDid = o.optString("toDid", defaultDid == null ? "" : defaultDid.trim());
+                if (!toDid.isEmpty() && !realDids.isEmpty() && !realDids.contains(toDid))
+                    issues.add(tag + " 目标 did 不在真设备清单");
+                String action = o.optString("toAction", "").trim();
+                String prop = o.optString("toProperty", "").trim();
+                if (!action.isEmpty() && !prop.isEmpty())
+                    issues.add(tag + " 同时写了 toAction 和 toProperty，只有前者会生效");
+                if (!action.isEmpty()) {
+                    if (!keyOk(action)) issues.add(tag + " toAction 编号格式应为 siid:aiid");
+                    else if (realSpec != null && !specHasAction(realSpec, action))
+                        issues.add(tag + " toAction " + action + " 在真设备 spec 里不存在");
+                }
+                if (!prop.isEmpty()) {
+                    if (!keyOk(prop)) issues.add(tag + " toProperty 编号格式应为 siid:piid");
+                    else if (realSpec != null && !specHasProp(realSpec, prop))
+                        issues.add(tag + " toProperty " + prop + " 在真设备 spec 里不存在");
+                }
+                // 写反的典型：toProperty 指向的编号在 spec 里其实是 action
+                if (!prop.isEmpty() && realSpec != null && specHasAction(realSpec, prop) && !specHasProp(realSpec, prop))
+                    issues.add(tag + " toProperty " + prop + " 其实是动作号，应改用 toAction（写反了）");
+                if (!action.isEmpty() && realSpec != null && specHasProp(realSpec, action) && !specHasAction(realSpec, action))
+                    issues.add(tag + " toAction " + action + " 其实是属性号，应改用 toProperty（写反了）");
+                if (fakeSpec != null && !from.isEmpty() && keyOk(from)
+                        && !specHasProp(fakeSpec, from) && !specHasAction(fakeSpec, from))
+                    issues.add(tag + " from " + from + " 在本机假设备 spec 里不存在");
+            }
+        } catch (Throwable t) {
+            issues.add("forwardMap 不是合法 JSON 数组：" + t.getMessage());
+        }
+        return issues;
+    }
+
+    /** 全量检查所有启用设备的 forwardMap，给体检页用。*/
+    public static List<String> validateAllForwardMaps(Context ctx, SimConfig cfg) {
+        List<String> all = new ArrayList<String>();
+        if (cfg == null) return all;
+        Set<String> reals = realDids(ctx);
+        for (SimDevice d : cfg.devices) {
+            if (!d.enabled || !ForwardBridge.enabled(d)) continue;
+            String raw = d.extra.get(ForwardBridge.K_FORWARD_MAP);
+            if (raw == null || raw.trim().isEmpty()) continue;
+            for (String s : validateForward(d, raw, reals, ctx)) {
+                all.add((d.name.isEmpty() ? d.did : d.name) + " " + s);
+            }
+        }
+        return all;
+    }
+
+    private static boolean keyOk(String s) {
+        if (s == null) return false;
+        String[] p = s.split(":", -1);
+        if (p.length != 2) return false;
+        try {
+            Integer.parseInt(p[0]);
+            Integer.parseInt(p[1]);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static int[] keyInts(String s) {
+        String[] p = s.split(":");
+        return new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1])};
+    }
+
+    private static boolean specHasProp(MiotSpec spec, String key) {
+        try {
+            int[] k = keyInts(key);
+            return spec.findProp(k[0], k[1]) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean specHasAction(MiotSpec spec, String key) {
+        try {
+            int[] k = keyInts(key);
+            return spec.findAction(k[0], k[1]) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /* ---------- ② 诊断包 ---------- */
+
+    /** 组装诊断包：脱敏由调用方决定（配置里 token 的处理在导出入口做）。*/
+    public static String diagnosticBundle(Context ctx, String configJson, boolean redacted) {
+        JSONObject o = new JSONObject();
+        try {
+            JSONObject meta = new JSONObject();
+            meta.put("generatedAt", System.currentTimeMillis());
+            meta.put("moduleVersion", BuildConfig.VERSION_NAME);
+            meta.put("versionCode", BuildConfig.VERSION_CODE);
+            meta.put("android", Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+            meta.put("device", Build.BRAND + " " + Build.MODEL);
+            meta.put("moduleActive", UiBackend.moduleActive());
+            meta.put("hostInjected", UiBackend.hostInjected(ctx));
+            meta.put("providerAlive", UiBackend.providerAlive(ctx));
+            meta.put("redacted", redacted);
+            try {
+                meta.put("mijiaVersion", ctx.getPackageManager()
+                        .getPackageInfo(Consts.TARGET_PACKAGE, 0).versionName);
+            } catch (PackageManager.NameNotFoundException ignored) {
+            }
+            o.put("meta", meta);
+            o.put("config", new JSONObject(configJson));
+            o.put("hookReport", new JSONObject(UiBackend.readReport(ctx)));
+            o.put("callLog", new JSONArray(UiBackend.readCallLog(ctx)));
+            String voice = null;
+            try {
+                voice = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+            } catch (Throwable ignored) {
+            }
+            if (voice == null) voice = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+            if (voice == null) voice = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+            o.put("voiceRules", voice == null ? new JSONObject() : new JSONObject(voice));
+            o.put("realDevices", new JSONArray(ConfigChannel.readRealDevs(ctx) == null
+                    ? "[]" : ConfigChannel.readRealDevs(ctx)));
+        } catch (Throwable t) {
+            try {
+                o.put("error", String.valueOf(t));
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            return o.toString(2);
+        } catch (Throwable t) {
+            return o.toString();
+        }
+    }
+
+    /* ---------- ③ 导出脱敏 ---------- */
+
+    /**
+     * 配置导出脱敏：haToken 与每台设备 token 打码，保留地址/型号/规则等排障信息。
+     * 脱敏副本只用于分享；自己备份务必选「完整」。
+     */
+    public static String redactConfig(String json) {
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.has("haToken") && !o.optString("haToken").isEmpty()) o.put("haToken", "***REDACTED***");
+            o.put("_redacted", true);
+            JSONArray devs = o.optJSONArray("devices");
+            if (devs != null) {
+                for (int i = 0; i < devs.length(); i++) {
+                    JSONObject d = devs.optJSONObject(i);
+                    if (d == null) continue;
+                    if (!d.optString("token").isEmpty()) d.put("token", "***REDACTED***");
+                }
+            }
+            return o.toString(2);
+        } catch (Throwable t) {
+            return json;
+        }
+    }
+
+    /** 读到的配置是不是脱敏版（导入时提示用户补 token）。*/
+    public static boolean isRedacted(String json) {
+        try {
+            return new JSONObject(json).optBoolean("_redacted", false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+}

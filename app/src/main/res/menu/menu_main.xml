@@ -15,6 +15,9 @@
         android:id="@+id/menu_model_library"
         android:title="@string/title_model_library" />
     <item
+        android:id="@+id/menu_health"
+        android:title="一键体检" />
+    <item
         android:id="@+id/menu_debug"
         android:title="@string/title_debug_panel" />
     <item

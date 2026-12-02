@@ -18,10 +18,22 @@ import java.util.List;
  */
 public class SimConfig {
 
-    public static final int CURRENT_VERSION = 1;
+    /**
+     * 配置结构版本。v1 = 最初的格式；v2（v302 起）= 增加 schemaVersion、
+     * 并把「老配置缺字段」的兜底固化为一次显式迁移，避免每个读取点各补各的。
+     * 数值仍写进原来的 "version" 键，老配置读到 1 会自动升到 2。
+     */
+    public static final int CURRENT_VERSION = 2;
 
     public int version = CURRENT_VERSION;
+    /** 与 version 同步的结构版本，导出/体检能看到，给人看的语义更清楚。*/
+    public int schemaVersion = CURRENT_VERSION;
     public List<SimDevice> devices = new ArrayList<>();
+
+    /** 已废弃的顶层键：老版本留下的残留会在读取时清掉，不再往 Hook 层传。*/
+    private static final String[] DEPRECATED_KEYS = {
+            "tencentAccessToken", "tencentEventsPath", "voiceScreenEnabled"
+    };
 
     /** 总开关：关掉以后所有钩子直接放行真实逻辑，用来做 A/B 回归。*/
     public boolean injectEnabled = true;
@@ -86,7 +98,8 @@ public class SimConfig {
 
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
-        o.put("version", version);
+        o.put("version", CURRENT_VERSION);
+        o.put("schemaVersion", CURRENT_VERSION);
         o.put("devices", SimDevice.listToJson(devices));
         o.put("injectEnabled", injectEnabled);
         o.put("cloudGuard", cloudGuard);
@@ -106,7 +119,11 @@ public class SimConfig {
     public static SimConfig fromJson(JSONObject o) {
         SimConfig c = new SimConfig();
         if (o == null) return c;
-        c.version = o.optInt("version", CURRENT_VERSION);
+        // 迁移必须在读具体字段之前做：先把老配置的结构补齐/清干净，后面的读取就都是同一套假设。
+        int readVersion = migrate(o);
+        c.version = CURRENT_VERSION;
+        c.schemaVersion = CURRENT_VERSION;
+        c.migratedFrom = readVersion;
         c.devices = SimDevice.listFromJson(o.optJSONArray("devices"));
         c.injectEnabled = o.optBoolean("injectEnabled", true);
         c.cloudGuard = o.optBoolean("cloudGuard", true);
@@ -125,6 +142,40 @@ public class SimConfig {
             if (d.sort == 0) d.sort = i + 1;
         }
         return c;
+    }
+
+    /** 读到老版本配置时的来源版本，仅用于界面显示「已从 vN 迁移」，不写回。*/
+    public transient int migratedFrom = 0;
+
+    /**
+     * 就地迁移 JSON 到 CURRENT_VERSION，返回读到的旧版本号。
+     *
+     * <p>只做两件事：删已知废弃键、给老版本确实没有的键补默认值。
+     * 不重写已有值 —— 用户数据永远比迁移规则权威；不确定的字段一律保留原样。
+     */
+    private static int migrate(JSONObject o) {
+        int from = o.optInt("version", 1);
+        if (o.has("schemaVersion")) from = o.optInt("schemaVersion", from);
+        for (String k : DEPRECATED_KEYS) if (o.has(k)) o.remove(k);
+        // v1 -> v2：结构没变，只是把「缺省即默认」的字段显式补齐，
+        // 让 Provider / 镜像 / 导出三份拿到完全一样的形状。
+        if (from < 2) {
+            if (!o.has("haEnabled")) putQuiet(o, "haEnabled", false);
+            if (!o.has("haBaseUrl")) putQuiet(o, "haBaseUrl", "");
+            if (!o.has("haToken")) putQuiet(o, "haToken", "");
+            if (!o.has("haPollMs")) putQuiet(o, "haPollMs", 1500L);
+            if (!o.has("updatedAt")) putQuiet(o, "updatedAt", 0L);
+        }
+        putQuiet(o, "version", CURRENT_VERSION);
+        putQuiet(o, "schemaVersion", CURRENT_VERSION);
+        return from;
+    }
+
+    private static void putQuiet(JSONObject o, String k, Object v) {
+        try {
+            o.put(k, v);
+        } catch (Throwable ignored) {
+        }
     }
 
     public String toJsonString() {
