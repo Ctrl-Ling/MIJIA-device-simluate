@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 10:04:18 +08:00
+ * Last Modified At: 2026-12-02 11:06:30 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -172,6 +172,9 @@ public final class LockBleSimStub {
     private static volatile int sGuidePhase = PHASE_OFF;
     private static int sGuideCursor;
     private static boolean sNextTapSeen;
+    /** 本次挂载后是否点过「已开门」勾选：勾选和主按钮同屏，错误页的「重试」也落在主按钮带里，
+     *  所以主按钮带必须先见到勾选才认，避免把错误页重试误当「开始」。*/
+    private static boolean sCheckboxSeen;
     private static long sLastEmitAt;
     private static volatile Object sGuideModule;
     private static volatile String sGuideMac;
@@ -544,6 +547,7 @@ public final class LockBleSimStub {
                 sGuidePhase = PHASE_AWAIT_START;
                 sGuideCursor = 0;
                 sNextTapSeen = false;
+                sCheckboxSeen = false;
                 sLastEmitAt = 0;
                 Log.d("门锁验收: 挂载完成（0129 01），等待「开始」");
             } else if (sGuidePhase != PHASE_OFF) {
@@ -582,7 +586,7 @@ public final class LockBleSimStub {
         Log.d("门锁验收: 注入舌位上报 0109" + status + "（第 " + sGuideCursor + "/" + GUIDE_STATUS_SEQ.length + " 拍）");
     }
 
-    /** 触摸：只认底部大按钮（pageY ≥ 屏高 82%），其余（比如勾选框）不参与推进。*/
+    /** 触摸：勾选带只记「已开门」，主按钮带必须在勾选之后才认（开始 / 下一步）。*/
     private static void onGuideTouches(Object payload) {
         int phase = sGuidePhase;
         if (phase != PHASE_AWAIT_START && phase != PHASE_RUN) return;
@@ -643,11 +647,29 @@ public final class LockBleSimStub {
                 Log.d("门锁验收: 触摸负载里没有 pageY");
                 return;
             }
-            // pageY 单位是 dp，和 UI 里的 getPx 一致；底部按钮离屏底约 24dp。
-            double limit = 0.82 * screenHeightDp();
-            Log.d(String.format(Locale.US, "门锁验收: 触摸 pageY=%.1f 阈值=%.1f 阶段=%d",
-                    maxY, limit, sGuidePhase));
-            if (maxY < limit) return;
+            // pageY 单位是 dp。竖屏 817dp 上分三段：
+            // 「已开门」勾选约 0.86H；「开始 / 下一步」按钮中心约 0.93H；
+            // 错误页「重试」也在约 0.93H（和主按钮同高，光看坐标分不开）。
+            // 所以主按钮带必须「先见到勾选」才认，否则就是错误页重试或误触。
+            double checkLow = 0.82 * screenHeightDp();
+            double checkHigh = 0.90 * screenHeightDp();
+            double low = 0.915 * screenHeightDp();
+            double high = 0.955 * screenHeightDp();
+            Log.d(String.format(Locale.US,
+                    "门锁验收: 触摸 pageY=%.1f 勾选带=[%.1f,%.1f] 主按钮带=[%.1f,%.1f] 阶段=%d 勾选=%b",
+                    maxY, checkLow, checkHigh, low, high, sGuidePhase, sCheckboxSeen));
+            if (maxY >= checkLow && maxY <= checkHigh) {
+                synchronized (GUIDE_LOCK) {
+                    sCheckboxSeen = true;
+                }
+                Log.d("门锁验收: 勾选「已开门」已记录");
+                return;
+            }
+            if (maxY < low || maxY > high) return;
+            if (!sCheckboxSeen) {
+                Log.d("门锁验收: 主按钮带未勾选先到，按错误页「重试」/误触处理，不启动");
+                return;
+            }
 
             synchronized (GUIDE_LOCK) {
                 if (sGuidePhase == PHASE_AWAIT_START) {
