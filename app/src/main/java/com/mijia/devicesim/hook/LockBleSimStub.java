@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 21:16:32 +08:00
+ * Last Modified At: 2026-12-02 01:19:24 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -435,9 +435,13 @@ public final class LockBleSimStub {
         if ("02".equals(mainCmd)) {
             // 用户域：子命令原样回显 + 状态 00（addPassword 的 send() 靠它 resolve）。
             out.add("82" + subCmd + "00");
-            if ("01".equals(subCmd) || "13".equals(subCmd)) {
-                // ADD_USER（老架构）/ ADD_USER_DM5（新架构）：补推「用户ID变更上报」。
-                out.addAll(buildUserReports());
+            if ("01".equals(subCmd)) {
+                // ADD_USER（老架构）：补推 0206「用户ID变更上报」，凭证类型照抄请求帧，
+                // 指纹帧（typeByte 41）就报指纹、密码帧（42）就报密码。
+                out.add(buildUserIdReportOld(h));
+            } else if ("13".equals(subCmd)) {
+                // ADD_USER_DM5（新架构）：补推 0215，凭证位与权限同样照抄请求帧。
+                out.add(buildUserIdReportDm5(h));
             }
             return out;
         }
@@ -448,41 +452,67 @@ public final class LockBleSimStub {
 
     /**
      * Lumi「用户 ID 变更上报」（新增凭证后必须推，页面靠它跳成功页）。
-     * 两种架构的帧格式不同，全推一遍：插件只订阅自己那一种键，另一种会被直接忽略。
+     * 凭证类型不再写死成密码，而是照抄请求帧：
      * <ul>
-     *   <li>老架构（mcn01 等，键 {@code 0206}）：状态(2) 类型字节(2) 组(2) 凭证id(4,小端)
-     *       + 时间(8,小端) + 编号(2,小端)；类型字节高 2 位=权限、低 3 位=凭证类型；</li>
-     *   <li>新架构 DM5（BMCN05 等，键 {@code 0215}）：见 {@link #buildUserIdReportDm5()}。</li>
+     *   <li>老架构 {@code 02 01 组号 类型字节 …}（mcn01 等，键 {@code 0206}）：
+     *       状态(2) 类型字节(2) 组(2) 凭证id(4,小端) + 时间(8,小端) + 编号(2,小端)；
+     *       类型字节高 2 位=权限、低 3 位=凭证类型（41=指纹、42=密码）；</li>
+     *   <li>新架构 {@code 02 13 组号 权限 凭证位 …}（BMCN05 等，键 {@code 0215}）：
+     *       状态(2) 权限(2) 凭证位(2) 操作(2) 组(2) 凭证id(4,小端) + 时间(8) + 编号(2)。</li>
      * </ul>
+     * 为什么必须照抄类型：{@code addCredentialToServer} 按 type 分桶把凭证塞进
+     * passwordList / fingerprintList，指纹页的 {@code AddFingerprintSuccPage} 又只会在
+     * fingerprintList 里按 id 找当前用户。类型报错会塞进密码桶，最后一页拿不到 this.user，
+     * 点「完成」直接崩掉（页面纹丝不动）。
      */
-    private static List<String> buildUserReports() {
-        List<String> out = new java.util.ArrayList<>();
-        int id = sUidSeq.getAndIncrement() & 0xffff;
-        String credId = swapBytes(String.format(Locale.US, "%04x", id));
-        String number = String.format(Locale.US, "%02x", id & 0xff);
-        // 0x42 = 权限 ADMIN(01) + 凭证类型 密码(010)，与 addUserID 里拼的位串一致。
-        String typeByte = "42";
-        out.add("02" + "06"
+    private static String buildUserIdReportOld(String sendHex) {
+        int id = nextCredId();
+        // 请求帧：02 01 组号 类型字节 …；照抄组号与类型字节。
+        String group = hexAt(sendHex, 4, "01");
+        String typeByte = hexAt(sendHex, 6, "42");
+        return "02" + "06"
                 + "00"          // status：成功
-                + typeByte      // 高2位权限 + 低3位凭证类型
-                + "01"          // groupId：主用户组
-                + credId        // 凭证 id（小端 2 字节）
+                + typeByte      // 高2位权限 + 低3位凭证类型（41 指纹 / 42 密码）
+                + group         // groupId
+                + swapBytes(fmt4(id)) // 凭证 id（小端 2 字节）
                 + "00000000"    // timeInternal
-                + number);      // 凭证编号（小端 1 字节）
-        out.add(buildUserIdReportDm5(credId));
-        return out;
+                + fmt2(id & 0xff); // 凭证编号（小端 1 字节）
     }
 
-    private static String buildUserIdReportDm5(String credId) {
+    private static String buildUserIdReportDm5(String sendHex) {
+        int id = nextCredId();
+        // 请求帧：02 13 组号 权限 凭证位 …；照抄三项，插件解析出来就和真锁一致。
+        String group = hexAt(sendHex, 4, "01");
+        String userGroupType = hexAt(sendHex, 6, "01");
+        String credentialBits = hexAt(sendHex, 8, "01");
         return "02" + "15"
-                + "00"          // status：成功
-                + "01"          // userGroupType：管理员
-                + "02"          // 凭证类型：密码（高 2 位 prop = 0）
-                + "00"          // operateType：新增
-                + "01"          // groupId：主用户组
-                + credId        // 凭证 id（小端）
-                + "00000000"    // timeInternal
-                + "00";         // credentialNumber（小端）
+                + "00"                    // status：成功
+                + userGroupType           // userGroupType
+                + credentialBits          // 凭证类型位（01 指纹 / 02 密码）
+                + "00"                    // operateType：新增
+                + group                   // groupId
+                + swapBytes(fmt4(id))     // 凭证 id（小端）
+                + "00000000"              // timeInternal
+                + fmt2(id & 0xff);        // credentialNumber（小端）
+    }
+
+    /** 取 sendHex 里第 pos 个字节（两位 hex），取不到或不是 hex 就用兜底值。*/
+    private static String hexAt(String hex, int pos, String fallback) {
+        if (hex == null || hex.length() < pos + 2) return fallback;
+        String s = hex.substring(pos, pos + 2);
+        return s.matches("[0-9a-f]{2}") ? s : fallback;
+    }
+
+    private static int nextCredId() {
+        return sUidSeq.getAndIncrement() & 0xffff;
+    }
+
+    private static String fmt4(int v) {
+        return String.format(Locale.US, "%04x", v & 0xffff);
+    }
+
+    private static String fmt2(int v) {
+        return String.format(Locale.US, "%02x", v & 0xff);
     }
 
     /** 4/8 位十六进制按字节倒序（大端 ↔ 小端）。*/
