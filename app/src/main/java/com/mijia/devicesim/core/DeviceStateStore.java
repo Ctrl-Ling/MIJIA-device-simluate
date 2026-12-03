@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 16:42:30 +08:00
+ * Last Modified At: 2026-12-01 12:59:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -44,9 +44,7 @@ public final class DeviceStateStore {
     public interface WriteListener {
         void onWritten(String did, int siid, int piid, Object applied);
     }
-
     private static volatile WriteListener sWriteListener;
-
     public static void setWriteListener(WriteListener listener) {
         sWriteListener = listener;
     }
@@ -91,6 +89,10 @@ public final class DeviceStateStore {
             sLoaded = false;
             ensureLoaded(ctx);
         }
+        // v363：跨进程对齐的关键。HA 回写发生在插件进程，首页卡片 Bean 却登记在主进程。
+        // 主进程的 state ContentObserver 收到 notifyStateChanged 后走到这里，重载完状态机，
+        // 立刻把本进程还活着的卡片 Bean 按最新状态刷新一遍——这才是"HA 变了卡片跟着变"。
+        if (ctx != null) DeviceBeanMirror.refreshAll(ctx);
     }
 
     private static void ensureLoaded(Context ctx) {
@@ -159,9 +161,8 @@ public final class DeviceStateStore {
         }
         Object initial = dev.initialProps.get(key);
         MiotSpec.Prop def = spec == null ? null : spec.findProp(siid, piid);
-        // 独立电源的模拟设备统一满电：battery-level / lithium-battery-level /
-        // dry-battery-level 一律 100%。放在初值之前，是为了不让配置里遗留的低电量初值
-        // 把页面顶成「门锁电量不足」；面板上主动写过的实时值（上面的 live）仍然优先。
+        // 上游 v362：独立电源的模拟设备统一满电，避免页面顶「电量不足」拦住添加用户流程。
+        // 放在初值之前：不让配置里遗留的低电量初值把页面顶成低电；上面 live（面板实时写过）仍优先。
         if (def != null && def.isBatteryLevel()) return 100;
         if (initial != null) return def == null ? initial : spec.coerce(def, initial);
         return def == null ? null : spec.defaultValue(def);
@@ -193,8 +194,13 @@ public final class DeviceStateStore {
         } catch (Throwable t) {
             Log.v("state.write 触发 HA 下发失败: " + t);
         }
-        // 详情页 -> 首页卡片：把刚落下的值同步给米家共享属性服务（StateHolderImpl）。
-        // 监听方自己带重入保护，这里只管叫一声。
+        // 官方 SDS 的本地替代：按秒采样，单设备 1000 条 / 185 天，界面可回放
+        DeviceHistory.record(ctx, dev.did, Consts.propKey(siid, piid), applied);
+        // v362：本地侧改了状态，首页卡片也要同步——否则卡片开关和详情页电源开关
+        // 各显示各的（卡片读造 Bean 时填的 propInfo，详情页读状态机）。
+        DeviceBeanMirror.scheduleRefresh(ctx, dev.did, dev, spec);
+        // 上游 v367：把刚落下的值推给米家共享属性服务（StateHolderImpl），卡片图标即时刷新。
+        // 监听方自己带 PUBLISHING / IN_NOTIFY 重入保护，这里只管叫一声。
         WriteListener wl = sWriteListener;
         if (wl != null) {
             try {
@@ -203,8 +209,6 @@ public final class DeviceStateStore {
                 Log.v("state.write 写监听回调失败: " + t);
             }
         }
-        // 官方 SDS 的本地替代：按秒采样，单设备 1000 条 / 185 天，界面可回放
-        DeviceHistory.record(ctx, dev.did, Consts.propKey(siid, piid), applied);
         return applied;
     }
 
@@ -248,9 +252,10 @@ public final class DeviceStateStore {
         if (ctx == null || did == null || key == null || value == null) return;
         ensureLoaded(ctx);
         Object applied = value;
+        // v363：提到 try 外，值相等分支也要用它刷新卡片镜像
+        SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+        MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
         try {
-            SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
-            MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
             String[] parts = key.split(":");
             if (spec != null && parts.length == 2) {
                 MiotSpec.Prop def = spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
@@ -266,10 +271,26 @@ public final class DeviceStateStore {
             sState.put(did, per);
         }
         Object old = per.get(key);
-        if (old != null && old.equals(applied)) return;
+        if (old != null && old.equals(applied)) {
+            // v363：值相等也要让首页卡片对齐一次——卡片 Bean 是造列表时用配置初值填的，
+            // 可能和状态机不一致（配置 2:1=true，但 HA 已把它回写成 false）。
+            // v364：这里只在**本进程**刷卡片，不再 notify 别的进程——值没变就不该惊动
+            // 整个状态机，跨进程那边 persistNow 落盘时会各自重载对齐。
+            DeviceBeanMirror.scheduleRefresh(ctx, did, dev, spec);
+            return;
+        }
         per.put(key, normalize(applied));
-        if (ConfigRepository.current().persistState) schedulePersist(ctx);
         DeviceHistory.record(ctx, did, key, applied);
+        // v364 修复 v363 引入的回弹风暴：v363 在这里额外调了一次 notifyStateChanged，
+        // 但它比 400ms 延迟的 persistNow 先到——各进程（含本进程自己）ContentObserver
+        // 立刻 reloadFromSource，从 Provider 读到的还是旧值，把刚写进内存的新值又盖回去。
+        // 典型现象：点关→内存 false→立刻 reload 成 true→卡片回绿→再点又是开。
+        // 诊断里 191 条 bean-mirror / 每次 REFRESH changed=23~24 就是这么来的。
+        // 正确做法：只走 persistNow。ConfigProvider 的 CALL_PUT_STATE 写完文件会自己
+        // notify(PATH_STATE)，各进程在"新值已落盘"之后才重载，顺序就对了。
+        if (ConfigRepository.current().persistState) {
+            schedulePersist(ctx);
+        }
     }
 
     public static void resetDevice(Context ctx, String did) {

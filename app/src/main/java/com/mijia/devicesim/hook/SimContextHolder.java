@@ -79,6 +79,9 @@ public final class SimContextHolder {
                 Log.v("米家 Application Context 就绪: " + c.getClass().getName());
                 // Context 一到手就把配置/状态机拉起来，钩子第一次被调用时就不会拿到空配置
                 XposedEntry.bootstrap(c);
+                // v361：前台 / 详情页返回首页时主动拉一次 HA 状态。用 Application
+                // 本体注册，能覆盖米家主进程与 :plugin 插件进程各自的页面栈。
+                HaUiSyncTrigger.install(app);
             }
         } catch (Throwable t) {
             Log.v("attach 失败: " + HookUtil.shortMsg(t));

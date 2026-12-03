@@ -190,6 +190,10 @@ public final class SpecOverBleStub {
             // 动作也要能夺舍：开锁 / 添加凭据这类操作在真设备上才是真执行
             ForwardBridge.tryActiveForward(DeviceListHook.context(), dev, dev.did, siid, aiid,
                     ForwardBridge.KIND_ACTION, null);
+            // 本地 HA 补丁：上游 v362 的 spec-over-BLE 动作只走夺舍转发，不通知 HA，
+            // 门锁 4 Pro/s1 的长按开锁（2:aiid1）走的就是这条，结果 haMap 的 button.press 不触发。
+            // 与 RnDeviceCallStub / HostApiPanelHook 对齐，动作链路上补一次 HA 下发。
+            com.mijia.devicesim.bridge.HaBridge.onAction(DeviceListHook.context(), dev.did, siid, aiid);
             Log.d("假设备 spec-over-BLE 动作: " + dev.model + " siid=" + siid
                     + " aiid=" + aiid + " in=" + brief(payload));
             return new JSONObject().put("objects", new JSONArray()).toString();

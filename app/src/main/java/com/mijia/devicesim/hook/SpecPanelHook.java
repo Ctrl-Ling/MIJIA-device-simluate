@@ -75,6 +75,12 @@ public final class SpecPanelHook {
         HookSniper.hook(loader, GROUP, CL_CONTROLLER, new String[]{"getPropertyValue"},
                 HookSniper.Shape.of(null, "int", "int"),
                 "getPropertyValue", GET_PROPERTY_VALUE);
+        // v362：新版米家（11.11.501）面板/卡片还有一条「直接读 DeviceStat 字段」的路，
+        // 不经过 DeviceController。之前只挂控制器，详情页电源开关会读到造 Bean 时的旧值，
+        // 表现为「卡片开了、详情页还是关」。这里补上同一个状态机的同步单属性读。
+        HookSniper.hook(loader, GROUP, CL_DEVICE_STAT, new String[]{"getPropertyValue"},
+                HookSniper.Shape.of(null, "int", "int"),
+                "getPropertyValue", STAT_GET_PROPERTY_VALUE);
         HookSniper.hook(loader, GROUP, CL_CONTROLLER, new String[]{"subscribeProperty"},
                 HookSniper.Shape.of(null, "DeviceStat", "List", "Callback"),
                 "subscribeProperty", SUBSCRIBE);
@@ -144,6 +150,26 @@ public final class SpecPanelHook {
                         Consts.propKey(siid, piid), 1, 1, 0, "getPropertyValue");
             } catch (Throwable t) {
                 Log.e("getPropertyValue 本地读失败", t);
+            }
+        }
+    };
+
+    /** v362：DeviceStat.getPropertyValue —— 面板/卡片直接读字段那条路，同样走本地状态机。 */
+    private static final XC_MethodHook STAT_GET_PROPERTY_VALUE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            String did = didOf(param.thisObject);
+            if (!Consts.isSimulatedDid(did)) return;
+            try {
+                SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                if (dev == null) return;
+                MiotSpec spec = DeviceListHook.specOf(dev);
+                int siid = (Integer) param.args[0];
+                int piid = (Integer) param.args[1];
+                Object v = DeviceStateStore.read(DeviceListHook.context(), dev, spec, siid, piid);
+                param.setResult(v);
+            } catch (Throwable t) {
+                Log.v("DeviceStat 单属性读跳过: " + HookUtil.shortMsg(t));
             }
         }
     };
@@ -343,14 +369,22 @@ public final class SpecPanelHook {
             if (spec == null) return;
             MiotSpec.Action action = spec.findAction(siid, aiid);
             if (action == null) return;
-            String type = action.type == null ? "" : action.type;
+            // v363：MIoT spec 里动作 type 大小写不固定（实测 airp.mp4 是 "Toggle"），
+            // 原来 endsWith("toggle") 大小写敏感，导致 toggle 根本没被识别、电源翻不过来。
+            String type = action.type == null ? "" : action.type.toLowerCase(java.util.Locale.ROOT);
             Context ctx = DeviceListHook.context();
-            if (type.endsWith("toggle") || type.endsWith(":toggle")) {
+            if (type.endsWith("toggle")) {
                 // toggle 的定义就是翻转同服务的 power 属性（MIoT 规范里 power 恒为 siid:1）
                 MiotSpec.Prop on = spec.findProp(siid, 1);
                 if (on != null) {
                     Object cur = DeviceStateStore.read(ctx, dev, spec, on.siid, on.iid);
-                    DeviceStateStore.write(ctx, dev, spec, on.siid, on.iid, !truthy(cur));
+                    Object next = !truthy(cur);
+                    DeviceStateStore.write(ctx, dev, spec, on.siid, on.iid, next);
+                    // v362：卡片电源按钮走的是 toggle 动作而不是写属性。留一条明确流水，
+                    // 下次诊断就能区分「卡片 toggle 翻转」和「详情页直接写属性」两条通道。
+                    CallLog.record(ctx, CallLog.OP_ACTION, did, dev.model,
+                            Consts.actionKey(siid, aiid), aiid,
+                            1, 0, "toggle -> " + Consts.propKey(on.siid, on.iid) + "=" + brief(next));
                 }
             }
         } catch (Throwable t) {

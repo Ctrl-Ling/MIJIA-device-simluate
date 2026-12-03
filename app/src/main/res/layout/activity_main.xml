@@ -31,50 +31,16 @@
         android:orientation="vertical">
 
     <!--
-      状态块：默认收起，只留一行摘要 + 右侧三角；点整行展开完整诊断信息。
-      收起时整块是一颗 40dp 的 bg_glass_pill 药丸；展开时同一颗药丸长高，
-      底、1dp 玻璃描边不变，圆角跟药丸「看起来的角」对齐（展开态走 bg_glass_pill_panel，20dp）。
-      三块（状态 / 设备库 / 总开关）收起态的高度、底色、描边、圆角完全同款。
+      状态块：固定展开、不折叠。原先上面有一颗 40dp 的折叠头（摘要 + 三角），
+      既占地方又让顶部留下大片空白；现在整个头去掉，四行状态直接顶到卡片上沿，
+      上下 padding 一致。底色 / 描边 / 圆角仍与设备库、总开关同款。
     -->
     <LinearLayout
         android:id="@+id/status_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_glass_pill"
+        android:background="@drawable/bg_glass_pill_panel"
         android:orientation="vertical">
-
-        <LinearLayout
-            android:id="@+id/status_header"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_pill_ripple"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="14dp"
-            android:paddingRight="12dp">
-
-            <TextView
-                android:id="@+id/status_summary"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/status_placeholder"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/status_toggle"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:gravity="center"
-                android:text="@string/status_arrow_closed"
-                android:textColor="@color/ink_muted"
-                android:textSize="14sp" />
-        </LinearLayout>
 
         <TextView
             android:id="@+id/status_text"
@@ -82,13 +48,12 @@
             android:layout_height="wrap_content"
             android:lineSpacingExtra="3dp"
             android:paddingLeft="16dp"
-            android:paddingTop="6dp"
+            android:paddingTop="14dp"
             android:paddingRight="16dp"
-            android:paddingBottom="16dp"
+            android:paddingBottom="14dp"
             android:text="@string/status_placeholder"
             android:textColor="@color/ink"
-            android:textSize="13sp"
-            android:visibility="gone" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!-- 设备库入口：40dp 药丸，跟状态块、总开关、设备库品牌筛选按钮同高同皮；只留标题 + › -->
@@ -232,6 +197,16 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:text="@string/action_add" />
+
+        <!-- 跳转米家：跟「新增设备」同一颗药丸皮肤，挨着放；
+             只调系统 launch intent，米家没装就给个提示，不做别的。 -->
+        <Button
+            android:id="@+id/btn_open_mijia"
+            style="@style/Widget.MijiaSim.Button.Pill"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="@string/action_open_mijia" />
     </LinearLayout>
 
     <!--

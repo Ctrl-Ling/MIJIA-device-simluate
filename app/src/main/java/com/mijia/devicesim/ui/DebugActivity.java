@@ -5,7 +5,6 @@
  */
 package com.mijia.devicesim.ui;
 
-import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.LayoutInflater;
@@ -14,8 +13,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -54,9 +51,6 @@ public class DebugActivity extends AppCompatActivity {
     private ActivityDebugBinding b;
     private SimConfig cfg;
 
-    private final ActivityResultLauncher<String> dumpLauncher =
-            registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), this::doDump);
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -65,7 +59,13 @@ public class DebugActivity extends AppCompatActivity {
 
         b.btnRefresh.setOnClickListener(v -> refresh());
         b.btnClearLog.setOnClickListener(v -> clearCalls());
-        b.btnDump.setOnClickListener(v -> dumpLauncher.launch("mijia-devicesim-debug-" + UiBackend.stamp() + ".json"));
+        // v364：实时调试包已并入「一键体检」的「导出诊断包」，这里不再单独导出，
+        // 避免两份包各缺一半字段。按钮保留但点了直接跳到体检页的那个按钮。
+        b.btnDump.setText("导出诊断包");
+        b.btnDump.setOnClickListener(v -> {
+            startActivity(new android.content.Intent(DebugActivity.this, HealthActivity.class));
+            Toast.makeText(this, "请在「一键体检」点「导出诊断包」", Toast.LENGTH_SHORT).show();
+        });
         b.reportList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         b.callLogList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
 
@@ -296,63 +296,7 @@ public class DebugActivity extends AppCompatActivity {
         renderCalls();
     }
 
-    /* ---------- 导出调试包 ---------- */
-
-    /** 一份文件带上：配置 + 状态 + 报告 + 流水，出问题时直接发这个就够定位。*/
-    private void doDump(Uri uri) {
-        if (uri == null) return;
-        try {
-            JSONObject root = new JSONObject();
-            root.put("exportedAt", System.currentTimeMillis());
-            root.put("moduleActive", UiBackend.moduleActive());
-            root.put("providerAlive", UiBackend.providerAlive(this));
-            // 调试包常被直接发到群里/工单里：令牌类字段一律打码，保留"有没有配、是不是JWT"的可诊断性
-            root.put("config", redactSecrets(new JSONObject(cfg.toJsonString())));
-            root.put("state", new JSONObject(textOr(ConfigChannel.readState(this), "{}")));
-            root.put("report", new JSONObject(UiBackend.readReport(this)));
-            root.put("callLog", new JSONArray(UiBackend.readCallLog(this)));
-            boolean ok = UiBackend.writeText(this, uri, root.toString(2));
-            Toast.makeText(this, ok ? R.string.msg_exported : R.string.msg_export_failed, Toast.LENGTH_SHORT).show();
-        } catch (Throwable t) {
-            Toast.makeText(this, "导出失败：" + t, Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    /* ---------- 导出脱敏 ---------- */
-
-    /** 递归把 token / password / secret 字段打码，其余结构原样保留。*/
-    private static Object redactSecrets(Object node) throws org.json.JSONException {
-        if (node instanceof JSONObject) {
-            JSONObject src = (JSONObject) node;
-            JSONObject dst = new JSONObject();
-            java.util.Iterator<String> it = src.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                Object v = src.opt(k);
-                if (isSecretKey(k) && v instanceof String) dst.putOpt(k, maskSecret((String) v));
-                else dst.putOpt(k, redactSecrets(v));
-            }
-            return dst;
-        }
-        if (node instanceof JSONArray) {
-            JSONArray src = (JSONArray) node;
-            JSONArray dst = new JSONArray();
-            for (int i = 0; i < src.length(); i++) dst.put(redactSecrets(src.opt(i)));
-            return dst;
-        }
-        return node;
-    }
-
-    private static boolean isSecretKey(String key) {
-        String k = key == null ? "" : key.toLowerCase(Locale.ROOT);
-        return k.contains("token") || k.contains("password") || k.contains("secret") || k.contains("passwd");
-    }
-
-    private static String maskSecret(String v) {
-        if (v == null || v.isEmpty()) return v;
-        if (v.length() <= 12) return "****";
-        return v.substring(0, 6) + "****" + v.substring(v.length() - 4);
-    }
+    /* ---------- 导出：v364 起统一走一键体检的「导出诊断包」 ---------- */
 
     /* ---------- 小工具 ---------- */
 
@@ -363,10 +307,6 @@ public class DebugActivity extends AppCompatActivity {
         tv.setText(text);
         if (color != null) tv.setTextColor(color);
         return tv;
-    }
-
-    private static String textOr(String s, String fallback) {
-        return s == null || s.trim().isEmpty() ? fallback : s;
     }
 
     private static String cut(String s, int max) {
