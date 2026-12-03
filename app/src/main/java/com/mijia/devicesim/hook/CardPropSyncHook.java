@@ -1,0 +1,519 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-03 17:00:18 +08:00
+ */
+package com.mijia.devicesim.hook;
+
+import android.content.Context;
+
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimDevice;
+
+import org.json.JSONObject;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+/**
+ * 首页卡片快捷按钮 ↔ 详情页面板：双向同步。
+ *
+ * <p>为什么首页卡片和详情页对不上：详情页读的是模块自己的状态机
+ * {@link DeviceStateStore}（走 Host Api / spec 那几条 Hook）；而首页卡片的快捷按钮
+ * （开灯/关灯那个圆按钮）根本不碰状态机，它写的是米家自己的共享属性服务
+ * {@code com.xiaomi.smarthome.state.StateHolderImpl}（键是 {@code prop.<siid>.<piid>}，
+ * 落盘在 {@code files/_StateHolder}），点完再发一条云端 RPC。
+ *
+ * <p>假设备在云端不存在，那条 RPC 必然失败；失败回调 {@code _m_j.yh3} 会把卡片状态
+ * 回滚成旧值 —— 这就是「快捷按钮打开了灯，再点关不掉」的直接原因。详情页又只认状态机，
+ * 于是两边各说各话。
+ *
+ * <p>这层做三件事，全部只对启用中的模拟 did 生效：
+ * <ol>
+ *   <li>卡片写（{@code notifyPropChangedListener}）→ 同步落进 {@link DeviceStateStore}，
+ *       详情页 / HA / 历史立刻看到同一个值；</li>
+ *   <li>卡片读（{@code getProp / getPropsMap}）→ 用状态机的值覆盖共享状态，详情页改过的
+ *       亮度/开关回到首页时卡片不 stale；</li>
+ *   <li>卡片 RPC（{@code ProfileRpcApi.rpcAsync}）→ 假设备直接本地回成功，不再等云端失败
+ *       再回滚。</li>
+ * </ol>
+ *
+ * <p>反向（详情页 → 卡片）由 {@link DeviceStateStore.WriteListener} 推：任何写通道落完状态机，
+ * 都顺手把同一个值通知给共享状态服务，卡片图标即时刷新。真设备一律放行。
+ */
+public final class CardPropSyncHook {
+
+    private static final String GROUP = "cardprop";
+    private static final String CL_STATE_HOLDER = "com.xiaomi.smarthome.state.StateHolderImpl";
+    private static final String CL_VALUE_ENTRY = "com.xiaomi.smarthome.state.ValueEntry";
+    private static final String CL_RPC = "com.xiaomi.smarthome.newui.card.DeviceCardApi$ProfileRpcApi";
+
+    private static final String PROP_PREFIX = "prop.";
+
+    /** 共享状态服务实例（本进程里第一次读写时抓到）与它的写入方法。*/
+    private static volatile Object sHolder;
+    private static volatile Method sNotifyMethod;
+
+    /** {@code ValueEntry.OooO00o(byte, Object, long)}：构造一条属性记录。*/
+    private static volatile Method sValueFactory;
+    private static volatile Method sEntryValue;
+    private static volatile Method sEntryTime;
+
+    /** publish 期间置位：避免「写状态机 → 推共享状态 → 又写状态机」的回环。*/
+    private static final ThreadLocal<Boolean> PUBLISHING = new ThreadLocal<>();
+
+    /** notifyPropChangedListener 内部会回调 getPropsMap，这份标志让读 Hook 不要动那个 map。*/
+    private static final ThreadLocal<Boolean> IN_NOTIFY = new ThreadLocal<>();
+    /** notify 嵌套深度：publish 会重入 notify，用计数保证内层退出不会清掉外层标志。*/
+    private static final ThreadLocal<Integer> NOTIFY_DEPTH = new ThreadLocal<>();
+
+    private CardPropSyncHook() {
+    }
+
+    public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
+        ClassLoader loader = lpparam.classLoader;
+        Class<?> holder = HookUtil.findClassQuiet(CL_STATE_HOLDER, loader);
+        if (holder == null) {
+            HookReport.skip(GROUP, CL_STATE_HOLDER, "类不存在（本进程没有共享属性服务）");
+            return;
+        }
+        resolveValueEntry(loader);
+        if (sValueFactory == null) {
+            Log.v("CardPropSync: 没找到 ValueEntry 工厂，读方向只能原样放行（写方向仍生效）");
+        }
+
+        int n = 0;
+        n += HookSniper.hookOnClass(holder, GROUP, new String[]{"notifyPropChangedListener"},
+                HookSniper.Shape.of(null, "String", "String", "Object", "long", "byte"),
+                "notifyPropChangedListener", NOTIFY);
+        n += HookSniper.hookOnClass(holder, GROUP, new String[]{"getPropsMap"},
+                HookSniper.Shape.of(null, "String"),
+                "getPropsMap", GET_MAP);
+        n += HookSniper.hookOnClass(holder, GROUP, new String[]{"getProp"},
+                HookSniper.Shape.of(null, "String", "String"),
+                "getProp", GET_ONE);
+
+        Class<?> rpc = HookUtil.findClassQuiet(CL_RPC, loader);
+        if (rpc != null) {
+            n += HookSniper.hookOnClass(rpc, GROUP, new String[]{"rpcAsync"},
+                    HookSniper.Shape.of(null, "String", "String", "String", "Param", "Object", null),
+                    "rpcAsync", RPC_LOCAL_OK);
+            // 4 参重载：老卡片路径，同样可能是「失败回滚」的来源，先探针观察
+            n += HookSniper.hookOnClass(rpc, GROUP, new String[]{"rpcAsync"},
+                    HookSniper.Shape.of(null, "String", "String", "String", null),
+                    "rpcAsync4", RPC_LOCAL_OK4);
+        } else {
+            HookReport.skip(GROUP, CL_RPC, "卡片 RPC 类不存在（版本差异？）");
+        }
+
+        // 详情页 / HA / 语音等所有写通道，落完状态机后推给共享状态服务 → 卡片即时刷新
+        DeviceStateStore.setWriteListener(WRITE_SINK);
+
+        HookReport.ok(GROUP, CL_STATE_HOLDER, "卡片属性双向同步 " + n + " 个挂点");
+        Log.d("CardPropSync 已接入: " + n + " 个挂点");
+    }
+
+    /* ---------- 卡片写 → 状态机 ---------- */
+
+    private static final XC_MethodHook NOTIFY = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            // notify 会在内部再调一次 getPropsMap，而且自己那个 publish 也会重入 notify；
+            // 用计数而不是布尔位，嵌套层退出时不会把外层标志顺手清掉。
+            Integer depth = NOTIFY_DEPTH.get();
+            NOTIFY_DEPTH.set(depth == null ? 1 : depth + 1);
+            IN_NOTIFY.set(Boolean.TRUE);
+            try {
+                captureHolder(param);
+                if (PUBLISHING.get() != null) return;   // 自己推过来的，状态机已经写过
+                if (param.args.length < 3) return;
+                String did = str(param.args[0]);
+                if (!isOurDevice(did)) return;
+                Object value = param.args[2];
+                if (value == null) return;              // 只刷新时间，不涉及值
+                int[] sp = parsePropKey(str(param.args[1]));
+                if (sp == null) return;
+                Context ctx = DeviceListHook.context();
+                SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+                if (dev == null) return;
+
+                // type=3 是「云端 RPC 失败 → 回滚成旧值」。假设备云端根本不存在，
+                // 这条回滚必然出现，会把用户刚按下的开关弹回去（SpecCardType 路径走
+                // SmartHomePropManager.OoooOOo ← _m_j.p28$OooO0OO.OooO0O0）。
+                // 直接吞掉：共享状态服务不落旧值，卡片保持在用户按下的状态。
+                byte type = argsByte(param.args.length > 4 ? param.args[4] : null);
+                if (type == 3) {
+                    Log.d("卡片回滚已拦截: " + did + " " + sp[0] + ":" + sp[1]
+                            + " " + brief(value));
+                    param.setResult(null);
+                    return;
+                }
+
+                Object current = DeviceStateStore.read(ctx, dev, spec, sp[0], sp[1]);
+                if (sameValue(current, value)) return;   // 成功回执/重复写，不重复发 HA
+
+                Object applied = DeviceStateStore.write(ctx, dev, spec, sp[0], sp[1], value);
+                if (applied != null) param.args[2] = applied;   // 共享状态存校正后的值
+                Log.d("卡片写属性: " + did + " " + sp[0] + ":" + sp[1]
+                        + " " + brief(value) + " → " + brief(applied)
+                        + " type=" + type + " | 调用栈: " + stack());
+            } catch (Throwable t) {
+                Log.v("卡片写同步放行: " + HookUtil.shortMsg(t));
+            }
+        }
+
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            Integer d = NOTIFY_DEPTH.get();
+            int left = d == null ? 0 : d - 1;
+            if (left <= 0) {
+                NOTIFY_DEPTH.remove();
+                IN_NOTIFY.remove();
+            } else {
+                NOTIFY_DEPTH.set(left);
+            }
+        }
+    };
+
+    /* ---------- 卡片读 ← 状态机 ---------- */
+
+    private static final XC_MethodHook GET_ONE = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                captureHolder(param);
+                if (sValueFactory == null || param.args.length < 2) return;
+                String did = str(param.args[0]);
+                if (!isOurDevice(did)) return;
+                int[] sp = parsePropKey(str(param.args[1]));
+                if (sp == null) return;
+                Object stored = storedValue(did, sp[0], sp[1]);
+                if (stored == null) return;
+
+                Object old = param.getResult();
+                Object oldValue = entryValue(old);
+                if (sameValue(oldValue, stored)) return;
+
+                long time = entryTime(old);
+                if (time <= 0) time = System.currentTimeMillis();
+                Object entry = makeEntry(stored, time);
+                if (entry != null) param.setResult(entry);
+            } catch (Throwable t) {
+                Log.v("卡片读覆盖放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    private static final XC_MethodHook GET_MAP = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                captureHolder(param);
+                if (sValueFactory == null || param.args.length < 1) return;
+                // notifyPropChangedListener 内部会调它，然后往返回的 map 里写新值：
+                // 这里换成副本会把它的写丢掉，所以内部调用一律不动。
+                if (IN_NOTIFY.get() != null) return;
+                String did = str(param.args[0]);
+                if (!isOurDevice(did)) return;
+                Context ctx = DeviceListHook.context();
+                SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+                if (dev == null) return;
+
+                Object raw = param.getResult();
+                // 就地改原 map：notifyPropChangedListener 拿到返回值后会往这个 map 里写记录，
+                // 换成副本它的写就丢了（mPropsMap 里还是旧值）。原 map 是 synchronizedMap，可写。
+                Map<Object, Object> out;
+                if (raw instanceof Map) {
+                    @SuppressWarnings("unchecked")
+                    Map<Object, Object> cast = (Map<Object, Object>) raw;
+                    out = cast;
+                } else {
+                    out = new LinkedHashMap<>();
+                }
+                long now = System.currentTimeMillis();
+                if (spec != null) {
+                    for (MiotSpec.Prop p : spec.allProps()) {
+                        String key = PROP_PREFIX + p.siid + "." + p.iid;
+                        Object stored = DeviceStateStore.read(ctx, dev, spec, p.siid, p.iid);
+                        if (stored == null) continue;
+                        Object old = out.get(key);
+                        if (sameValue(entryValue(old), stored)) continue;
+                        Object entry = makeEntry(stored, entryTime(old) > 0 ? entryTime(old) : now);
+                        if (entry != null) out.put(key, entry);
+                    }
+                }
+                if (out != raw) param.setResult(out);
+            } catch (Throwable t) {
+                Log.v("卡片批量读覆盖放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /* ---------- 卡片 RPC：假设备本地回成功 ---------- */
+
+    private static final XC_MethodHook RPC_LOCAL_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args.length < 6) return;
+                String did = str(param.args[0]);
+                if (!isOurDevice(did)) return;
+                String method = str(param.args[2]);
+                if (method != null && method.contains("propert")) {
+                    Log.d("卡片 RPC 探针(6参): " + did + " method=" + method
+                            + " args=" + param.args.length);
+                }
+                // 只放行「写属性」这一条：读属性 / 场景 / 其它 RPC 的回调各不相同，
+                // 乱回空 JSON 可能让别的流程解析出错；写属性这条的失败回调才是「开关回滚」元凶。
+                if (method == null || !method.startsWith("set_propert")) return;
+                Object callback = param.args[5];
+                // 云端没有这台设备，请求必然失败 → 失败回调会把卡片回滚成旧值
+                // （实测 _m_j.yh3.onFailure 里 notify(旧值, type=3)），所以不再发，直接成功。
+                param.setResult(null);
+                if (callback != null) {
+                    try {
+                        Method m = callback.getClass().getMethod("sendSuccessMessage", Object.class);
+                        m.invoke(callback, new JSONObject());
+                    } catch (Throwable t) {
+                        Log.v("卡片 RPC 回调失败: " + HookUtil.shortMsg(t));
+                    }
+                }
+                Log.d("卡片操作本地应答: " + did + " " + method);
+            } catch (Throwable t) {
+                Log.v("卡片 RPC 本地应答放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 4 参重载（String did, String token, String method, i50 callback）。*/
+    private static final XC_MethodHook RPC_LOCAL_OK4 = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args.length < 4) return;
+                String did = str(param.args[0]);
+                if (!isOurDevice(did)) return;
+                String method = str(param.args[2]);
+                if (method != null && method.contains("propert")) {
+                    Log.d("卡片 RPC 探针(4参): " + did + " method=" + method
+                            + " args=" + param.args.length);
+                }
+                if (method == null || !method.startsWith("set_propert")) return;
+                Object callback = param.args[3];
+                param.setResult(null);
+                if (callback != null) {
+                    try {
+                        Method m = callback.getClass().getMethod("sendSuccessMessage", Object.class);
+                        m.invoke(callback, new JSONObject());
+                    } catch (Throwable t) {
+                        Log.v("卡片 RPC(4参) 回调失败: " + HookUtil.shortMsg(t));
+                    }
+                }
+                Log.d("卡片操作本地应答(4参): " + did + " " + method);
+            } catch (Throwable t) {
+                Log.v("卡片 RPC(4参) 放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /* ---------- 详情页 → 卡片：写完成后的推送 ---------- */
+
+    private static final DeviceStateStore.WriteListener WRITE_SINK = new DeviceStateStore.WriteListener() {
+        @Override
+        public void onWritten(String did, int siid, int piid, Object applied) {
+            publish(did, siid, piid, applied);
+        }
+    };
+
+    /** 把状态机的值推给共享属性服务；没有共享服务（其它进程/未初始化）时静默跳过。*/
+    private static void publish(String did, int siid, int piid, Object value) {
+        Object holder = sHolder;
+        Method notify = sNotifyMethod;
+        if (holder == null || notify == null || value == null) return;
+        if (PUBLISHING.get() != null) return;
+        if (IN_NOTIFY.get() != null) return;   // 已经在这场 notify 里，宿主自己会写共享状态
+        PUBLISHING.set(Boolean.TRUE);
+        try {
+            notify.invoke(holder, did, PROP_PREFIX + siid + "." + piid, value,
+                    System.currentTimeMillis(), (byte) 1);
+        } catch (Throwable t) {
+            Log.v("卡片状态推送失败: " + HookUtil.shortMsg(t));
+        } finally {
+            PUBLISHING.remove();
+        }
+    }
+
+    /* ---------- 共享状态服务实例 / 方法 ---------- */
+
+    /** 三个 Hook 都过一遍这里：谁先跑到就用谁的 thisObject 和 method。*/
+    private static void captureHolder(XC_MethodHook.MethodHookParam param) {
+        if (sHolder == null && param.thisObject != null
+                && CL_STATE_HOLDER.equals(param.thisObject.getClass().getName())) {
+            sHolder = param.thisObject;
+            Log.d("CardPropSync: 抓到共享属性服务 " + sHolder);
+        }
+        if (sNotifyMethod == null && param.method instanceof Method
+                && "notifyPropChangedListener".equals(((Method) param.method).getName())) {
+            sNotifyMethod = (Method) param.method;
+        }
+    }
+
+    /* ---------- ValueEntry 反射 ---------- */
+
+    private static void resolveValueEntry(ClassLoader loader) {
+        Class<?> ve = HookUtil.findClassQuiet(CL_VALUE_ENTRY, loader);
+        if (ve == null) return;
+        try {
+            for (Method m : ve.getDeclaredMethods()) {
+                if (!Modifier.isStatic(m.getModifiers())) continue;
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 3 && p[0] == byte.class && p[1] == Object.class
+                        && p[2] == long.class && ve.isAssignableFrom(m.getReturnType())) {
+                    m.setAccessible(true);
+                    sValueFactory = m;
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.v("ValueEntry 工厂解析失败: " + HookUtil.shortMsg(t));
+        }
+        try {
+            sEntryValue = ve.getMethod("OooO0Oo");
+            sEntryTime = ve.getMethod("OooO0O0");
+        } catch (Throwable first) {
+            // 名字换了就按形状找：无参返回 Object = 值，无参返回 long = 时间
+            try {
+                for (Method m : ve.getDeclaredMethods()) {
+                    if (Modifier.isStatic(m.getModifiers()) || m.getParameterCount() != 0) continue;
+                    if (m.getReturnType() == Object.class && sEntryValue == null) {
+                        m.setAccessible(true);
+                        sEntryValue = m;
+                    } else if (m.getReturnType() == long.class && sEntryTime == null) {
+                        m.setAccessible(true);
+                        sEntryTime = m;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.v("ValueEntry 取值方法解析失败: " + HookUtil.shortMsg(t));
+            }
+        }
+    }
+
+    private static Object makeEntry(Object value, long time) {
+        Method f = sValueFactory;
+        if (f == null) return null;
+        try {
+            return f.invoke(null, (byte) 1, value, time);
+        } catch (Throwable t) {
+            Log.v("ValueEntry 构造失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
+    private static Object entryValue(Object entry) {
+        if (entry == null || sEntryValue == null) return null;
+        try {
+            return sEntryValue.invoke(entry);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static long entryTime(Object entry) {
+        if (entry == null || sEntryTime == null) return 0L;
+        try {
+            Object v = sEntryTime.invoke(entry);
+            return v instanceof Number ? ((Number) v).longValue() : 0L;
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /* ---------- 小工具 ---------- */
+
+    private static Object storedValue(String did, int siid, int piid) {
+        Context ctx = DeviceListHook.context();
+        SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+        if (dev == null) return null;
+        MiotSpec spec = DeviceListHook.specOf(dev);
+        return DeviceStateStore.read(ctx, dev, spec, siid, piid);
+    }
+
+    /** {@code prop.<siid>.<piid>} → [siid, piid]；不是属性键返回 null。*/
+    private static int[] parsePropKey(String key) {
+        if (key == null || !key.startsWith(PROP_PREFIX)) return null;
+        String rest = key.substring(PROP_PREFIX.length());
+        int dot = rest.indexOf('.');
+        if (dot <= 0 || dot >= rest.length() - 1) return null;
+        try {
+            int siid = Integer.parseInt(rest.substring(0, dot));
+            int piid = Integer.parseInt(rest.substring(dot + 1));
+            return new int[]{siid, piid};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean isOurDevice(String did) {
+        if (!Consts.isSimulatedDid(did)) return false;
+        try {
+            return ConfigRepository.current().findEnabledByDid(did) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean sameValue(Object a, Object b) {
+        if (a == null || b == null) return a == b;
+        if (a instanceof Number && b instanceof Number) {
+            return ((Number) a).doubleValue() == ((Number) b).doubleValue();
+        }
+        if (a instanceof Boolean && b instanceof Boolean) return a.equals(b);
+        return String.valueOf(a).equals(String.valueOf(b));
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+
+    /** 当前线程调用栈（跳过前几层 Hook 框架帧），用于定位回滚是谁触发的。*/
+    private static String stack() {
+        StackTraceElement[] st = Thread.currentThread().getStackTrace();
+        StringBuilder sb = new StringBuilder();
+        int skipped = 0;
+        for (int i = 0; i < st.length && sb.length() < 600; i++) {
+            String cn = st[i].getClassName();
+            if (skipped < 3 && (cn.startsWith("java.lang.Thread")
+                    || cn.startsWith("de.robv.android.xposed"))) {
+                skipped++;
+                continue;
+            }
+            if (sb.length() > 0) sb.append(" <- ");
+            sb.append(st[i].getClassName()).append('.').append(st[i].getMethodName());
+        }
+        return sb.toString();
+    }
+
+    private static byte argsByte(Object v) {
+        if (v instanceof Number) return ((Number) v).byteValue();
+        return 0;
+    }
+
+    private static String brief(Object v) {
+        if (v == null) return "null";
+        String s = String.valueOf(v);
+        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+    }
+}

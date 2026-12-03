@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 14:44:02 +08:00
+ * Last Modified At: 2026-12-03 16:42:30 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -36,6 +36,20 @@ public final class DeviceStateStore {
     private static volatile boolean sObserving;
     /** 标记「接下来那次 notifyChange 是自己落盘引起的」，观察者据此跳过重载。*/
     private static volatile boolean sSelfWrite;
+
+    /**
+     * 写完成监听：任何通道（详情页 / 卡片 / HA / 语音）落完状态机都回调一次。
+     * 首页卡片那一层用它把同一个值推给米家自己的共享属性服务，保证卡片与详情页同源。
+     */
+    public interface WriteListener {
+        void onWritten(String did, int siid, int piid, Object applied);
+    }
+
+    private static volatile WriteListener sWriteListener;
+
+    public static void setWriteListener(WriteListener listener) {
+        sWriteListener = listener;
+    }
 
     public static void init(Context ctx) {
         ensureLoaded(ctx);
@@ -178,6 +192,16 @@ public final class DeviceStateStore {
             com.mijia.devicesim.bridge.HaBridge.onPropertyWritten(ctx, dev.did, siid, piid, applied);
         } catch (Throwable t) {
             Log.v("state.write 触发 HA 下发失败: " + t);
+        }
+        // 详情页 -> 首页卡片：把刚落下的值同步给米家共享属性服务（StateHolderImpl）。
+        // 监听方自己带重入保护，这里只管叫一声。
+        WriteListener wl = sWriteListener;
+        if (wl != null) {
+            try {
+                wl.onWritten(dev.did, siid, piid, applied);
+            } catch (Throwable t) {
+                Log.v("state.write 写监听回调失败: " + t);
+            }
         }
         // 官方 SDS 的本地替代：按秒采样，单设备 1000 条 / 185 天，界面可回放
         DeviceHistory.record(ctx, dev.did, Consts.propKey(siid, piid), applied);

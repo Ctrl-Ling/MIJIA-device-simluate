@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 14:48:05 +08:00
+ * Last Modified At: 2026-12-03 16:42:30 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -125,6 +125,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 详情页真正常走的那条：插件 Host API（getPropertyValues / setPropertyValue / doAction /
             // getDeviceProp）。不挂这层，页面读不到假设备属性就弹「数据获取异常」、控件全灰、开关点了没反应
             HostApiPanelHook.install(lpparam);
+            // 首页卡片快捷按钮 ↔ 详情页双向同步：卡片写落状态机、卡片读被状态机覆盖、
+            // 假设备卡片 RPC 本地回成功（否则失败回调把开关回滚），详情页写完成反向推给
+            // 共享属性服务 StateHolderImpl（见 CardPropSyncHook 注释）
+            CardPropSyncHook.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             RnBridgeProbe.install(lpparam);
