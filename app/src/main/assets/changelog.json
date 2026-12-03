@@ -1,5 +1,14 @@
 [
   {
+    "label": "v381",
+    "date": "2026-12-03",
+    "items": [
+      "【修复】模拟设备（如慕容柯小夜灯 murong.light.mrk010）设备详情页进页面永远显示「关灯/亮度 0%」、退出再进又复原。根因是 RN 详情页取数走 _miot.Service.spec.getPropertiesValue → PluginHostApiImpl.getPropertyValues → _m_j.p28 → DeviceCardApi.OooOO0o，最终 HTTP POST /miotspec/prop/get；假设备云端不存在，请求必然拿不到值，页面只能吃 store 默认值。",
+      "【新增】spec 属性读本地应答层：在 DeviceCardApi 的属性读汇总入口拦截，整批属性全部属于启用中的模拟设备时，按状态机当前值就地回填（value / resultCode=0 / timestamp）并直接回调，不再发云端请求；进入详情页开关状态与首页卡片一致，改完退出再进也保持。",
+      "【边界】批次里混有真设备或事件（EventParam）整批放行；被 SpecParamFilter 屏蔽的项按原语义置 -1001；状态机没有值的项保持未取到，不编造数据；真设备一个字节都不碰。"
+    ]
+  },
+  {
     "label": "v367",
     "date": "2026-12-03",
     "items": [

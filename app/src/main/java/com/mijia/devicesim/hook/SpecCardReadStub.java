@@ -1,0 +1,224 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-03 20:39:37 +08:00
+ */
+package com.mijia.devicesim.hook;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimDevice;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+
+/**
+ * spec 卡片属性读的本地应答层：{@code DeviceCardApi.OooOO0o(...)}。
+ *
+ * <p>为什么最后一层要挂在这里：RN 详情页（{@code PluginRNActivity}）的取数链路是
+ * {@code fetchMain → fetchProps(MAIN_PROPS) → _miot.Service.spec.getPropertiesValue(specs)}，
+ * 进到 Java 侧之后是
+ * {@code PluginHostApiImpl.getPropertyValues → p28.OooO0O0 → DeviceCardApi.OooOO0o}，
+ * 最终由 {@code OooOOO0} 拼一个 HTTP POST 打 {@code /miotspec/prop/get}。
+ * 假设备云端根本不存在，这条请求必然拿不到值 → 页面一直用 store 里的默认值
+ * （{@code power=false}），表现就是「进详情页永远是关灯、亮度 0%，退出再进又复原」。
+ *
+ * <p>前面的几层（HostApiPanelHook / RnCloudStub / RnSpecHook）都只能在各自的出口成立，
+ * 实测详情页这条读压根没经过它们；{@code OooOO0o} 是 p28 唯一汇总入口（整个包里只有
+ * p28 调它），所以在这里一次性接住：只要这一批 SpecParam 全部属于启用中的模拟设备，
+ * 就按 {@link DeviceStateStore} 的当前值就地回填（value / resultCode=0 / timestamp），
+ * 再把回调 {@code onSuccess} 交给它 —— 原方法的网络请求不再发出。
+ *
+ * <p>安全边界：
+ * <ul>
+ *   <li>集合里只要有一个不是 {@code PropertyParam}（比如事件 EventParam）→ 整批放行；</li>
+ *   <li>只要有一个 did 不是启用中的模拟设备 → 整批放行，真设备一个字节都不碰；</li>
+ *   <li>{@code SpecParamFilter} 判为屏蔽的项按原逻辑置 -1001，不回填；</li>
+ *   <li>状态机里没有值的项保持原状（页面会按未取到处理），绝不编造。</li>
+ * </ul>
+ */
+public final class SpecCardReadStub {
+
+    private static final String GROUP = "specread";
+    private static final String CL_CARD_API = "com.xiaomi.smarthome.newui.card.DeviceCardApi";
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    private static volatile boolean sInstalled;
+
+    private SpecCardReadStub() {
+    }
+
+    public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (sInstalled) return;
+        sInstalled = true;
+        // 方法名是混淆名（各版本可能不同），先按名字+形状；名字在但签名变了会自动退回按名全挂
+        int n = HookSniper.hook(lpparam.classLoader, GROUP, CL_CARD_API,
+                new String[]{"OooOO0o"},
+                HookSniper.Shape.of(null, "Context", "Collection", "int", "SpecParamFilter", "c61"),
+                "OooOO0o", READ);
+        HookReport.ok(GROUP, CL_CARD_API, "属性读本地应答 " + n + " 个挂点");
+        Log.d("spec 卡片读闸口: " + n + " 个挂点");
+    }
+
+    /* ---------- 读属性：本地状态机直接应答 ---------- */
+
+    private static final XC_MethodHook READ = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null) return;
+                Collection<?> coll = null;
+                Object callback = null;
+                Object filter = null;
+                Integer source = null;
+                for (Object a : param.args) {
+                    if (a == null) continue;
+                    if (a instanceof Collection) {
+                        coll = (Collection<?>) a;
+                    } else if (a instanceof Integer) {
+                        source = (Integer) a;
+                    } else if (hasMethod(a.getClass(), "onSuccess", 1)) {
+                        callback = a;
+                    } else if (hasMethod(a.getClass(), "filter", 2)) {
+                        filter = a;
+                    }
+                }
+                if (coll == null || coll.isEmpty() || callback == null) return;
+
+                Context ctx = DeviceListHook.context();
+                if (ctx == null) return;
+
+                // 先整体验一遍：必须是「全部 PropertyParam + 全部启用中的模拟设备」，
+                // 有一条不满足就整批放行，免得混着真设备的批次被我们搅坏。
+                List<Object[]> plan = new ArrayList<>(coll.size());
+                for (Object p : coll) {
+                    if (p == null) return;
+                    Class<?> c = p.getClass();
+                    if (!hasMethod(c, "getPiid", 0) || !hasMethod(c, "setValue", 1)) return;
+                    String did = str(call(p, "getDid"));
+                    if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                    SimDevice dev;
+                    try {
+                        dev = ConfigRepository.current().findEnabledByDid(did);
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    if (dev == null) return;
+                    MiotSpec spec = DeviceListHook.specOf(dev);
+                    if (spec == null) return;
+                    plan.add(new Object[]{p, dev, spec, did});
+                }
+
+                int filled = 0;
+                int blocked = 0;
+                int missing = 0;
+                long now = System.currentTimeMillis();
+                for (Object[] row : plan) {
+                    Object p = row[0];
+                    // 1) 原有过滤器说「这条屏蔽」—— 保持原语义，置 -1001 不回填
+                    if (filter != null) {
+                        try {
+                            Object r = XposedHelpers.callMethod(filter, "filter",
+                                    source == null ? 1 : source.intValue(), p);
+                            if (Boolean.TRUE.equals(r)) {
+                                call(p, "setResultCode", -1001);
+                                blocked++;
+                                continue;
+                            }
+                        } catch (Throwable ignored) {
+                            // 过滤器签名对不上就当没有，不影响回填
+                        }
+                    }
+                    int siid = intOf(call(p, "getSiid"));
+                    int piid = intOf(call(p, "getPiid"));
+                    Object value = DeviceStateStore.read(ctx, (SimDevice) row[1],
+                            (MiotSpec) row[2], siid, piid);
+                    if (value == null) {
+                        // 状态机里没这个属性：保持未取到，页面按默认值处理，不编造
+                        missing++;
+                        continue;
+                    }
+                    call(p, "setValue", value);
+                    call(p, "setResultCode", 0);
+                    try {
+                        call(p, "setTimestamp", now);
+                    } catch (Throwable ignored) {
+                        // 老版本没这个 setter 也无所谓
+                    }
+                    filled++;
+                }
+
+                // 原方法不再发请求；回调交回调用方（p28 的聚合器会自己切主线程）
+                param.setResult(null);
+                final Object cb = callback;
+                final Collection<?> out = coll;
+                MAIN.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            XposedHelpers.callMethod(cb, "onSuccess", out);
+                        } catch (Throwable t) {
+                            Log.w("spec 读回调失败: " + HookUtil.shortMsg(t));
+                        }
+                    }
+                });
+                Log.d("详情页读属性(spec卡): did=" + plan.get(0)[3] + " 回填 " + filled
+                        + "/" + plan.size() + " 项，屏蔽 " + blocked + "，缺值 " + missing);
+                if (filled > 0) {
+                    com.mijia.devicesim.core.CallLog.record(ctx,
+                            com.mijia.devicesim.core.CallLog.OP_GET,
+                            str(plan.get(0)[3]), ((SimDevice) plan.get(0)[1]).model,
+                            "spec-prop-get", filled, plan.size(), 0, "DeviceCardApi.OooOO0o");
+                }
+            } catch (Throwable t) {
+                Log.v("spec 读放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /* ---------- 小工具 ---------- */
+
+    private static boolean hasMethod(Class<?> c, String name, int argc) {
+        try {
+            for (Method m : c.getMethods()) {
+                if (m.getName().equals(name) && m.getParameterCount() == argc) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static Object call(Object target, String name, Object... args) {
+        return XposedHelpers.callMethod(target, name, args);
+    }
+
+    private static int intOf(Object v) {
+        if (v instanceof Number) return ((Number) v).intValue();
+        if (v instanceof String) {
+            try {
+                return Integer.parseInt((String) v);
+            } catch (Throwable ignored) {
+            }
+        }
+        return -1;
+    }
+
+    private static String str(Object v) {
+        return v == null ? null : String.valueOf(v);
+    }
+}

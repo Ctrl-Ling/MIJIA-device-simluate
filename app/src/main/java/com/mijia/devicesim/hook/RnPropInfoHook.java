@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 17:39:10 +08:00
+ * Last Modified At: 2026-12-03 19:07:40 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -18,7 +18,6 @@ import com.mijia.devicesim.core.SimDevice;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -27,13 +26,18 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 /**
  * RN 详情页初始状态：用状态机的值重写 {@code Device.doGetConstants} 里的 {@code propInfo}。
  *
- * <p>这个灯的面板是 RN 插件页（:plugin0）。它进页面时只读一次 NativeModule 的
+ * <p>这个灯的面板是 RN 插件页（:plugin0）。实测进页面只读一次 NativeModule 的
  * {@code doGetConstants}，里面的 {@code currentDevice.propInfo} 是米家云端缓存描出来的
- * （假设备没有云端数据，值全是空串），页面据此把开关画成「关」。它**不轮询**
- * {@code /miotspec/prop/get}（实测打开页面只发 batchdevicedatas + prop/set），所以卡片上
- * 开过灯、进详情页还是黑着。重写这份 propInfo 就与首页卡片同源了。
+ * 空壳（值全是空串），页面把开关画成「关」、亮度画成 spec 最小值。页面自身**不发**
+ * {@code /miotspec/prop/get}，也不发 {@code get_properties}（18:57 实测整页只发
+ * batchdevicedatas + prop/set），所以属性读取层接得再好也没人问 —— 只能在这份初始常量上改。
  *
- * <p>只对启用中的模拟 did 生效；容器是 React Native 的 WritableMap 或普通 Map，两种都写。
+ * <p>v376 的做法：不再往原来的 WritableNativeMap 里硬塞（putString 打进去读不回来），
+ * 而是用 RN 自己的 {@code Arguments.createMap()} 造一张新的 WritableNativeMap，
+ * 把 currentDevice 的其它字段按类型原样搬过去，再把 propInfo 换成状态机的值。
+ * 换进去的仍是 RN 原生 Map（不是 Java Map），常量转换不会再炸成黑屏。
+ *
+ * <p>只对启用中的模拟 did 生效；真设备原样放行。
  */
 public final class RnPropInfoHook {
 
@@ -80,7 +84,7 @@ public final class RnPropInfoHook {
                 Object containerKey = "currentDevice";
                 if (container == null) {
                     for (Map.Entry<?, ?> e : root.entrySet()) {
-                        if (e.getValue() != null && inject(e.getValue())) {
+                        if (e.getValue() != null && writable(e.getValue())) {
                             container = e.getValue();
                             containerKey = e.getKey();
                             break;
@@ -92,17 +96,22 @@ public final class RnPropInfoHook {
                 Context ctx = DeviceListHook.context();
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 JSONObject raw = DeviceStateStore.propInfo(ctx, dev, spec);
-                String json = raw.toString();
+                String json = stringify(raw).toString();
 
-                // v375 起只观测不改写：
-                //  - NativeMap.putString 打进去读不回来（原生侧没落），页面拿到的仍是云端空壳；
-                //  - 整包换成 Java Map 又会让 RN 侧常量转换炸掉，详情页直接黑屏。
-                // 两条路都验证失败，先把改写摘掉，保证详情页能正常渲染，再另找入口。
-                Log.d("RN 常量观测: " + did + " 2:1=" + value(raw, "2:1")
-                        + " 2:2=" + value(raw, "2:2")
-                        + " 容器=" + (container == null ? "null" : container.getClass().getSimpleName())
-                        + " 原值=" + cut(read(container, KEY), 90)
-                        + " 拟写=" + cut(json, 90));
+                Object rebuilt = rebuild(container, json);
+                if (rebuilt != null) {
+                    ((Map<Object, Object>) root).put(containerKey, rebuilt);
+                    Log.d("RN 常量改写: " + did + " 2:1=" + value(raw, "2:1")
+                            + " 2:2=" + value(raw, "2:2")
+                            + " 新容器=" + rebuilt.getClass().getSimpleName()
+                            + " 回读=" + cut(read(rebuilt, KEY), 90));
+                } else {
+                    // 造新 Map 失败时退回直接写；写不进去也不会崩页面
+                    put(container, KEY, json);
+                    Log.d("RN 常量改写回退: " + did + " 原容器="
+                            + container.getClass().getSimpleName()
+                            + " 回读=" + cut(read(container, KEY), 90));
+                }
             } catch (Throwable t) {
                 Log.v("RN 初始属性注入放行: " + HookUtil.shortMsg(t));
             }
@@ -163,7 +172,7 @@ public final class RnPropInfoHook {
     }
 
     /** 这个容器能不能写：RN WritableMap 的 putString，或普通 Map。*/
-    private static boolean inject(Object container) {
+    private static boolean writable(Object container) {
         if (container == null) return false;
         if (container instanceof Map) return true;
         for (Method m : container.getClass().getMethods()) {
@@ -180,7 +189,6 @@ public final class RnPropInfoHook {
             ((Map<Object, Object>) container).put(key, value);
             return;
         }
-        // RN 的 WritableMap 实现类可能不是 public：先走接口方法，再退回实现类。
         Throwable first = null;
         try {
             Class<?> iface = Class.forName("com.facebook.react.bridge.WritableMap", false,
@@ -219,45 +227,84 @@ public final class RnPropInfoHook {
     }
 
     /**
-     * 把 RN 的 ReadableMap（WritableNativeMap 也继承它）摊成 Java Map。
-     * 标量按类型取；嵌套的 Map/Array 原样带过去（外层转换认这些 native 对象）。
+     * 用 RN 自己的 {@code Arguments.createMap()} 造一张新的 WritableNativeMap，
+     * 把原 currentDevice 的字段按类型搬过去（Map/Array 直接带原生对象），
+     * 最后放入新的 propInfo 字符串。
+     *
+     * <p>为什么不直接改原 Map：WritableNativeMap.putString 实测打进去读不回来；
+     * 换成 Java Map 又会让常量转换抛异常（详情页黑屏）。只有「原生 Map 换原生 Map」两条都避开。
      */
-    private static boolean copyNative(Object src, Map<String, Object> out) {
+    private static Object rebuild(Object src, String propInfo) {
+        int step = 0;
         try {
+            step = 1;
             ClassLoader cl = src.getClass().getClassLoader();
-            Class<?> mapIface = Class.forName("com.facebook.react.bridge.ReadableMap", false, cl);
-            Class<?> itIface = Class.forName("com.facebook.react.bridge.ReadableMapKeySetIterator", false, cl);
-            Object it = mapIface.getMethod("keySetIterator").invoke(src);
-            Method hasNextKey = itIface.getMethod("hasNextKey");
-            Method nextKey = itIface.getMethod("nextKey");
-            Method getType = mapIface.getMethod("getType", String.class);
-            Method getString = mapIface.getMethod("getString", String.class);
-            Method getBoolean = mapIface.getMethod("getBoolean", String.class);
-            Method getDouble = mapIface.getMethod("getDouble", String.class);
-            Method getMap = mapIface.getMethod("getMap", String.class);
-            Method getArray = mapIface.getMethod("getArray", String.class);
+            Class<?> arguments = Class.forName("com.facebook.react.bridge.Arguments", true, cl);
+            Class<?> wm = Class.forName("com.facebook.react.bridge.WritableMap", false, cl);
+            Class<?> rm = Class.forName("com.facebook.react.bridge.ReadableMap", false, cl);
+            Class<?> ra = Class.forName("com.facebook.react.bridge.ReadableArray", false, cl);
+            Class<?> itI = Class.forName("com.facebook.react.bridge.ReadableMapKeySetIterator", false, cl);
+
+            step = 2;
+            Object out = arguments.getMethod("createMap").invoke(null);
+            step = 3;
+            Object it = rm.getMethod("keySetIterator").invoke(src);
+            Method hasNextKey = itI.getMethod("hasNextKey");
+            Method nextKey = itI.getMethod("nextKey");
+            Method getType = rm.getMethod("getType", String.class);
+            Method getString = rm.getMethod("getString", String.class);
+            Method getBoolean = rm.getMethod("getBoolean", String.class);
+            Method getDouble = rm.getMethod("getDouble", String.class);
+            Method getMap = rm.getMethod("getMap", String.class);
+            Method getArray = rm.getMethod("getArray", String.class);
+
+            Method putNull = wm.getMethod("putNull", String.class);
+            Method putBoolean = wm.getMethod("putBoolean", String.class, boolean.class);
+            Method putDouble = wm.getMethod("putDouble", String.class, double.class);
+            Method putString = wm.getMethod("putString", String.class, String.class);
+            Method putMap = wm.getMethod("putMap", String.class, rm);
+            Method putArray = wm.getMethod("putArray", String.class, ra);
+
+            step = 4;
             while ((Boolean) hasNextKey.invoke(it)) {
                 String k = (String) nextKey.invoke(it);
+                if (k == null) continue;
+                if (KEY.equals(k) || KEY_ALT.equals(k)) continue;
                 Object t = getType.invoke(src, k);   // ReadableType 枚举
                 String tn = t instanceof Enum ? ((Enum<?>) t).name() : String.valueOf(t);
-                if ("Null".equals(tn)) {
-                    out.put(k, null);
-                } else if ("Boolean".equals(tn)) {
-                    out.put(k, getBoolean.invoke(src, k));
-                } else if ("Number".equals(tn)) {
-                    out.put(k, getDouble.invoke(src, k));
-                } else if ("String".equals(tn)) {
-                    out.put(k, getString.invoke(src, k));
-                } else if ("Map".equals(tn)) {
-                    out.put(k, getMap.invoke(src, k));
-                } else if ("Array".equals(tn)) {
-                    out.put(k, getArray.invoke(src, k));
+                try {
+                    if ("Null".equals(tn)) {
+                        putNull.invoke(out, k);
+                    } else if ("Boolean".equals(tn)) {
+                        putBoolean.invoke(out, k, getBoolean.invoke(src, k));
+                    } else if ("Number".equals(tn)) {
+                        putDouble.invoke(out, k, getDouble.invoke(src, k));
+                    } else if ("String".equals(tn)) {
+                        putString.invoke(out, k, getString.invoke(src, k));
+                    } else if ("Map".equals(tn)) {
+                        putMap.invoke(out, k, getMap.invoke(src, k));
+                    } else if ("Array".equals(tn)) {
+                        putArray.invoke(out, k, getArray.invoke(src, k));
+                    } else {
+                        Log.d("RN 常量跳过未知类型 " + k + "=" + tn);
+                    }
+                } catch (Throwable one) {
+                    // 单个字段类型搬不过去不能让整张常量表报废：记下来，跳过这个键
+                    Log.d("RN 常量键跳过 " + k + " type=" + tn + " "
+                            + one.getClass().getSimpleName() + ":" + one.getMessage());
                 }
             }
-            return true;
+            putString.invoke(out, KEY, propInfo);
+            return out;
         } catch (Throwable t) {
-            Log.d("RN 常量拷贝失败: " + HookUtil.shortMsg(t));
-            return false;
+            StringBuilder sb = new StringBuilder();
+            for (Throwable c = t; c != null && sb.length() < 400; c = c.getCause()) {
+                if (sb.length() > 0) sb.append(" <- ");
+                sb.append(c.getClass().getSimpleName()).append('(').append(c.getMessage()).append(')');
+                if (c.getCause() == c) break;
+            }
+            Log.d("RN 常量重建失败 step=" + step + " " + sb);
+            return null;
         }
     }
 

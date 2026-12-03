@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 17:15:07 +08:00
+ * Last Modified At: 2026-12-03 20:41:05 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -132,6 +132,11 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 详情页真正常走的那条：插件 Host API（getPropertyValues / setPropertyValue / doAction /
             // getDeviceProp）。不挂这层，页面读不到假设备属性就弹「数据获取异常」、控件全灰、开关点了没反应
             HostApiPanelHook.install(lpparam);
+            // v379 观测：详情页首次读值到底叫了实现类的哪个方法（见 HostApiProbe 注释）
+            HostApiProbe.install(lpparam);
+            // v380 观测：JS 手里的 Provider 对象（JSI 直调）被叫了哪些方法——
+            // 属性读不走 NativeModule，也不走 HostApi，只能在这层现形（见 RnProviderProbe）
+            RnProviderProbe.install(lpparam);
             // 上游 v367（issue #7）：首页卡片快捷按钮 ↔ 详情页双向同步——卡片写落状态机、
             // 卡片读被状态机覆盖、假设备卡片 RPC 本地回成功；并通过 WriteListener 反向推卡片。
             CardPropSyncHook.install(lpparam);
@@ -144,6 +149,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // RN 页面进页面只读一次 doGetConstants.propInfo 且不轮询属性：这份值是云端缓存
             // 描出来的空壳，详情页因此把开关画成「关」。用状态机的值重写它（见 RnPropInfoHook）
             RnPropInfoHook.install(lpparam);
+            // v381：RN 详情页的属性读最终落到 DeviceCardApi.OooOO0o → HTTP /miotspec/prop/get，
+            // 假设备云端不存在 → 页面永远画默认「关灯」。这层对全模拟批次用状态机就地应答（见 SpecCardReadStub）
+            SpecCardReadStub.install(lpparam);
             // spec 下发之后插件还要查一次云端隐私授权（/device/batchdevicedatas），
             // 假设备云端不存在 → code -1018，页面卡在「加载中」；这条由本地直接回「已授权」（见 RnCloudStub）
             RnCloudStub.install(lpparam);
