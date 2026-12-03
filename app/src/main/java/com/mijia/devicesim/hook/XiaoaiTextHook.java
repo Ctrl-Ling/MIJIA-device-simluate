@@ -199,10 +199,13 @@ public final class XiaoaiTextHook {
             // 分层匹配：精确包含 → 归一化（同音/中文数字/标点）→ 受限编辑距离。
             // 数字一致 / 反义词不串 / 多候选同分放弃 三道闸在 VoiceMatcher 内部，
             // 保证模糊识别不会把「关闭」当成「打开」、把 24 度当成 26 度。
-            VoiceMatcher.Match hit = VoiceMatcher.match(t, cfg.rules, cfg.aliases);
-            if (hit != null) {
+            // v333：默认指令作为匹配的一部分参与（resolve），不再等匹配后再改派——
+            // 「打开除醛仪」这类泛化口令即使字面撞车，也能按用户配置落到具体口令。
+            VoiceMatcher.Probe probed = VoiceMatcher.resolve(t, cfg.rules, cfg.aliases, cfg.defaults);
+            if (probed.kind == VoiceMatcher.Probe.Kind.HIT) {
+                VoiceMatcher.Match hit = probed.match;
                 VoiceRuleStore.Rule rule = hit.rule;
-                String how = "命中 " + rule.phrase
+                String how = (hit.via != null ? "默认指令「" + hit.via + "」" : "命中 " + rule.phrase)
                         + (hit.fuzzy() ? "（" + hit.way + (hit.distance > 0 ? "·差" + hit.distance + "字" : "") + "）" : "");
                 sLastFire = now;
                 sLastText = t;
@@ -215,6 +218,12 @@ public final class XiaoaiTextHook {
                 if (rule.hasLocalForward()) {
                     LocalForwardDispatcher.enqueue(sCtx, rule.localForward, t);
                 }
+                return;
+            }
+            if (probed.kind == VoiceMatcher.Probe.Kind.CONFLICT) {
+                // 口令撞车被拦：给出明确诊断，方便用户去改别名/默认指令
+                record(t, "口令冲突·已拦下", "asr-conflict");
+                Log.w(TAG + " 口令冲突已拦下 原文=" + t + " 原因=" + probed.detail);
                 return;
             }
             // 记录候选文本，方便真机确认小爱是否走了 TextView（命中前的诊断）

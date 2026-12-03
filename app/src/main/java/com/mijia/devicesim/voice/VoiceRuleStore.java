@@ -98,9 +98,15 @@ public final class VoiceRuleStore {
         public final String source;
         /** 自定义设备别名：规范词 -> 其它叫法（v201）。 */
         public final Map<String, List<String>> aliases;
+        /**
+         * v331 默认指令：喊的口令 -> 实际执行的另一条口令（类似小爱的语音训练）。
+         * 例如「打开除醛仪」→「除醛仪智能模式」，喊泛化口令时按指定的具体指令执行。
+         */
+        public final Map<String, String> defaults;
 
         Config(boolean enabled, int minLen, int maxLen, long dedupMs, List<Rule> rules,
-               String source, Map<String, List<String>> aliases) {
+               String source, Map<String, List<String>> aliases,
+               Map<String, String> defaults) {
             this.enabled = enabled;
             this.minLen = minLen;
             this.maxLen = maxLen;
@@ -108,6 +114,7 @@ public final class VoiceRuleStore {
             this.rules = rules;
             this.source = source;
             this.aliases = aliases;
+            this.defaults = defaults;
         }
     }
 
@@ -134,7 +141,8 @@ public final class VoiceRuleStore {
         }
         if (json == null) {
             return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
-                    Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>());
+                    Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>(),
+                    new LinkedHashMap<String, String>());
         }
         try {
             JSONObject o = new JSONObject(json);
@@ -159,19 +167,25 @@ public final class VoiceRuleStore {
                 }
             }
             Map<String, List<String>> aliases = readAliases(o);
+            Map<String, String> defaults = readDefaults(o);
             Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size()
-                    + " aliases=" + aliases.size());
-            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases);
+                    + " aliases=" + aliases.size() + " defaults=" + defaults.size());
+            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases, defaults);
         } catch (Throwable t) {
             Log.w("语音口令表解析失败: " + t);
             return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
-                    new LinkedHashMap<String, List<String>>());
+                    new LinkedHashMap<String, List<String>>(), new LinkedHashMap<String, String>());
         }
     }
 
     /** 只读取当前别名表（供设备编辑页做冲突检测用，不触发写镜像）。 */
     public static Map<String, List<String>> aliases(Context ctx) {
         return read(ctx).aliases;
+    }
+
+    /** 只读取当前默认指令表（供设备编辑页显示/编辑本设备那几条，不触发写镜像）。 */
+    public static Map<String, String> defaults(Context ctx) {
+        return read(ctx).defaults;
     }
 
     /** 解析顶层 aliases：{"除醛仪": ["除全仪","空气净化器"], ...}，兼容数组与单个字符串。 */
@@ -198,6 +212,51 @@ public final class VoiceRuleStore {
             out.put(k.trim(), vals);
         }
         return out;
+    }
+
+    /** 解析顶层 defaults：{"打开除醛仪": "除醛仪智能模式", ...}。 */
+    private static Map<String, String> readDefaults(JSONObject o) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        JSONObject d = o.optJSONObject("defaults");
+        if (d == null) return out;
+        java.util.Iterator<String> keys = d.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            String v = d.optString(k, "").trim();
+            if (k != null && !k.trim().isEmpty() && !v.isEmpty()) out.put(k.trim(), v);
+        }
+        return out;
+    }
+
+    /**
+     * 保存默认指令映射（喊的口令 -> 实际执行的口令），不动 rules / aliases。
+     */
+    public static boolean saveDefaults(Context ctx, Map<String, String> defaults) {
+        String json = null;
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        if (root != null) json = root;
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        try {
+            JSONObject o = new JSONObject(json == null ? "{}" : json);
+            JSONObject d = new JSONObject();
+            for (Map.Entry<String, String> e : defaults.entrySet()) {
+                if (e.getKey() == null || e.getKey().trim().isEmpty()) continue;
+                if (e.getValue() == null || e.getValue().trim().isEmpty()) continue;
+                d.put(e.getKey().trim(), e.getValue().trim());
+            }
+            if (d.length() > 0) o.put("defaults", d);
+            else o.remove("defaults");
+            boolean ok = write(ctx, o.toString());
+            if (ok) {
+                ConfigChannel.writeRootFile(FILE_VOICE, o.toString());
+                notifyChanged(ctx);
+            }
+            return ok;
+        } catch (Throwable t) {
+            Log.w("保存默认指令失败: " + t);
+            return false;
+        }
     }
 
     /**

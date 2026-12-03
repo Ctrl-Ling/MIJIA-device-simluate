@@ -90,6 +90,14 @@
                 android:layout_marginTop="6dp"
                 android:orientation="vertical" />
 
+            <!-- 语音默认指令卡片（v332：跟别名同理，代码动态填充：喊的口令=执行的口令） -->
+            <LinearLayout
+                android:id="@+id/default_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="vertical" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

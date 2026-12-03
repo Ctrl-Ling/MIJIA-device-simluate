@@ -7,6 +7,8 @@ package com.mijia.devicesim.ui;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -18,7 +20,9 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,12 +41,14 @@ import com.mijia.devicesim.bridge.ForwardAligner;
 import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecFetcher;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.voice.AliasUtil;
+import com.mijia.devicesim.voice.DeviceOrder;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 import com.mijia.devicesim.databinding.ActivityDeviceEditBinding;
 import com.mijia.devicesim.databinding.RowPropBinding;
@@ -97,6 +103,10 @@ public class DeviceEditActivity extends AppCompatActivity {
     private EditText aliasField;
     private TextView aliasConflictText;
 
+    /* v332 语音默认指令卡片：喊设备的泛化口令时默认执行哪条具体指令 */
+    private EditText defaultField;
+    private TextView defaultHintText;
+
     private final ActivityResultLauncher<Intent> modelPicker =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
                 if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
@@ -143,6 +153,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         setupTypeSpinner();
         setupForwardCard();
         setupAliasCard();
+        setupDefaultCard();
         setupButtons();
         setupPropFold();
 
@@ -206,6 +217,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             sb.append("fwdMap=").append(dev.extra.get(ForwardBridge.K_FORWARD_MAP)).append('|');
         }
         sb.append("alias=").append(aliasField == null ? "" : aliasField.getText().toString()).append('|');
+        sb.append("default=").append(defaultField == null ? "" : defaultField.getText().toString()).append('|');
         for (Map.Entry<String, Object> e : new TreeMap<>(dev.initialProps).entrySet()) {
             sb.append(e.getKey()).append('=').append(String.valueOf(e.getValue())).append('\u0000');
         }
@@ -335,6 +347,15 @@ public class DeviceEditActivity extends AppCompatActivity {
      * 配置落在 dev.extra 的 forwardDid / forwardMap，随 config.json 一起保存。
      */
     private void setupForwardCard() {
+        // v353：绑定真实设备是全局开关项（功能面板 → 更多开关 → 全局开关），默认关闭。
+        // 关闭时整张转发卡片 + 动作映射框都不显示、不参与编辑，等同于没有这个功能；
+        // 打开后才恢复原来的绑定/对齐/透传行为。
+        SimConfig curCfg = UiBackend.config();
+        boolean bindingOn = curCfg != null && curCfg.realDeviceBinding;
+        b.forwardContainer.setVisibility(bindingOn ? View.VISIBLE : View.GONE);
+        b.fwdMapContainer.setVisibility(bindingOn ? View.VISIBLE : View.GONE);
+        if (!bindingOn) return;
+
         android.widget.LinearLayout box = b.forwardContainer;
         box.removeAllViews();
 
@@ -345,8 +366,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         box.addView(title);
 
         TextView intro = new TextView(this);
-        intro.setText("把这台假设备的开关/动作转发给账号里一台真实设备执行。"
-                + "选好真设备后会自动对齐动作编号，也可在下面手动改。留空不转发。");
+        intro.setText("把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
+                + "也可手改；留空不转发。");
         intro.setTextSize(12f);
         intro.setTextColor(getColor(R.color.ink_muted));
         intro.setPadding(0, dp(2), 0, dp(6));
@@ -478,59 +499,333 @@ public class DeviceEditActivity extends AppCompatActivity {
         }
     }
 
-    /** 从真实设备清单里挑一台转发目标；含「不转发」选项。*/
+    /** 真实设备行：界面选择器里的一台设备（昵称 + did + 型号 + 家庭名）。
+     *  v347：字段必须有默认空串。「不转发」那行只赋 did/name，model 曾是 null，
+     *  渲染时 r.model.isEmpty() 直接 NPE —— 这就是从 v344 起列表一直走降级路径的根因。*/
+    private static class RealRow {
+        String did = "", name = "", model = "", homeId = "", homeName = "";
+        boolean shared;   // v348：共享设备（归属靠最近访问的家庭补），只在所属家庭出现
+    }
+
+    /**
+     * 从真实设备清单里挑一台转发目标；含「不转发」选项。
+     *
+     * <p>v343：清单跨家庭累积后，先按家庭筛选（多于一个家庭时），再以玻璃卡片列出设备，
+     * 每行只突出昵称（效仿设备库的列表样式），did 收进副行小字，不再一大坨挤在一起。
+     */
     private void pickRealDevice() {
-        String json = ConfigChannel.readRealDevs(this);
-        final List<String> labels = new ArrayList<>();
-        final List<String> dids = new ArrayList<>();
-        final List<String> models = new ArrayList<>();
-        labels.add("（不转发，恢复本地状态）");
-        dids.add("");
-        models.add("");
-        if (json != null) {
-            try {
-                JSONArray arr = new JSONArray(json);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.optJSONObject(i);
-                    if (o == null) continue;
-                    String did = o.optString("did").trim();
-                    if (did.isEmpty()) continue;
-                    String name = o.optString("name").trim();
-                    String model = o.optString("model").trim();
-                    dids.add(did);
-                    models.add(model);
-                    labels.add((name.isEmpty() ? model : name) + "  ·  " + did
-                            + (model.isEmpty() ? "" : "\n" + model));
-                }
-            } catch (Throwable t) {
-                toast("真实设备清单解析失败：" + HookMsg(t));
-            }
-        }
-        if (labels.size() == 1) {
+        final List<RealRow> all = loadRealRows();
+        if (all.isEmpty()) {
             toast("还没读到米家真实设备。请打开米家首页让设备列表刷新一次，再回来选。");
+            return;
+        }
+
+        // 家庭来源以 homes.json 为准（模块已知的全部家庭），而不是只看清单里出现的 homeId：
+        // 老清单设备可能都还没 homeId，但家庭本身是明确的，仍应先让用户选家庭。
+        final Map<String, String> homeNames = loadHomeNames();
+        final List<String> familyIds = new ArrayList<>(homeNames.keySet());
+        // 清单里出现但 homes.json 没有的 homeId 也补进来（未登记家庭）
+        for (RealRow r : all) {
+            String h = r.homeId == null ? "" : r.homeId;
+            if (!h.isEmpty() && !familyIds.contains(h)) familyIds.add(h);
+        }
+        // v349：共享设备（被别人共享进来、不属于任何家庭 did 名单）单独成组，
+        // 既不混进普通家庭列表，也能在一个明确入口全部找到。
+        int sharedCount = 0;
+        for (RealRow r : all) if (r.shared) sharedCount++;
+        final String sharedKey = "__shared_devices__";
+        final int finalSharedCount = sharedCount;
+
+        // 只有一个家庭且没有共享设备时直接列设备，不多一层筛选
+        if (familyIds.size() <= 1 && sharedCount == 0) {
+            showRealDeviceList(all, homeNames, "全部家庭");
+            return;
+        }
+        // 多家庭（或有共享设备）：先选分组。第一项「全部家庭」兜底。
+        final List<String> ordered = new ArrayList<>();
+        ordered.add("");                       // 空 = 全部
+        for (String id : familyIds) if (!id.isEmpty() && !ordered.contains(id)) ordered.add(id);
+        if (sharedCount > 0) ordered.add(sharedKey);   // 共享设备分组放最后
+
+        final List<String> familyLabels = new ArrayList<>();
+        for (String h : ordered) {
+            if (h.isEmpty()) { familyLabels.add("全部家庭"); continue; }
+            if (sharedKey.equals(h)) { familyLabels.add("共享设备（" + finalSharedCount + "）"); continue; }
+            String nm = homeNames.get(h);
+            familyLabels.add(nm == null || nm.isEmpty() ? "家庭 " + h : nm);
         }
         new AlertDialog.Builder(this)
-                .setTitle("选一台米家真设备（转发目标）")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    String did = dids.get(which);
-                    if (did.isEmpty()) {
-                        dev.extra.remove(ForwardBridge.K_FORWARD_DID);
-                        dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
-                        fwdRealModel = "";
-                        fwdRealName = "";
-                        fwdMapField.setText("");
-                        refreshForwardSummary(null, null);
-                        toast("已关闭转发");
-                        return;
-                    }
-                    dev.extra.put(ForwardBridge.K_FORWARD_DID, did);
-                    fwdRealModel = models.get(which);
-                    fwdRealName = labels.get(which).split("  ·  ")[0];
-                    refreshForwardSummary(did, null);
-                    autoAlign(did, fwdRealModel);
+                .setTitle("选择家庭")
+                .setItems(familyLabels.toArray(new String[0]), (d, which) -> {
+                    final String hid = ordered.get(which);
+                    final String picked = familyLabels.get(which);
+                    // 关键：先把家庭对话框关掉，等这一轮点击完全结束再弹设备列表。
+                    // v344 在 setItems 的回调里直接 show 第二个对话框，部分机型上
+                    // 前一个对话框的 dismiss 会把刚弹出来的窗口一起带走，表现为
+                    // 「选完家庭直接退回主界面，根本没看到设备列表」。
+                    d.dismiss();
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        try {
+                            List<RealRow> subset;
+                            if (hid.isEmpty()) {
+                                subset = all;  // 全部家庭
+                            } else if (sharedKey.equals(hid)) {
+                                // v349：共享设备分组——列出全部共享设备
+                                subset = new ArrayList<>();
+                                for (RealRow r : all) if (r.shared) subset.add(r);
+                            } else {
+                                subset = new ArrayList<>();
+                                for (RealRow r : all) {
+                                    String rh = r.homeId == null ? "" : r.homeId;
+                                    // v349：共享设备不混进任何普通家庭，只在「共享设备」分组出现。
+                                    if (r.shared) continue;
+                                    if (rh.equals(hid)) subset.add(r);
+                                }
+                            }
+                            showRealDeviceList(subset, homeNames, picked);
+                        } catch (Throwable t) {
+                            // 不让异常把整个编辑页带走：至少给出可看懂的提示
+                            toast("打开设备列表失败：" + HookMsg(t));
+                        }
+                    });
                 })
                 .show();
     }
+
+    /** 读 homes.json 的 homeId → 家庭名。*/
+    private Map<String, String> loadHomeNames() {
+        Map<String, String> out = new LinkedHashMap<>();
+        String raw = ConfigChannel.readHomes(this);
+        if (raw == null) return out;
+        try {
+            JSONArray hs = new JSONArray(raw);
+            for (int i = 0; i < hs.length(); i++) {
+                JSONObject h = hs.optJSONObject(i);
+                if (h == null) continue;
+                out.put(h.optString("id"), h.optString("name"));
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    /** 手机 / 平板 / 手环手表等个人设备不作为转发目标（与采集层同规则）。*/
+    private static boolean isPersonalDevice(String did, String model) {
+        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
+        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
+        if (d.startsWith("phone.")) return true;
+        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
+                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
+        for (String p : prefixes) if (m.startsWith(p)) return true;
+        return false;
+    }
+
+    /** 读真实设备清单（跨家庭累积），解析成 RealRow 列表。*/
+    private List<RealRow> loadRealRows() {
+        List<RealRow> out = new ArrayList<>();
+        String json = ConfigChannel.readRealDevs(this);
+        if (json == null) return out;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                RealRow r = new RealRow();
+                r.did = o.optString("did").trim();
+                if (r.did.isEmpty()) continue;
+                r.name = o.optString("name").trim();
+                r.model = o.optString("model").trim();
+                r.homeId = o.optString("homeId").trim();
+                r.shared = o.optBoolean("shared", false);
+                // 手机 / 平板 / 手环不是可控转发目标，老清单里残留的也在这里挡掉
+                if (isPersonalDevice(r.did, r.model)) continue;
+                if (r.name.isEmpty()) r.name = r.model.isEmpty() ? r.did : r.model;
+                out.add(r);
+            }
+        } catch (Throwable t) {
+            toast("真实设备清单解析失败：" + HookMsg(t));
+        }
+        return out;
+    }
+
+    /** 玻璃卡片设备列表：设备库同款「左产品图 + 右昵称粗体 + 型号/家庭小字」。*/
+    private void showRealDeviceList(final List<RealRow> rows, final Map<String, String> homeNames,
+                                    final String pickedHome) {
+        final String title = "选一台米家真设备（" + (pickedHome == null ? "全部家庭" : pickedHome) + "）";
+        // 设备库型号目录（按 model 找产品图），没加载过就加载一次；加载失败则只显示文字
+        DeviceCatalog catalog = DeviceCatalog.cached();
+        if (catalog == null) {
+            try {
+                catalog = DeviceCatalog.load(this);
+            } catch (Throwable t) {
+                // 目录不可用时仍可绑定，只是没有图片
+            }
+        }
+        final DeviceCatalog catalogForList = catalog;
+        try {
+            ScrollView scroll = new ScrollView(this);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            int p = dp(10);
+            box.setPadding(p, dp(4), p, dp(4));
+
+            // 「不转发」置顶，跟设备库行同高，不占图
+            RealRow none = new RealRow();
+            none.did = "";
+            none.name = "不转发（恢复本地状态）";
+            addRealDeviceRow(box, none, homeNames, null);
+
+            for (final RealRow r : rows) {
+                String iconUrl = "";
+                if (catalog != null && r.model != null && !r.model.isEmpty()) {
+                    DeviceCatalog.Item it = catalog.find(r.model);
+                    if (it != null && it.icon != null) iconUrl = it.icon;
+                }
+                addRealDeviceRow(box, r, homeNames, iconUrl);
+            }
+            scroll.addView(box, new ScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            pickDialog = new AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setView(scroll)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .create();
+            pickDialog.show();
+        } catch (Throwable t) {
+            // v345 的降级列表只有昵称，用户反馈看不到型号/图标；这里改为同样走
+            // addRealDeviceRow（型号+图标+家庭都在），并把异常原因显示出来便于定位。
+            toast("设备列表改用兼容样式：" + HookMsg(t));
+            final List<RealRow> fallback = new ArrayList<>(rows);
+            RealRow none = new RealRow();
+            none.did = "";
+            none.name = "不转发（恢复本地状态）";
+            fallback.add(0, none);
+            try {
+                LinearLayout fbox = new LinearLayout(this);
+                fbox.setOrientation(LinearLayout.VERTICAL);
+                int fp = dp(10);
+                fbox.setPadding(fp, dp(4), fp, dp(4));
+                for (RealRow r : fallback) {
+                    String url = "";
+                    if (catalogForList != null && r.model != null && !r.model.isEmpty()) {
+                        DeviceCatalog.Item it = catalogForList.find(r.model);
+                        if (it != null && it.icon != null) url = it.icon;
+                    }
+                    addRealDeviceRow(fbox, r, homeNames, url);
+                }
+                ScrollView fs = new ScrollView(this);
+                fs.addView(fbox, new ScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                pickDialog = new AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setView(fs)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .create();
+                pickDialog.show();
+            } catch (Throwable t2) {
+                // 最后一档：连自定义行都构建不出来时，至少把型号一起显示出来
+                String[] labels = new String[fallback.size()];
+                for (int i = 0; i < fallback.size(); i++) {
+                    RealRow r = fallback.get(i);
+                    labels[i] = (r.name == null ? "" : r.name)
+                            + (r.model == null || r.model.isEmpty() ? "" : "　" + r.model);
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setItems(labels, (dd, w) -> applyRealDevice(fallback.get(w)))
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .show();
+            }
+        }
+    }
+
+    /** 单行真设备：左产品图（48dp）+ 右昵称/型号·家庭，样式对齐设备库 item_model。*/
+    private void addRealDeviceRow(LinearLayout box, final RealRow r,
+                                  final Map<String, String> homeNames, String iconUrl) {
+        // null-safe 双保险：即使外部传进来的 RealRow 字段没初始化也不炸
+        final String nameText = r.name == null ? "" : r.name;
+        final String modelText = r.model == null ? "" : r.model;
+        final String didText = r.did == null ? "" : r.did;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(R.drawable.bg_glass_card_faint);
+        row.setPadding(dp(8), dp(4), dp(12), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(7);
+        row.setLayoutParams(lp);
+
+        ImageView icon = new ImageView(this);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        icon.setBackgroundResource(R.drawable.bg_model_icon);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setContentDescription(null);
+        ModelIconLoader.load(icon, iconUrl);
+        row.addView(icon);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        textCol.setPadding(dp(10), 0, 0, 0);
+
+        TextView name = new TextView(this);
+        name.setText(nameText);
+        name.setTextSize(15f);
+        name.setTextColor(getColor(R.color.ink));
+        name.getPaint().setFakeBoldText(true);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        textCol.addView(name);
+
+        StringBuilder sub = new StringBuilder();
+        if (!modelText.isEmpty()) sub.append(modelText);
+        else if (!didText.isEmpty()) sub.append(didText);  // 型号缺失时至少给个可辨认的标识
+        String hn = homeNames.get(r.homeId);
+        if (hn != null && !hn.isEmpty()) {
+            if (sub.length() > 0) sub.append("　·　");
+            sub.append(hn);
+        }
+        if (r.shared) {
+            if (sub.length() > 0) sub.append("　·　");
+            sub.append("共享");
+        }
+        if (sub.length() > 0) {
+            TextView meta = new TextView(this);
+            meta.setText(sub.toString());
+            meta.setTextSize(11f);
+            meta.setTextColor(getColor(R.color.ink_muted));
+            meta.setPadding(0, dp(2), 0, 0);
+            textCol.addView(meta);
+        }
+        row.addView(textCol);
+
+        row.setOnClickListener(v -> applyRealDevice(r));
+        box.addView(row);
+    }
+
+    /** 选中一台真设备（或「不转发」）后写回配置；玻璃列表和降级列表共用。*/
+    private void applyRealDevice(RealRow r) {
+        if (r.did.isEmpty()) {
+            dev.extra.remove(ForwardBridge.K_FORWARD_DID);
+            dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
+            fwdRealModel = "";
+            fwdRealName = "";
+            fwdMapField.setText("");
+            refreshForwardSummary(null, null);
+            toast("已关闭转发");
+        } else {
+            dev.extra.put(ForwardBridge.K_FORWARD_DID, r.did);
+            fwdRealModel = r.model;
+            fwdRealName = r.name;
+            refreshForwardSummary(r.did, null);
+            autoAlign(r.did, r.model);
+        }
+        if (pickDialog != null) pickDialog.dismiss();
+    }
+
+    /** 当前打开的真设备选择弹窗，选中后关掉。*/
+    private AlertDialog pickDialog;
 
     /**
      * 选好真设备后自动对齐：拿真设备型号 spec（本地没有就在线取）与假设备 spec 比对，
@@ -616,8 +911,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         box.addView(title);
 
         TextView intro = new TextView(this);
-        intro.setText("填这台设备的其它叫法，多个用逗号隔开（中英文逗号都行）。"
-                + "保存时会自动检查有没有跟别的设备重名，对与小爱喊起来更准。");
+        intro.setText("填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。");
         intro.setTextSize(12f);
         intro.setTextColor(getColor(R.color.ink_muted));
         intro.setPadding(0, dp(2), 0, dp(6));
@@ -689,6 +983,140 @@ public class DeviceEditActivity extends AppCompatActivity {
         else all.put(canon, vals);
         boolean ok = VoiceRuleStore.saveAliases(this, all);
         if (!ok) toast("别名保存失败（配置未就绪），设备其它改动已保存");
+    }
+
+    /* ---------- v332 语音默认指令卡片（跟别名同理，按设备存） ---------- */
+
+    /**
+     * 动态构建「默认指令」卡片：喊这台设备的泛化口令时，默认执行哪条具体指令。
+     * 跟别名一样存在 voice.json 顶层 defaults，但键按设备归属解析（喊的口令里带简称/别名），
+     * 保存时只替换「属于这台设备」的几条，不动别的设备。
+     */
+    private void setupDefaultCard() {
+        android.widget.LinearLayout box = b.defaultContainer;
+        box.removeAllViews();
+
+        TextView title = new TextView(this);
+        title.setText("默认指令（喊通用口令时执行哪条）");
+        title.setTextSize(15f);
+        title.setTextColor(getColor(R.color.ink));
+        box.addView(title);
+
+        TextView intro = new TextView(this);
+        intro.setText("没说模式时按这里指定的执行。例：打开除醛仪=除醛仪智能模式。"
+                + "每行一条，目标须在指令表里存在。");
+        intro.setTextSize(12f);
+        intro.setTextColor(getColor(R.color.ink_muted));
+        intro.setPadding(0, dp(2), 0, dp(6));
+        box.addView(intro);
+
+        defaultField = new EditText(this);
+        defaultField.setHint("如：打开除醛仪=除醛仪智能模式");
+        defaultField.setTextSize(13f);
+        defaultField.setSingleLine(false);
+        defaultField.setHorizontallyScrolling(false);
+        defaultField.setGravity(Gravity.TOP | Gravity.START);
+        defaultField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        defaultField.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        defaultField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.addView(defaultField);
+
+        defaultHintText = new TextView(this);
+        defaultHintText.setTextSize(12f);
+        defaultHintText.setPadding(0, dp(4), 0, dp(2));
+        box.addView(defaultHintText);
+
+        // 回填属于这台设备的默认指令（按简称/别名认领，见 DeviceOrder）
+        Map<String, String> all = VoiceRuleStore.defaults(this);
+        Map<String, List<String>> aliases = VoiceRuleStore.aliases(this);
+        StringBuilder sb = new StringBuilder();
+        int mine = 0;
+        for (Map.Entry<String, String> e : all.entrySet()) {
+            if (!DeviceOrder.mentions(e.getKey(), dev, aliases)) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+            mine++;
+        }
+        if (mine > 0) defaultField.setText(sb.toString());
+        refreshDefaultHint();
+
+        defaultField.addTextChangedListener(once(s -> refreshDefaultHint()));
+    }
+
+    /** 提示行：校验目标口令是否都在指令表里，给即时反馈（不阻断保存）。 */
+    private void refreshDefaultHint() {
+        if (defaultField == null || defaultHintText == null) return;
+        String raw = defaultField.getText() == null ? "" : defaultField.getText().toString();
+        int lines = 0;
+        for (String line : raw.split("\\r?\\n")) {
+            if (!line.trim().isEmpty() && !line.trim().startsWith("#")) lines++;
+        }
+        if (lines == 0) {
+            defaultHintText.setText("未填默认指令：喊通用口令按原样执行。");
+            defaultHintText.setTextColor(getColor(R.color.ink_muted));
+            return;
+        }
+        // 目标是否在指令表：只提示，不阻断（用户可能先填默认指令、后生成指令表）
+        VoiceRuleStore.Config vc = VoiceRuleStore.read(this);
+        int targetMissing = 0;
+        for (String line : raw.split("\\r?\\n")) {
+            int eq = line.indexOf('=');
+            if (eq <= 0 || eq >= line.length() - 1) continue;
+            String target = line.substring(eq + 1).trim();
+            boolean found = false;
+            for (VoiceRuleStore.Rule r : vc.rules) {
+                if (r.valid() && target.equals(r.phrase)) { found = true; break; }
+            }
+            if (!found) targetMissing++;
+        }
+        if (targetMissing > 0) {
+            defaultHintText.setText("已填 " + lines + " 条；其中 " + targetMissing
+                    + " 条旧目标不在表里，保存时会以输入框为准。");
+            defaultHintText.setTextColor(getColor(R.color.call_set));
+        } else {
+            defaultHintText.setText("✓ " + lines + " 条默认指令。");
+            defaultHintText.setTextColor(getColor(R.color.accent_deep));
+        }
+    }
+
+    /**
+     * 把这台设备的默认指令写回 voice.json：读全表 → 删掉属于本设备（含旧名）的键 →
+     * 加入输入框的新键 → 写回。设备改名时旧名那几条一并迁移。
+     */
+    private void commitDefaults(String oldName) {
+        if (defaultField == null) return;
+        Map<String, String> all = new LinkedHashMap<>(VoiceRuleStore.defaults(this));
+        Map<String, List<String>> aliases = VoiceRuleStore.aliases(this);
+        // 删掉属于本设备的旧键（旧名也要认，避免改名后残留两套）
+        java.util.Iterator<Map.Entry<String, String>> it = all.entrySet().iterator();
+        while (it.hasNext()) {
+            String k = it.next().getKey();
+            if (DeviceOrder.mentions(k, dev, aliases)) {
+                it.remove();
+                continue;
+            }
+            if (oldName != null && !oldName.trim().isEmpty()
+                    && !oldName.trim().equals(dev.name)) {
+                SimDevice probe = new SimDevice();
+                probe.name = oldName;
+                if (DeviceOrder.mentions(k, probe, aliases)) it.remove();
+            }
+        }
+        // 加入输入框里这台设备的新键
+        String raw = defaultField.getText() == null ? "" : defaultField.getText().toString();
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int eq = s.indexOf('=');
+            if (eq <= 0 || eq >= s.length() - 1) continue;
+            String a = s.substring(0, eq).trim();
+            String b = s.substring(eq + 1).trim();
+            if (!a.isEmpty() && !b.isEmpty()) all.put(a, b);
+        }
+        if (!VoiceRuleStore.saveDefaults(this, all)) {
+            toast("默认指令保存失败（配置未就绪），设备其它改动已保存");
+        }
     }
 
     /** 子设备才有「父网关」这一栏，WiFi 独立设备留着只会让人误填。*/
@@ -1012,6 +1440,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
         if (UiBackend.save(this, cfg)) {
             commitAliases(aliasOriginalName);
+            commitDefaults(aliasOriginalName);
             Toast.makeText(this, R.string.msg_saved, Toast.LENGTH_SHORT).show();
             setResult(RESULT_OK);
             finish();

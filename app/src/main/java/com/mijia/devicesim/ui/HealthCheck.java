@@ -90,16 +90,19 @@ public final class HealthCheck {
         Result r = new Result();
         if (cfg == null) cfg = ConfigRepository.current();
 
-        // ① 模块是否真的在跑：自挂探针 + 米家进程报告，两个信号分开说
+        // ① 模块是否真的在跑：以米家进程报告为准。
+        // v343：不再拿自挂探针（moduleActive / 勾选自身）当依据——LSPosed 模块不能勾选
+        // 自身作用域，那个探针恒为 false，勾选自身对注入/语音毫无作用。真正生效看
+        // 米家进程有没有载入模块（host），语音那路单独在下面按流水显示。
         boolean self = UiBackend.moduleActive();
         boolean host = UiBackend.hostInjected(ctx);
         if (self || host) {
             r.checks.add(new Check(OK, "模块已生效",
-                    (self ? "框架已给本模块下钩子" : "框架未勾模块自身（不影响注入）")
-                            + "；米家进程" + (host ? "已载入模块" : "暂无报告，重启米家后更新"), null));
+                    "米家进程" + (host ? "已载入模块，配置/注入可用" : "暂无报告，重启米家后更新；小爱语音独立按流水判定"),
+                    null));
         } else {
             r.checks.add(new Check(FAIL, "模块未生效",
-                    "LSPosed 里启用本模块、勾选米家，然后重启米家。", "restart"));
+                    "LSPosed 里启用本模块、勾选米家（和小爱同学），然后重启米家。", "restart"));
         }
 
         // ② Provider：读写配置的总通道

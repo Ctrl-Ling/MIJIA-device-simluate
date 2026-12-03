@@ -4,31 +4,27 @@
   Last Modified By: Ctrl-Ling
   Last Modified At: 2026-11-18 15:37:13 +08:00
 -->
+<!--
+  v342：按用户要求恢复 v334 之前更早的样式——⋮ 直接弹出系统菜单列表，逐行排列。
+  选项用当前精简后的这一套：设备库/生成语音指令表不在菜单里，「体检与调试」合并为一项，
+  「使用说明」与「关于」合并为一项，「重启小爱和米家」按用户说法改名。
+-->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:id="@+id/menu_more_switches"
-        android:title="@string/action_more_switches" />
+        android:id="@+id/menu_view_voice"
+        android:title="语音指令表" />
+    <item
+        android:id="@+id/menu_health"
+        android:title="体检与调试" />
     <item
         android:id="@+id/menu_ha_settings"
         android:title="HA 连接设置" />
     <item
-        android:id="@+id/menu_model_library"
-        android:title="@string/title_model_library" />
-    <item
-        android:id="@+id/menu_health"
-        android:title="一键体检" />
-    <item
-        android:id="@+id/menu_debug"
-        android:title="@string/title_debug_panel" />
-    <item
-        android:id="@+id/menu_view_voice"
-        android:title="查看语音指令表" />
-    <item
-        android:id="@+id/menu_gen_voice"
-        android:title="生成语音指令表" />
+        android:id="@+id/menu_more_switches"
+        android:title="@string/action_more_switches" />
     <item
         android:id="@+id/menu_restart_apps"
-        android:title="重启小爱/米家" />
+        android:title="重启小爱和米家" />
     <item
         android:id="@+id/menu_import_config"
         android:title="@string/action_import" />
@@ -42,9 +38,6 @@
         android:id="@+id/menu_export_clipboard"
         android:title="剪贴板导出" />
     <item
-        android:id="@+id/menu_usage"
-        android:title="@string/action_usage" />
-    <item
-        android:id="@+id/menu_about"
-        android:title="@string/action_about" />
+        android:id="@+id/menu_usage_about"
+        android:title="使用说明与关于" />
 </menu>
