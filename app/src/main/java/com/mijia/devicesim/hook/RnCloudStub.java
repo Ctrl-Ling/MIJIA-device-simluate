@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 19:02:06 +08:00
+ * Last Modified At: 2026-12-03 15:50:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -71,6 +71,9 @@ public final class RnCloudStub {
     private static final String PATH_SETTING_GET = "/v2/device/getsettingv2";
     /** 设备设置写。*/
     private static final String PATH_SETTING_SET = "/device/setsetting";
+    /** 新架构（spec 门锁，如 4 Pro）用户/凭证云端存储的键（UserManager 里叫 cloudKeyUsers/Operations）。*/
+    private static final String KEY_STD_LOCK_USERS = "prop.s_stdLockSync.users";
+    private static final String KEY_STD_LOCK_OPS = "prop.s_stdLockSync.operations";
     /** 旧架构门锁的用户组云端存储读（{@code getThirdUserConfigsForOneKey}）。*/
     private static final String PATH_THIRD_USER_GET = "/user/get_third_user_config";
     /** 同上，写回（{@code setThirdUserConfigsForOneKey}）。*/
@@ -197,6 +200,14 @@ public final class RnCloudStub {
                         String key = keys.optString(k, "");
                         if (key.isEmpty() || props.has(key)) continue;
                         String value = sProps.get(did + "|" + key);
+                        if (value == null && isSimLockDid(did)) {
+                            // 新架构门锁（4 Pro 等）把「用户/凭证」放在云端 prop.s_stdLockSync.*：
+                            // 假设备云端没有 → users 为空 → 首页永远「请添加用户 / 无法上锁」。
+                            // 没被插件写过时补一份默认管理员（uid 0 = Owner）+ 1 条密码凭证，
+                            // 页面按真机语义显示已有用户；插件后续写入仍以 sProps 里的为准。
+                            if (KEY_STD_LOCK_USERS.equals(key)) value = defaultStdLockUsers();
+                            else if (KEY_STD_LOCK_OPS.equals(key)) value = defaultStdLockOperations();
+                        }
                         if (value != null) props.put(key, value);
                     }
                 }
@@ -579,9 +590,56 @@ public final class RnCloudStub {
         }
     }
 
+    /**
+     * 新架构门锁（4 Pro）默认用户表，键是 uid：
+     * <pre>{"0":{"uid":0,"type":0,...}}</pre>
+     * type 0 对应 spec 里 user-type 的 {@code Owner}，插件 {@code hasOwner()} 就是按它判的。
+     */
+    private static String defaultStdLockUsers() {
+        try {
+            long now = System.currentTimeMillis() / 1000;
+            JSONObject owner = new JSONObject();
+            owner.put("uid", 0);
+            owner.put("type", 0);
+            owner.put("code", 0);
+            owner.put("name", "我");
+            owner.put("avatar", "custom");
+            owner.put("time", now);
+            JSONObject users = new JSONObject();
+            users.put("0", owner);
+            return users.toString();
+        } catch (Throwable t) {
+            Log.w("RN 默认用户拼装失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
+    /**
+     * 新架构门锁默认凭证表，键是 oid：{@code {"1":{"uid":0,"oid":1,"method":3,...}}}。
+     * method 3 = spec 里 operation-method 的 {@code PassWord}；插件把它当分组键，
+     * 只要 Owner 名下有任意一条凭证，首页就不会再顶「请添加用户」。
+     */
+    private static String defaultStdLockOperations() {
+        try {
+            long now = System.currentTimeMillis() / 1000;
+            JSONObject pwd = new JSONObject();
+            pwd.put("uid", 0);
+            pwd.put("oid", 1);
+            pwd.put("method", 3);
+            pwd.put("code", 0);
+            pwd.put("name", "密码 01");
+            pwd.put("time", now);
+            JSONObject ops = new JSONObject();
+            ops.put("1", pwd);
+            return ops.toString();
+        } catch (Throwable t) {
+            Log.w("RN 默认凭证拼装失败: " + HookUtil.shortMsg(t));
+            return null;
+        }
+    }
+
     /** 默认用户：1 个管理员，带 1 个开锁密码；结构与插件自己写回来的 deviceData 一致。*/
-    private static String defaultLockUserData(String model) throws Exception {
-        JSONObject password = new JSONObject();
+    private static String defaultLockUserData(String model) throws Exception {        JSONObject password = new JSONObject();
         password.put("groupId", 1);
         password.put("id", 1);
         password.put("name", "密码 01");
