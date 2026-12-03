@@ -318,6 +318,21 @@ public final class ConfigChannel {
         }
     }
 
+    /**
+     * v363：喊一嗓子让所有米家进程重读 state.json。
+     * HA 回写状态机后，卡片 Bean 登记在主进程、回写常发生在插件进程，两进程内存不共享；
+     * 各进程的 DeviceStateStore 都挂了 state 的 ContentObserver，收到通知就重载状态机
+     * 并对齐本进程的卡片 Bean（见 DeviceStateStore.observeStateChanges / reloadFromSource）。
+     * 值相等那次 applyRemote 不写盘，靠这一嗓子把跨进程对齐补上。
+     */
+    public static void notifyStateChanged(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getContentResolver().notifyChange(uri(Consts.PATH_STATE), null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /* ---------- 米家侧删除墓碑 / 属性历史 ---------- */
 
     /** 米家侧删除的模拟设备 did 列表（JSON 数组）；没有返回 null。*/

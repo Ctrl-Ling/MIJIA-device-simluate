@@ -94,9 +94,6 @@ public class MainActivity extends AppCompatActivity {
     private SimConfig cfg;
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
     private String pendingBlankDid;
-    /** 顶部状态块是否展开；记在 SharedPreferences 里，下次进来还是你上次的姿势。*/
-    private boolean statusExpanded;
-    private static final String PREF_STATUS_OPEN = "status_open";
     /** 顶部三块（状态 / 设备库 / 总开关）是否还摆着；往下翻列表就收起，往上翻再放回来。*/
     private boolean topExpanded = true;
     /** 顶部三块的收/放过渡；正在跑时再触发会先取消旧的，别让两次动画互相抢高度。*/
@@ -194,22 +191,18 @@ public class MainActivity extends AppCompatActivity {
         });
 
         b.btnAdd.setOnClickListener(v -> addBlank());
+        b.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
         b.btnOpenLibrary.setOnClickListener(v ->
                 startActivity(new Intent(MainActivity.this, ModelLibraryActivity.class)));
         b.btnSortName.setOnClickListener(v -> toggleSort(1));
         b.btnSortTime.setOnClickListener(v -> toggleSort(2));
         updateSortButtons();   // 开局不排序：两颗都是空闲态，列表就是配置里存的原顺序
 
-        statusExpanded = getPreferences(MODE_PRIVATE).getBoolean(PREF_STATUS_OPEN, false);
+        // 状态块固定展开、不可折叠（v371 起去掉折叠头与顶部留白），无需读展开偏好。
         applyStatusExpanded();
         // 顶部三块的手动收放：薄箭头条常驻，展开/收起只翻箭头方向，不换位置
         syncTopToggle();
         b.btnToggleTop.setOnClickListener(v -> setTopExpanded(!topExpanded));
-        b.statusHeader.setOnClickListener(v -> {
-            statusExpanded = !statusExpanded;
-            applyStatusExpanded();
-            getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_STATUS_OPEN, statusExpanded).apply();
-        });
         b.switchInject.setOnCheckedChangeListener((v, checked) -> {
             if (cfg == null || cfg.injectEnabled == checked) return;
             cfg.injectEnabled = checked;
@@ -284,16 +277,10 @@ public class MainActivity extends AppCompatActivity {
         refreshStatus();
     }
 
-    /** 收起时只留一行「生效状态 + 设备数」，展开才铺完整诊断；箭头跟着翻。
-     *  背景也跟着换：收起是 40dp 药丸（99dp 全圆角），展开是多行文字用的 26dp 卡片，
-     *  底色和 1dp 描边两态一模一样，只有圆角变。*/
+    /** 状态块固定展开：始终显示四行诊断 + 面板底。折叠头已随布局一起移除。*/
     private void applyStatusExpanded() {
-        b.statusText.setVisibility(statusExpanded ? View.VISIBLE : View.GONE);
-        b.statusCard.setBackgroundResource(statusExpanded
-                ? R.drawable.bg_glass_pill_panel : R.drawable.bg_glass_pill);
-        b.statusToggle.setText(statusExpanded ? R.string.status_arrow_open : R.string.status_arrow_closed);
-        b.statusHeader.setContentDescription(getString(statusExpanded
-                ? R.string.action_collapse_status : R.string.action_expand_status));
+        b.statusText.setVisibility(View.VISIBLE);
+        b.statusCard.setBackgroundResource(R.drawable.bg_glass_pill_panel);
     }
 
     /* ---------- 顶部三块的收放 ---------- */
@@ -388,27 +375,46 @@ public class MainActivity extends AppCompatActivity {
         boolean installed = UiBackend.targetInstalled(this);
 
         StringBuilder sb = new StringBuilder();
-        // 三条通路分别点名，不再用一个笼统的「框架生效：是/否」误导：
-        // 模块自身钩子 / 米家注入 / 小爱语音，各有各的作用域，任一活着就是好用的。
-        sb.append("模块：").append(active ? "已生效" : "未生效")
-                .append("　Provider：").append(Labels.okFail(this, provider))
-                .append("　米家：").append(installed ? "已安装" : "未安装").append('\n');
-        // v343：不再显示「LSPosed 未勾自身」——LSPosed 模块不能勾选自身作用域，
-        // 自挂探针恒为 false，勾选自身对注入/语音毫无作用，显示它只会误导。
-        // 是否生效以「米家注入」和「小爱语音」两路实际信号为准。
-        sb.append("米家注入：").append(host ? "生效" : "未生效（重启米家）").append('\n');
-        sb.append("小爱语音：").append(voiceAlive ? ("生效（" + voiceN + " 条）")
-                : "未抓到（勾小爱作用域）").append('\n');
-        sb.append("设备：").append(cfg.size()).append(" 台（启用 ")
-                .append(cfg.enabledDevices().size()).append("）　保存：")
+        // 第一行：模块 / 米家 / 小爱语音三路是否生效。
+        // 全生效时并列一行；任一未生效就三路各占一行。
+        // 未生效原因保持今日调整前的原文：米家「重启米家」、小爱「勾小爱作用域」，
+        // 模块这一路本来就不带括号原因——只有米家新增一个「未安装米家」的判断：
+        // 根本没装目标 App 才是「未安装米家」，装了但没上报仍是「重启米家」。
+        String mijiaState;
+        if (host) {
+            mijiaState = "已生效";
+        } else if (!installed) {
+            mijiaState = "未生效（未安装米家）";
+        } else {
+            mijiaState = "未生效（重启米家）";
+        }
+        boolean allOk = active && host && voiceAlive;
+        if (allOk) {
+            sb.append("模块：已生效　米家：已生效　小爱语音：已生效");
+        } else {
+            sb.append("模块：").append(active ? "已生效" : "未生效");
+            sb.append('\n').append("米家：").append(mijiaState);
+            sb.append('\n').append("小爱语音：")
+                    .append(voiceAlive ? "已生效（" + voiceN + " 条）" : "未生效（勾小爱作用域）");
+        }
+
+        // 第二行：当前设备 / 启用数 / 保存时间
+        sb.append('\n').append("当前设备 ").append(cfg.size()).append(" 台（启用 ")
+                .append(cfg.enabledDevices().size()).append(" 台）　保存时间：")
                 .append(UiBackend.timeText(cfg.updatedAt));
-        if (!installed) sb.append('\n').append(getString(R.string.msg_not_installed));
+
+        // 第三行：本机模块版本；只有与米家进程 Hook 版本不一致时才提示重启（细节在 UiBackend）
+        sb.append('\n').append(UiBackend.localVersionLine(this));
+
+        // 第四行：米家侧上报（字段不变，排版改成缩进对齐）
+        sb.append('\n').append(UiBackend.hostReportLine(this));
+
+        // 异常兜底提示：只在真出问题时追加，正常状态保持干净的四行。
+        // 「未安装米家」已经并进第一行的括号里，不再单独占一行重复说。
         if (!active) sb.append('\n').append("未生效：LSPosed 启用本模块，勾小爱/米家后重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
-        sb.append('\n').append(UiBackend.hostStatus(this));
         b.statusText.setText(sb.toString());
-        b.statusSummary.setText((active ? "已生效" : "未生效") + "　" + cfg.size() + " 台设备");
 
         // 计数只留一个比值：分母 = 配置里的全部设备，分子 = 真会注入的（启用且型号有效）。
         // 以前写成「列表 N 台 · 注入 M 台」，两个数并排还得自己减，现在一眼看完。
@@ -692,6 +698,29 @@ public class MainActivity extends AppCompatActivity {
     private int dp(int v) {
         return Math.round(android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * 首页「打开米家」：只做字面意思——用系统 launch intent 把米家拉起来。
+     * Manifest 里已声明 <queries package="com.xiaomi.smarthome">，Android 11+ 包可见性没问题。
+     * 没装米家或系统没有可启动入口时给个 Toast，不抛异常、不改配置。
+     */
+    private void openMijiaApp() {
+        Intent launch = null;
+        try {
+            launch = getPackageManager().getLaunchIntentForPackage("com.xiaomi.smarthome");
+        } catch (Exception ignored) {
+        }
+        if (launch == null) {
+            Toast.makeText(this, "未找到米家 App", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+        } catch (Exception e) {
+            Toast.makeText(this, "打开米家失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     /* ---------- 增删改 ---------- */

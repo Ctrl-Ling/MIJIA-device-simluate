@@ -9,6 +9,7 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MijiaIcons;
@@ -211,6 +212,10 @@ public final class DeviceBeanFactory {
         } catch (Throwable t) {
             Log.v("extra 构造失败: " + t);
         }
+
+        // v361：让 HA 回写能就地刷新首页卡片。DeviceBeanMirror 只持有弱引用，
+        // 米家释放 Bean 后自动消失；登记失败不影响 Bean 本身。
+        DeviceBeanMirror.register(cfg.did, bean);
     }
 
     private static Bundle propBundle(Context ctx, SimDevice cfg, MiotSpec spec) {

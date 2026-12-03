@@ -492,7 +492,15 @@ public final class HealthCheck {
             }
             o.put("meta", meta);
             o.put("config", new JSONObject(configJson));
+            // v364：原「实时调试包」合并进诊断包。多带三份它独有的字段：
+            // state = 状态机快照（判断「配置初值 true 但状态机 false」这类三处不一致，缺它无法定位）；
+            // report/callLog 下面已有，导出一份就够，不用再分别导两个文件。
+            String stateJson = ConfigChannel.readState(ctx);
+            o.put("state", new JSONObject(stateJson == null || stateJson.trim().isEmpty()
+                    ? "{}" : stateJson));
             o.put("hookReport", new JSONObject(UiBackend.readReport(ctx)));
+            // 调试包里这份叫 report，保留同名字段，兼容以前按 report 取数的人/脚本。
+            o.put("report", new JSONObject(UiBackend.readReport(ctx)));
             o.put("callLog", new JSONArray(UiBackend.readCallLog(ctx)));
             String voice = null;
             try {

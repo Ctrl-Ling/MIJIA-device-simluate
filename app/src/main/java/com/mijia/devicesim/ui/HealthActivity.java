@@ -90,8 +90,9 @@ public class HealthActivity extends AppCompatActivity {
         run.setOnClickListener(v -> startCheck());
         Button debug = button("实时调试");
         debug.setOnClickListener(v -> startActivity(new Intent(this, DebugActivity.class)));
-        Button dump = button("诊断包");
-        dump.setOnClickListener(v -> dumpLauncher.launch("mijia-devicesim-health-" + UiBackend.stamp() + ".json"));
+        // v364：原「实时调试包」已合并进来，按钮统一叫「导出诊断包」，一份文件带全部字段。
+        Button dump = button("导出诊断包");
+        dump.setOnClickListener(v -> dumpLauncher.launch("mijia-devicesim-diagnostic-" + UiBackend.stamp() + ".json"));
         LinearLayout.LayoutParams rp = weight(1f);
         rp.rightMargin = dp(4);
         bar.addView(run, rp);
@@ -259,7 +260,7 @@ public class HealthActivity extends AppCompatActivity {
         if (redact) json = HealthCheck.redactConfig(json);
         String bundle = HealthCheck.diagnosticBundle(this, json, redact);
         boolean ok = UiBackend.writeText(this, uri, bundle);
-        toast(ok ? "诊断包已导出" : "导出失败");
+        toast(ok ? "诊断包已导出（含实时调试数据）" : "导出失败");
     }
 
     // ---------- UI 辅助 ----------

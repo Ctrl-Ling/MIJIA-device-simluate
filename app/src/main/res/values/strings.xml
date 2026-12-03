@@ -32,6 +32,7 @@
     <string name="title_debug_panel">实时调试</string>
 
     <string name="action_add">新增设备</string>
+    <string name="action_open_mijia">打开米家</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="action_copy">复制</string>
@@ -89,6 +90,7 @@
 
     <!-- ===== 界面文案（Phase 2B）===== -->
     <string name="status_placeholder">状态检测中…</string>
+    <string name="status_summary">运行状态</string>
     <string name="count_placeholder">—</string>
     <string name="label_master_switch">总开关：向米家注入模拟设备</string>
     <string name="action_more_switches">更多开关</string>

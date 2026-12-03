@@ -10,6 +10,7 @@ import android.content.Context;
 
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -29,6 +30,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -228,6 +231,29 @@ public final class HaBridge {
     private static volatile long sLastPoll;
     private static volatile boolean sInited;
     private static volatile boolean sPollLogged;
+    /** v361：同一个 HA 拉取只允许一个在飞，避免前台+返回首页两个触发点并发打 HA。*/
+    private static final java.util.concurrent.atomic.AtomicBoolean sPolling =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean sRefreshQueued =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** 两个触发点常常几乎同时到来（关详情页→首页恢复），700ms 内只真正拉一次。 */
+    private static final long MANUAL_GAP_MS = 700L;
+    private static volatile long sLastManual;
+
+    /**
+     * v362：本地刚写过的值，短时间内不许 HA 的旧状态把它盖回去。
+     * 典型现象：点开→HA 还没更新→轮询读到旧 off→本地被改回 off→再点又是"开"。
+     */
+    private static final class EchoGuard {
+        final Object value;
+        final long expireAt;
+        EchoGuard(Object value, long expireAt) {
+            this.value = value;
+            this.expireAt = expireAt;
+        }
+    }
+    private static final Map<String, EchoGuard> sLocalWrites = new ConcurrentHashMap<>();
+    private static final long ECHO_GUARD_MS = 4000L;
 
     /** Called once from XposedEntry.bootstrap(). */
     public static void init(Context ctx) {
@@ -310,10 +336,52 @@ public final class HaBridge {
         long now = System.currentTimeMillis();
         if (now - sLastPoll < sPollMs) return;
         sLastPoll = now;
+        doPoll(ctx, "poll", false);
+    }
+
+    /**
+     * v361：页面生命周期触发的「立即同步 HA」。与轮询不同，这个入口
+     * <ol>
+     *   <li>无视 sPollMs 节流（用户从详情页回到首页/App 回前台，就是要立刻看到新状态）；</li>
+     *   <li>700ms 内合并重复触发，两个触发点不会把 HA 打两遍；</li>
+     *   <li>每次都在调用流水里留一行 REFRESH/原因，导出诊断可见同步确实发生过。</li>
+     * </ol>
+     * 调用方在米家主线程，网络仍在 HA 线程池里跑，不会卡 UI。
+     */
+    public static void refreshNow(Context ctx, String reason) {
+        reloadConfigIfChanged();
+        if (!ready()) {
+            recordHa(ctx, null, "", "REFRESH/" + reason, "HA 未配置或未启用", 0L, "GET /api/states");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - sLastManual < MANUAL_GAP_MS) return;
+        sLastManual = now;
+        doPoll(ctx, reason == null ? "manual" : reason, true);
+    }
+
+    /** 把真正的 GET 串行化；manual=true 时无论成功失败都留一行诊断。 */
+    private static void doPoll(final Context ctx, final String reason, final boolean manual) {
+        if (!sPolling.compareAndSet(false, true)) {
+            if (manual) sRefreshQueued.set(true); // 上一次还没回来，完了再补一次
+            return;
+        }
         execute(new Runnable() {
             @Override
             public void run() {
-                pollNow(ctx);
+                long t0 = System.currentTimeMillis();
+                int changed = -1;
+                try {
+                    changed = pollNow(ctx, reason);
+                } finally {
+                    sPolling.set(false);
+                    if (manual) {
+                        recordHa(ctx, null, "", "REFRESH/" + reason,
+                                changed < 0 ? "拉取失败" : "changed=" + changed + " 项",
+                                System.currentTimeMillis() - t0, "GET /api/states");
+                    }
+                    if (sRefreshQueued.getAndSet(false)) doPoll(ctx, "queued", true);
+                }
             }
         });
     }
@@ -330,9 +398,61 @@ public final class HaBridge {
         }
     }
 
+    /* ---------- v362：本地写入 vs HA 回读的防抖闸 ---------- */
+
+    private static void markLocalWrite(String did, String key, Object value) {
+        if (did == null || key == null || value == null) return;
+        try {
+            sLocalWrites.put(did + "|" + key,
+                    new EchoGuard(value, System.currentTimeMillis() + ECHO_GUARD_MS));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
+     * HA 一旦追上了（值相同）就立刻撤掉保护，后续真实变化照常回写。
+     */
+    private static boolean staleEcho(String did, String key, Object haValue) {
+        if (did == null || key == null) return false;
+        String slot = did + "|" + key;
+        EchoGuard g = sLocalWrites.get(slot);
+        if (g == null) return false;
+        long now = System.currentTimeMillis();
+        if (now > g.expireAt) {
+            sLocalWrites.remove(slot, g);
+            return false;
+        }
+        if (sameValue(g.value, haValue)) {
+            sLocalWrites.remove(slot, g);
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean sameValue(Object a, Object b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return true;
+        Boolean ba = asBoolean(a);
+        Boolean bb = asBoolean(b);
+        if (ba != null && bb != null) return ba.equals(bb);
+        try {
+            return Math.abs(((Number) a).doubleValue() - ((Number) b).doubleValue()) < 0.0001d;
+        } catch (Throwable ignored) {
+            return String.valueOf(a).equalsIgnoreCase(String.valueOf(b));
+        }
+    }
+
+    /** 回写前过一道防抖闸：本地刚改过而 HA 还是旧值就跳过，避免把用户操作吞掉。 */
+    private static boolean applyRemoteSafe(Context ctx, SimDevice dev, String key, Object value) {
+        if (staleEcho(dev.did, key, value)) return false;
+        DeviceStateStore.applyRemote(ctx, dev.did, key, value);
+        return true;
+    }
+
     /* ---------- HA -> Mi Home ---------- */
 
-    private static void pollNow(Context ctx) {
+    private static int pollNow(Context ctx, String reason) {
         HttpURLConnection conn = null;
         try {
             conn = open("GET", "/api/states", null);
@@ -340,7 +460,7 @@ public final class HaBridge {
             if (code != 200) {
                 Log.w(TAG + " GET /api/states -> " + code);
                 recordHa(ctx, null, "", "GET /api/states", "HTTP " + code, 0L);
-                return;
+                return -1;
             }
             String body = readAll(conn.getInputStream());
             JSONArray states = new JSONArray(body);
@@ -357,6 +477,7 @@ public final class HaBridge {
             }
             SimConfig cfg = ConfigRepository.current();
             int changed = 0;
+            java.util.Set<String> changedDids = new java.util.HashSet<>();
             for (SimDevice dev : cfg.enabledDevices()) {
                 java.util.List<Rule> rules = rulesOf(dev);
                 if (!rules.isEmpty()) {
@@ -383,8 +504,9 @@ public final class HaBridge {
                                 }
                             }
                             if (miVal == null) continue;
-                            DeviceStateStore.applyRemote(ctx, dev.did, r.prop, miVal);
+                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal)) continue;
                             changed++;
+                            changedDids.add(dev.did);
                             continue;
                         }
                         // 枚举规则：HA 返回的是字符串（如 heat），反查成米家整数（如 5）再写状态机
@@ -397,8 +519,9 @@ public final class HaBridge {
                             double n = ((Number) value).doubleValue() - r.numOffset;
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
-                        DeviceStateStore.applyRemote(ctx, dev.did, r.prop, value);
+                        if (!applyRemoteSafe(ctx, dev, r.prop, value)) continue;
                         changed++;
+                        changedDids.add(dev.did);
                     }
                 } else {
                     // 兼容旧的单映射配置
@@ -410,14 +533,24 @@ public final class HaBridge {
                     if (value == null) continue;
                     String key = dev.extra.get(K_PROP);
                     if (key == null || key.trim().isEmpty()) key = "2:1";
-                    DeviceStateStore.applyRemote(ctx, dev.did, key.trim(), value);
+                    if (!applyRemoteSafe(ctx, dev, key.trim(), value)) continue;
                     changed++;
+                    changedDids.add(dev.did);
                 }
             }
-            if (changed > 0) Log.v(TAG + " HA 状态回写 " + changed + " 项");
+            // v361：HA 改了值之后，首页卡片的 Bean 是造列表时一次性填的，
+            // 只改状态机米家看不到；把快照就地写回还活着的 Bean，返回首页即可见。
+            for (String did : changedDids) {
+                SimDevice d = device(did);
+                if (d == null) continue;
+                DeviceBeanMirror.scheduleRefresh(ctx, did, d, SpecRepository.forModelOnline(ctx, d.model));
+            }
+            if (changed > 0) Log.v(TAG + " HA 状态回写 " + changed + " 项 (" + reason + ")");
+            return changed;
         } catch (Throwable t) {
             Log.e(TAG + " 拉取 HA 状态失败", t);
             recordHa(ctx, null, "", "GET /api/states", "异常 " + brief(t), 0L);
+            return -1;
         } finally {
             close(conn);
         }
@@ -469,6 +602,8 @@ public final class HaBridge {
      */
     public static void onPropertyWritten(final Context ctx, final String did, final int siid, final int piid, final Object value) {
         final String slot = did + "|" + siid + ":" + piid;
+        // v362：本地值先立牌，接下来几秒 HA 回传的旧值不许覆盖它。
+        markLocalWrite(did, siid + ":" + piid, value);
         Integer prev = sWriteGen.get(slot);
         final int gen = prev == null ? 1 : prev + 1;
         sWriteGen.put(slot, gen);
@@ -746,7 +881,7 @@ public final class HaBridge {
                     if (code >= 200 && code < 300) {
                         Log.v(TAG + " HA 命令已下发 " + path + " " + payload);
                         sLastPoll = 0L;
-                        pollNow(ctx);
+                        doPoll(ctx, "cmd", false);
                     } else {
                         Log.w(TAG + " HA 命令失败 " + path + " -> " + code);
                     }
