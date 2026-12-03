@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 16:46:12 +08:00
+ * Last Modified At: 2026-12-03 12:28:30 +08:00
  */
 plugins {
     id 'com.android.application'
@@ -22,15 +22,16 @@ android {
     namespace 'com.mijia.devicesim'
     compileSdk 34
 
-    // v331：历史 APK（v302/v329）都用 Android 自带 debug keystore 签名。
-    // release 之前没配签名，编译出来是未签名的，覆盖安装会提示签名变化。
-    // 固定用同一份 keystore，保证以后 assembleRelease 也能直接覆盖装。
+    // v361：release 恢复用仓库内的 p12（keystore/mijia-sim-release-nopass.p12），
+    // 与上一个公开 release（tag `release`，v172）同一张证书（SHA-256 AF:BC:CE:…:71:42），
+    // 保证老用户能覆盖升级；debug 包仍由 AGP 默认 debug keystore 签名，互不影响。
+    // 无口令：keystore 由 openssl 生成，storepass / keypass 都是空串。
     signingConfigs {
         release {
-            storeFile file(System.getProperty("user.home") + "/.android/debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
+            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release-nopass.p12")
+            storePassword ""
+            keyAlias "mijia-sim"
+            keyPassword ""
         }
     }
 
