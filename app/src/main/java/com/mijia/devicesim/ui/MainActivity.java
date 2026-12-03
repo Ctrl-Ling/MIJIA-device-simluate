@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:17:10 +08:00
+ * Last Modified At: 2026-12-03 23:05:10 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -458,24 +458,6 @@ public class MainActivity extends AppCompatActivity {
 
     /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
 
-    private static final String[] HA_EXTRA_KEYS = {
-            "haMap",
-            "haEntityId", "haProp", "haOn", "haOff", "haAttr",
-            "haNumService", "haNumAttr", "haActionService", "haActionPayload"
-    };
-    private static final String[] HA_EXTRA_HINTS = {
-            "多实体映射 JSON 数组（一台设备控多个实体，见下方说明）",
-            "HA 实体 ID（必填），如 light.living_room",
-            "状态写到假设备的属性键，默认 2:1",
-            "开启服务，如 light.turn_on（留空自动按 domain 拼）",
-            "关闭服务，如 light.turn_off",
-            "从 HA attributes 取值的键，如 brightness",
-            "数值服务，如 light.turn_on",
-            "数值参数名，如 brightness",
-            "按钮动作服务，如 homeassistant.run_script",
-            "动作额外参数 JSON，如 {\"brightness_pct\":50}"
-    };
-
     /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
     private void showHaSettings() {
         if (cfg == null) return;
@@ -551,60 +533,6 @@ public class MainActivity extends AppCompatActivity {
                     cfg.haBaseUrl = "";
                     cfg.haToken = "";
                     cfg.haPollMs = 1500L;
-                    persist();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
-
-    /** 单台设备的 HA 映射：直接编辑 dev.extra，随同一份 config.json 生效。 */
-    private void showHaMapping(SimDevice dev) {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(6), dp(20), 0);
-        scroll.addView(box);
-
-        EditText[] fields = new EditText[HA_EXTRA_KEYS.length];
-        for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
-            String old = dev.extra == null ? null : dev.extra.get(HA_EXTRA_KEYS[i]);
-            int type = ("haMap".equals(HA_EXTRA_KEYS[i]))
-                    ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE)
-                    : InputType.TYPE_CLASS_TEXT;
-            fields[i] = haField(box, HA_EXTRA_KEYS[i], HA_EXTRA_HINTS[i], old, type);
-        }
-
-        TextView mapHelp = new TextView(this);
-        mapHelp.setTextSize(12f);
-        mapHelp.setTextColor(0xFF666666);
-        mapHelp.setPadding(0, dp(14), 0, dp(4));
-        mapHelp.setText("haMap 格式（一台设备控多个实体）：\n"
-                + "[{\"prop\":\"2:1\",\"entity\":\"switch.电源\"},"
-                + "{\"prop\":\"2:4\",\"entity\":\"climate.温控器\","
-                + "\"numService\":\"climate.set_temperature\",\"numAttr\":\"temperature\"},"
-                + "{\"prop\":\"2:2\",\"entity\":\"climate.温控器\",\"attr\":\"hvac_mode\","
-                + "\"numService\":\"climate.set_hvac_mode\",\"numAttr\":\"hvac_mode\","
-                + "\"enumMap\":\"2:cool,3:dry,4:fan_only,5:heat,6:auto\"},"
-                + "{\"prop\":\"4:7\",\"entity\":\"sensor.室温\"}]\n"
-                + "prop=米家属性(siid:piid)，entity=HA实体ID；"
-                + "布尔自动按 domain 拼 turn_on/off；数值填 numService+numAttr；"
-                + "枚举(模式/风速)再加 enumMap=\"米家整数:HA字符串,...\" 双向转换；"
-                + "只读实体加 \"read\":false 禁止回写。留空则用下面的单映射。");
-        box.addView(mapHelp);
-
-        new AlertDialog.Builder(this)
-                .setTitle("HA 映射 · " + dev.name)
-                .setView(scroll)
-                .setPositiveButton(R.string.action_save, (d, w) -> {
-                    for (int i = 0; i < HA_EXTRA_KEYS.length; i++) {
-                        String v = fields[i].getText().toString().trim();
-                        if (v.isEmpty()) dev.extra.remove(HA_EXTRA_KEYS[i]);
-                        else dev.extra.put(HA_EXTRA_KEYS[i], v);
-                    }
-                    persist();
-                })
-                .setNeutralButton("清空映射", (d, w) -> {
-                    for (String k : HA_EXTRA_KEYS) dev.extra.remove(k);
                     persist();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -800,13 +728,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showRowMenu(SimDevice d) {
+        // v382：HA 映射从长按菜单移到「编辑模拟设备 → HA 映射」卡片（带开关，和真设备转发互斥）
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.title_edit_device),
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
-                "HA 映射",
                 "真设备转发",
                 "属性历史",
                 "本地定时",
@@ -821,12 +749,10 @@ public class MainActivity extends AppCompatActivity {
                     else if (which == 4) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
                     } else if (which == 5) {
-                        showHaMapping(d);
-                    } else if (which == 6) {
                         showForwardMapping(d);
-                    } else if (which == 7) {
+                    } else if (which == 6) {
                         showHistory(d);
-                    } else if (which == 8) {
+                    } else if (which == 7) {
                         showTimers(d);
                     }
                 })

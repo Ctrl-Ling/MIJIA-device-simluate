@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-12 08:46:48 +08:00
+  Last Modified At: 2026-12-03 23:05:10 +08:00
 -->
 <!--
   外层不滚动：上面是表单 + 属性列表的滚动区（layout_weight=1），
@@ -138,9 +138,17 @@
                     android:text="@string/action_pick_model" />
             </LinearLayout>
 
-            <!-- 米家三方设备转发映射卡片（代码动态填充：选真设备 + 自动生成映射草稿） -->
+            <!-- 米家三方设备转发映射卡片（代码动态填充：开关 + 选真设备 + 自动生成映射草稿） -->
             <LinearLayout
                 android:id="@+id/forward_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
+
+            <!-- HA 映射卡片（v382：从长按菜单移到这里，开关控制 hook 是否生效；代码动态填充） -->
+            <LinearLayout
+                android:id="@+id/ha_container"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"

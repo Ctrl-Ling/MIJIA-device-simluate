@@ -1,6 +1,7 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-11-30 23:40:00 +08:00
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-03 23:05:10 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -77,9 +78,37 @@ public final class ForwardBridge {
         }
     }
 
-    /** 这台设备是否配了转发（extra 里有非空 forwardDid）。*/
-    public static boolean enabled(SimDevice dev) {
+    /** extra key：转发开关（"1" 开 / "0" 关）。老配置没有这个键时按「配了 forwardDid 即为开」推断。*/
+    public static final String K_FORWARD_ON = "forwardOn";
+
+    /**
+     * 这台设备的转发开关是否打开。
+     *
+     * <p>v382 起「真设备转发」和「HA 映射」是互斥功能：HA 侧开着时转发一律视为关，
+     * 免得同一台假设备同时往两个方向下发。UI 在打开一边时会自动关掉另一边，
+     * 这里再兜一层，防止手改 config.json 把两边同时打开。
+     */
+    public static boolean isOn(SimDevice dev) {
         if (dev == null || dev.extra == null) return false;
+        if (HaBridge.isDeviceSwitchOn(dev)) return false;
+        String flag = dev.extra.get(K_FORWARD_ON);
+        if (flag != null && !flag.trim().isEmpty()) {
+            return "1".equals(flag.trim()) || "true".equalsIgnoreCase(flag.trim());
+        }
+        String did = dev.extra.get(K_FORWARD_DID);
+        return did != null && !did.trim().isEmpty();
+    }
+
+    /** 写转发开关；不动 forwardDid / forwardMap，关掉再打开能接着用原来的配置。*/
+    public static void setOn(SimDevice dev, boolean on) {
+        if (dev == null) return;
+        if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+        dev.extra.put(K_FORWARD_ON, on ? "1" : "0");
+    }
+
+    /** 这台设备是否配了转发且开关打开。*/
+    public static boolean enabled(SimDevice dev) {
+        if (!isOn(dev)) return false;
         String did = dev.extra.get(K_FORWARD_DID);
         return did != null && did.trim().length() > 0;
     }

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:17:10 +08:00
+ * Last Modified At: 2026-12-03 23:07:47 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -39,6 +39,7 @@ import org.json.JSONObject;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.ForwardAligner;
 import com.mijia.devicesim.bridge.ForwardBridge;
+import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
@@ -95,9 +96,18 @@ public class DeviceEditActivity extends AppCompatActivity {
     private android.widget.LinearLayout fwdPickRow;
     private TextView fwdMapSummary;
     private EditText fwdMapField;
+    /** v382：卡片顶部的开关；关掉 = 转发 hook 不生效，下面的选择区整体收起。*/
+    private androidx.appcompat.widget.SwitchCompat fwdSwitch;
+    /** 开关下面的内容容器（简介 + 选设备 + 摘要）。*/
+    private LinearLayout fwdBody;
     /** 选中的真设备型号（对齐要用它的 spec），仅内存态；did/map 落在 dev.extra。*/
     private String fwdRealModel = "";
     private String fwdRealName = "";
+
+    /* v382：HA 映射卡片（从长按菜单搬来的） */
+    private androidx.appcompat.widget.SwitchCompat haSwitch;
+    private LinearLayout haBody;
+    private TextView haMapSummary;
 
     /* 语音别名卡片 */
     private EditText aliasField;
@@ -152,6 +162,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         fillIdentityFields();
         setupTypeSpinner();
         setupForwardCard();
+        setupHaCard();
         setupAliasCard();
         setupDefaultCard();
         setupButtons();
@@ -215,6 +226,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (dev.extra != null) {
             sb.append("fwdDid=").append(dev.extra.get(ForwardBridge.K_FORWARD_DID)).append('|');
             sb.append("fwdMap=").append(dev.extra.get(ForwardBridge.K_FORWARD_MAP)).append('|');
+            // v382：两个开关的显式标记与 haMap 都算「改过」，返回时才会提醒保存
+            sb.append("fwdOn=").append(dev.extra.get(ForwardBridge.K_FORWARD_ON)).append('|');
+            sb.append("haOn=").append(ForwardBridge.isOn(dev) ? "1" : "0")
+                    .append(HaBridge.isDeviceSwitchOn(dev) ? "1" : "0").append('|');
+            sb.append("haMap=").append(HaBridge.haMapOf(dev)).append('|');
         }
         sb.append("alias=").append(aliasField == null ? "" : aliasField.getText().toString()).append('|');
         sb.append("default=").append(defaultField == null ? "" : defaultField.getText().toString()).append('|');
@@ -345,6 +361,10 @@ public class DeviceEditActivity extends AppCompatActivity {
     /**
      * 动态构建「米家三方设备映射」卡片：选一台账号里真实存在的设备，自动对齐动作编号。
      * 配置落在 dev.extra 的 forwardDid / forwardMap，随 config.json 一起保存。
+     *
+     * <p>v382：卡片顶部改成开关。关掉后写 forwardOn=0，转发 hook 一律不生效，下面的
+     * 「选择真设备 / 对齐摘要 / 动作映射 JSON」整块收起；打开才恢复原来的样子。
+     * 和下方的 HA 映射互斥：打开转发会把 HA 开关关掉。
      */
     private void setupForwardCard() {
         // v353：绑定真实设备是全局开关项（功能面板 → 更多开关 → 全局开关），默认关闭。
@@ -353,17 +373,35 @@ public class DeviceEditActivity extends AppCompatActivity {
         SimConfig curCfg = UiBackend.config();
         boolean bindingOn = curCfg != null && curCfg.realDeviceBinding;
         b.forwardContainer.setVisibility(bindingOn ? View.VISIBLE : View.GONE);
-        b.fwdMapContainer.setVisibility(bindingOn ? View.VISIBLE : View.GONE);
-        if (!bindingOn) return;
+        if (!bindingOn) {
+            fwdSwitch = null;
+            fwdBody = null;
+            fwdMapField = null;
+            b.fwdMapContainer.setVisibility(View.GONE);
+            return;
+        }
 
-        android.widget.LinearLayout box = b.forwardContainer;
+        LinearLayout box = b.forwardContainer;
         box.removeAllViews();
 
+        // 标题 + 开关同一行
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("米家三方设备映射（可选）");
         title.setTextSize(15f);
         title.setTextColor(getColor(R.color.ink));
-        box.addView(title);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(title);
+        fwdSwitch = new androidx.appcompat.widget.SwitchCompat(this);
+        head.addView(fwdSwitch);
+        box.addView(head);
+
+        // 开关下面的正文
+        fwdBody = new LinearLayout(this);
+        fwdBody.setOrientation(LinearLayout.VERTICAL);
+        box.addView(fwdBody);
 
         TextView intro = new TextView(this);
         intro.setText("把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
@@ -371,7 +409,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         intro.setTextSize(12f);
         intro.setTextColor(getColor(R.color.ink_muted));
         intro.setPadding(0, dp(2), 0, dp(6));
-        box.addView(intro);
+        fwdBody.addView(intro);
 
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -395,13 +433,13 @@ public class DeviceEditActivity extends AppCompatActivity {
         fwdPickButton = pick;
         pick.setOnClickListener(v -> pickRealDevice());
         row.addView(pick);
-        box.addView(row);
+        fwdBody.addView(row);
 
         fwdMapSummary = new TextView(this);
         fwdMapSummary.setTextSize(12f);
         fwdMapSummary.setTextColor(getColor(R.color.ink_muted));
         fwdMapSummary.setPadding(0, dp(6), 0, dp(2));
-        box.addView(fwdMapSummary);
+        fwdBody.addView(fwdMapSummary);
 
         // 动作映射 JSON 挪到独立容器（XML 里位于「所属房间」下方），不再挤在转发卡片里
         android.widget.LinearLayout mapBox = b.fwdMapContainer;
@@ -442,6 +480,178 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         refreshForwardSummary(did, map);
+
+        // 开关初值：显式 forwardOn 优先，老配置（只有 forwardDid）也算开
+        filling = true;
+        fwdSwitch.setChecked(ForwardBridge.isOn(dev));
+        filling = false;
+        fwdSwitch.setOnCheckedChangeListener((v, checked) -> {
+            if (filling) return;
+            if (checked) {
+                // 互斥：HA 让位（UI 和存储一起关）
+                HaBridge.setDeviceSwitch(dev, false);
+                if (haSwitch != null) {
+                    filling = true;
+                    haSwitch.setChecked(false);
+                    filling = false;
+                }
+            }
+            ForwardBridge.setOn(dev, checked);
+            refreshMappingSections();
+            String curDid = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_DID);
+            String curMap = fwdMapField == null ? null : fwdMapField.getText().toString();
+            refreshForwardSummary(curDid, curMap);
+        });
+
+        refreshMappingSections();
+    }
+
+    /**
+     * v382：HA 映射卡片（原来在主页长按菜单里，现在搬到转发卡片下面）。
+     * 顶部开关控制 hook 是否生效；打开时下面才出现「HA 映射设置」按钮，
+     * 点开只编辑 haMap 这一个配置项。和真设备转发互斥。
+     */
+    private void setupHaCard() {
+        LinearLayout box = b.haContainer;
+        box.removeAllViews();
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("HA 映射（Home Assistant）");
+        title.setTextSize(15f);
+        title.setTextColor(getColor(R.color.ink));
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(title);
+        haSwitch = new androidx.appcompat.widget.SwitchCompat(this);
+        head.addView(haSwitch);
+        box.addView(head);
+
+        haBody = new LinearLayout(this);
+        haBody.setOrientation(LinearLayout.VERTICAL);
+        box.addView(haBody);
+
+        TextView intro = new TextView(this);
+        intro.setText("把模拟设备和 Home Assistant 实体双向映射：HA 改了会回写米家，"
+                + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。");
+        intro.setTextSize(12f);
+        intro.setTextColor(getColor(R.color.ink_muted));
+        intro.setPadding(0, dp(2), 0, dp(6));
+        haBody.addView(intro);
+
+        haMapSummary = new TextView(this);
+        haMapSummary.setTextSize(12f);
+        haMapSummary.setTextColor(getColor(R.color.ink_muted));
+        haMapSummary.setPadding(0, 0, 0, dp(6));
+        haBody.addView(haMapSummary);
+
+        Button settings = pillButton("HA 映射设置");
+        settings.setOnClickListener(v -> showHaMapDialog());
+        haBody.addView(settings, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        filling = true;
+        haSwitch.setChecked(HaBridge.isDeviceSwitchOn(dev));
+        filling = false;
+        haSwitch.setOnCheckedChangeListener((v, checked) -> {
+            if (filling) return;
+            if (checked) {
+                // 互斥：转发让位（UI 和存储一起关）
+                ForwardBridge.setOn(dev, false);
+                if (fwdSwitch != null) {
+                    filling = true;
+                    fwdSwitch.setChecked(false);
+                    filling = false;
+                }
+            }
+            HaBridge.setDeviceSwitch(dev, checked);
+            refreshMappingSections();
+        });
+
+        refreshMappingSections();
+    }
+
+    /** 按两个开关的当前值刷新：正文显隐、动作映射框显隐、HA 摘要。*/
+    private void refreshMappingSections() {
+        SimConfig curCfg = UiBackend.config();
+        boolean bindingOn = curCfg != null && curCfg.realDeviceBinding;
+        boolean fwdOn = bindingOn && fwdSwitch != null && fwdSwitch.isChecked() && ForwardBridge.isOn(dev);
+        boolean haOn = haSwitch != null && haSwitch.isChecked() && HaBridge.isDeviceSwitchOn(dev);
+
+        if (fwdBody != null) fwdBody.setVisibility(fwdOn ? View.VISIBLE : View.GONE);
+        b.fwdMapContainer.setVisibility(fwdOn && fwdMapField != null ? View.VISIBLE : View.GONE);
+        if (haBody != null) haBody.setVisibility(haOn ? View.VISIBLE : View.GONE);
+
+        if (haMapSummary != null) {
+            String raw = HaBridge.haMapOf(dev);
+            int n = 0;
+            if (!raw.trim().isEmpty()) {
+                try { n = new JSONArray(raw).length(); } catch (Throwable ignored) { }
+            }
+            if (n == 0) {
+                haMapSummary.setText("还没有映射：点下面按钮填 haMap（Home Assistant 实体和属性的对应表）。");
+            } else {
+                haMapSummary.setText("已配置 " + n + " 条映射；打开开关并保存后生效。");
+            }
+        }
+    }
+
+    /**
+     * v382：HA 映射配置弹窗 —— 按用户要求只保留第一个配置项 haMap，
+     * 其余单映射字段（haEntityId/haProp/haOn/haOff/…）不再展示。
+     * 文本直接写回 dev.extra，页面点「保存」时才落盘。
+     */
+    private void showHaMapDialog() {
+        EditText field = new EditText(this);
+        field.setTextSize(12f);
+        field.setMinLines(4);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        field.setText(HaBridge.haMapOf(dev));
+        field.setHint("[{\"prop\":\"2:1\",\"entity\":\"light.xxx\",\"on\":\"light.turn_on\","
+                + "\"off\":\"light.turn_off\"}]");
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView help = new TextView(this);
+        help.setText("haMap：JSON 数组，每项一条映射。常用字段：prop（米家 siid:piid）、"
+                + "entity（HA 实体 id）、attr（读哪个属性，默认 state）、on/off（开关服务）、"
+                + "numService/numAttr（数值下发）、actionService/actionPayload（动作）。");
+        help.setTextSize(11f);
+        help.setTextColor(getColor(R.color.ink_muted));
+        help.setPadding(0, 0, 0, dp(6));
+        wrap.addView(help);
+        wrap.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(this)
+                .setTitle("HA 映射设置（haMap）")
+                .setView(wrap)
+                .setPositiveButton("保存", (d, w) -> {
+                    String text = field.getText().toString().trim();
+                    if (!text.isEmpty()) {
+                        try {
+                            new JSONArray(text);
+                        } catch (Throwable t) {
+                            toast("haMap 不是合法的 JSON 数组，先别保存");
+                            return;
+                        }
+                    }
+                    HaBridge.setHaMap(dev, text);
+                    refreshMappingSections();
+                    toast(text.isEmpty() ? "已清空 HA 映射（保存页面后生效）"
+                            : "HA 映射已写入（保存页面后生效）");
+                })
+                .setNeutralButton("清空映射", (d, w) -> {
+                    HaBridge.setHaMap(dev, "");
+                    refreshMappingSections();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 跟 XML 里 @style/Widget.MijiaSim.Button.Pill 一致的药丸按钮：代码构建不能靠 defStyleAttr 指 style。 */

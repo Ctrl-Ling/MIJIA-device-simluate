@@ -3,6 +3,10 @@
  * Drop-in addition: no changes to SimConfig / SimDevice / UI are required.
  * HA mapping lives in each simulated device's existing "extra" map, and the
  * HA endpoint/token live in /data/local/tmp/mijia_devicesim/ha.json.
+ *
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-03 23:05:10 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -210,6 +214,51 @@ public final class HaBridge {
             if ("*".equals(r.prop) || r.prop.isEmpty()) fallback = r;
         }
         return fallback;
+    }
+
+    /* ---------- v382：设备级 HA 开关（「编辑模拟设备 → HA 映射」里的那个开关） ---------- */
+
+    /** 显式开关的 extra 键；存在时以它为准，没有时按老配置推断（有 haMap/haEntityId 就算开）。*/
+    private static final String K_DEV_ON = "haEnabled";
+
+    /** 这台设备的 HA 映射是否打开。显式开关优先，老配置（只有 haMap/haEntityId）视为打开。
+     *  <p>注意：互斥判断放在 {@link ForwardBridge#isOn(SimDevice)} 里做（HA 优先），
+     *  这里不反向调用它，避免两个开关互相查询递归。</p>*/
+    public static boolean isDeviceSwitchOn(SimDevice dev) {
+        if (dev == null || dev.extra == null) return false;
+        String flag = dev.extra.get(K_DEV_ON);
+        if (flag != null && !flag.trim().isEmpty()) {
+            return "1".equals(flag.trim()) || "true".equalsIgnoreCase(flag.trim());
+        }
+        // 老配置没有开关标记：真设备转发被显式打开过的，让转发优先（互斥），HA 视为关
+        String fwd = dev.extra.get(ForwardBridge.K_FORWARD_ON);
+        if (fwd != null && ("1".equals(fwd.trim()) || "true".equalsIgnoreCase(fwd.trim()))) return false;
+        String map = dev.extra.get(K_MAP);
+        if (map != null && !map.trim().isEmpty()) return true;
+        String entity = dev.extra.get(K_ENTITY);
+        return entity != null && !entity.trim().isEmpty();
+    }
+
+    /** 写开关标记；真正是否生效还要看 {@link ForwardBridge#isOn(SimDevice)}（互斥）。*/
+    public static void setDeviceSwitch(SimDevice dev, boolean on) {
+        if (dev == null) return;
+        if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+        dev.extra.put(K_DEV_ON, on ? "1" : "0");
+    }
+
+    /** 当前设备的 haMap 原文（JSON 数组），没配返回空串。*/
+    public static String haMapOf(SimDevice dev) {
+        if (dev == null || dev.extra == null) return "";
+        String raw = dev.extra.get(K_MAP);
+        return raw == null ? "" : raw;
+    }
+
+    /** 写 haMap；传空等于删掉映射。*/
+    public static void setHaMap(SimDevice dev, String json) {
+        if (dev == null) return;
+        if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+        if (json == null || json.trim().isEmpty()) dev.extra.remove(K_MAP);
+        else dev.extra.put(K_MAP, json.trim());
     }
 
     private static final AtomicLong SEQ = new AtomicLong();
@@ -479,6 +528,8 @@ public final class HaBridge {
             int changed = 0;
             java.util.Set<String> changedDids = new java.util.HashSet<>();
             for (SimDevice dev : cfg.enabledDevices()) {
+                // v382：设备级 HA 开关关掉后整台设备都不参与轮询（和真设备转发互斥）
+                if (!isDeviceSwitchOn(dev)) continue;
                 java.util.List<Rule> rules = rulesOf(dev);
                 if (!rules.isEmpty()) {
                     // 多实体映射：一台设备的不同属性分别从不同 HA 实体回写
@@ -627,6 +678,8 @@ public final class HaBridge {
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
+        // v382：HA 开关关掉 = 这台设备不再往 HA 写
+        if (!isDeviceSwitchOn(dev)) return;
         final String key = siid + ":" + piid;
         final String model = dev.model;
 
@@ -807,6 +860,8 @@ public final class HaBridge {
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
+        // v382：HA 开关关掉 = 动作不再打到 HA
+        if (!isDeviceSwitchOn(dev)) return;
         // 动作优先取 siid:aiidN 对应的规则，其次取默认规则（prop=*），最后回退旧单映射
         Rule rule = ruleFor(dev, siid + ":aiid" + aiid);
         String eid = rule != null ? rule.entity : dev.extra.get(K_ENTITY);
