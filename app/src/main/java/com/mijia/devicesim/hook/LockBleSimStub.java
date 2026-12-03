@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 11:40:12 +08:00
+ * Last Modified At: 2026-12-03 11:49:16 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -372,6 +372,10 @@ public final class LockBleSimStub {
      * 长按开锁：{@code toggleLockXiaoMiBLE(uuid, cmd, timeout, cb)} 走安全芯片，
      * 假锁没芯片，原方法只会等到超时 → JS reject → 「解锁失败」。
      * 直接回 {@code cb(true, true)}，Promise resolve 后页面正常弹「解锁成功」。
+     * <p>成功后按 cmd 主动推 0115 锁状态：0 开锁 → 06（verificationPassed，
+     * 页面显示「已开锁 / 请下压把手开门」），1 关锁 → 05（doorLocked，
+     * 「已关门 / 安全守护中」）。这是设备侧状态上报，和真锁开门后上报一致，
+     * 不依赖任何定时器；页面下次重读 0107 时仍会回到 05，保持「关门」的现实语义。</p>
      */
     private static final XC_MethodHook TOGGLE_LOCK_OK = new XC_MethodHook() {
         @Override
@@ -385,9 +389,16 @@ public final class LockBleSimStub {
                     return;
                 }
                 param.setResult(null);
+                String mac = findMac(param.thisObject, param.args);
+                boolean unlock = !(param.args[1] instanceof Integer)
+                        || ((Integer) param.args[1]).intValue() == 0;
                 logOnce("toggleLock", simKey(param.args, param.thisObject),
-                        "假外设 toggleLock cmd=" + param.args[1]
+                        "假外设 toggleLock mac=" + mac + " cmd=" + param.args[1]
                                 + " timeout=" + param.args[2] + " → 成功");
+                if (mac != null) {
+                    // 06 = verificationPassed（已开锁）；05 = doorLocked（已关门）
+                    postReply(param.thisObject, mac, unlock ? "811506" : "811505");
+                }
             } catch (Throwable t) {
                 Log.w("假外设 toggleLock 异常: " + HookUtil.shortMsg(t));
             }
