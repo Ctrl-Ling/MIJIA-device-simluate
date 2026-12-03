@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 11:35:39 +08:00
+ * Last Modified At: 2026-12-03 11:40:12 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -238,6 +238,13 @@ public final class LockBleSimStub {
                     new String[]{"discoverCharacteristics"},
                     HookSniper.Shape.of(null, "String", "ReadableArray", "String"),
                     "discoverCharacteristics", DISCOVER_CHAR_STUB);
+            // toggleLockXiaoMiBLE(uuid, cmd, timeout, cb)：长按开锁走安全芯片指令，
+            // 假锁没有芯片，native 一定超时 → JS Promise reject → 页面弹「解锁失败」。
+            // 直接回 cb(true, true)，让 Promise resolve。
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
+                    new String[]{"toggleLockXiaoMiBLE"},
+                    HookSniper.Shape.of(null, "String", "int", "int", "Callback"),
+                    "toggleLockXiaoMiBLE", TOGGLE_LOCK_OK);
             // 加解密：原样透传（假设备没有安全芯片）
             n += HookSniper.hook(lpparam.classLoader, GROUP, cls,
                     new String[]{"encryptMessageXiaoMiBLE"},
@@ -360,6 +367,32 @@ public final class LockBleSimStub {
         }
     };
 
+
+    /**
+     * 长按开锁：{@code toggleLockXiaoMiBLE(uuid, cmd, timeout, cb)} 走安全芯片，
+     * 假锁没芯片，原方法只会等到超时 → JS reject → 「解锁失败」。
+     * 直接回 {@code cb(true, true)}，Promise resolve 后页面正常弹「解锁成功」。
+     */
+    private static final XC_MethodHook TOGGLE_LOCK_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                if (!isSimCall(param.args, param.thisObject)) return;
+                Object cb = lastArg(param.args);
+                if (cb == null || !invoke(cb, Boolean.TRUE, Boolean.TRUE)) {
+                    Log.w("假外设 toggleLock: 回调 invoke 失败，放行原方法");
+                    return;
+                }
+                param.setResult(null);
+                logOnce("toggleLock", simKey(param.args, param.thisObject),
+                        "假外设 toggleLock cmd=" + param.args[1]
+                                + " timeout=" + param.args[2] + " → 成功");
+            } catch (Throwable t) {
+                Log.w("假外设 toggleLock 异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
 
     private static final XC_MethodHook WRITE_OK = new XC_MethodHook() {
         @Override
