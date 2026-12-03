@@ -1,10 +1,12 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 19:54:24 +08:00
+ * Last Modified At: 2026-12-03 11:29:25 +08:00
  */
 package com.mijia.devicesim.hook;
 
+import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
@@ -193,6 +195,10 @@ public final class LockBleSimStub {
 
     private static final Set<String> sLogged = ConcurrentHashMap.newKeySet();
 
+    /** 当前插件页的 RNEventReceiver（mm8 不通时的直接投递目标），字段按类型在 Activity 上找。*/
+    private static volatile BroadcastReceiver sRnReceiver;
+    private static volatile Activity sRnReceiverCtx;
+
     private LockBleSimStub() {
     }
 
@@ -290,7 +296,9 @@ public final class LockBleSimStub {
                     // 走到了 discoverSucceeded，红口白牙，不用再猜。
                     String svcId = param.args.length > 2 ? String.valueOf(param.args[2]) : "?";
                     String charId = param.args.length > 3 ? String.valueOf(param.args[3]) : "?";
-                    logOnce("setNotify:" + charId, simKey(param.args, param.thisObject),
+                    // key 必须同时带 service 和 characteristic，否则 FF62/FF61/FF64/FF63
+                    // 四条 setNotify 都会折叠成同一行，看不出管理器到底开没开 FF64。
+                    logOnce("setNotify:" + svcId + ":" + charId, simKey(param.args, param.thisObject),
                             "假外设 setNotify char=" + charId + " svc=" + svcId
                                     + " enable=" + param.args[1] + " → 成功");
                 }
@@ -822,6 +830,14 @@ public final class LockBleSimStub {
             if ("08".equals(subCmd)) {
                 // 读锁舌状态：状态 00 + 舌位字节（见 GUIDE_STATUS_*）。
                 out.add("8108" + "00" + GUIDE_INITIAL_STATUS);
+            } else if ("07".equals(subCmd)) {
+                // 读锁信息（首页 onBleConnected 第一条就是它）：parseLockInfo 从第 4 个字节
+                // 起按 7 个两位十六进制读 lockStatus/battery/doubleVerification/alertStatus/
+                // unassignedUserNum/triangleTongueEnable/handleDirection。
+                // lockStatus=05 → doorLocked_longPressOpen；没有这条应答，页面状态区会一直停在
+                // lockStatus='bluetoothConnecting'，被 matchStatu 映射成「未连接 / 请尽量靠近门锁」。
+                // battery=64 即 100%，避免首页弹低电量卡片。
+                out.add("8107" + "00" + "05" + "64" + "00" + "00" + "00" + "00" + "00");
             } else if ("29".equals(subCmd)) {
                 // setLockWorkMode(true/false)：页面只判状态位。
                 out.add("8129" + "00");
@@ -1051,22 +1067,115 @@ public final class LockBleSimStub {
 
     /**
      * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
+     * 只走 mm8，不兜底（发现事件必须精确落在这条总线上，LBM 兜底等于扔进黑洞）。
+     */
+    private static boolean tryMm8(Context ctx, ClassLoader loader, Intent intent) {
+        try {
+            Class<?> cls = Class.forName("_m_j.mm8", false, loader);
+            // 混淆名在个别版本/不同 dex 里撞名，getDeclaredMethod 会直接 NoSuchMethod。
+            // 改成按「方法名 + 参数个数 + static」扫，签名有一点出入也能接上。
+            Method get = findMethod(cls, "OooO0O0", 1);
+            Method send = findMethod(cls, "OooO0Oo", 1);
+            if (get != null && send != null) {
+                get.setAccessible(true);
+                Object mgr = get.invoke(null, ctx);
+                send.setAccessible(true);
+                send.invoke(mgr, intent);
+                logOnce("sendLocal:mm8:" + intent.getAction(), "x",
+                        "sendLocal 走 _m_j.mm8 mgr@" + System.identityHashCode(mgr)
+                                + " ctx=" + shortCtx(ctx) + " action=" + intent.getAction());
+                return true;
+            }
+            logOnce("sendLocal:mm8-nomethod:" + intent.getAction(), "x",
+                    "sendLocal mm8 无 OooO0O0/OooO0Oo："
+                            + describeMethods(cls) + " ctx=" + shortCtx(ctx));
+        } catch (Throwable t) {
+            // 混淆名变了就退到标准 LocalBroadcastManager；把原因打出来，别再无声降级
+            logOnce("sendLocal:mm8-fail:" + intent.getAction(), "x",
+                    "sendLocal mm8 失败 " + HookUtil.shortMsg(t) + " ctx=" + shortCtx(ctx));
+        }
+        return false;
+    }
+
+    /**
+     * 直接投递给当前插件页的 {@code RNEventReceiver}（mm8 混淆名不可用时唯一确定性的通道）：
+     * 从 ActivityThread 顶层 Activity 的字段里找到 RNEventReceiver，按真实 receiver 的
+     * onReceive(context, intent) 调用 —— 和 mm8 内部派发做的事完全一样，只是绕开混淆总线。
+     */
+    private static boolean sendViaReceiver(Context appCtx, Intent intent) {
+        BroadcastReceiver receiver = currentRnReceiver();
+        if (receiver == null) {
+            logOnce("direct:none:" + intent.getAction(), "x",
+                    "sendViaReceiver 没找到 RNEventReceiver action=" + intent.getAction());
+            return false;
+        }
+        final BroadcastReceiver r = receiver;
+        final Context ctx = appCtx;
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                r.onReceive(ctx, new Intent(intent));
+                logOnce("direct:" + intent.getAction(), "x",
+                        "sendViaReceiver 直接投递 action=" + intent.getAction()
+                                + " receiver=" + r.getClass().getName());
+            } catch (Throwable t) {
+                Log.w("假外设直接投递失败: " + HookUtil.shortMsg(t));
+            }
+        });
+        return true;
+    }
+
+    /** 顶层 Activity 字段里的 RNEventReceiver（字段名混淆，按类型找）。*/
+    private static BroadcastReceiver currentRnReceiver() {
+        Activity cachedCtx = sRnReceiverCtx;
+        if (sRnReceiver != null && cachedCtx != null && !cachedCtx.isFinishing()
+                && !cachedCtx.isDestroyed()) {
+            return sRnReceiver;
+        }
+        sRnReceiver = null;
+        sRnReceiverCtx = null;
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object thread = at.getMethod("currentActivityThread").invoke(null);
+            java.lang.reflect.Field f = at.getDeclaredField("mActivities");
+            f.setAccessible(true);
+            Object map = f.get(thread);
+            if (!(map instanceof Map)) return null;
+            for (Object rec : ((Map<?, ?>) map).values()) {
+                if (rec == null) continue;
+                Object act;
+                try {
+                    java.lang.reflect.Field af = rec.getClass().getDeclaredField("activity");
+                    af.setAccessible(true);
+                    act = af.get(rec);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (!(act instanceof Activity)) continue;
+                Activity a = (Activity) act;
+                if (a.isFinishing()) continue;
+                for (java.lang.reflect.Field rf : a.getClass().getDeclaredFields()) {
+                    if (!rf.getType().getName().endsWith("RNEventReceiver")) continue;
+                    rf.setAccessible(true);
+                    Object rr = rf.get(a);
+                    if (rr instanceof BroadcastReceiver) {
+                        sRnReceiver = (BroadcastReceiver) rr;
+                        sRnReceiverCtx = a;
+                        return sRnReceiver;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
      * RNEventReceiver 的服务/特征值发现 filter 就注册在这条总线上，发现事件必须走这里。
      * 反射失败时退化成普通 sendBroadcast。
      */
     private static boolean sendLocal(Context ctx, ClassLoader loader, Intent intent) {
-        try {
-            Class<?> cls = Class.forName("_m_j.mm8", false, loader);
-            Method get = cls.getDeclaredMethod("OooO0O0", Context.class);
-            get.setAccessible(true);
-            Object mgr = get.invoke(null, ctx);
-            Method send = cls.getDeclaredMethod("OooO0Oo", Intent.class);
-            send.setAccessible(true);
-            send.invoke(mgr, intent);
-            return true;
-        } catch (Throwable ignored) {
-            // 混淆名变了就退到标准 LocalBroadcastManager
-        }
+        if (tryMm8(ctx, loader, intent)) return true;
         for (String cl : new String[]{
                 "androidx.localbroadcastmanager.content.LocalBroadcastManager",
                 "android.support.v4.content.LocalBroadcastManager"}) {
@@ -1074,6 +1183,9 @@ public final class LockBleSimStub {
                 Class<?> cls = Class.forName(cl, false, loader);
                 Object mgr = cls.getMethod("getInstance", Context.class).invoke(null, ctx);
                 cls.getMethod("sendBroadcast", Intent.class).invoke(mgr, intent);
+                logOnce("sendLocal:lbm:" + intent.getAction(), "x",
+                        "sendLocal 走 " + cl + " mgr@" + System.identityHashCode(mgr)
+                                + " ctx=" + shortCtx(ctx) + " action=" + intent.getAction());
                 return true;
             } catch (Throwable ignored) {
             }
@@ -1085,6 +1197,39 @@ public final class LockBleSimStub {
             Log.w("假外设广播失败: " + HookUtil.shortMsg(t2));
             return false;
         }
+    }
+
+    /** 按名字+参数个数找方法（无视具体混淆签名）；只有一个候选才用，避免误伤重载。*/
+    private static Method findMethod(Class<?> cls, String name, int argc) {
+        Method hit = null;
+        for (Method m : cls.getDeclaredMethods()) {
+            if (!m.getName().equals(name) || m.getParameterCount() != argc) continue;
+            if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+            if (hit != null) return null; // 有重载就不猜
+            hit = m;
+        }
+        return hit;
+    }
+
+    /** 打点诊断：把类的公有方法名+签名拼成一串（只用于日志）。*/
+    private static String describeMethods(Class<?> cls) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        try {
+            for (Method m : cls.getDeclaredMethods()) {
+                if (n++ > 12) break;
+                if (sb.length() > 0) sb.append(" | ");
+                sb.append(m.getName()).append('(');
+                Class<?>[] ps = m.getParameterTypes();
+                for (int i = 0; i < ps.length; i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(ps[i].getSimpleName());
+                }
+                sb.append(')');
+            }
+        } catch (Throwable ignored) {
+        }
+        return sb.toString();
     }
 
     /** 服务发现广播：{@code emit_mac + emit_uuid=[service]}。*/
@@ -1131,6 +1276,14 @@ public final class LockBleSimStub {
         return sb.append(']').toString();
     }
 
+    /** 日志用的 Context 简写：类名 + hash，够分清「Application / plugin0 / 别的包装」。*/
+    private static String shortCtx(Context ctx) {
+        if (ctx == null) return "null";
+        String n = ctx.getClass().getName();
+        int dot = n.lastIndexOf('.');
+        return (dot < 0 ? n : n.substring(dot + 1)) + "@" + System.identityHashCode(ctx);
+    }
+
     /**
      * 发服务/特征值发现事件：必须用「CommonApplication」这个 Context 去取 mm8。
      *
@@ -1154,18 +1307,25 @@ public final class LockBleSimStub {
         } catch (Throwable ignored) {
         }
         if (app == null) app = appContext(loader);
-        if (app != null && app != ctx && sendLocal(app, loader, intent)) {
-            logOnce("discovery:route", "app", "发现事件出口: CommonApplication 的 mm8");
+
+        // 2) 严格走 mm8（发现事件只在这条总线上有接收者）
+        if (app != null && app != ctx && tryMm8(app, loader, intent)) {
+            logOnce("discovery:route", "mm8-app", "发现事件出口: mm8（Application Context）");
             return true;
         }
-        if (app == ctx && sendLocal(app, loader, intent)) {
-            logOnce("discovery:route", "app-same", "发现事件出口: CommonApplication 的 mm8（同 ctx）");
+        if (ctx != null && tryMm8(ctx, loader, intent)) {
+            logOnce("discovery:route", "mm8-ctx", "发现事件出口: mm8（当前 Context）");
             return true;
         }
-        if (sendLocal(ctx, loader, intent)) {
-            logOnce("discovery:route", "ctx", "发现事件出口: 当前 Context 的 mm8");
+
+        // 3) mm8 混淆名拿不到（v355 现场：NoSuchMethod）：直接把 intent 交给插件页的
+        //    RNEventReceiver.onReceive，等效于 mm8 内部派发，但不受混淆名影响。
+        if (sendViaReceiver(app != null ? app : ctx, intent)) {
+            logOnce("discovery:route", "direct", "发现事件出口: RNEventReceiver 直投");
             return true;
         }
+
+        // 4) 老兜底：rcf / LBM / 系统广播
         boolean ok = sendRcf(ctx, loader, intent);
         logOnce("discovery:route", "rcf", "发现事件出口: rcf=" + ok);
         return ok;
