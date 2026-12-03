@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-03 14:44:02 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -145,6 +145,10 @@ public final class DeviceStateStore {
         }
         Object initial = dev.initialProps.get(key);
         MiotSpec.Prop def = spec == null ? null : spec.findProp(siid, piid);
+        // 独立电源的模拟设备统一满电：battery-level / lithium-battery-level /
+        // dry-battery-level 一律 100%。放在初值之前，是为了不让配置里遗留的低电量初值
+        // 把页面顶成「门锁电量不足」；面板上主动写过的实时值（上面的 live）仍然优先。
+        if (def != null && def.isBatteryLevel()) return 100;
         if (initial != null) return def == null ? initial : spec.coerce(def, initial);
         return def == null ? null : spec.defaultValue(def);
     }

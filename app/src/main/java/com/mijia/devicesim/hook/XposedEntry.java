@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 08:19:50 +08:00
+ * Last Modified At: 2026-12-03 14:48:05 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -148,6 +148,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
             // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）
             LockBleSimStub.install(lpparam);
+            // 4 Pro（xiaomi.lock.s1）这类新协议门锁走 spec-over-BLE：原生 SpecManager 对假设备
+            // 一律 -1008「not support ble spec protocol」，页面读不到 battery-level（6.1003/13.1），
+            // 就顶「门锁电量不足」。在 RN 原生模块出口本地应答，电量按 100% 回（见 SpecOverBleStub）
+            SpecOverBleStub.install(lpparam);
             // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
             // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
             LockPasswordBypass.install(lpparam);

@@ -1,5 +1,14 @@
 [
   {
+    "label": "v362",
+    "date": "2026-12-03",
+    "items": [
+      "【新增】内置小米智能门锁 4 Pro（xiaomi.lock.s1）官方 spec（16 个服务），型号库直接可用，不再依赖在线获取。",
+      "【新增】spec-over-BLE 本地应答层：新协议门锁走蓝牙直连读属性时，原生 SpecManager 对模拟设备一律回 -1008「not support ble spec protocol」；现在在 RN 原生模块出口按真实 spec 本地回值，读/写/动作三条链路都通，真设备原样放行。",
+      "【修复】独立电源的模拟设备电量统一按 100% 回（battery-level / lithium-battery / dry-battery 三种属性），小米智能门锁 4 Pro 详情页不再提示「门锁电量不足」，也让添加用户/密码流程不被电量闸门拦住。"
+    ]
+  },
+  {
     "label": "v361",
     "date": "2026-12-03",
     "items": [

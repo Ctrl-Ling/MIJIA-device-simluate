@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-13 09:28:55 +08:00
+ * Last Modified At: 2026-12-03 14:43:10 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -333,6 +333,19 @@ public class MiotSpec {
 
         public boolean isString() {
             return FORMAT_STRING.equals(format);
+        }
+
+        /**
+         * 电量类属性：battery-level / lithium-battery-level / dry-battery-level。
+         * 独立电源的模拟设备没有真电池，读数一律按满电（100）处理，
+         * 否则页面会顶一条「门锁电量不足」，添加用户/录入凭据整条链路直接被拦。
+         */
+        public boolean isBatteryLevel() {
+            if (type == null) return false;
+            String t = type.toLowerCase(Locale.ROOT);
+            return t.contains(":battery-level")
+                    || t.contains(":lithium-battery")
+                    || t.contains(":dry-battery");
         }
 
         public String name() {
