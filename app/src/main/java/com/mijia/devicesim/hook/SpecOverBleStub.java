@@ -1,12 +1,13 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 14:46:20 +08:00
+ * Last Modified At: 2026-12-03 14:49:50 +08:00
  */
 package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -116,7 +117,7 @@ public final class SpecOverBleStub {
     private static String respond(SimDevice dev, int op, String payload) {
         if (op == OP_GET) return getProps(dev, payload);
         if (op == OP_SET) return setProps(dev, payload);
-        if (op == OP_ACTION) return actionResult(payload);
+        if (op == OP_ACTION) return actionResult(dev, payload);
         return null;
     }
 
@@ -162,7 +163,12 @@ public final class SpecOverBleStub {
                 int siid = o.optInt("siid", -1);
                 int piid = o.optInt("piid", -1);
                 if (siid <= 0 || piid <= 0) continue;
-                Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, o.opt("value"));
+                Object value = o.opt("value");
+                // 夺舍转发：新协议门锁的写通道也走这里，配了 forwardDid 就必须下发到真设备，
+                // 否则假设备界面动了、真锁没动（与 RnSpecHook / HostApiPanelHook 同一条约定）
+                ForwardBridge.tryActiveForward(ctx, dev, dev.did, siid, piid,
+                        ForwardBridge.KIND_PROPERTY, value);
+                Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, value);
                 JSONObject one = object(siid, piid, stored);
                 out.put(one);
                 Log.d("假设备 spec-over-BLE 写: " + dev.model + " " + siid + "." + piid
@@ -176,11 +182,16 @@ public final class SpecOverBleStub {
     }
 
     /** opCode 5：动作没有出参，回空 objects，JS 会当作「已受理」。*/
-    private static String actionResult(String payload) {
+    private static String actionResult(SimDevice dev, String payload) {
         try {
             JSONObject req = new JSONObject(payload == null ? "{}" : payload);
-            Log.d("假设备 spec-over-BLE 动作: siid=" + req.optInt("siid", -1)
-                    + " aiid=" + req.optInt("aiid", -1) + " in=" + brief(payload));
+            int siid = req.optInt("siid", -1);
+            int aiid = req.optInt("aiid", -1);
+            // 动作也要能夺舍：开锁 / 添加凭据这类操作在真设备上才是真执行
+            ForwardBridge.tryActiveForward(DeviceListHook.context(), dev, dev.did, siid, aiid,
+                    ForwardBridge.KIND_ACTION, null);
+            Log.d("假设备 spec-over-BLE 动作: " + dev.model + " siid=" + siid
+                    + " aiid=" + aiid + " in=" + brief(payload));
             return new JSONObject().put("objects", new JSONArray()).toString();
         } catch (Throwable t) {
             return null;
