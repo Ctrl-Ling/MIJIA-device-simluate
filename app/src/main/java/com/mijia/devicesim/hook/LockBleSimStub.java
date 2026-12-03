@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 11:29:25 +08:00
+ * Last Modified At: 2026-12-03 11:35:39 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -838,6 +838,13 @@ public final class LockBleSimStub {
                 // lockStatus='bluetoothConnecting'，被 matchStatu 映射成「未连接 / 请尽量靠近门锁」。
                 // battery=64 即 100%，避免首页弹低电量卡片。
                 out.add("8107" + "00" + "05" + "64" + "00" + "00" + "00" + "00" + "00");
+                // 真锁在状态变化后会主动推 8115 锁状态上报；订阅回调
+                // （subscribeLockStatusChange）按 msgReply.substring(4,6) 取锁状态位，
+                // 所以这里紧跟一条 8115 05，让 SUBSCRIBE_LOCK_STATUS 和 READ_LOCK_INFO 一致。
+                out.add("8115" + "05");
+            } else if ("15".equals(subCmd)) {
+                // 若哪天 SDK 真的写出 0115 订阅请求，也按同一格式回状态。
+                out.add("8115" + "05");
             } else if ("29".equals(subCmd)) {
                 // setLockWorkMode(true/false)：页面只判状态位。
                 out.add("8129" + "00");
