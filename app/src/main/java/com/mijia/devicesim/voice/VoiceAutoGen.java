@@ -21,8 +21,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 从当前米家设备配置（config.json 的 haMap）自动生成语音口令表。
@@ -53,6 +55,14 @@ public final class VoiceAutoGen {
         NICK.put("科沃斯扫地机器人", "扫地机");
         NICK.put("老板油烟机", "油烟机");
         NICK.put("次卧除醛仪", "除醛仪");
+    }
+
+    /**
+     * 设备简称（喊起来顺口的名字）。v332：抽出为公共方法，供指令表总表 / 设备详情
+     * 按同一套简称把默认指令、口令卡片归属到具体设备，保证排序口径与生成口径一致。
+     */
+    public static String nickOf(String name) {
+        return name != null && NICK.containsKey(name) ? NICK.get(name) : name;
     }
 
     /** 整机跳过：门锁类。*/
@@ -156,7 +166,7 @@ public final class VoiceAutoGen {
                     notes.add("跳过高危设备: " + name);
                     continue;
                 }
-                String nick = NICK.containsKey(name) ? NICK.get(name) : name;
+                String nick = nickOf(name);
                 String haMap = dev.extra == null ? null : dev.extra.get("haMap");
                 if (haMap == null || haMap.trim().isEmpty()) continue;
                 JSONArray rules;
@@ -184,16 +194,33 @@ public final class VoiceAutoGen {
             return new Result(null, 0, singleton("生成异常: " + t));
         }
 
-        // 去重（phrase+service+entity 完全一致）
+        // 去重（phrase+service+entity+payload+localForward 完全一致才算重复）。
+        // v330：以前 payload 没进 key，两条「除醛仪XX」字面一样、只差 payload 的口令
+        // 会被静默丢掉一条，用户完全看不出来。现在完整比对目标，重复才丢。
         List<Rule> uniq = new ArrayList<Rule>();
         Map<String, Boolean> seen = new LinkedHashMap<String, Boolean>();
         for (Rule r : all) {
-            String k = r.phrase + "|" + r.service + "|" + r.entity
-                    + "|" + (r.localForward == null ? "" : r.localForward.toString());
+            String k = targetKey(r);
             if (seen.containsKey(k)) continue;
             seen.put(k, Boolean.TRUE);
             uniq.add(r);
         }
+
+        // v330：同口令不同目标检测。两台设备简称撞车（如两台「除醛仪」）会生成字面
+        // 完全一样的口令，VoiceMatcher 现在会拦下不执行——这里提前告诉用户怎么改。
+        Map<String, String> targetOf = new LinkedHashMap<String, String>();
+        Set<String> conflicted = new LinkedHashSet<String>();
+        for (Rule r : uniq) {
+            String sig = targetKey(r);
+            String prev = targetOf.get(r.phrase);
+            if (prev == null) targetOf.put(r.phrase, sig);
+            else if (!prev.equals(sig)) conflicted.add(r.phrase);
+        }
+        for (String phrase : conflicted) {
+            notes.add("⚠ 口令冲突：「" + phrase + "」对应不同动作，已阻止触发；"
+                    + "请给其中一台设备改别名或简称");
+        }
+
         // 按 phrase 长度降序：更具体的口令先命中，避免子串截胡
         Collections.sort(uniq, new Comparator<Rule>() {
             @Override
@@ -226,12 +253,27 @@ public final class VoiceAutoGen {
             // 从当前生效的 voice.json 里读出旧 aliases 原样带过来。
             JSONObject oldAliases = readOldAliases(ctx);
             if (oldAliases != null && oldAliases.length() > 0) cfg.put("aliases", oldAliases);
+            // v331：默认指令同样是用户手工维护的，重新生成不能冲掉
+            JSONObject oldDefaults = readOldDefaults(ctx);
+            if (oldDefaults != null && oldDefaults.length() > 0) cfg.put("defaults", oldDefaults);
             Log.v(TAG + " 生成 " + uniq.size() + " 条口令"
-                    + (oldAliases != null ? "，保留 " + oldAliases.length() + " 组别名" : ""));
+                    + (oldAliases != null ? "，保留 " + oldAliases.length() + " 组别名" : "")
+                    + (oldDefaults != null ? "，保留 " + oldDefaults.length() + " 条默认指令" : ""));
             return new Result(cfg.toString(2), uniq.size(), notes);
         } catch (Throwable t) {
             return new Result(null, 0, singleton("JSON 组装失败: " + t));
         }
+    }
+
+    /** 一条口令的完整目标签名：字面 + HA 三要素 + 本地转发。 */
+    private static String targetKey(Rule r) {
+        return nz(r.phrase) + "|" + nz(r.service) + "|" + nz(r.entity) + "|"
+                + (r.payload == null ? "" : r.payload.toString()) + "|"
+                + (r.localForward == null ? "" : r.localForward.toString());
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s.trim();
     }
 
     private static List<String> singleton(String s) {
@@ -248,6 +290,19 @@ public final class VoiceAutoGen {
         if (json == null) return null;
         try {
             return new JSONObject(json).optJSONObject("aliases");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 读取当前 voice.json 的 defaults 字段，供重新生成时原样保留。 */
+    private static JSONObject readOldDefaults(Context ctx) {
+        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        if (json == null) return null;
+        try {
+            return new JSONObject(json).optJSONObject("defaults");
         } catch (Throwable t) {
             return null;
         }
@@ -434,7 +489,13 @@ public final class VoiceAutoGen {
     }
 
     public static int generateAndInstall(Context ctx) {
+        return generateAndInstall(ctx, null);
+    }
+
+    /** notesOut 非 null 时带回生成备注（含 v330 口令冲突提示），供界面弹窗展示。 */
+    public static int generateAndInstall(Context ctx, List<String> notesOut) {
         Result r = generate(ctx);
+        if (notesOut != null && r.notes != null) notesOut.addAll(r.notes);
         if (!r.ok()) {
             Log.w(TAG + " 生成失败，未写入: " + (r.notes.isEmpty() ? "" : r.notes.get(0)));
             return -1;
@@ -446,6 +507,13 @@ public final class VoiceAutoGen {
         try {
             CallLog.record(ctx, "VOICEGEN", null, "voice", "自动生成", "生成 " + r.count + " 条",
                     ok ? "WRITE OK" : "WRITE FAIL", 0L, "autogen");
+            // 冲突也进调用流水：诊断包里能看到「口令冲突」记录，不只靠弹窗一闪而过
+            for (String n : r.notes) {
+                if (n != null && n.startsWith("⚠ 口令冲突")) {
+                    CallLog.record(ctx, "VOICEGEN", null, "voice", "口令冲突", n,
+                            "CONFLICT", 0L, "autogen");
+                }
+            }
         } catch (Throwable ignored) {
         }
         return ok ? r.count : -1;

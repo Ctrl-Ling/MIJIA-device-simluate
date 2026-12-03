@@ -32,7 +32,9 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.voice.AliasUtil;
+import com.mijia.devicesim.voice.DeviceOrder;
 import com.mijia.devicesim.voice.VoiceAutoGen;
+import com.mijia.devicesim.voice.VoiceMatcher;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import org.json.JSONArray;
@@ -87,6 +89,11 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
     private LinearLayout mList;
     private TextView mDiagText;
+    /** v331：状态卡 / 诊断明细 / 别名与默认指令输入框，默认都收起。 */
+    private boolean mStatusExpanded = false;
+    private boolean mDiagExpanded = false;
+    private boolean mAliasEditing = false;
+    private boolean mDefaultsEditing = false;
     private final Handler mUi = new Handler(Looper.getMainLooper());
     private final Runnable mDiagPoll = new Runnable() {
         @Override
@@ -141,8 +148,11 @@ public class VoiceRulesActivity extends AppCompatActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         Button btnRefresh = button("刷新");
-        btnRefresh.setOnClickListener(v -> render());
-        Button btnGen = button("重新生成指令表");
+        btnRefresh.setOnClickListener(v -> {
+            render();
+            Toast.makeText(this, "已刷新", Toast.LENGTH_SHORT).show();
+        });
+        Button btnGen = button("生成语音指令表");
         btnGen.setOnClickListener(v -> regenerate());
         bar.addView(btnRefresh, weight(1f));
         bar.addView(btnGen, weight(1f));
@@ -154,26 +164,59 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
         VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);
 
-        // ---- 状态卡：灰标签 + 深色值，跟编辑页字段行同一套层次 ----
+        // ---- 状态卡：v332 默认折叠，三角挪到卡片最右侧（不再贴在「状态」二字后面）----
         LinearLayout card = card();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = text("状态", 16, true, C_TEXT);
-        card.addView(title);
-        card.addView(kv("启用", cfg.enabled ? "是" : "否"));
-        card.addView(kv("口令条数", String.valueOf(cfg.rules.size())));
-        card.addView(kv("配置来源", sourceName(cfg.source)));
-        card.addView(kv("模糊匹配", "开（同音错字 / 中文数字 / 少字容错；动词前置或后置都识别；开与关、温度数字严格区分）"));
-        card.addView(kv("HA 连接", haStatus()));
-        card.addView(kv("自定义别名", cfg.aliases.isEmpty() ? "无"
+        title.setLayoutParams(weight(1f));
+        final TextView caret = text(mStatusExpanded ? "▴" : "▾", 15, false, C_SUB);
+        caret.setGravity(Gravity.END);
+        head.addView(title);
+        head.addView(caret);
+        final LinearLayout statusBody = new LinearLayout(this);
+        statusBody.setOrientation(LinearLayout.VERTICAL);
+        statusBody.setVisibility(mStatusExpanded ? View.VISIBLE : View.GONE);
+        head.setOnClickListener(v -> {
+            mStatusExpanded = !mStatusExpanded;
+            statusBody.setVisibility(mStatusExpanded ? View.VISIBLE : View.GONE);
+            caret.setText(mStatusExpanded ? "▴" : "▾");
+        });
+        card.addView(head);
+        statusBody.addView(kv("启用", cfg.enabled ? "是" : "否"));
+        statusBody.addView(kv("口令条数", String.valueOf(cfg.rules.size())));
+        statusBody.addView(kv("配置来源", sourceName(cfg.source)));
+        statusBody.addView(kv("模糊匹配", "开（同音错字 / 倒装 / 中文数字；开关与数字严格区分）"));
+        statusBody.addView(kv("HA 连接", haStatus()));
+        statusBody.addView(kv("自定义别名", cfg.aliases.isEmpty() ? "无"
                 : cfg.aliases.size() + " 组设备"));
-        card.addView(kv("文件", "/data/local/tmp/mijia_devicesim/voice.json", 12));
+        statusBody.addView(kv("默认指令", cfg.defaults.isEmpty() ? "无"
+                : cfg.defaults.size() + " 条"));
+        statusBody.addView(kv("文件", "/data/local/tmp/mijia_devicesim/voice.json", 12));
+        card.addView(statusBody);
         mList.addView(card);
 
         // ---- 设备别名（v201）----
         mList.addView(aliasCard(cfg));
 
-        // ---- 实测诊断 ----
+        // ---- v331：默认指令（喊泛化口令时执行指定的具体口令）----
+        mList.addView(defaultsCard(cfg));
+
+        // ---- v330：试一句自测（纯本地匹配，不会下发）----
+        mList.addView(probeCard(cfg));
+
+        // ---- 实测诊断：v331 明细默认折叠，展开也只列最近 5 条 ----
         mList.addView(section("实测诊断（喊话后看这里）"));
         LinearLayout diag = card();
+        final TextView diagToggle = text(mDiagExpanded ? "明细（最近5条）▴" : "明细（最近5条）▾",
+                13, true, C_ACCENT);
+        diagToggle.setOnClickListener(v -> {
+            mDiagExpanded = !mDiagExpanded;
+            diagToggle.setText(mDiagExpanded ? "明细（最近5条）▴" : "明细（最近5条）▾");
+            if (mDiagText != null) fillDiagnosis(mDiagText);
+        });
+        diag.addView(diagToggle);
         mDiagText = text("", 14, false, C_TEXT);
         mDiagText.setLineSpacing(dp(2), 1.15f);
         diag.addView(mDiagText);
@@ -203,13 +246,40 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
         mList.addView(section("口令 → 效果对照（" + cfg.rules.size() + " 条口令，"
                 + "合并为 " + (groups.size() + others.size()) + " 张卡）"));
+        TextView cmpHint = text("按设备表顺序。改说法用上面的「默认指令」或「设备别名」；模糊匹配兜同音错字和倒装。",
+                12, false, C_SUB);
+        cmpHint.setPadding(0, 0, 0, dp(8));
+        mList.addView(cmpHint);
         if (cfg.rules.isEmpty()) {
             LinearLayout empty = card();
-            empty.addView(text("还没有口令表。点上方「重新生成指令表」，"
-                    + "或在菜单里点「生成语音指令表」。", 14, false, C_WARN));
+            empty.addView(text("还没有口令表，点上方「生成语音指令表」。", 14, false, C_WARN));
             mList.addView(empty);
         } else {
-            for (Group g : groups.values()) mList.addView(groupCard(g));
+            // v332：卡片按设备表顺序显示，认不出设备的（历史口令）排末尾。
+            final SimConfig devCfg = ConfigRepository.current();
+            final List<SimDevice> devices = devCfg == null ? new ArrayList<>() : devCfg.devices;
+            List<Group> sortedGroups = new ArrayList<Group>(groups.values());
+            Collections.sort(sortedGroups, new java.util.Comparator<Group>() {
+                @Override
+                public int compare(Group a, Group b) {
+                    int ia = DeviceOrder.indexOf(a.samplePhrase, devices, cfg.aliases);
+                    int ib = DeviceOrder.indexOf(b.samplePhrase, devices, cfg.aliases);
+                    if (ia < 0) ia = Integer.MAX_VALUE;
+                    if (ib < 0) ib = Integer.MAX_VALUE;
+                    return ia != ib ? ia - ib : a.subject.compareTo(b.subject);
+                }
+            });
+            Collections.sort(others, new java.util.Comparator<VoiceRuleStore.Rule>() {
+                @Override
+                public int compare(VoiceRuleStore.Rule a, VoiceRuleStore.Rule b) {
+                    int ia = DeviceOrder.indexOf(a.phrase, devices, cfg.aliases);
+                    int ib = DeviceOrder.indexOf(b.phrase, devices, cfg.aliases);
+                    if (ia < 0) ia = Integer.MAX_VALUE;
+                    if (ib < 0) ib = Integer.MAX_VALUE;
+                    return ia != ib ? ia - ib : a.phrase.compareTo(b.phrase);
+                }
+            });
+            for (Group g : sortedGroups) mList.addView(groupCard(g));
             for (VoiceRuleStore.Rule r : others) mList.addView(ruleCard(r));
         }
     }
@@ -630,10 +700,100 @@ public class VoiceRulesActivity extends AppCompatActivity {
         }
     }
 
+    /** v330：本地试一句，直接调 VoiceMatcher 看会命中哪条，不触发 HA / 真设备。 */
+    private LinearLayout probeCard(final VoiceRuleStore.Config cfg) {
+        LinearLayout c = card();
+        c.addView(text("试一句（本地自测，不会下发）", 15, true, C_TEXT));
+        TextView hint = text("本地试匹配，不会真的下发。", 12, false, C_SUB);
+        hint.setPadding(0, dp(6), 0, dp(4));
+        c.addView(hint);
+
+        final EditText input = new EditText(this);
+        input.setTextSize(13);
+        input.setTextColor(C_TEXT);
+        input.setHintTextColor(C_SUB);
+        input.setHint("例如：打开除醛仪 / 除醛仪打开 / 主卧空调26度");
+        input.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // v336：输入框、测试按钮统一内缩 2dp，避免药丸描边贴着卡片内边距看着不齐。
+        inputLp.leftMargin = dp(2);
+        inputLp.rightMargin = dp(2);
+        input.setLayoutParams(inputLp);
+        c.addView(input);
+
+        Button go = button("测试匹配");
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        goLp.leftMargin = dp(2);
+        goLp.rightMargin = dp(2);
+        goLp.topMargin = dp(10);
+        // v337：卡片上下内边距都由 card() 统一给 14dp，不再额外垫底部高度。
+        go.setLayoutParams(goLp);
+        c.addView(go);
+
+        final TextView result = text("", 13, false, C_TEXT);
+        result.setLineSpacing(dp(2), 1.15f);
+        // 未测试时结果区隐藏，卡片下边距与顶部标题一样是 14dp；出结果后再显示。
+        result.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = dp(6);
+        result.setLayoutParams(rp);
+        c.addView(result);
+
+        go.setOnClickListener(v -> {
+            String s = input.getText() == null ? "" : input.getText().toString().trim();
+            if (s.isEmpty()) {
+                Toast.makeText(this, "先输入一句话", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            // v333：与运行时下发共用 resolve，默认指令参与匹配本身，「试一句」所见即所得
+            VoiceMatcher.Probe p = VoiceMatcher.resolve(s, cfg.rules, cfg.aliases, cfg.defaults);
+            if (p.kind == VoiceMatcher.Probe.Kind.HIT) {
+                VoiceMatcher.Match hit = p.match;
+                VoiceRuleStore.Rule effective = hit.rule;
+                StringBuilder body = new StringBuilder("  动作：" + describe(effective));
+                if (effective.hasLocalForward()) {
+                    body.append("\n  本地米家转发：")
+                            .append(effective.localForward.optString("did", ""))
+                            .append(" / ").append(effective.localForward.optString("key", ""));
+                }
+                body.append("\n  识别方式：").append(hit.way);
+                String head = hit.via != null
+                        ? "✓ 默认指令「" + hit.via + "」→ 执行「" + effective.phrase + "」"
+                        : "✓ 会命中「" + effective.phrase + "」";
+                setProbeResult(result, head, body.toString(), C_ACCENT);
+            } else if (p.kind == VoiceMatcher.Probe.Kind.CONFLICT) {
+                setProbeResult(result, "⚠ 这句话被拦下了，不会下发",
+                        p.detail + "\n  改别名或简称后重新生成即可。", C_WARN);
+            } else {
+                setProbeResult(result, "✗ 没命中任何口令",
+                        "  检查是否包含口令表里的词；疑问/否定语气、数字不一致也不会触发。",
+                        C_WARN);
+            }
+        });
+        return c;
+    }
+
+    /** 试一句结果：首行状态色加粗，明细走正文色。 */
+    private void setProbeResult(TextView tv, String head, String body, int color) {
+        tv.setVisibility(View.VISIBLE);
+        SpannableString s = new SpannableString(head + "\n" + body);
+        s.setSpan(new ForegroundColorSpan(color), 0, head.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(C_TEXT), head.length(), s.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, head.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        tv.setText(s);
+    }
+
     /** 读实测调用流水，过滤语音相关记录，给出诊断结论。*/
     private void fillDiagnosis(TextView tv) {
         StringBuilder sb = new StringBuilder();
         int asr = 0, voice = 0, ok = 0, noHa = 0, failed = 0, fuzzy = 0;
+        String lastHit = "", lastHitAt = "";
         try {
             String raw = ConfigChannel.readCallLog(this);
             JSONArray arr = new JSONArray(TextUtils.isEmpty(raw) ? "[]" : raw);
@@ -646,7 +806,15 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 if (!"ASR".equals(op) && !"VOICE".equals(op) && !"VOICEGEN".equals(op)) continue;
                 if ("ASR".equals(op)) {
                     asr++;
-                    if (o.optString("out", "").contains("（")) fuzzy++; // 归一化/模糊命中会在 out 里标注方式
+                    String asrOut = o.optString("out", "");
+                    if (asrOut.contains("（")) fuzzy++; // 归一化/模糊命中会在 out 里标注方式
+                    if (asrOut.startsWith("命中 ") && lastHit.isEmpty()) {
+                        String hp = asrOut.substring(3);
+                        int cut = hp.indexOf("（");
+                        if (cut > 0) hp = hp.substring(0, cut);
+                        lastHit = hp;
+                        lastHitAt = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
+                    }
                 }
                 if ("VOICE".equals(op)) {
                     voice++;
@@ -655,13 +823,24 @@ public class VoiceRulesActivity extends AppCompatActivity {
                     else if (out.contains("未配置 HA")) noHa++;
                     else failed++;
                 }
-                if (shown >= 12) continue;
+                if (shown >= 5) continue; // v331：明细最多列最近 5 条，多了看不过来
                 shown++;
                 String t = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
                 String in = o.optString("in", "");
                 String out = o.optString("out", "");
-                sb.append(t).append(" ").append(op).append("  “")
-                        .append(in).append("” → ").append(out).append("\n");
+                // 失败 / 异常 / 冲突 / 没命中，统一加 ⚠，折叠时也能靠结论区看到状态
+                boolean bad = out.startsWith("HTTP 4") || out.startsWith("HTTP 5")
+                        || out.contains("异常") || out.contains("未配置 HA")
+                        || out.contains("CONFLICT") || "候选文本".equals(out)
+                        || out.startsWith("⚠");
+                sb.append(t).append(" ").append(op).append(bad ? " ⚠ " : "  ")
+                        .append("“").append(in).append("” → ").append(out);
+                String note = o.optString("note", "");
+                if (!TextUtils.isEmpty(note) && !"asr-capture".equals(note)
+                        && !"voice-no-ha".equals(note) && !"autogen".equals(note)) {
+                    sb.append("   [").append(note).append("]");
+                }
+                sb.append("\n");
             }
         } catch (Throwable t) {
             sb.append("（读取诊断记录失败：").append(t).append("）\n");
@@ -680,7 +859,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         } else if (noHa > 0 && ok == 0) {
             verdict = "✗ 口令命中了，但小爱进程读不到 HA 配置（" + noHa + " 次「未配置 HA」）。"
                     + "本版已修复：VoiceBridge 改为走 Provider 读取 HA 地址。请覆盖安装后，"
-                    + "点一次「重启小爱/米家」再测。";
+                    + "点一次「重启小爱和米家」再测。";
             color = C_WARN;
         } else if (ok > 0) {
             verdict = "✓ 已成功下发 HA " + ok + " 次。若设备没反应，去 HA 看实体状态和 HA 连接设置。";
@@ -692,13 +871,190 @@ public class VoiceRulesActivity extends AppCompatActivity {
         }
         // 只有结论首句带状态色（成功绿/失败红），明细走深色，跟编辑页正文一个层次
         String rest = "\n\n抓到文本 " + asr + " 次 / 命中 " + voice
-                + " 次 / 下发成功 " + ok + " 次 / 其中模糊命中 " + fuzzy + " 次\n\n"
-                + (sb.length() == 0 ? "（暂无语音记录，先对小爱说一句口令再回来看）" : sb.toString());
-        SpannableString out = new SpannableString(verdict + rest);
+                + " 次 / 下发成功 " + ok + " 次 / 其中模糊命中 " + fuzzy + " 次\n"
+                + (lastHit.isEmpty() ? "" : "最近命中：「" + lastHit + "」（" + lastHitAt + "）\n")
+                + (mDiagExpanded
+                    ? "\n" + (sb.length() == 0 ? "（暂无语音记录）" : sb.toString())
+                    : "\n（点上方「明细」看最近 5 条）");
+        String full = verdict + rest;
+        SpannableString out = new SpannableString(full);
         out.setSpan(new ForegroundColorSpan(color), 0, verdict.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.setSpan(new ForegroundColorSpan(C_TEXT), verdict.length(), out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         out.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, verdict.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // ⚠ 单独着色：失败/异常一眼能认出来
+        int p = 0;
+        while ((p = full.indexOf("⚠", p)) >= 0) {
+            out.setSpan(new ForegroundColorSpan(C_WARN), p, p + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            p++;
+        }
         tv.setText(out);
+    }
+
+    /** 默认指令总表的一行：序号 + 设备名 + 喊的口令 → 执行的口令。 */
+    private static final class DefaultLine {
+        final String mark;
+        final String device;
+        final String trigger;
+        final String target;
+
+        DefaultLine(String mark, String device, String trigger, String target) {
+            this.mark = mark;
+            this.device = device;
+            this.trigger = trigger;
+            this.target = target;
+        }
+    }
+
+    /**
+     * v332：按设备表当前顺序整理默认指令。判归属用 {@link DeviceOrder}（简称/别名都认），
+     * 认不出设备的（历史遗留 / 自定义）排末尾，用「·」标记，跟别名总表一个口径。
+     */
+    private List<DefaultLine> orderedDefaultLines(VoiceRuleStore.Config cfg) {
+        List<DefaultLine> out = new ArrayList<>();
+        SimConfig devCfg = ConfigRepository.current();
+        List<SimDevice> devices = devCfg == null ? new ArrayList<>() : devCfg.devices;
+        List<Map.Entry<String, String>> sorted =
+                new ArrayList<Map.Entry<String, String>>(cfg.defaults.entrySet());
+        Collections.sort(sorted, new java.util.Comparator<Map.Entry<String, String>>() {
+            @Override
+            public int compare(Map.Entry<String, String> a, Map.Entry<String, String> b) {
+                int ia = DeviceOrder.indexOf(a.getKey(), devices, cfg.aliases);
+                int ib = DeviceOrder.indexOf(b.getKey(), devices, cfg.aliases);
+                if (ia < 0) ia = Integer.MAX_VALUE;
+                if (ib < 0) ib = Integer.MAX_VALUE;
+                return ia != ib ? ia - ib : a.getKey().compareTo(b.getKey());
+            }
+        });
+        for (Map.Entry<String, String> e : sorted) {
+            int idx = DeviceOrder.indexOf(e.getKey(), devices, cfg.aliases);
+            String mark;
+            String dev;
+            if (idx >= 0 && idx < devices.size()) {
+                mark = String.valueOf(idx + 1);
+                dev = devices.get(idx).name == null ? "" : devices.get(idx).name;
+            } else {
+                mark = "·";
+                dev = "";
+            }
+            out.add(new DefaultLine(mark, dev, e.getKey(), e.getValue()));
+        }
+        return out;
+    }
+
+    /** 默认指令总表一行：序号绿加粗、设备名灰、喊的口令与执行口令深色。 */
+    private TextView defaultRow(DefaultLine line) {
+        boolean orphan = "·".equals(line.mark);
+        String mark = orphan ? "·" : line.mark + ".";
+        String devicePart = line.device.isEmpty() ? "" : line.device + "：";
+        String prefix = mark + " " + devicePart + "「" + line.trigger + "」→";
+        SpannableString s = new SpannableString(prefix + "「" + line.target + "」");
+        int markLen = mark.length();
+        s.setSpan(new ForegroundColorSpan(orphan ? C_SUB : C_ACCENT), 0, markLen,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, markLen,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int prefixLen = prefix.length();
+        s.setSpan(new ForegroundColorSpan(C_SUB), markLen, prefixLen,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        s.setSpan(new ForegroundColorSpan(C_TEXT), prefixLen, s.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView tv = new TextView(this);
+        tv.setText(s);
+        tv.setTextSize(13);
+        tv.setLineSpacing(dp(2), 1.15f);
+        tv.setPadding(0, dp(3), 0, dp(3));
+        return tv;
+    }
+
+    /** v331：默认指令卡（喊 A 执行 B），输入栏默认收起，按钮在「编辑/保存」间切换。 */
+    private LinearLayout defaultsCard(final VoiceRuleStore.Config cfg) {
+        LinearLayout c = card();
+        c.addView(text("默认指令（喊 A 执行 B）", 15, true, C_TEXT));
+        TextView hint = text("喊 A 执行 B，类似语音训练；可逐台在「编辑设备」维护。每行：喊的口令=执行的口令",
+                12, false, C_SUB);
+        hint.setPadding(0, dp(6), 0, dp(4));
+        c.addView(hint);
+
+        // v332：按设备表顺序显示（跟别名总表同一个口径），认不出设备的排末尾。
+        List<DefaultLine> lines = orderedDefaultLines(cfg);
+        if (cfg.defaults.isEmpty()) {
+            c.addView(text("还没有默认指令。例：打开除醛仪=除醛仪智能模式", 13, false, C_SUB));
+        } else {
+            for (DefaultLine line : lines) c.addView(defaultRow(line));
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (DefaultLine line : lines) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line.trigger).append('=').append(line.target);
+        }
+        final EditText input = new EditText(this);
+        input.setText(sb.toString());
+        input.setTextSize(13);
+        input.setTextColor(C_TEXT);
+        input.setHintTextColor(C_SUB);
+        input.setHint("喊的口令=执行的口令（每行一条）");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setSingleLine(false);
+        input.setHorizontallyScrolling(false);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(6);
+        input.setLayoutParams(ilp);
+        input.setVisibility(mDefaultsEditing ? View.VISIBLE : View.GONE);
+        c.addView(input);
+
+        final Button go = button(mDefaultsEditing ? "保存默认指令" : "编辑默认指令");
+        go.setOnClickListener(v -> {
+            if (!mDefaultsEditing) {
+                mDefaultsEditing = true;
+                input.setVisibility(View.VISIBLE);
+                go.setText("保存默认指令");
+            } else {
+                persistDefaults(input);
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        go.setLayoutParams(lp);
+        c.addView(go);
+        return c;
+    }
+
+    /** 保存默认指令；目标口令不在表里的给提示，但不阻断保存。 */
+    private void persistDefaults(EditText input) {
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        String raw = input.getText() == null ? "" : input.getText().toString();
+        for (String line : raw.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int eq = s.indexOf('=');
+            if (eq <= 0 || eq >= s.length() - 1) continue;
+            String a = s.substring(0, eq).trim();
+            String b = s.substring(eq + 1).trim();
+            if (!a.isEmpty() && !b.isEmpty()) map.put(a, b);
+        }
+        VoiceRuleStore.Config fresh = VoiceRuleStore.read(this);
+        int missing = 0;
+        for (String target : map.values()) {
+            boolean found = false;
+            for (VoiceRuleStore.Rule r : fresh.rules) {
+                if (r.valid() && target.equals(r.phrase)) { found = true; break; }
+            }
+            if (!found) missing++;
+        }
+        boolean ok = VoiceRuleStore.saveDefaults(this, map);
+        mDefaultsEditing = false;
+        Toast.makeText(this, ok
+                        ? "默认指令已保存" + (missing > 0 ? "（" + missing + " 条目标不在口令表里，将不生效）" : "")
+                        : "保存失败（配置未就绪）",
+                Toast.LENGTH_LONG).show();
+        if (ok) render();
     }
 
     /**
@@ -708,8 +1064,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private LinearLayout aliasCard(final VoiceRuleStore.Config cfg) {
         LinearLayout c = card();
         c.addView(text("设备别名（喊别名也能命中）", 15, true, C_TEXT));
-        TextView hint = text("提示：更推荐在「已注入设备 → 编辑设备」里为每台设备单独填别名，"
-                + "那里会自动检查跟别的设备重名。此处仍可批量编辑；序号与设备表顺序一致。", 12, false, C_SUB);
+        TextView hint = text("建议逐台在「编辑设备」设置；此处按设备表顺序批量编辑。", 12, false, C_SUB);
         hint.setPadding(0, dp(6), 0, dp(4));
         c.addView(hint);
 
@@ -717,8 +1072,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
         // 每台设备单独一行并带序号；不在设备表里的历史别名统一排到末尾，用「·」标记。
         List<AliasLine> lines = orderedAliasLines(cfg);
         if (lines.isEmpty()) {
-            c.addView(text("还没有别名。比如给「除醛仪」加叫法：除醛仪=除全仪,空气净化器，"
-                    + "之后喊「打开空气净化器」就能命中原来的口令。", 13, false, C_SUB));
+            c.addView(text("还没有别名。例：除醛仪=除全仪,空气净化器，喊「打开空气净化器」也能命中。",
+                    13, false, C_SUB));
         } else {
             for (AliasLine line : lines) c.addView(aliasRow(line));
         }
@@ -748,10 +1103,20 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         inputLp.topMargin = dp(6);
         input.setLayoutParams(inputLp);
+        input.setVisibility(mAliasEditing ? View.VISIBLE : View.GONE);
         c.addView(input);
 
-        Button edit = button("保存别名");
-        edit.setOnClickListener(v -> saveAliasesFromInput(input));
+        // v331：收起时只显示「编辑别名」，点开后输入栏展开、按钮变「保存别名」
+        final Button edit = button(mAliasEditing ? "保存别名" : "编辑别名");
+        edit.setOnClickListener(v -> {
+            if (!mAliasEditing) {
+                mAliasEditing = true;
+                input.setVisibility(View.VISIBLE);
+                edit.setText("保存别名");
+            } else {
+                saveAliasesFromInput(input);
+            }
+        });
         // 别名卡是垂直 LinearLayout：用 MATCH_PARENT 宽度，别用 weight(1f)
         // （weight 参数是给横向按钮栏的，垂直布局里会把按钮压成 0 高度导致看不见）
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
@@ -875,6 +1240,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
 
     private void persistAliases(Map<String, List<String>> aliases) {
         boolean ok = VoiceRuleStore.saveAliases(this, aliases);
+        mAliasEditing = false;
         Toast.makeText(this, ok ? "别名已保存，对小爱喊一次试试" : "保存失败（配置未就绪）",
                 Toast.LENGTH_LONG).show();
         if (ok) render();
@@ -884,15 +1250,33 @@ public class VoiceRulesActivity extends AppCompatActivity {
         Toast.makeText(this, "正在生成，请稍候…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             final int[] n = {-2};
+            final List<String> notes = new ArrayList<String>();
             try {
-                n[0] = VoiceAutoGen.generateAndInstall(this);
+                n[0] = VoiceAutoGen.generateAndInstall(this, notes);
             } catch (Throwable ignored) {
             }
             final int count = n[0];
             mUi.post(() -> {
                 String msg = count > 0 ? "已生成 " + count + " 条口令"
                         : (count == -1 ? "生成失败：配置未就绪" : "生成失败：没有设备配置");
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                StringBuilder conflicts = new StringBuilder();
+                for (String note : notes) {
+                    if (note != null && note.startsWith("⚠ 口令冲突")) {
+                        if (conflicts.length() > 0) conflicts.append('\n');
+                        conflicts.append(note);
+                    }
+                }
+                if (conflicts.length() > 0) {
+                    new androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle("生成完成，但有口令冲突")
+                            .setMessage(msg + "\n\n" + conflicts
+                                    + "\n\n冲突口令会被拦下不执行。可在「已注入设备 → 编辑设备」"
+                                    + "里改其中一台的别名，再用上面的「试一句」复测。")
+                            .setPositiveButton("知道了", null)
+                            .show();
+                } else {
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                }
                 render();
             });
         }, "voice-view-gen").start();

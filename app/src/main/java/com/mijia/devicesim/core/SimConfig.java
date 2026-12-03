@@ -37,6 +37,15 @@ public class SimConfig {
 
     /** 总开关：关掉以后所有钩子直接放行真实逻辑，用来做 A/B 回归。*/
     public boolean injectEnabled = true;
+    /**
+     * v353：绑定真实设备总开关（功能面板 → 更多开关 → 全局开关）。
+     *
+     * <p>默认关闭。这不只是 UI 显示开关——真设备清单采集（captureRealDevices / CAPTURE_HOME 的
+     * did 登记 / HomeAutoScanHook 全家庭重扫 / 磁盘恢复与种子补全）是一组高频旁路逻辑，
+     * 挂在 getDeviceByDid / getAllDids / getId 这些米家首页每帧调用的方法上。用户既然暂时
+     * 不用转发，就整条链路停掉，卡顿随之消失；打开后才恢复采集与设备详情页的转发卡片。
+     */
+    public boolean realDeviceBinding = false;
     /** Phase 6：云端设备列表下发时不覆盖/清掉保留段 did。*/
     public boolean cloudGuard = true;
     /**
@@ -102,6 +111,7 @@ public class SimConfig {
         o.put("schemaVersion", CURRENT_VERSION);
         o.put("devices", SimDevice.listToJson(devices));
         o.put("injectEnabled", injectEnabled);
+        o.put("realDeviceBinding", realDeviceBinding);
         o.put("cloudGuard", cloudGuard);
         o.put("scanInjection", scanInjection);
         o.put("acceptShortCircuit", acceptShortCircuit);
@@ -126,6 +136,8 @@ public class SimConfig {
         c.migratedFrom = readVersion;
         c.devices = SimDevice.listFromJson(o.optJSONArray("devices"));
         c.injectEnabled = o.optBoolean("injectEnabled", true);
+        // v353：新增开关默认关——老配置没有这个键时不会突然开始高频采集真设备
+        c.realDeviceBinding = o.optBoolean("realDeviceBinding", false);
         c.cloudGuard = o.optBoolean("cloudGuard", true);
         c.scanInjection = o.optBoolean("scanInjection", false);
         c.acceptShortCircuit = o.optBoolean("acceptShortCircuit", true);

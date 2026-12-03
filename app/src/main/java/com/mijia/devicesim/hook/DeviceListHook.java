@@ -69,8 +69,166 @@ public final class DeviceListHook {
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         sLpparam = lpparam;
         DeviceBeanFactory.prepare(lpparam.classLoader);
+        // v351：先恢复持久化的 did→家庭映射，再恢复真设备清单。顺序很关键——
+        // 过去映射表是纯内存、重启即空，导致恢复出来的设备带着旧的 shared 标记一直显示
+        // 到用户手动点开某个家庭才纠正；先把映射灌回来，恢复时即可当场纠正。
+        HomeScope.restoreDeviceHomesFromDisk();
+        // v352：真设备清单恢复与转发种子都依赖 Provider/配置，而 install 早于 bootstrap
+        // （那时 Context/配置都还没就绪），两者一并移到 reseedAndRefresh() 里在配置就绪后做。
         hookHomeDidLists(lpparam);
         hookPluginApi(lpparam);
+        // v351：用刚恢复的 did→家庭映射，当场纠正从磁盘恢复出来的旧 shared/homeId 标记，
+        // 不必等用户手动切家庭（这是"更新后直接打开仍误判、切一遍家庭才正常"的根因修复）。
+        refreshRealDevsFamily();
+        // v351：重启后主动重采一遍真设备清单（Host 刚被 force-stop 又拉起时）。
+        // v352：install 早于 bootstrap，此时配置还没加载，种子补全会读空；真正的种子
+        // 补全由 XposedEntry.bootstrap() 在配置就绪后调用 reseedAndRefresh() 完成。
+        maybeRescanAfterRestart();
+    }
+
+    /**
+     * v352：配置就绪 / 变更后补跑「转发目标种子 + 归属纠正」。
+     * 由 XposedEntry.bootstrap 注册为 ConfigRepository 监听者调用，幂等。
+     */
+    public static void reseedAndRefresh() {
+        // v353：绑定开关关闭时真设备整条链路不跑（含 config listener / 重采触发）。
+        if (!bindingEnabled()) return;
+        try {
+            // 先恢复磁盘/Provider 上次的清单，再用配置补转发种子，最后统一纠正归属。
+            restoreRealDevsFromDisk();
+            seedForwardDidFromConfig();
+            refreshRealDevsFamily();
+        } catch (Throwable t) {
+            Log.v("配置就绪后种子/纠正跳过: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /**
+     * v350：进程启动时把上次持久化的真设备清单读回累积表。
+     *
+     * <p>过去 sRealDevsByDid 是纯内存表，米家/模块一重启就清空；只有那些恰好在某个
+     * 设备集合出口出现过的设备才会被重新采到。像 Gra 射频控制器（giot.etool.*）这种
+     * 只在特定页面出现的设备，一旦那次没采到就永久从清单消失。启动时先恢复上一份
+     * 清单，之后的新采集只是增量补充/纠正，设备不再凭空丢失。
+     */
+    private static void restoreRealDevsFromDisk() {
+        try {
+            // v352：传真正的应用 Context——null 时 readRealDevs 只能读 root 文件，
+            // 读不到米家进程写进 Provider 的清单，重启后恢复整段失效。
+            String json = ConfigChannel.readRealDevs(context());
+            if (json == null || json.trim().isEmpty()) return;
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject row = arr.optJSONObject(i);
+                if (row == null) continue;
+                String did = row.optString("did", "");
+                if (did.isEmpty() || Consts.isSimulatedDid(did)) continue;
+                if (isPersonalDevice(did, row.optString("model", ""))) continue;
+                // v352：配置每次 reload 都会触发恢复，别用磁盘旧行覆盖内存里已采到的
+                // 真实型号/名称；只有这台还没在表里、或内存里是「种子行」时才用磁盘行补。
+                JSONObject inMem = sRealDevsByDid.get(did);
+                if (inMem != null && !inMem.optBoolean("seed")
+                        && !inMem.optString("model", "").isEmpty()) continue;
+                sRealDevsByDid.put(did, row);
+            }
+            sRealDevsJson = json;
+            Log.d("真设备清单已从磁盘恢复: " + sRealDevsByDid.size() + " 台");
+        } catch (Throwable t) {
+            Log.v("真设备清单恢复跳过: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /**
+     * v351：把配置里「已绑定的转发目标」当成真设备种子补进清单。
+     *
+     * <p>有些真设备（如 Gra 射频控制器 giot.etool.v1rfc，did=2032872011）只在极少数
+     * 出口出现，采集不一定命中，但它已经被某台虚拟设备绑定为转发目标——用户既然
+     * 绑定过，就必须在选择器里始终可见，否则转发配置「失联」。这里遍历 config 的
+     * devices[].extra.forwardDid 和 forwardMap[].toDid，凡真 did 且清单里没有的，
+     * 建一行种子（型号/名称后续由 BY_DID 出口采到时补全）。
+     */
+    private static void seedForwardDidFromConfig() {
+        try {
+            // v352：改为从 ConfigRepository 内存配置直接读——v351 用 readConfig(null)，
+            // Context 为 null 时只能读 root 文件，读不到 Provider 里的配置（真机上配置
+            // 就在 Provider），种子补全等于没跑，射频控制器 2032872011 依旧选不到。
+            // bootstrap() 里 ConfigRepository.init() 已经把配置加载进内存，这里直接用。
+            SimConfig cfg = ConfigRepository.current();
+            if (cfg == null || cfg.devices.isEmpty()) return;
+            int added = 0;
+            for (SimDevice d : cfg.devices) {
+                if (d.extra == null || d.extra.isEmpty()) continue;
+                Set<String> fwds = new HashSet<>();
+                String did0 = d.extra.get("forwardDid");
+                if (did0 != null && !did0.trim().isEmpty()) fwds.add(did0.trim());
+                String mapJson = d.extra.get("forwardMap");
+                if (mapJson != null && !mapJson.isEmpty()) {
+                    try {
+                        JSONArray map = new JSONArray(mapJson);
+                        for (int j = 0; j < map.length(); j++) {
+                            JSONObject it = map.optJSONObject(j);
+                            if (it == null) continue;
+                            String to = it.optString("toDid", "").trim();
+                            if (!to.isEmpty()) fwds.add(to);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                for (String did : fwds) {
+                    if (did.isEmpty() || Consts.isSimulatedDid(did) || sRealDevsByDid.containsKey(did)) continue;
+                    if (isPersonalDevice(did, "")) continue;
+                    JSONObject row = new JSONObject();
+                    row.put("did", did);
+                    row.put("model", "");
+                    row.put("name", did);   // 型号/名称未知时先用 did 兜底，保证可选
+                    String home = HomeScope.homeIdOfDevice(did);
+                    row.put("homeId", home == null ? "" : home);
+                    row.put("seed", true);  // 标记是种子行，采到真实信息后会覆盖
+                    sRealDevsByDid.put(did, row);
+                    added++;
+                }
+            }
+            if (added > 0) {
+                publishRealDevs(true);
+                Log.d("配置转发目标种子补全: " + added + " 台");
+            }
+        } catch (Throwable t) {
+            Log.v("配置转发种子跳过: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /**
+     * v351：模块热重启 / 手动重启米家小爱后，米家进程重新加载 Hook 时主动重采一遍。
+     *
+     * <p>ProcessRestarter 在 force-stop 前写一个「待重采」标记文件，这里检测到后：
+     * 触发家庭自动扫描（补齐 did→家庭映射），并让下一次设备列表出口出现时无条件重采。
+     * 标记随即删除，避免每次启动都重扫。
+     */
+    private static void maybeRescanAfterRestart() {
+        // v353：绑定关闭时不重采真设备（连标记都删掉，避免打开开关后被陈旧标记误导）
+        if (!bindingEnabled()) {
+            try {
+                new java.io.File(ConfigChannel.rootDir(), Consts.FLAG_RESCAN_REALDEVS).delete();
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        try {
+            java.io.File flag = new java.io.File(ConfigChannel.rootDir(), Consts.FLAG_RESCAN_REALDEVS);
+            if (!flag.isFile()) return;
+            long age = System.currentTimeMillis() - flag.lastModified();
+            // 只认 10 分钟内的标记，过期直接清理，避免陈旧标记误导
+            if (age >= 0 && age < 10 * 60 * 1000L) {
+                Log.d("检测到重启重采标记，主动刷新真设备清单");
+                HomeAutoScanHook.requestRescan();
+            }
+            try {
+                flag.delete();
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable t) {
+            Log.v("重启重采标记处理跳过: " + HookUtil.shortMsg(t));
+        }
     }
 
     /* ---------- 1. 结构指纹：设备管理器 ---------- */
@@ -274,10 +432,20 @@ public final class DeviceListHook {
     private static boolean looksLikeDeviceBean(Object o) {
         if (o == null) return false;
         String n = o.getClass().getName();
-        return n.equals(DeviceBeanFactory.CL_DEVICE)
+        if (n.equals(DeviceBeanFactory.CL_DEVICE)
                 || n.equals(DeviceBeanFactory.CL_DEVICE_STAT)
                 || n.equals(DeviceBeanFactory.CL_BLE_DEVICE)
-                || n.equals(DeviceBeanFactory.CL_MIIO_DEVICE_V2);
+                || n.equals(DeviceBeanFactory.CL_MIIO_DEVICE_V2)) return true;
+        // v350：米家新设备（如 giot.etool.* 射频控制器 / 万能红外）用的 bean 类不在这四个
+        // 精确名里，导致真实设备采集时整台被跳过（Gra 射频控制器曾能选、v329 同步后消失）。
+        // 放宽为：类名在 com.xiaomi.smarthome.device 包下，且确实带 did 字段的对象。
+        if (n.startsWith("com.xiaomi.smarthome.device.")) {
+            try {
+                return HookUtil.readFieldQuiet(o, "did") != null;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     /** 泛型签名里出现设备类型（{@code List<Device>} / {@code Map<String, ? extends Device>}）。*/
@@ -457,6 +625,25 @@ public final class DeviceListHook {
                 Log.e("by-did 注入异常", t);
             }
         }
+
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            // v351：真设备（非假 did）被按 did 查到 bean 时，顺手采进清单补全型号/名称。
+            // Gra 射频控制器这类设备正是通过点卡详情的 getDeviceByDid 出口露面的——
+            // 之前只在这个出口做假设备注入，真 bean 白白放过，导致种子行一直是 did 兜底。
+            try {
+                Object[] args = param.args;
+                if (args == null || args.length == 0 || !(args[0] instanceof String)) return;
+                String did = (String) args[0];
+                if (did.isEmpty() || Consts.isSimulatedDid(did)) return;
+                Object bean = param.getResult();
+                if (bean == null || !looksLikeDeviceBean(bean)) return;
+                List<Object> one = new ArrayList<>(1);
+                one.add(bean);
+                captureRealDevices(one);
+            } catch (Throwable ignored) {
+            }
+        }
     };
 
     /** 网关详情页的子设备名单：只补 parentDid 对得上的假设备。*/
@@ -510,7 +697,24 @@ public final class DeviceListHook {
                 new String[]{"getRoomList"}, HookSniper.Shape.noArgs(null), PUSH_ROOM_LIST);
         // 多家庭：Home 对象被访问时把 id/名字登记进家庭表，界面才知道有哪些家庭可选。
         HookSniper.hook(loader, GROUP_HOME, "com.xiaomi.smarthome.homeroom.model.Home",
-                new String[]{"getId", "getRoomList", "getAllDids"}, HookSniper.Shape.anyArgs(null), CAPTURE_HOME);
+                new String[]{"getId", "getRoomList", "getAllDids", "getDids", "getDidsExcludeStatus"},
+                HookSniper.Shape.anyArgs(null), CAPTURE_HOME);
+    }
+
+    /**
+     * v353 卡顿根治：Home 对象 → {id, name} 的轻量缓存（按引用去重，家庭对象常驻、数量有限）。
+     *
+     * <p>{@code getId()} 是米家首页每帧都调的超高频方法。过去每次触发 CAPTURE_HOME 都要
+     * 反射读 id + 最多 4 次反射读 name + roomsJson 序列化 + 构造 JSONObject 做两次
+     * toString 比较——即使家庭信息根本没变。现在：一个 Home 只要登记过一次，后续 getId/
+     * getDids 这类「不携带新信息」的触发直接走缓存返回，连反射都不做；只有 getRoomList
+     * （房间可能变了）才重新走完整登记。
+     */
+    private static final java.util.Map<Object, String[]> sHomeBrief =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<Object, String[]>());
+
+    private static boolean isDidGetter(String hm) {
+        return "getAllDids".equals(hm) || "getDids".equals(hm) || "getDidsExcludeStatus".equals(hm);
     }
 
     /** Home 对象一露面就登记 id/名字（不去写米家的字段，纯读）。*/
@@ -520,19 +724,46 @@ public final class DeviceListHook {
             try {
                 Object home = param.thisObject;
                 if (home == null) return;
-                String id = strField(home, "id");
-                if (id == null || id.trim().isEmpty()) return;
-                String name = firstNonEmpty(home, "name", "homeName", "title", "desc");
-                // 触发者本身就是 getRoomList 时直接用它的返回值，别再反射调一次（会递归进本钩子）
-                Object rooms;
-                if ("getRoomList".equals(methodName(param))) {
-                    rooms = param.getResult();
-                } else {
-                    rooms = HookUtil.invokeQuiet(home, home.getClass(), "getRoomList", new Class<?>[0]);
+                String hm = methodName(param);
+                boolean isRoom = "getRoomList".equals(hm);
+                boolean didGetter = isDidGetter(hm);
+                String[] brief = sHomeBrief.get(home);
+
+                // v353：高频短路——已登记过的 Home，非房间触发不再读字段/序列化。
+                // did 名单分支单独处理（归属映射只在绑定开关打开时才有意义）。
+                if (brief != null && !isRoom) {
+                    if (didGetter && bindingEnabled()) {
+                        Object dids = param.getResult();
+                        if (dids instanceof Collection) {
+                            boolean updateLast = !HomeAutoScanHook.isScanning();
+                            HomeScope.rememberDeviceHomes(brief[0], (Collection<?>) dids, updateLast);
+                            if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamily();
+                        }
+                    }
+                    return;
                 }
-                String roomsStr = roomsJson(rooms instanceof List ? (List<?>) rooms : null);
+
+                String id = brief != null ? brief[0] : strField(home, "id");
+                if (id == null || id.trim().isEmpty()) return;
+                String name = brief != null ? brief[1] : firstNonEmpty(home, "name", "homeName", "title", "desc");
+
+                // 顺手记下 did 名单 → homeId（真设备 bean 大多不带 homeId，只能从名单反查）。
+                // v353：绑定关闭时这条映射和真设备清单都没人用，整段跳过。
+                if (didGetter && bindingEnabled()) {
+                    Object dids = param.getResult();
+                    if (dids instanceof Collection) {
+                        boolean updateLast = !HomeAutoScanHook.isScanning();
+                        HomeScope.rememberDeviceHomes(id, (Collection<?>) dids, updateLast);
+                        if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamily();
+                    }
+                }
+
+                // 只有 getRoomList 触发时才带房间清单；getId/dids 触发传 null（HomeScope 保留旧房间）
+                Object rooms = isRoom ? param.getResult() : null;
+                String roomsStr = rooms instanceof List ? roomsJson((List<?>) rooms) : null;
                 JSONArray arr = roomsStr == null ? null : new JSONArray(roomsStr);
                 HomeScope.captureHome(context(), id, name, arr);
+                sHomeBrief.put(home, new String[]{id, name == null ? "" : name});
             } catch (Throwable t) {
                 Log.v("家庭登记跳过: " + HookUtil.shortMsg(t));
             }
@@ -874,30 +1105,149 @@ public final class DeviceListHook {
     private static volatile String sRealDevsJson;
 
     /**
-     * 从设备集合里采出账号真实已配设备（did/model/name），推给模块界面。
+     * 跨家庭累积的真设备表：did → row（did/model/name/homeId）。
+     *
+     * <p>为什么必须累积而不是每次覆盖：米家切家庭后设备集合只含当前家庭，
+     * 上一次直接覆盖 realdevs.json 会把另一个家庭的真设备冲掉，那个家庭里配的
+     * 转发目标就"失联"了（体检报「转发目标 did 不在真设备清单」）。现在跨调用
+     * 累积所有见过的 did，切家庭来回也不丢；内容变了才写一次 Provider。
+     */
+    private static final java.util.Map<String, JSONObject> sRealDevsByDid =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 从设备集合里采出账号真实已配设备（did/model/name/homeId），累积推给模块界面。
      *
      * <p>纯旁路只读：不改集合、不碰米家对象，只在设备列表/映射被读取时顺手扫一遍。
-     * 自动过滤掉本模块造的假 did（9 开头 10 位），只留真设备；没名字/型号的跳过。
-     * 内容变了才写一次，避免每次首页刷新都跨进程写文件。
+     * 自动过滤掉本模块造的假 did（9 开头 10 位）；名字缺省用 did 兜底。
+     * homeId 从设备 bean 的常见字段读，读不到时用 roomId 经 HomeScope 反查；
+     * 都拿不到就留空（老配置/老清单兼容，界面会把它们归到「未分组」）。
      */
     static void captureRealDevices(Collection<?> devices) {
         if (devices == null || devices.isEmpty()) return;
+        // v353：绑定真实设备关闭时整条采集链空转（getDeviceByDid 每次调用都会进来，
+        // 这是米家卡顿的最大热点）。开关关闭 = 不做任何反射/JSON/写盘。
+        if (!bindingEnabled()) return;
         try {
-            JSONArray arr = new JSONArray();
-            Set<String> seen = new HashSet<>();
+            boolean changed = false;
             for (Object o : devices) {
                 if (o == null || !looksLikeDeviceBean(o)) continue;
                 String did = strField(o, "did");
-                if (did == null || did.isEmpty() || Consts.isSimulatedDid(did) || !seen.add(did)) continue;
+                if (did == null || did.isEmpty() || Consts.isSimulatedDid(did)) continue;
                 String model = firstNonEmpty(o, "model", "deviceModel", "productModel");
                 String name = firstNonEmpty(o, "name", "deviceName", "alias", "title");
                 if (name == null || name.isEmpty()) name = callString(o, "getName");
                 if (model == null || model.isEmpty()) model = callString(o, "getModel");
                 if (name == null || name.isEmpty()) name = did;
+
+                // 手机 / 平板 / 手环手表是账号里的「个人设备」，不会作为可控转发目标，
+                // 列进选择器只会干扰（v346）。特征：did 以 phone. 开头，或型号属于
+                // mphone / miwear / huami / amazfit 等个人穿戴域。
+                if (isPersonalDevice(did, model)) continue;
+
+                // homeId：设备 bean 直读 → roomId 反查 → did 名单反查 → 保留旧值（不覆盖成空）
+                String homeId = firstNonEmpty(o, "homeId", "homeID", "houseId");
+                if (homeId == null || homeId.isEmpty()) {
+                    String roomId = firstNonEmpty(o, "roomId", "roomID");
+                    if (roomId != null && !roomId.isEmpty()) homeId = HomeScope.homeIdOfRoomId(roomId);
+                }
+                if (homeId == null || homeId.isEmpty()) homeId = HomeScope.homeIdOfDevice(did);
+                JSONObject old = sRealDevsByDid.get(did);
+                // v350：归属判定收紧。设备 bean / roomId / did 名单（含 .sN 回退）
+                // 三层都拿不到，才算「不在任何家庭名单」的真共享设备。
+                // old 里的历史 shared 标记不能直接沿用——v348/349 把大量子设备误标了，
+                // 现在每次以当前三层判定为准，避免误标被永久锁死。
+                // v352：共享判定加闸门。只有「全家庭 did 名单已采全」之后仍查不到归属，
+                // 才算真共享设备。模块更新/米家重启瞬间映射表是空的，过去这里一律
+                // shared=true，把全部真设备塞进「共享设备」分组，必须手动点一遍家庭才恢复。
+                // 扫描完成前查不到归属就让 homeId 留空——界面归「全部家庭」，照常可见。
+                boolean shared = false;
+                if (homeId == null || homeId.isEmpty()) {
+                    String last = HomeScope.lastHomeId();
+                    if (last != null && !last.isEmpty() && HomeScope.isAllHomesScanned()) {
+                        homeId = last;
+                        shared = true;
+                    }
+                }
                 JSONObject row = new JSONObject();
                 row.put("did", did);
                 row.put("model", model == null ? "" : model);
                 row.put("name", name);
+                row.put("homeId", homeId == null ? "" : homeId);
+                if (shared) row.put("shared", true);
+
+                // 已有且信息没变化就跳过；homeId 从空补成非空算变化（后来才读到家庭）
+                if (old != null) {
+                    String oldHome = old.optString("homeId", "");
+                    String oldName = old.optString("name", "");
+                    String oldModel = old.optString("model", "");
+                    boolean homeFilled = (oldHome == null || oldHome.isEmpty())
+                            && homeId != null && !homeId.isEmpty();
+                    if (!homeFilled && oldName.equals(name) && oldModel.equals(model == null ? "" : model)
+                            && oldHome.equals(homeId == null ? "" : homeId)) {
+                        continue;
+                    }
+                }
+                sRealDevsByDid.put(did, row);
+                changed = true;
+            }
+            publishRealDevs(changed);
+        } catch (Throwable t) {
+            Log.v("真实设备清单采集跳过: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /** 手机 / 平板 / 手环手表等个人设备：不是可控转发目标，不进真设备清单。*/
+    private static boolean isPersonalDevice(String did, String model) {
+        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
+        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
+        if (d.startsWith("phone.")) return true;
+        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
+                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
+        for (String p : prefixes) if (m.startsWith(p)) return true;
+        return false;
+    }
+
+    /**
+     * 把累积表写成 realdevs.json。contentChanged=false 时仍会尝试给缺 homeId 的行
+     * 从新建立的 did→家庭映射补归属（切家庭后名单晚于设备列表到达的情形）。
+     */
+    /** v352：无内容变化时的归属纠正节流（毫秒）——避免首页每次刷新都全表遍历+序列化。*/
+    private static volatile long sLastCorrectMs;
+
+    private static void publishRealDevs(boolean contentChanged) {
+        // v353：绑定开关关闭时真设备清单无人消费，不写盘、不序列化（卡顿治理）
+        if (!bindingEnabled()) return;
+        try {
+            // v352：没有新设备、也没有「归属映射刚变化」时，2 秒内不重复做全表纠正；
+            // 真正的内容变更（新采到设备/种子/扫描完成）仍立即写盘，不受此限。
+            if (!contentChanged && sRealDevsJson != null
+                    && System.currentTimeMillis() - sLastCorrectMs < 2000) return;
+            sLastCorrectMs = System.currentTimeMillis();
+            boolean changed = contentChanged;
+            for (java.util.Map.Entry<String, JSONObject> e : sRealDevsByDid.entrySet()) {
+                JSONObject row = e.getValue();
+                String did = e.getKey();
+                String home = row.optString("homeId", "");
+                // v350：did 名单（含 .sN 子设备回退主 did）现在能查到归属了。
+                // 之前被 lastHomeId 误标成「共享」的子设备在这里纠正回来：
+                // 用真实归属替换，并清掉 shared 标记，避免继续出现在「共享设备」分组。
+                String viaDid = HomeScope.homeIdOfDevice(did);
+                if (viaDid != null && !viaDid.isEmpty()) {
+                    if (!viaDid.equals(home) || row.optBoolean("shared")) {
+                        row.put("homeId", viaDid);
+                        row.remove("shared");
+                        changed = true;
+                    }
+                } else if (home == null || home.isEmpty()) {
+                    // 仍无归属：稍后由 lastHomeId 兜底（真·共享设备）
+                }
+            }
+            if (!changed && sRealDevsJson != null) return;
+            JSONArray arr = new JSONArray();
+            // 写盘时再过滤一遍：老清单里已采集到的 phone./miwear. 设备会被写掉。
+            for (JSONObject row : sRealDevsByDid.values()) {
+                if (isPersonalDevice(row.optString("did"), row.optString("model"))) continue;
                 arr.put(row);
             }
             if (arr.length() == 0) return;
@@ -905,11 +1255,17 @@ public final class DeviceListHook {
             if (json.equals(sRealDevsJson)) return;
             if (ConfigChannel.writeRealDevs(context(), json)) {
                 sRealDevsJson = json;
-                Log.d("真实设备清单已推给模块界面: " + arr.length() + " 台");
+                Log.d("真实设备清单(跨家庭累积)已推给模块界面: " + arr.length() + " 台");
             }
         } catch (Throwable t) {
-            Log.v("真实设备清单采集跳过: " + HookUtil.shortMsg(t));
+            Log.v("真实设备清单推送跳过: " + HookUtil.shortMsg(t));
         }
+    }
+
+    /** did→家庭 映射建立后调用：把已有真设备清单里缺 homeId 的补上。
+     *  v349 起公开给 HomeAutoScanHook：自动扫全家庭后触发一次归属补全。*/
+    static void refreshRealDevsFamily() {
+        publishRealDevs(false);
     }
 
     /** 反射调无参 String 方法（如 getName/getModel），失败返回 null；不触发本模块的钩子。*/
@@ -935,5 +1291,22 @@ public final class DeviceListHook {
 
     public static Context context() {
         return SimContextHolder.get();
+    }
+
+    /**
+     * v353：绑定真实设备总开关（全局开关，默认关）。
+     *
+     * <p>真设备清单采集是一组高频旁路逻辑，挂在 {@code getDeviceByDid} / {@code getAllDids} /
+     * {@code getId} 这些米家首页每帧都会调到的方法上。用户既然暂时不用转发，整条链路
+     * 直接空转——这是「hook 米家后明显卡顿」的根治：不是把每条链优化得更快，而是
+     * 在功能关闭时根本不进这些链。打开开关后行为与 v352 完全一致。
+     */
+    public static boolean bindingEnabled() {
+        try {
+            SimConfig cfg = ConfigRepository.current();
+            return cfg != null && cfg.realDeviceBinding;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 }

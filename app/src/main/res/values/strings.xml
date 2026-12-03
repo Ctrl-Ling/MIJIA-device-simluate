@@ -52,19 +52,19 @@
     <string name="hint_home">留空=所有家庭；点右侧选具体家庭</string>
     <string name="action_pick_home">选家庭</string>
     <string name="title_pick_home">选择所属家庭</string>
-    <string name="msg_homes_empty">还没读到米家的家庭列表：先打开一次米家首页（让模块读到家庭），再回来选。也可以直接在输入框里粘家庭 ID。</string>
+    <string name="msg_homes_empty">没读到家庭列表：先开一次米家首页，再回来选；也可直接粘家庭 ID。</string>
     <string name="home_all">所有家庭</string>
     <string name="label_type">接入类型</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>
     <string name="label_props">属性初值 / 属性处置</string>
-    <string name="label_props_hint">点标题展开或折叠（属性多时折叠可让页面滑动更流畅）</string>
+    <string name="label_props_hint">点标题展开/折叠（属性多时更流畅）</string>
     <string name="label_token">Device token</string>
     <string name="label_mac">MAC 地址</string>
 
-    <string name="hint_no_device">还没有模拟设备。点右上角「新增设备」，从设备库里挑一个型号开始。</string>
-    <string name="msg_saved_relaunch">已保存。米家首页下次读取列表时生效（若已打开，请下拉刷新或重进米家）。</string>
-    <string name="msg_module_inactive">未在 LSPosed 中生效：请在 LSPosed 里启用本模块并勾选米家，然后重启米家。</string>
+    <string name="hint_no_device">还没有设备。点「新增设备」挑个型号开始。</string>
+    <string name="msg_saved_relaunch">已保存。米家下拉刷新或重进后生效。</string>
+    <string name="msg_module_inactive">LSPosed 里启用本模块并勾选米家，再重启米家。</string>
     <string name="msg_module_active">模块已生效</string>
 
     <string name="dlg_unsaved_title">还没保存</string>
@@ -103,12 +103,13 @@
     <string name="action_pick_gateway">选网关</string>
     <string name="action_pick_room">选房间</string>
     <string name="title_pick_room">选择所属房间</string>
-    <string name="msg_rooms_empty">还没读到米家的房间列表：先打开一次米家首页，再回来选</string>
+    <string name="msg_rooms_empty">没读到房间列表：先开一次米家首页再回来选</string>
     <string name="action_random">随机</string>
     <string name="action_fetch_spec_online">在线取 spec</string>
     <string name="action_reset_state">重置实时状态</string>
     <string name="action_usage">使用说明</string>
     <string name="action_about">关于</string>
+    <string name="action_functions">功能</string>
 
     <!-- 关于页 -->
     <string name="title_about">关于米家设备模拟</string>
@@ -124,6 +125,7 @@
     <string name="msg_upstream_copied">上游仓库地址已复制</string>
 
     <string name="title_more_switches">全局开关</string>
+    <string name="label_real_device_binding">绑定真实设备（开启后设备详情页显示转发选项）</string>
     <string name="label_cloud_guard">云同步隔离（下发列表不冲掉假设备）</string>
     <string name="label_scan_injection">扫描结果注入（实验，默认关）</string>
     <string name="label_persist_state">面板控制回写并持久化状态</string>
@@ -151,12 +153,12 @@
     <string name="msg_need_model">先填型号（model）</string>
     <string name="msg_row_invalid">未参与注入：型号为空</string>
     <string name="msg_blank_dropped">没填型号就退出了，这台半成品已删掉（空型号本来也不会注入）</string>
-    <string name="msg_spec_missing">这个型号还没有 spec：点「在线取 spec」或去设备库导入</string>
+    <string name="msg_spec_missing">还没有 spec：点「在线取 spec」或去设备库导入</string>
     <string name="msg_imported">导入成功</string>
     <string name="msg_import_failed">导入失败：不是合法 JSON 或写入被拒</string>
     <string name="msg_exported">已导出</string>
     <string name="msg_export_failed">导出失败：文件选择器没给到可写位置</string>
-    <string name="msg_no_spec_saved">设备库里还没有 spec：内置型号可直接用，联网导入后种类更全</string>
+    <string name="msg_no_spec_saved">还没有 spec：内置型号可用，联网导入种类更全</string>
     <string name="msg_state_reset">该设备实时状态已清，回到配置初值</string>
     <string name="msg_calls_cleared">调用流水已清空</string>
     <string name="msg_not_installed">未检测到米家（com.xiaomi.smarthome）：先装目标 App</string>
@@ -166,27 +168,27 @@
     <string name="confirm_delete_device">删除这台模拟设备？配置会立刻生效。</string>
     <string name="confirm_delete_spec">从设备库移除这份导入的 spec？内置型号不受影响。</string>
     <string name="confirm_delete_title">删除这台模拟设备？保存后米家列表立刻少一台。</string>
-    <string name="lbl_root_hint">注意：/data/local/tmp/mijia_devicesim 里有同名文件时，Hook 侧优先读它，界面保存可能被盖住。</string>
+    <string name="lbl_root_hint">同名文件（/data/local/tmp/mijia_devicesim）Hook 优先读，界面保存可能被盖。</string>
     <string name="title_import">导入配置</string>
     <string name="confirm_import_body">这份配置里有 %1$d 台设备，导入会替换当前全部清单。继续？</string>
     <string name="title_usage">使用说明</string>
-    <string name="usage_text">1) LSPosed 里启用本模块，作用域勾「米家」+「米家设备模拟」自身；要用小爱语音再勾小爱同学。改完作用域点菜单「重启小爱/米家」：只强制停止进程，不会自动打开任何应用，下次你打开米家/小爱时才加载新 Hook。\n\n2) 本页「新增设备」→ 填型号（设备库里挑或手输）→ 保存并生效。假设备出现在米家首页列表；已经打开的首页要下拉刷新或重进一次。\n\n3) 点假设备进控制面板：开关、亮度等全部走本地状态机，不联网；改完的值会持久化，重启米家还是那个值。\n\n4) 「HA 连接设置」填 HA 地址和 token；设备编辑页的「多实体映射」把假设备指向 HA 实体，即可用米家面板控制 HA 设备。\n\n5) 菜单「生成语音指令表」：从当前设备配置自动生成小爱口令表，门锁解锁、童锁等高危项自动排除；随后对小爱说一句口令即可下发到 HA（需 LSPosed 勾小爱 + 本模块获得 root）。\n\n6) 「实时调试」页看：框架挂上了哪些钩子（绿/黄/红）、每台设备属性当前值、最近 get/set/action 流水。点状态行可直接改值观察联动。\n\n7) 想临时让某台设备消失：把行尾开关关掉，数据还留着。\n\n8) 配置传递：文件用菜单「导入配置/导出配置」；剪贴板用「剪贴板导入/剪贴板导出」，可识别整份配置、单台设备、haMap 数组。\n\n9) 米家升级后列表空了：开「更多开关 → 详细日志」，去调试页看哪一行红了，按 docs/HOOKS.md 补候选类名。\n\n10) 开源与署名：本仓库 github.com/shinnaluo/MIJIA-device-simluate fork 自 github.com/Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling。两个仓库均未声明 License；转载或再分发请保留原作者署名与上游链接，不要冒用其他开源协议。</string>
+    <string name="usage_text">点右上角「⋮」直接弹出菜单列表：语音指令表 / 体检与调试 / HA 连接设置 / 更多开关 / 重启小爱和米家 / 导入配置 / 导出配置 / 剪贴板导入 / 剪贴板导出 / 使用说明与关于。\n\n1) LSPosed 启用本模块，作用域勾「米家」+ 本模块自身；用小爱语音再勾小爱同学。改完点菜单「重启小爱和米家」：只停进程，下次打开才加载新 Hook。\n\n2) 本页「新增设备」→ 填型号（主界面「设备库」挑或手输）→ 保存。假设备出现在米家首页；已打开的首页下拉刷新或重进。\n\n3) 点假设备进控制面板：开关、亮度等走本地状态机，不联网；改完持久化，重启米家仍保留。\n\n4) 菜单「HA 连接设置」填地址和 token；设备编辑页「多实体映射」指向 HA 实体，即可用米家面板控 HA。\n\n5) 进「语音指令表」点「生成语音指令表」：自动从设备配置生成口令（门锁解锁、童锁等已排除），再对小爱说口令即可下发 HA（需勾小爱 + root）。同页可配别名、默认指令、试一句自测。\n\n6) 菜单「体检与调试」：一键体检看绿/黄/红，点红的直达修复；「实时调试」看钩子命中、设备属性、控制流水。\n\n7) 临时隐藏设备：关掉行尾开关，数据保留。\n\n8) 配置传递：文件用「导入/导出配置」，剪贴板用「剪贴板导入/导出」，可识别整份配置、单台设备、haMap 数组。\n\n9) 米家升级后列表空了：开「更多开关 → 详细日志」，去「实时调试」看哪行红了，按 docs/HOOKS.md 补候选类名。\n\n10) 本仓库 github.com/shinnaluo/MIJIA-device-simluate fork 自 github.com/Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling；均未声明 License，再分发请保留署名与链接。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>
     <string name="lbl_host_reported">米家进程已上报</string>
     <string name="lbl_host_not_reported">米家进程还没上报</string>
-    <string name="lbl_probe_self">模块自身进程探针</string>
+    <string name="lbl_probe_self">自身探针(勾自身才true,恒false正常)</string>
     <string name="lbl_local_report">界面进程</string>
-    <string name="msg_local_none">界面进程也没读到配置：Provider 不通且本地没镜像，去 LSPosed 检查模块是否启用、作用域是否勾了本模块。</string>
+    <string name="msg_local_none">界面也没读到配置：Provider 不通且无本地镜像，去 LSPosed 检查启用与作用域。</string>
     <string name="lbl_host_source">读取来源</string>
     <string name="lbl_host_devices">注入设备</string>
     <string name="src_provider">Provider 实时</string>
     <string name="src_mirror">本地缓存（上次成功读到的那份）</string>
     <string name="src_root">adb 兜底文件</string>
     <string name="src_none">什么都没读到</string>
-    <string name="msg_host_none">米家侧一份配置都没读到：MIUI 的自启动管控不让米家拉起本模块。两条恢复路，任选一条：\n① 安全中心 → 应用管理 → 米家设备模拟 → 自启动（含关联启动）→ 允许，然后完全退出米家重进；\n② 每次先打开本模块一次（不用改东西），回桌面再进米家——模块进程活着，米家就读得到。</string>
-    <string name="msg_host_mirror">米家侧这次读的是本地缓存：说明它没能实时连上 Provider（自启动被拦）。假设备照常出现，但本次改动要等它下次实时读到才更新。</string>
+    <string name="msg_host_none">米家没读到配置：MIUI 自启动管控拦了本模块。任选一条：\n① 安全中心 → 应用管理 → 米家设备模拟 → 自启动（含关联启动）→ 允许，完全退出米家重进；\n② 每次先打开本模块再进米家，进程活着就读得到。</string>
+    <string name="msg_host_mirror">米家读的是本地缓存（自启动被拦）：设备照常出现，改动等下次实时读到才更新。</string>
     <string name="msg_host_missing_report">米家侧还没有上报：模块没进米家进程（作用域没勾 / 米家没重启）。</string>
 
     <!-- 状态横幅里的小标签 -->
@@ -212,8 +214,8 @@
     <string name="lbl_hit_fail">失败</string>
     <string name="lbl_process">进程</string>
     <string name="lbl_version">模块版本</string>
-    <string name="lbl_module_off_hint">未生效：在 LSPosed 里启用本模块 → 勾选米家和「米家设备模拟」自身 → 重启米家。</string>
-    <string name="lbl_root_override_hint">检测到 /data/local/tmp/mijia_devicesim 下有同名文件：Hook 侧优先读它，界面保存可能看起来「没反应」。</string>
+    <string name="lbl_module_off_hint">未生效：LSPosed 启用本模块 → 勾米家和自身 → 重启米家。</string>
+    <string name="lbl_root_override_hint">有同名文件（/data/local/tmp/mijia_devicesim）：Hook 优先读，界面保存可能看似「没反应」。</string>
 
     <!-- 设备库：米家官方分类目录 -->
     <string name="hint_model_search">搜索中文名、型号、品牌、类型、子类</string>
@@ -252,8 +254,7 @@
     <string name="action_create_with_model">用这个型号新建设备</string>
 
     <!-- spec 是什么：编辑页那行小字，别让人对着英文缩写发懵 -->
-    <string name="hint_spec_what">spec = 这个型号的「属性说明书」：有哪些属性、能不能读写、取值范围、每个枚举值什么意思。
-        面板和下面的属性初值都照它来；属性名显示成「中文(英文)」，官方没给中文的才只留英文。</string>
+    <string name="hint_spec_what">spec = 型号的属性说明书：有哪些属性、能否读写、取值范围和枚举含义。面板与属性初值都照它；属性名显示「中文(英文)」，无中文时只留英文。</string>
 
     <!-- 设备列表排序 -->
     <string name="label_sort">排序</string>

@@ -16,6 +16,7 @@ import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -138,11 +139,19 @@ public final class FreqDeviceHook {
                 String homeId = homeObj == null ? "" : String.valueOf(homeObj);
                 if (homeId.isEmpty()) return;
 
-                SimConfig cfg = ConfigRepository.current();
-                if (!cfg.injectEnabled) return;
-
                 Object result = param.getResult();
                 if (result != null && !(result instanceof List)) return;
+
+                // v349：这条「全屋 tab」频次出口是很多真设备（射频控制器 / 晾衣架 /
+                // 门锁 / 中央空调等）唯一会出现的地方，设备管理器集合里读不到它们。
+                // 只读旁路、不依赖注入开关：先把这批真设备采进 realdevs.json，
+                // 否则绑定转发时选不到。放在 injectEnabled 判断之前。
+                if (result instanceof Collection) {
+                    DeviceListHook.captureRealDevices((Collection<?>) result);
+                }
+
+                SimConfig cfg = ConfigRepository.current();
+                if (!cfg.injectEnabled) return;
 
                 List<Object> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {

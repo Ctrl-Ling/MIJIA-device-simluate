@@ -204,10 +204,6 @@ public final class HookUtil {
         return sb.append(')').toString();
     }
 
-    public static void forget(String signature) {
-        sInstalled.remove(signature);
-    }
-
     /** 这条签名是否已经挂过（跨进程/跨入口共用一个安装表，用来防止同一份结果注入两遍）。*/
     public static boolean isInstalled(String signature) {
         return sInstalled.contains(signature);

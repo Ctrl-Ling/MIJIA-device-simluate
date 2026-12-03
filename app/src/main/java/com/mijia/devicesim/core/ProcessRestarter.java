@@ -59,7 +59,13 @@ public final class ProcessRestarter {
         if (!auth.ok) return auth;
 
         // 2) 组装并执行命令
+        // v351：force-stop 之前写一个「待重采」标记。米家下次被拉起、Hook 重新加载时
+        // DeviceListHook 读到该标记，会主动重扫一遍真设备清单，确保重启后同步更新。
+        // 标记路径是 root 可写的 /data/local/tmp 目录，和 realdevs.json 同源。
         StringBuilder cmd = new StringBuilder();
+        cmd.append("mkdir -p ").append(Consts.ROOT_DIR).append(";");
+        cmd.append("date +%s%3N > ").append(Consts.ROOT_DIR).append('/')
+                .append(Consts.FLAG_RESCAN_REALDEVS).append(";");
         cmd.append("for p in");
         for (String pkg : allPackages()) cmd.append(' ').append(pkg);
         cmd.append("; do am force-stop $p; done;");

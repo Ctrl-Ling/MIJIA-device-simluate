@@ -78,20 +78,29 @@ public class HealthActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
-        root.addView(text("一键体检", 19, true, C_ACCENT));
-        TextView intro = text("把常见故障一次查完。绿色不用管，黄色建议看，红色点一下直达修复入口。", 12, false, C_SUB);
+        root.addView(text("体检与调试", 19, true, C_ACCENT));
+        TextView intro = text("绿=正常，黄=留意，红=点一下直达修复。", 12, false, C_SUB);
         intro.setPadding(0, dp(4), 0, dp(12));
         root.addView(intro);
 
+        // v334：体检与实时调试合并到同一页，排障时不用回菜单再找一次入口。
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         Button run = button("重新体检");
         run.setOnClickListener(v -> startCheck());
-        Button dump = button("导出诊断包");
+        Button debug = button("实时调试");
+        debug.setOnClickListener(v -> startActivity(new Intent(this, DebugActivity.class)));
+        Button dump = button("诊断包");
         dump.setOnClickListener(v -> dumpLauncher.launch("mijia-devicesim-health-" + UiBackend.stamp() + ".json"));
-        bar.addView(run, weight(1f));
+        LinearLayout.LayoutParams rp = weight(1f);
+        rp.rightMargin = dp(4);
+        bar.addView(run, rp);
+        LinearLayout.LayoutParams dp2 = weight(1f);
+        dp2.leftMargin = dp(4);
+        dp2.rightMargin = dp(4);
+        bar.addView(debug, dp2);
         LinearLayout.LayoutParams bp = weight(1f);
-        bp.leftMargin = dp(8);
+        bp.leftMargin = dp(4);
         bar.addView(dump, bp);
         root.addView(bar);
 
@@ -150,7 +159,7 @@ public class HealthActivity extends AppCompatActivity {
             driftBox.addView(none);
         } else {
             driftBox.addView(text("疑似 did 漂移（重建真设备后旧 did 失效）", 14, true, C_SUB));
-            TextView hint = text("勾选后一键把配置里的转发目标换成新 did；型号+房间匹配，请确认无误。", 12, false, C_SUB);
+            TextView hint = text("勾选后把转发目标换成新 did；按型号+房间匹配，请确认。", 12, false, C_SUB);
             hint.setPadding(0, dp(3), 0, dp(6));
             driftBox.addView(hint);
             for (HealthCheck.Drift d : result.drifts) {
@@ -194,7 +203,7 @@ public class HealthActivity extends AppCompatActivity {
         if ("ha".equals(action)) {
             AlertDialog.Builder d = new AlertDialog.Builder(this)
                     .setTitle("HA 连接设置")
-                    .setMessage("回到主界面 → 右上角菜单 → HA 连接设置，可现场测试连接。")
+                    .setMessage("回到主界面 → 右上角「⋯」→ HA 连接设置，可测试连接。")
                     .setPositiveButton("回主界面", (dd, w) -> finish())
                     .setNegativeButton(android.R.string.cancel, null);
             d.show();

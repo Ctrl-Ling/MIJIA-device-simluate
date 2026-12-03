@@ -78,6 +78,11 @@ public final class Consts {
      */
     public static final String ROOT_DIR = "/data/local/tmp/mijia_devicesim";
 
+    /** v351：进程启动时 did→家庭 映射的持久化文件名（解决重启后共享误判）。*/
+    public static final String FILE_DID_HOMES = "did-homes.json";
+    /** v351：重启后主动重采真设备清单的标记文件（ProcessRestarter 写，米家 Hook 读）。*/
+    public static final String FLAG_RESCAN_REALDEVS = "rescan-realdevs.flag";
+
     /* ---------- Provider call 方法名 ---------- */
     public static final String CALL_PING = "ping";
     public static final String CALL_PUT_CONFIG = "putConfig";

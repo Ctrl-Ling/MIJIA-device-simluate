@@ -74,6 +74,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             HookScout.install(lpparam);
             HookRegistry.install(lpparam);
             DeviceListHook.install(lpparam);
+            // v349：自动抓取账号里所有家庭的 did 归属，不必手动把每个家庭切一遍
+            HomeAutoScanHook.install(lpparam);
             // 米家侧删除/解绑假设备 → 写墓碑，模块界面收到后确认同步（官方删除语义）
             DeviceRemovalHook.install(lpparam);
             // 新版首页房间列表的出口兜底：HomeManager 的 (Room)->List 返回后按房间补假设备
@@ -186,6 +188,25 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ConfigRepository.init(ctx);
             DeviceStateStore.init(ctx);
             com.mijia.devicesim.bridge.HaBridge.init(ctx);
+            // v352：真设备种子补全依赖配置，而 install() 早于 bootstrap()（那时配置还是空的）。
+            // 配置一就绪就补一次转发目标（射频控制器等只在某些出口出现的真设备），随后
+            // 每次配置变更（用户绑定/解绑）也重跑，保证选择器里始终能看到已绑定的真设备。
+            // v353：绑定真实设备开关默认关，整条真设备链路空转；这里监听 0→1 的跳变，
+            // 打开瞬间补一次全家庭重扫 + 种子补全，不必等米家下次刷新列表。
+            final boolean[] bindingWasOn = {false};
+            ConfigRepository.addListener(new Runnable() {
+                @Override
+                public void run() {
+                    DeviceListHook.reseedAndRefresh();
+                    boolean on = DeviceListHook.bindingEnabled();
+                    if (on && !bindingWasOn[0]) {
+                        HomeAutoScanHook.requestRescan();
+                    }
+                    bindingWasOn[0] = on;
+                }
+            });
+            bindingWasOn[0] = DeviceListHook.bindingEnabled();
+            DeviceListHook.reseedAndRefresh();
             // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
             com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
             // 本地定时/倒计时：官方 on_time 语义（北京时间、分钟精度），模块侧直接驱动状态机

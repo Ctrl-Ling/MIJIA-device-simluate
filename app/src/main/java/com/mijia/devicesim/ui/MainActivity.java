@@ -58,7 +58,6 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.databinding.ActivityMainBinding;
 import com.mijia.devicesim.databinding.ItemDeviceBinding;
-import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import org.json.JSONArray;
@@ -218,6 +217,7 @@ public class MainActivity extends AppCompatActivity {
         });
 
         loadAndRefresh();
+        autoRestartOnUpgrade();
     }
 
     @Override
@@ -390,28 +390,25 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         // 三条通路分别点名，不再用一个笼统的「框架生效：是/否」误导：
         // 模块自身钩子 / 米家注入 / 小爱语音，各有各的作用域，任一活着就是好用的。
-        sb.append("模块状态：").append(active ? "已生效" : "未生效")
-                .append("　")
-                .append(getString(R.string.lbl_provider)).append("：").append(Labels.okFail(this, provider)).append("　")
-                .append(getString(R.string.lbl_target)).append("：")
-                .append(installed ? getString(R.string.lbl_installed) : getString(R.string.lbl_missing)).append('\n');
-        sb.append("LSPosed 生效：").append(self ? "是（模块自身已被挂钩）"
-                : "未勾模块自身作用域（不影响小爱/米家注入，可忽略）").append('\n');
-        sb.append("米家注入：").append(host ? "生效" : "未生效（米家进程未上报，需重启米家）").append('\n');
-        sb.append("小爱语音：").append(voiceAlive
-                ? ("生效（抓到 " + voiceN + " 条语音记录）")
-                : "未抓到语音（勾小爱作用域并对小爱喊口令后才有）").append('\n');
-        sb.append(getString(R.string.lbl_devices)).append("：").append(cfg.size()).append(" 台（启用 ")
-                .append(cfg.enabledDevices().size()).append("）　")
-                .append(getString(R.string.lbl_last_saved)).append("：").append(UiBackend.timeText(cfg.updatedAt));
+        sb.append("模块：").append(active ? "已生效" : "未生效")
+                .append("　Provider：").append(Labels.okFail(this, provider))
+                .append("　米家：").append(installed ? "已安装" : "未安装").append('\n');
+        // v343：不再显示「LSPosed 未勾自身」——LSPosed 模块不能勾选自身作用域，
+        // 自挂探针恒为 false，勾选自身对注入/语音毫无作用，显示它只会误导。
+        // 是否生效以「米家注入」和「小爱语音」两路实际信号为准。
+        sb.append("米家注入：").append(host ? "生效" : "未生效（重启米家）").append('\n');
+        sb.append("小爱语音：").append(voiceAlive ? ("生效（" + voiceN + " 条）")
+                : "未抓到（勾小爱作用域）").append('\n');
+        sb.append("设备：").append(cfg.size()).append(" 台（启用 ")
+                .append(cfg.enabledDevices().size()).append("）　保存：")
+                .append(UiBackend.timeText(cfg.updatedAt));
         if (!installed) sb.append('\n').append(getString(R.string.msg_not_installed));
-        if (!active) sb.append('\n').append("未在 LSPosed 中生效：请在 LSPosed 里启用本模块并勾选小爱/米家，然后重启对应 App。");
+        if (!active) sb.append('\n').append("未生效：LSPosed 启用本模块，勾小爱/米家后重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         sb.append('\n').append(UiBackend.hostStatus(this));
         b.statusText.setText(sb.toString());
-        b.statusSummary.setText("模块状态：" + (active ? "已生效" : "未生效")
-                + "　" + getString(R.string.lbl_devices) + "：" + cfg.size() + " 台");
+        b.statusSummary.setText((active ? "已生效" : "未生效") + "　" + cfg.size() + " 台设备");
 
         // 计数只留一个比值：分母 = 配置里的全部设备，分子 = 真会注入的（启用且型号有效）。
         // 以前写成「列表 N 台 · 注入 M 台」，两个数并排还得自己减，现在一眼看完。
@@ -426,23 +423,27 @@ public class MainActivity extends AppCompatActivity {
 
     private void showMoreSwitches() {
         String[] titles = {
+                getString(R.string.label_real_device_binding),
                 getString(R.string.label_cloud_guard),
                 getString(R.string.label_scan_injection),
                 getString(R.string.label_persist_state),
                 getString(R.string.label_verbose),
                 "安全密码绕过（账号级，默认关）",
         };
-        boolean[] state = {cfg.cloudGuard, cfg.scanInjection, cfg.persistState, cfg.verboseLog, cfg.passwordBypass};
+        boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
+                cfg.persistState, cfg.verboseLog, cfg.passwordBypass};
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_more_switches)
                 .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
                 .setPositiveButton(R.string.action_save, (d, w) -> {
-                    cfg.cloudGuard = state[0];
-                    cfg.scanInjection = state[1];
-                    cfg.persistState = state[2];
-                    cfg.verboseLog = state[3];
-                    cfg.passwordBypass = state[4];
-                    Log.setVerbose(state[3]);
+                    cfg.realDeviceBinding = state[0];
+                    cfg.cloudGuard = state[1];
+                    cfg.scanInjection = state[2];
+                    cfg.persistState = state[3];
+                    cfg.verboseLog = state[4];
+                    cfg.passwordBypass = state[5];
+                    Log.setVerbose(state[4]);
+                    // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
                     persist();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -1026,33 +1027,22 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        // v342：恢复 v334 之前更早的样式——⋮ 直接弹出逐行菜单。
         int id = item.getItemId();
-        if (id == R.id.menu_more_switches) {
-            showMoreSwitches();
-            return true;
-        }
-        if (id == R.id.menu_ha_settings) {
-            showHaSettings();
-            return true;
-        }
-        if (id == R.id.menu_model_library) {
-            startActivity(new Intent(this, ModelLibraryActivity.class));
+        if (id == R.id.menu_view_voice) {
+            startActivity(new Intent(this, VoiceRulesActivity.class));
             return true;
         }
         if (id == R.id.menu_health) {
             startActivity(new Intent(this, HealthActivity.class));
             return true;
         }
-        if (id == R.id.menu_debug) {
-            startActivity(new Intent(this, DebugActivity.class));
+        if (id == R.id.menu_ha_settings) {
+            showHaSettings();
             return true;
         }
-        if (id == R.id.menu_view_voice) {
-            startActivity(new Intent(this, VoiceRulesActivity.class));
-            return true;
-        }
-        if (id == R.id.menu_gen_voice) {
-            generateVoiceRules();
+        if (id == R.id.menu_more_switches) {
+            showMoreSwitches();
             return true;
         }
         if (id == R.id.menu_restart_apps) {
@@ -1079,68 +1069,43 @@ public class MainActivity extends AppCompatActivity {
             exportToClipboard();
             return true;
         }
-        if (id == R.id.menu_usage) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.title_usage)
-                    .setMessage(R.string.usage_text)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
-            return true;
-        }
-        if (id == R.id.menu_about) {
-            showAbout();
+        if (id == R.id.menu_usage_about) {
+            showUsageAbout();
             return true;
         }
         return super.onOptionsItemSelected(item);
     }
 
+
     /**
-     * 从当前米家设备配置（每台的 HA 映射 haMap）自动生成小爱语音口令表，
-     * 写入 Provider；小爱进程读到后会自动固化一份到 /data/local/tmp。
-     * 门锁解锁、童锁等高危项已在生成器里排除。
+     * 模块升级后自动「热重启」作用域：仅当版本号变化时强制执行一次，
+     * 把米家/小爱的旧进程干掉，下次打开就加载新 Hook，不再需要手动点菜单。
+     *
+     * <p>版本号先落盘再重启，避免杀进程后再次进入时重复触发；
+     * 首次安装（没有旧版本记录）不打扰，只有覆盖升级才走。
      */
-    private void generateVoiceRules() {
-        final int[] result = {-2};
-        final String[] err = {""};
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    result[0] = VoiceAutoGen.generateAndInstall(MainActivity.this);
-                } catch (Throwable t) {
-                    err[0] = String.valueOf(t);
-                }
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        String title;
-                        String msg;
-                        if (result[0] > 0) {
-                            title = "已生成 " + result[0] + " 条口令";
-                            msg = "已从当前设备配置生成语音指令表，写入模块配置。\n\n"
-                                    + "下一步：让小爱说一句口令，模块进程读到后会自动固化到 "
-                                    + "/data/local/tmp/mijia_devicesim/voice.json。\n\n"
-                                    + "门锁解锁、童锁等高危项已自动排除。";
-                        } else if (result[0] == -1) {
-                            title = "生成失败";
-                            msg = "口令表写入失败，请确认模块已激活、配置已导入。"
-                                    + (err[0].isEmpty() ? "" : "\n" + err[0]);
-                        } else {
-                            title = "生成失败";
-                            msg = "没有可用的设备配置。" + err[0];
-                        }
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle(title)
-                                .setMessage(msg)
-                                .setPositiveButton(android.R.string.ok, null)
-                                .show();
-                    }
-                });
-            }
-        }, "gen-voice").start();
+    private void autoRestartOnUpgrade() {
+        try {
+            final String KEY_LAST_VERSION = "last_module_version";
+            android.content.SharedPreferences sp = getPreferences(MODE_PRIVATE);
+            int last = sp.getInt(KEY_LAST_VERSION, -1);
+            int cur = BuildConfig.VERSION_CODE;
+            sp.edit().putInt(KEY_LAST_VERSION, cur).apply();
+            if (last <= 0 || last == cur) return;   // 首次安装 / 同版本：不做任何事
+
+            toast("模块已更新，正在自动重启小爱和米家…");
+            new Thread(() -> {
+                ProcessRestarter.Result r = ProcessRestarter.restartAll();
+                runOnUiThread(() -> toast(r.ok
+                        ? "已自动重启，下次打开米家/小爱即加载新版本"
+                        : "自动重启未完成：" + r.message));
+            }, "auto-restart-on-upgrade").start();
+        } catch (Throwable ignored) {
+            // 自动重启只是便利项，失败绝不能影响模块正常打开
+        }
     }
 
-    /** 一键重启小爱/米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
+    /** 一键重启小爱和米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
     private void confirmRestartApps() {
         new AlertDialog.Builder(this)
                 .setTitle("重启小爱和米家")
@@ -1159,6 +1124,64 @@ public class MainActivity extends AppCompatActivity {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> toast(r.ok ? "已重启，下次打开生效" : r.message));
         }, "restart-apps").start();
+    }
+
+    /** 使用说明 + 关于 合并成一页：上半使用说明，下半版本 / 更新日志 / 仓库入口。 */
+    private void showUsageAbout() {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_about, null, false);
+        ((TextView) view.findViewById(R.id.about_title)).setText("使用说明与关于");
+        TextView version = view.findViewById(R.id.about_version);
+        version.setText(getString(R.string.about_version_short,
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
+        fillChangelog(view.findViewById(R.id.about_log_title), view.findViewById(R.id.about_log_body));
+        TextView url = view.findViewById(R.id.about_repo_url);
+        url.setText(Consts.REPO_URL.replaceFirst("^https?://", ""));
+        TextView upstreamUrl = view.findViewById(R.id.about_upstream_url);
+        upstreamUrl.setText(Consts.UPSTREAM_REPO_URL.replaceFirst("^https?://", ""));
+
+        LinearLayout card = (LinearLayout) ((ViewGroup) view).getChildAt(0);
+        TextView usageTitle = new TextView(this);
+        usageTitle.setText("使用说明");
+        usageTitle.setTextSize(15);
+        usageTitle.getPaint().setFakeBoldText(true);
+        usageTitle.setTextColor(ContextCompat.getColor(this, R.color.ink));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = dp(14);
+        usageTitle.setLayoutParams(tp);
+        TextView usageBody = new TextView(this);
+        usageBody.setText(R.string.usage_text);
+        usageBody.setTextSize(13);
+        usageBody.setLineSpacing(dp(4), 1.05f);
+        usageBody.setTextColor(ContextCompat.getColor(this, R.color.ink));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = dp(6);
+        usageBody.setLayoutParams(bp);
+        int at = card.indexOfChild(version) + 1;
+        card.addView(usageTitle, at);
+        card.addView(usageBody, at + 1);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(view, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dlg = new AlertDialog.Builder(this).setView(scroll).create();
+        view.findViewById(R.id.about_repo_row).setOnClickListener(
+                v -> openUrl(Consts.REPO_URL, R.string.msg_repo_copied));
+        view.findViewById(R.id.about_upstream_row).setOnClickListener(
+                v -> openUrl(Consts.UPSTREAM_REPO_URL, R.string.msg_upstream_copied));
+        view.findViewById(R.id.about_close).setOnClickListener(v -> dlg.dismiss());
+        dlg.setOnShowListener(d -> {
+            Window w = dlg.getWindow();
+            if (w == null) return;
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            w.setAttributes(lp);
+        });
+        dlg.show();
     }
 
     /**
