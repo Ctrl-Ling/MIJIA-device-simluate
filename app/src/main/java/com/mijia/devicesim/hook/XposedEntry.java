@@ -67,7 +67,14 @@ public class XposedEntry implements IXposedHookLoadPackage {
         try {
             SimContextHolder.install(lpparam);
             Context ctx = SimContextHolder.get();
-            if (ctx != null) bootstrap(ctx);
+            if (ctx != null) {
+                bootstrap(ctx);
+                // 米家进程已经活着才启用模块时，Instrumentation 那条拿 Application 的
+                // 钩子已经过了；这里用反射兜底拿到的 Application 再挂一次生命周期触发。
+                if (ctx instanceof android.app.Application) {
+                    HaUiSyncTrigger.install((android.app.Application) ctx);
+                }
+            }
 
             // 侦察兵最先上线：后面所有「类可能还没加载」的挂点都由它等着，
             // 页面类进内存时自动交给狙击手补挂（见 HookScout / HookSniper）
@@ -125,9 +132,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 详情页真正常走的那条：插件 Host API（getPropertyValues / setPropertyValue / doAction /
             // getDeviceProp）。不挂这层，页面读不到假设备属性就弹「数据获取异常」、控件全灰、开关点了没反应
             HostApiPanelHook.install(lpparam);
-            // 首页卡片快捷按钮 ↔ 详情页双向同步：卡片写落状态机、卡片读被状态机覆盖、
-            // 假设备卡片 RPC 本地回成功（否则失败回调把开关回滚），详情页写完成反向推给
-            // 共享属性服务 StateHolderImpl（见 CardPropSyncHook 注释）
+            // 上游 v367（issue #7）：首页卡片快捷按钮 ↔ 详情页双向同步——卡片写落状态机、
+            // 卡片读被状态机覆盖、假设备卡片 RPC 本地回成功；并通过 WriteListener 反向推卡片。
             CardPropSyncHook.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
@@ -155,9 +161,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
             // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）
             LockBleSimStub.install(lpparam);
-            // 4 Pro（xiaomi.lock.s1）这类新协议门锁走 spec-over-BLE：原生 SpecManager 对假设备
-            // 一律 -1008「not support ble spec protocol」，页面读不到 battery-level（6.1003/13.1），
-            // 就顶「门锁电量不足」。在 RN 原生模块出口本地应答，电量按 100% 回（见 SpecOverBleStub）
+            // 上游 v362：4 Pro（xiaomi.lock.s1）这类新协议门锁走 spec-over-BLE，
+            // 原生 SpecManager 对假设备一律 -1008，页面读不到电量就顶「电量不足」；
+            // 在 RN 原生模块出口本地应答，真设备原样放行（见 SpecOverBleStub）
             SpecOverBleStub.install(lpparam);
             // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
             // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）

@@ -373,10 +373,13 @@ public final class RnCloudStub {
             // 夺舍转发（v207）：RN /miotspec/action 单动作通道也要触发主动下发。
             try {
                 String did = one.optString("did", "");
+                int siid = one.optInt("siid", -1);
+                int aiid = one.optInt("aiid", one.optInt("actionId", -1));
                 com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(DeviceListHook.context(),
                         ConfigRepository.current().findEnabledByDid(did), did,
-                        one.optInt("siid", -1), one.optInt("aiid", one.optInt("actionId", -1)),
-                        com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, one.opt("in"));
+                        siid, aiid, com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, one.opt("in"));
+                // 本地 HA 补丁：上游动作通道只做夺舍转发，不通知 HA；门锁开锁走这条时 haMap 不触发。
+                com.mijia.devicesim.bridge.HaBridge.onAction(DeviceListHook.context(), did, siid, aiid);
             } catch (Throwable ignored) {
             }
             try {
@@ -399,10 +402,13 @@ public final class RnCloudStub {
             if (o == null) continue;
             try {
                 String did = o.optString("did", "");
+                int siid = o.optInt("siid", -1);
+                int aiid = o.optInt("aiid", o.optInt("actionId", -1));
                 com.mijia.devicesim.bridge.ForwardBridge.tryActiveForward(DeviceListHook.context(),
                         ConfigRepository.current().findEnabledByDid(did), did,
-                        o.optInt("siid", -1), o.optInt("aiid", o.optInt("actionId", -1)),
-                        com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, o.opt("in"));
+                        siid, aiid, com.mijia.devicesim.bridge.ForwardBridge.KIND_ACTION, o.opt("in"));
+                // 本地 HA 补丁：批量动作通道同样补 HA 下发。
+                com.mijia.devicesim.bridge.HaBridge.onAction(DeviceListHook.context(), did, siid, aiid);
             } catch (Throwable ignored) {
             }
         }

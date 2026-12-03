@@ -167,6 +167,55 @@ final class UiBackend {
         return sb.toString();
     }
 
+    /** 米家进程上报的 Hook 版本；没上报过返回 null。*/
+    static String hostReportedVersion(Context ctx) {
+        org.json.JSONObject r = hostReport(ctx);
+        return r == null ? null : r.optString("moduleVersion", "?");
+    }
+
+    /**
+     * 状态卡第三行：只报本机版本号。
+     * 不再挂「（当前已安装）」——那是废话；只在米家进程 Hook 版本和本机不一致时，
+     * 才提示重启米家，让新版本的代码注入进去。
+     */
+    static String localVersionLine(Context ctx) {
+        String mine = moduleVersion(ctx);
+        StringBuilder sb = new StringBuilder("本地模块版本：").append(mine);
+        String reported = hostReportedVersion(ctx);
+        if (reported != null && !"?".equals(mine) && !mine.equals(reported)) {
+            sb.append("（与米家进程 Hook 版本 ").append(reported)
+                    .append(" 不一致，请重启米家）");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 状态卡第四行：米家侧上报。字段跟旧版一模一样，只是改成缩进对齐的两行，
+     * 避免「注入开关」被换行拆成「注入开 / 关=开」那种读不通的样子。
+     */
+    static String hostReportLine(Context ctx) {
+        org.json.JSONObject r = hostReport(ctx);
+        if (r == null) {
+            return ctx.getString(R.string.lbl_host_report) + "：—（米家侧还没有上报）";
+        }
+        String source = r.optString("configSource", Consts.SOURCE_NONE);
+        StringBuilder sb = new StringBuilder();
+        sb.append(ctx.getString(R.string.lbl_host_report)).append("：\n")
+                .append(ctx.getString(R.string.lbl_host_source)).append('=')
+                .append(Labels.sourceText(ctx, source)).append("　")
+                .append(ctx.getString(R.string.lbl_host_devices)).append('=')
+                .append(r.optInt("injectDevices")).append(" 台").append('\n')
+                .append("注入开关=").append(r.optInt("injectEnabled", 1) == 1 ? "开" : "关")
+                .append("　").append(ctx.getString(R.string.lbl_process)).append('=')
+                .append(r.optString("process"));
+        if (Consts.SOURCE_NONE.equals(source)) {
+            sb.append('\n').append(ctx.getString(R.string.msg_host_none));
+        } else if (Consts.SOURCE_MIRROR.equals(source)) {
+            sb.append('\n').append(ctx.getString(R.string.msg_host_mirror));
+        }
+        return sb.toString();
+    }
+
     /**
      * 米家进程是否真的被钩住了：以它自己上报的那份报告为准 ——
      * 报告里有 process 字段就说明模块代码在米家进程里跑过，版本号对得上就说明是当前这份 apk。
