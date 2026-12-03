@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 16:42:30 +08:00
+ * Last Modified At: 2026-12-03 17:15:07 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -135,6 +135,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // RN 详情页真正的数据闸口：MIOTSpec.getSpecString / getProperty / setProperty。
             // 页面打开时 did 传的是 null，拿不到 spec 就永远「加载中」、控件全灰（见 RnSpecHook 注释）
             RnSpecHook.install(lpparam);
+            // RN 页面进页面只读一次 doGetConstants.propInfo 且不轮询属性：这份值是云端缓存
+            // 描出来的空壳，详情页因此把开关画成「关」。用状态机的值重写它（见 RnPropInfoHook）
+            RnPropInfoHook.install(lpparam);
             // spec 下发之后插件还要查一次云端隐私授权（/device/batchdevicedatas），
             // 假设备云端不存在 → code -1018，页面卡在「加载中」；这条由本地直接回「已授权」（见 RnCloudStub）
             RnCloudStub.install(lpparam);
