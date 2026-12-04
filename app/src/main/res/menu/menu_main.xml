@@ -20,6 +20,9 @@
         android:id="@+id/menu_ha_settings"
         android:title="HA 连接设置" />
     <item
+        android:id="@+id/menu_ha_sync"
+        android:title="同步 HA 设备状态" />
+    <item
         android:id="@+id/menu_more_switches"
         android:title="@string/action_more_switches" />
     <item

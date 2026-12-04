@@ -81,6 +81,14 @@ public class SimConfig {
     public String haToken = "";
     /** 状态轮询间隔，毫秒，最小 500。*/
     public long haPollMs = 1500L;
+    /**
+     * v374：界面「同步 HA 设备状态」的跨进程请求号（毫秒时间戳）。
+     *
+     * <p>界面进程自己不拉 HA —— 回写要落 {@code DeviceStateStore} 的内存状态机，
+     * 那份只在米家进程里权威。界面把请求号写进 config.json，米家进程的
+     * {@code HaSyncWatchdog} 看到变化就执行一次立即同步，随后把本字段清零。
+     */
+    public long haSyncReq = 0L;
 
     public static SimConfig empty() {
         return new SimConfig();
@@ -123,6 +131,8 @@ public class SimConfig {
         o.put("haBaseUrl", haBaseUrl == null ? "" : haBaseUrl);
         o.put("haToken", haToken == null ? "" : haToken);
         o.put("haPollMs", haPollMs);
+        // 只在有请求时才写，平时保持配置干净（避免每次保存都多一行 diff 噪音）
+        if (haSyncReq > 0L) o.put("haSyncReq", haSyncReq);
         return o;
     }
 
@@ -149,6 +159,7 @@ public class SimConfig {
         c.haBaseUrl = o.optString("haBaseUrl", "");
         c.haToken = o.optString("haToken", "");
         c.haPollMs = o.optLong("haPollMs", 1500L);
+        c.haSyncReq = o.optLong("haSyncReq", 0L);
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
             if (d.sort == 0) d.sort = i + 1;
