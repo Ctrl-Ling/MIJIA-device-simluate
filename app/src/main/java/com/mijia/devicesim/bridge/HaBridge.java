@@ -102,6 +102,10 @@ public final class HaBridge {
      *                HA→米家回写 value/scale。用于米家 0-100 音量 ↔ HA 0-1，
      *                或米家 -6~6 EQ ↔ HA -12~12。scale 必须 > 0，否则按 1 处理。
      *                与 numOffset 同时存在时，先缩放后偏移：HA=mi*scale+offset。
+     *   modeResetFan 可选，默认 true。hvac_mode 规则切换模式时，把同设备 fan_mode
+     *                规则重置为 enumMap 里的 auto（米家自动风）。填 "false" 关闭。
+     *   modeResetFanValue 可选，指定重置用的米家风速整数；默认从 fan 规则 enumMap
+     *                反查 auto（现有配置是 0:auto，不用改配置也能生效）。
      */
     private static final class Rule {
         String prop = "";
@@ -118,6 +122,8 @@ public final class HaBridge {
         double numOffset = 0d;
         double numScale = 1d;
         boolean read = true;
+        boolean modeResetFan = true;
+        String modeResetFanValue = "";
     }
 
     /** caseMap 里的一项：米家值 → 目标实体与开关服务。*/
@@ -206,6 +212,8 @@ public final class HaBridge {
                     r.numScale = (sc > 0d && Double.isFinite(sc)) ? sc : 1d;
                 } catch (Throwable ignored) { }
                 r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
+                r.modeResetFan = !"false".equalsIgnoreCase(o.optString("modeResetFan", "true").trim());
+                r.modeResetFanValue = o.optString("modeResetFanValue", "").trim();
                 if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
             }
         } catch (Throwable t) {
@@ -584,6 +592,8 @@ public final class HaBridge {
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
                         if (!applyRemoteSafe(ctx, dev, r.prop, value)) continue;
+                        // v405：HA 侧切模式也重置风速；电源规则（带 off）在方法内部跳过
+                        if (!r.enumMap.isEmpty()) resetFanOnModeChange(ctx, dev, r, value);
                         changed++;
                         changedDids.add(dev.did);
                     }
@@ -767,9 +777,15 @@ public final class HaBridge {
         // 老版本只认 Boolean，导致米家本地开了、HA 一点反应都没有。
         // 只对映射为开关的那个属性（或 on/off 域实体）做 1/0 转换，
         // 温度等数值属性（如 2:4=26）绝不能误判成开关。
-        // 配了 enumMap 的规则是枚举（模式/风速），绝不能走布尔或纯数值分支，交给下面的枚举转换
+        // 配了 enumMap 的规则是枚举（模式/风速），数字交给下面的枚举转换。
+        // v404：Boolean 是明确的开关语义（米家点电源写 true/false），必须无条件走 bool 分支。
+        // 电源 2:1 为了「HA→米家读电源状态」配了 enumMap（hvac_mode→1/0），
+        // 若在 isEnum 时把 Boolean 挡掉，米家点电源就会在枚举分支（只认 Number）被丢弃，
+        // HA 收不到任何命令——正是 Haier 空调电源开关无反应的根因。
+        // enumMap 的输入语义是「米家整数」，布尔值本就不可能是合法枚举输入，不冲突。
         boolean isEnum = !enumMap.isEmpty();
-        Boolean bool = (!isEnum && (value instanceof Boolean || value instanceof String)) ? asBoolean(value) : null;
+        Boolean bool = (value instanceof Boolean) ? asBoolean(value) : null;
+        if (bool == null && !isEnum && value instanceof String) bool = asBoolean(value);
         if (bool == null && !isEnum && value instanceof Number) {
             double n = ((Number) value).doubleValue();
             boolean isMappedProp = mappedProp != null && key.equals(mappedProp.trim());
@@ -815,6 +831,8 @@ public final class HaBridge {
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
+            // v405：模式真的变了才联动重置风速，避免每次状态同步都把风速打回自动
+            resetFanOnModeChange(ctx, dev, rule, value);
             return;
         }
 
@@ -834,6 +852,72 @@ public final class HaBridge {
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
+        }
+    }
+
+    /* ---------- v405：模式切换 → 风速默认自动风 ---------- */
+
+    /** 每台设备每个模式属性记住上一次的值，只有真正切换才联动。*/
+    private static final java.util.Map<String, Object> sLastModeValue = new ConcurrentHashMap<>();
+
+    /**
+     * hvac_mode 规则切换模式后，把同一台设备的 fan_mode 规则重置成自动风。
+     *
+     * <p>只在模式值变化时触发一次；靠 DeviceStateStore.write 走标准写链路，
+     * 米家状态、HA set_fan_mode 与首页卡片会一起对齐。风速目标值默认从
+     * fan 规则的 enumMap 反查 "auto"（现有 Haier 配置是 0:auto），
+     * 也可以在该规则上写 modeResetFanValue 指定。
+     *
+     * <p>配置上写 modeResetFan=false 可单独关闭；非 hvac_mode 的规则一律不碰。
+     */
+    private static void resetFanOnModeChange(Context ctx, SimDevice dev, Rule modeRule, Object newModeValue) {
+        if (ctx == null || dev == null || modeRule == null || !modeRule.modeResetFan) return;
+        String attr = modeRule.numAttr == null ? "" : modeRule.numAttr.trim();
+        String svc = modeRule.numService == null ? "" : modeRule.numService.trim();
+        boolean isHvacMode = "hvac_mode".equalsIgnoreCase(attr)
+                || "climate.set_hvac_mode".equalsIgnoreCase(svc)
+                || svc.endsWith("/set_hvac_mode");
+        if (!isHvacMode) return;
+        // 带 off 映射的是电源规则（2:1），开关机不算模式切换
+        if (miEnum(modeRule.enumMap, "off") != null) return;
+
+        String slot = dev.did + "|" + modeRule.prop;
+        Object last = sLastModeValue.get(slot);
+        if (last != null && sameValue(last, newModeValue)) return;
+        sLastModeValue.put(slot, newModeValue == null ? "" : newModeValue);
+
+        Rule fanRule = null;
+        for (Rule r : rulesOf(dev)) {
+            String fa = r.numAttr == null ? "" : r.numAttr.trim();
+            String fs = r.numService == null ? "" : r.numService.trim();
+            String at = r.attr == null ? "" : r.attr.trim();
+            if ("fan_mode".equalsIgnoreCase(fa) || "fan_mode".equalsIgnoreCase(at)
+                    || "climate.set_fan_mode".equalsIgnoreCase(fs) || fs.endsWith("/set_fan_mode")) {
+                fanRule = r;
+                break;
+            }
+        }
+        if (fanRule == null || fanRule.enumMap.isEmpty()) return;
+        Integer autoMi = null;
+        if (!fanRule.modeResetFanValue.isEmpty()) {
+            try { autoMi = Integer.valueOf(fanRule.modeResetFanValue); } catch (Exception ignored) { }
+        }
+        if (autoMi == null) autoMi = miEnum(fanRule.enumMap, "auto");
+        if (autoMi == null) {
+            Log.v(TAG + " 模式联动跳过：风速规则无 auto 枚举 " + dev.did);
+            return;
+        }
+        String[] parts = fanRule.prop.split(":", 2);
+        if (parts.length != 2) return;
+        try {
+            int siid = Integer.parseInt(parts[0].trim());
+            int piid = Integer.parseInt(parts[1].trim());
+            Object applied = DeviceStateStore.write(ctx, dev,
+                    SpecRepository.forModelOnline(ctx, dev.model), siid, piid, autoMi);
+            Log.d(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
+                    + " -> " + fanRule.prop + "=" + applied);
+        } catch (Throwable t) {
+            Log.v(TAG + " 模式联动失败: " + brief(t));
         }
     }
 

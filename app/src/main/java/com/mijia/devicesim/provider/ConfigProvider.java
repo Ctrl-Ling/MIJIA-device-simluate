@@ -60,6 +60,8 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String FILE_VOICECMD = "voicecmd.json";
+    /** v407：小爱语音延时任务队列。*/
+    private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
     private static final String FILE_HISTORY = "history.json";
     private static final String DIR_SPECS = "specs";
@@ -222,6 +224,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICECMD, payload));
                     notify(Consts.PATH_VOICECMD);
                     break;
+                case Consts.CALL_GET_DELAYTASKS:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_DELAYTASKS));
+                    break;
+                case Consts.CALL_PUT_DELAYTASKS:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_DELAYTASKS, payload));
+                    notify(Consts.PATH_DELAYTASKS);
+                    break;
                 case Consts.CALL_GET_REMOVED:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REMOVED));
                     break;
@@ -282,6 +291,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_HOMES.equals(path)) return FILE_HOMES;
         if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
         if (Consts.PATH_VOICECMD.equals(path)) return FILE_VOICECMD;
+        if (Consts.PATH_DELAYTASKS.equals(path)) return FILE_DELAYTASKS;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));

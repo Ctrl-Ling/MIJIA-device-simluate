@@ -319,6 +319,18 @@ public final class ConfigChannel {
     }
 
     /**
+     * v407：延时任务跨进程通道。小爱进程写、米家进程读，都走 Provider，
+     * 因为两个进程都是普通 uid，写不了 root 目录（v406 实测 100% 失败）。
+     */
+    public static String readDelayTasks(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_DELAYTASKS, null);
+    }
+
+    public static boolean writeDelayTasks(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_DELAYTASKS, null, json);
+    }
+
+    /**
      * v363：喊一嗓子让所有米家进程重读 state.json。
      * HA 回写状态机后，卡片 Bean 登记在主进程、回写常发生在插件进程，两进程内存不共享；
      * 各进程的 DeviceStateStore 都挂了 state 的 ContentObserver，收到通知就重载状态机

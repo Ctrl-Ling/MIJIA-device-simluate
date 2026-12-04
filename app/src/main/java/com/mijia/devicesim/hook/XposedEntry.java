@@ -242,6 +242,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             DeviceListHook.reseedAndRefresh();
             // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
             com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
+            // v406：小爱语音登记的「X分钟后开关设备」一次性任务，由米家进程常驻执行
+            com.mijia.devicesim.bridge.DelayedVoiceRunner.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

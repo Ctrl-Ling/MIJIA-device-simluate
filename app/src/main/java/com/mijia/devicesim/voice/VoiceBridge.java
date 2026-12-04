@@ -142,7 +142,29 @@ public final class VoiceBridge {
         } catch (Throwable t) {
             Log.w(TAG + " payload 组装失败: " + t);
         }
-        final String path = "/api/services/" + servicePath(rule.service);
+        return fireRaw(ctx, rule.service, rule.entityId, payload, phrase);
+    }
+
+    /**
+     * 不依赖语音规则对象的下发入口（延时任务到点执行用）。
+     * 与 {@link #fire} 走同一套 HA 配置、服务路径转换和诊断流水。
+     */
+    public static boolean fireRaw(final Context ctx, final String service, final String entityId,
+                                  final JSONObject payload, final String phrase) {
+        if (service == null || service.trim().isEmpty()
+                || entityId == null || entityId.trim().isEmpty()) return false;
+        reloadIfChanged(ctx);
+        if (sBaseUrl.isEmpty()) {
+            Log.w(TAG + " 未配置 HA 连接，忽略延时指令");
+            record(ctx, phrase, "未配置 HA", "voice-delay-no-ha");
+            return false;
+        }
+        final JSONObject body = payload == null ? new JSONObject() : payload;
+        try {
+            body.put("entity_id", entityId.trim());
+        } catch (Throwable ignored) {
+        }
+        final String path = "/api/services/" + servicePath(service);
         POOL.execute(new Runnable() {
             @Override
             public void run() {
@@ -150,11 +172,11 @@ public final class VoiceBridge {
                 String outcome = "未执行";
                 long t0 = System.currentTimeMillis();
                 try {
-                    conn = open("POST", path, payload.toString());
+                    conn = open("POST", path, body.toString());
                     int code = conn.getResponseCode();
                     outcome = "HTTP " + code;
                     if (code >= 200 && code < 300) {
-                        Log.v(TAG + " 语音已下发 " + phrase + " -> " + path + " " + payload);
+                        Log.v(TAG + " 语音已下发 " + phrase + " -> " + path + " " + body);
                     } else {
                         Log.w(TAG + " 语音下发失败 " + path + " -> " + code);
                     }
