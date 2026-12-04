@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-04 00:36:35 +08:00
+ * Last Modified At: 2026-12-03 20:41:05 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -226,6 +226,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ConfigRepository.addListener(new Runnable() {
                 @Override
                 public void run() {
+                    // v374：界面「同步 HA 设备状态」请求（config.haSyncReq）
+                    HaSyncWatchdog.onConfigChanged(SimContextHolder.get());
                     DeviceListHook.reseedAndRefresh();
                     boolean on = DeviceListHook.bindingEnabled();
                     if (on && !bindingWasOn[0]) {
@@ -234,12 +236,12 @@ public class XposedEntry implements IXposedHookLoadPackage {
                     bindingWasOn[0] = on;
                 }
             });
+            // v374：先装上监听端，再补一次冷启动的残留检查
+            HaSyncWatchdog.install(ctx);
             bindingWasOn[0] = DeviceListHook.bindingEnabled();
             DeviceListHook.reseedAndRefresh();
             // v206：语音本地米家转发——监听小爱进程写的命令队列，借宿主 API 驱动真设备
             com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
-            // 本地定时/倒计时：官方 on_time 语义（北京时间、分钟精度），模块侧直接驱动状态机
-            LocalTimerRunner.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();

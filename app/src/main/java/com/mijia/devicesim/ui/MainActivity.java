@@ -51,7 +51,6 @@ import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceHistory;
-import com.mijia.devicesim.core.LocalTimers;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
@@ -458,6 +457,41 @@ public class MainActivity extends AppCompatActivity {
 
     /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
 
+    /**
+     * v374：菜单「同步 HA 设备状态」——直接把请求投递给米家进程，不弹框。
+     * 对话框里那颗按钮走同一条路（带结果回显），这里只给个 Toast。
+     */
+    private void syncHaNow() {
+        if (cfg == null) return;
+        if (!cfg.haEnabled || cfg.haBaseUrl == null || cfg.haBaseUrl.trim().isEmpty()) {
+            toast("还没启用 HA 同步：先到「HA 连接设置」填地址和令牌并勾选启用");
+            return;
+        }
+        if (com.mijia.devicesim.core.ConfigRepository.requestHaSync(this)) {
+            toast("已通知米家进程同步 HA 设备状态");
+            refreshStatus();
+            // 结果回读在后台做，回来了用 Toast 补一句
+            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            final int[] tries = {0};
+            final long issuedAt = System.currentTimeMillis();
+            h.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    tries[0]++;
+                    String hit = findRefreshEntry(issuedAt);
+                    if (hit != null) {
+                        toast("同步完成：" + hit);
+                        refreshStatus();
+                    } else if (tries[0] < 8) {
+                        h.postDelayed(this, 800L);
+                    }
+                }
+            }, 800L);
+        } else {
+            toast("投递失败：模块 Provider 不可达");
+        }
+    }
+
     /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
     private void showHaSettings() {
         if (cfg == null) return;
@@ -514,6 +548,57 @@ public class MainActivity extends AppCompatActivity {
             }).start();
         });
 
+        // v374：手动同步所有 HA 映射设备的状态。
+        // 真正的拉取必须在米家进程里做（回写要落那份内存状态机），这里只投递请求号。
+        TextView syncHint = new TextView(this);
+        syncHint.setText("同步 HA 设备状态（把所有已映射设备从 HA 拉一遍当前值，用于 HA 侧改过状态后立即对齐）");
+        syncHint.setTextSize(13f);
+        syncHint.setTextColor(0xFF666666);
+        syncHint.setPadding(0, dp(16), 0, dp(2));
+        box.addView(syncHint);
+        Button btnSync = new Button(this);
+        btnSync.setText("立即同步 HA 设备状态");
+        btnSync.setBackgroundResource(R.drawable.bg_glass_pill);
+        btnSync.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
+        btnSync.setAllCaps(false);
+        box.addView(btnSync);
+        TextView syncResult = new TextView(this);
+        syncResult.setText("点一次即让米家进程拉取 /api/states，并把变化写回对应假设备");
+        syncResult.setTextSize(12f);
+        syncResult.setTextColor(0xFF888888);
+        syncResult.setPadding(0, dp(4), 0, dp(4));
+        box.addView(syncResult);
+        btnSync.setOnClickListener(v -> {
+            if (!on.isChecked()) {
+                syncResult.setText("请先勾选上方「启用 HA 双向同步」并保存");
+                syncResult.setTextColor(0xFFC62828);
+                return;
+            }
+            // 先把输入框里的地址/令牌落盘，否则米家进程还在用旧配置拉取
+            cfg.haEnabled = on.isChecked();
+            cfg.haBaseUrl = url.getText().toString().trim();
+            cfg.haToken = token.getText().toString().trim();
+            try {
+                cfg.haPollMs = Math.max(500L, Long.parseLong(poll.getText().toString().trim()));
+            } catch (Exception ignored) {
+                cfg.haPollMs = 1500L;
+            }
+            resequence();
+            UiBackend.save(this, cfg);
+
+            boolean ok = com.mijia.devicesim.core.ConfigRepository.requestHaSync(this);
+            if (ok) {
+                syncResult.setText("已通知米家进程同步，正在等待结果…");
+                syncResult.setTextColor(0xFF888888);
+                refreshStatus();
+                awaitHaSyncResult(syncResult);
+            } else {
+                syncResult.setText("投递失败：模块 Provider 不可达，"
+                        + "请确认模块已在 LSPosed 启用作用域并重启米家");
+                syncResult.setTextColor(0xFFC62828);
+            }
+        });
+
         new AlertDialog.Builder(this)
                 .setTitle("Home Assistant 连接")
                 .setView(scroll)
@@ -552,6 +637,62 @@ public class MainActivity extends AppCompatActivity {
         if (value != null) e.setText(value);
         box.addView(e);
         return e;
+    }
+
+    /**
+     * v374：投递手动同步后回读结果。
+     *
+     * <p>米家进程执行完会往调用流水写一条 {@code REFRESH/ui-manual}（成功写
+     * {@code changed=N 项}，失败写原因）。这里每 800ms 读一次流水，最多等 8 次（约 6 秒），
+     * 找到就停。读不到也不报错 —— 米家进程没在跑时请求只会躺在 config 里，
+     * 等它下次起来由 HaSyncWatchdog 消费（那时这句提示就过期了，所以超时文案要中性）。
+     */
+    private void awaitHaSyncResult(final TextView out) {
+        final int[] tries = {0};
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final long issuedAt = System.currentTimeMillis();
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                tries[0]++;
+                String hit = findRefreshEntry(issuedAt);
+                if (hit != null) {
+                    out.setText("同步完成：" + hit);
+                    out.setTextColor(0xFF2E7D32);
+                    refreshStatus();
+                    return;
+                }
+                if (tries[0] >= 8) {
+                    out.setText("已投递请求，但没等到米家进程的回应。"
+                            + "确认米家正在运行（可点首页「打开米家」），"
+                            + "它会在这之后自动完成这次同步。");
+                    out.setTextColor(0xFFB26A00);
+                    return;
+                }
+                h.postDelayed(this, 800L);
+            }
+        }, 800L);
+    }
+
+    /** 在调用流水里找一条不早于 issuedAt-2s 的 REFRESH/ui-manual，返回可读结果。*/
+    private String findRefreshEntry(long issuedAt) {
+        try {
+            String raw = ConfigChannel.readCallLog(this);
+            if (raw == null || raw.isEmpty()) return null;
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            long floor = issuedAt - 2000L;
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (!"REFRESH/ui-manual".equals(o.optString("key"))) continue;
+                if (o.optLong("ts") < floor) continue;
+                String outVal = o.optString("out", "");
+                long ms = o.optLong("ms", 0L);
+                return outVal + (ms > 0 ? "（" + ms + "ms）" : "");
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private int dp(int v) {
@@ -659,15 +800,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showRowMenu(SimDevice d) {
-        // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除，
-        // 长按只留查看/复制/删除/重置/历史/定时这些不方便从别处进的入口
+        // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
+        // v376：本地定时功能整体下线，长按只留查看/复制/删除/重置/历史。
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
                 "属性历史",
-                "本地定时",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -679,8 +819,6 @@ public class MainActivity extends AppCompatActivity {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
                     } else if (which == 4) {
                         showHistory(d);
-                    } else if (which == 5) {
-                        showTimers(d);
                     }
                 })
                 .show();
@@ -709,57 +847,6 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("属性历史 · " + d.name)
                 .setMessage(sb.toString())
                 .setPositiveButton("知道了", null)
-                .show();
-    }
-
-    /* ---------- 本地定时（官方 on_time 语义，分钟精度） ---------- */
-
-    private void showTimers(SimDevice d) {
-        java.util.List<LocalTimers.Timer> timers = LocalTimers.list(d);
-        String[] items = new String[timers.size() + 1];
-        items[0] = "添加开关定时（主开关 2.1）…";
-        for (int i = 0; i < timers.size(); i++) {
-            items[i + 1] = "删除：" + timers.get(i).label();
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("本地定时 · " + d.name)
-                .setItems(items, (dlg, which) -> {
-                    if (which == 0) {
-                        addTimerFlow(d);
-                    } else {
-                        LocalTimers.remove(d, timers.get(which - 1));
-                        persist();
-                        toast("已删除该定时");
-                    }
-                })
-                .show();
-    }
-
-    private void addTimerFlow(SimDevice d) {
-        android.widget.TimePicker picker = new android.widget.TimePicker(this);
-        picker.setIs24HourView(true);
-        picker.setCurrentHour(7);
-        picker.setCurrentMinute(30);
-        new AlertDialog.Builder(this)
-                .setTitle("选择时间（北京时间）")
-                .setView(picker)
-                .setPositiveButton("下一步", (d1, w) -> {
-                    String hhmm = String.format(java.util.Locale.ROOT, "%02d:%02d",
-                            picker.getHour(), picker.getMinute());
-                    new AlertDialog.Builder(this)
-                            .setTitle(hhmm + " 执行什么？")
-                            .setItems(new String[]{"打开", "关闭"}, (d2, which) -> {
-                                LocalTimers.Timer t = LocalTimers.add(d, hhmm, 2, 1, which == 0, false);
-                                if (t == null) {
-                                    toast("定时保存失败");
-                                } else {
-                                    persist();
-                                    toast("已添加：" + t.label());
-                                }
-                            })
-                            .show();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 
@@ -921,6 +1008,10 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.menu_ha_settings) {
             showHaSettings();
+            return true;
+        }
+        if (id == R.id.menu_ha_sync) {
+            syncHaNow();
             return true;
         }
         if (id == R.id.menu_more_switches) {

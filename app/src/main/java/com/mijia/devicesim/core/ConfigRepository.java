@@ -127,6 +127,59 @@ public final class ConfigRepository {
         }
     }
 
+    /**
+     * v374：界面发起「同步 HA 设备状态」。
+     *
+     * <p>只往 config.json 里写一个请求号，不自己拉 HA —— 回写必须落在米家进程的
+     * 状态机上（见 {@link SimConfig#haSyncReq}）。写盘 + notifyChange 之后，
+     * 米家进程的 HaSyncWatchdog 会在 300ms 内执行一次 {@code HaBridge.refreshNow}。
+     *
+     * <p>写回时用 {@link #saveQuiet} 语义：不弹「已保存」，也不改 updatedAt，
+     * 因为这个请求不是用户改配置。
+     */
+    public static boolean requestHaSync(Context ctx) {
+        if (ctx == null) return false;
+        SimConfig cur = current();
+        cur.haSyncReq = System.currentTimeMillis();
+        String json = cur.toJsonString();
+        boolean ok = ConfigChannel.writeConfig(ctx, json);
+        if (ok) {
+            synchronized (LOCK) {
+                sSource = Consts.SOURCE_PROVIDER;
+                sLoaded = true;
+            }
+            Log.d("已投递 HA 手动同步请求 #" + cur.haSyncReq);
+        } else {
+            Log.w("HA 手动同步请求投递失败：Provider 不可达");
+        }
+        return ok;
+    }
+
+    /**
+     * 米家进程执行完手动同步后把请求号清零，避免下一次配置重载重复触发。
+     *
+     * <p>只改这一格、直接写盘，不 notify（这次是我们自己消费，不需要再惊动
+     * 别的观察者；而且发通知会让队列里多一次无用重载）。读-改-写用最新文件内容，
+     * 不要拿内存缓存反写，免得把界面刚保存的其它字段盖掉。
+     */
+    public static void consumeHaSyncRequest(Context ctx, long handled) {
+        if (ctx == null) return;
+        try {
+            ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(ctx);
+            if (!p.loaded() || p.json == null) return;
+            org.json.JSONObject o = new org.json.JSONObject(p.json);
+            if (o.optLong("haSyncReq", 0L) != handled) return;   // 期间又来了新请求，别抹
+            o.remove("haSyncReq");
+            ConfigChannel.writeConfig(ctx, o.toString(2));
+            synchronized (LOCK) {
+                sConfig.haSyncReq = 0L;
+            }
+            Log.v("HA 手动同步请求 #" + handled + " 已消费");
+        } catch (Throwable t) {
+            Log.v("清除 HA 同步请求号失败: " + t);
+        }
+    }
+
     private static void notifyListeners() {
         List<Runnable> copy;
         synchronized (sListeners) {

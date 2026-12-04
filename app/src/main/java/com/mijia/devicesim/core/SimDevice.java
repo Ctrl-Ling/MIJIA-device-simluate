@@ -190,6 +190,8 @@ public class SimDevice {
             if (keys != null) {
                 for (int i = 0; i < keys.length(); i++) {
                     String k = keys.optString(i);
+                    // v376：本地定时功能已下线，丢弃老配置里遗留的 timer.<n> 键，免得死数据一直跟着走
+                    if (k != null && k.startsWith("timer.")) continue;
                     d.extra.put(k, ex.optString(k));
                 }
             }
