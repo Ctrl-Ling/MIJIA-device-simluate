@@ -470,23 +470,16 @@ public class MainActivity extends AppCompatActivity {
         if (com.mijia.devicesim.core.ConfigRepository.requestHaSync(this)) {
             toast("已通知米家进程同步 HA 设备状态");
             refreshStatus();
-            // 结果回读在后台做，回来了用 Toast 补一句
-            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-            final int[] tries = {0};
-            final long issuedAt = System.currentTimeMillis();
-            h.postDelayed(new Runnable() {
+            // 结果回读共用等待函数；菜单入口只补一句 Toast，超时静默（理由见等待函数注释）
+            awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
                 @Override
-                public void run() {
-                    tries[0]++;
-                    String hit = findRefreshEntry(issuedAt);
+                public void onDone(String hit) {
                     if (hit != null) {
                         toast("同步完成：" + hit);
                         refreshStatus();
-                    } else if (tries[0] < 8) {
-                        h.postDelayed(this, 800L);
                     }
                 }
-            }, 800L);
+            });
         } else {
             toast("投递失败：模块 Provider 不可达");
         }
@@ -648,25 +641,48 @@ public class MainActivity extends AppCompatActivity {
      * 等它下次起来由 HaSyncWatchdog 消费（那时这句提示就过期了，所以超时文案要中性）。
      */
     private void awaitHaSyncResult(final TextView out) {
+        awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
+            @Override
+            public void onDone(String hit) {
+                if (hit != null) {
+                    out.setText("同步完成：" + hit);
+                    out.setTextColor(0xFF2E7D32);
+                    refreshStatus();
+                } else {
+                    out.setText("已投递请求，但没等到米家进程的回应。"
+                            + "确认米家正在运行（可点首页「打开米家」），"
+                            + "它会在这之后自动完成这次同步。");
+                    out.setTextColor(0xFFB26A00);
+                }
+            }
+        });
+    }
+
+    /** 手动同步结果回调：hit 为结果文案，null 表示超时未等到回应。 */
+    private interface HaSyncResultCallback {
+        void onDone(String hit);
+    }
+
+    /**
+     * v410 / T5：两处手动同步（菜单 Toast 入口 + 对话框 TextView 入口）共用的等待函数。
+     * 每 800ms 读一次流水，最多 8 次（约 6 秒），找到结果或超时都只回调一次。
+     * 轮询与回调都在主线程 Handler 上（findRefreshEntry 是轻量的 Provider 读），
+     * UI 回写留在主线程；两个入口超时行为不同——菜单静默、对话框显示提示——由回调各自决定。
+     */
+    private void awaitHaSync(final long issuedAt, final HaSyncResultCallback cb) {
         final int[] tries = {0};
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        final long issuedAt = System.currentTimeMillis();
         h.postDelayed(new Runnable() {
             @Override
             public void run() {
                 tries[0]++;
                 String hit = findRefreshEntry(issuedAt);
                 if (hit != null) {
-                    out.setText("同步完成：" + hit);
-                    out.setTextColor(0xFF2E7D32);
-                    refreshStatus();
+                    cb.onDone(hit);
                     return;
                 }
                 if (tries[0] >= 8) {
-                    out.setText("已投递请求，但没等到米家进程的回应。"
-                            + "确认米家正在运行（可点首页「打开米家」），"
-                            + "它会在这之后自动完成这次同步。");
-                    out.setTextColor(0xFFB26A00);
+                    cb.onDone(null);
                     return;
                 }
                 h.postDelayed(this, 800L);

@@ -9,7 +9,7 @@ captures/
 .cxx/
 local.properties
 
-# 逆向素材（240MB 安装包与解出的 dex 不入库，用 docs/RECON.md 的命令重新生成）
+# 逆向素材（安装包与解出的 dex 不入库；recon/ 已整体移出版本控制，仅本地留存）
 hookapk/
 recon/dex/
 *.apk

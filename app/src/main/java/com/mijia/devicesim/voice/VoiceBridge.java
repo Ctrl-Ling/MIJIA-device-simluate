@@ -9,6 +9,7 @@ import android.content.Context;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 
 import org.json.JSONObject;
@@ -205,29 +206,11 @@ public final class VoiceBridge {
     }
 
     private static HttpURLConnection open(String method, String path, String body) throws Exception {
-        URL url = new URL(sBaseUrl + path);
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(2000);
-        c.setReadTimeout(2500);
-        c.setUseCaches(false);
-        c.setDoInput(true);
-        c.setDoOutput(true);
-        c.setRequestProperty("Authorization", "Bearer " + sToken);
-        c.setRequestProperty("Content-Type", "application/json");
-        c.setRequestProperty("Accept", "application/json");
-        java.io.OutputStream os = c.getOutputStream();
-        try {
-            os.write(body.getBytes(StandardCharsets.UTF_8));
-            os.flush();
-        } finally {
-            try { os.close(); } catch (Throwable ignored) {}
-        }
-        return c;
+        return HaHttp.open(sBaseUrl, sToken, method, path, body);
     }
 
     private static void close(HttpURLConnection c) {
-        if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+        HaHttp.close(c);
     }
 
     private static String readAll(File f) {

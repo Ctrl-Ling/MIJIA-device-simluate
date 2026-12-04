@@ -16,6 +16,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -1116,14 +1117,8 @@ public final class HaBridge {
         while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(url + "/api/").openConnection();
-            c.setRequestMethod("GET");
-            c.setConnectTimeout(3500);
-            c.setReadTimeout(3500);
-            c.setDoInput(true);
-            c.setUseCaches(false);
-            c.setRequestProperty("Authorization", "Bearer " + token.trim());
-            c.setRequestProperty("Accept", "application/json");
+            c = HaHttp.open(url, token.trim(), "GET", "/api/", null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
             int code = c.getResponseCode();
             if (code >= 200 && code < 300) {
                 return new TestResult(true, code, "连接成功 · 令牌有效（HTTP " + code + "）");
@@ -1148,26 +1143,7 @@ public final class HaBridge {
     /* ---------- tiny HTTP helper ---------- */
 
     private static HttpURLConnection open(String method, String path, String body) throws Exception {
-        URL url = new URL(sBaseUrl + path);
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(2000);
-        c.setReadTimeout(2500);
-        c.setUseCaches(false);
-        c.setDoInput(true);
-        c.setRequestProperty("Authorization", "Bearer " + sToken);
-        c.setRequestProperty("Accept", "application/json");
-        if (body != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            OutputStream os = c.getOutputStream();
-            try {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
-            } finally {
-                os.close();
-            }
-        }
-        return c;
+        return HaHttp.open(sBaseUrl, sToken, method, path, body);
     }
 
     private static String readAll(InputStream in) throws Exception {
