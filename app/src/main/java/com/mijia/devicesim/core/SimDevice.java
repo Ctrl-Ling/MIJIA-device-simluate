@@ -72,6 +72,54 @@ public class SimDevice {
     }
 
     /**
+     * 配置指纹：增量导入时判断同 DID 设备「没变可跳过 / 变了要覆盖」。
+     * 只比影响设备行为的字段，忽略 addedAt / sort 这类纯界面元数据；
+     * extra.haMap 这种把 JSON 塞进字符串的值会先解析再比，避免键顺序差异造成假变动。
+     */
+    public String configFingerprint() {
+        try {
+            JSONObject o = toJson();
+            o.remove("addedAt");
+            o.remove("sort");
+            return canonical(o);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 稳定序列化：对象键排序，数组保序；字符串里藏着的 JSON 也递归规范化。*/
+    private static String canonical(Object v) {
+        if (v instanceof JSONObject) {
+            JSONObject o = (JSONObject) v;
+            java.util.List<String> ks = new ArrayList<>();
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) ks.add(it.next());
+            java.util.Collections.sort(ks);
+            StringBuilder sb = new StringBuilder("{");
+            for (String k : ks) sb.append(k).append('=').append(canonical(o.opt(k))).append(';');
+            return sb.append('}').toString();
+        }
+        if (v instanceof JSONArray) {
+            JSONArray a = (JSONArray) v;
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < a.length(); i++) sb.append(canonical(a.opt(i))).append(';');
+            return sb.append(']').toString();
+        }
+        if (v instanceof String) {
+            String str = (String) v;
+            String t = str.trim();
+            if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+                try {
+                    return canonical(t.startsWith("{") ? new JSONObject(t) : new JSONArray(t));
+                } catch (Throwable ignored) {
+                }
+            }
+            return str;
+        }
+        return String.valueOf(v);
+    }
+
+    /**
      * 给模拟设备名字打上 {@link #NAME_PREFIX} 前缀。
      *
      * <p>大白话：新添加的模拟设备名字统一在前面加一个「#」，清单里扫一眼就分得出真假。

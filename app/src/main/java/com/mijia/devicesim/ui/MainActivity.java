@@ -801,13 +801,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
-        // v376：本地定时功能整体下线，长按只留查看/复制/删除/重置/历史。
+        // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
                 "属性历史",
+                "导出此设备配置",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -819,9 +820,32 @@ public class MainActivity extends AppCompatActivity {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
                     } else if (which == 4) {
                         showHistory(d);
+                    } else if (which == 5) {
+                        exportDevice(d);
                     }
                 })
                 .show();
+    }
+
+    /** 单设备配置导出：复制到剪贴板，粘回来即按 DID 判定新增/覆盖/跳过。 */
+    private void exportDevice(final SimDevice d) {
+        askRedaction(redact -> {
+            try {
+                JSONObject o = d.toJson();
+                if (redact) o.put("token", "***REDACTED***");
+                String json = o.toString(2);
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) {
+                    toast("复制失败：拿不到剪贴板");
+                    return;
+                }
+                cm.setPrimaryClip(ClipData.newPlainText("米家单设备配置", json));
+                toast("已复制「" + (d.name.isEmpty() ? d.model : d.name)
+                        + "」配置到剪贴板" + (redact ? "（令牌已脱敏）" : "（完整）"));
+            } catch (Throwable t) {
+                toast("复制失败：" + t.getMessage());
+            }
+        });
     }
 
     /* ---------- 属性历史（本地 SDS） ---------- */
@@ -1248,29 +1272,32 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 导入：整份配置替换，导入前确认数量，坏 JSON 直接拒。*/
+    /**
+     * 文件导入：v397 起与剪贴板共用识别逻辑。
+     * 整份配置、单台设备 JSON、haMap 数组都能直接读，后续统一按 DID 增量合并。
+     */
     private void doImport(Uri uri) {
         if (uri == null) return;
         String text = UiBackend.readText(this, uri);
-        SimConfig parsed = text == null ? null : SimConfig.parse(text);
-        if (parsed == null || parsed.size() == 0) {
+        ClipCandidate c = text == null ? null : recognizeClipboard(text);
+        if (c == null || c.kind == ClipCandidate.NONE) {
             toast(getString(R.string.msg_import_failed));
             return;
         }
-        confirmImport(parsed, HealthCheck.isRedacted(text));
+        actOnCandidate(c);
     }
 
     /** 导入脱敏配置时先打招呼：令牌要自己补回去，否则 HA 会 401。*/
     private void confirmImport(SimConfig parsed, boolean redacted) {
         if (!redacted) {
-            confirmImport(parsed);
+            applyMerge(planMerge(parsed, false), false);
             return;
         }
         new AlertDialog.Builder(this)
                 .setTitle("这份配置是脱敏版")
                 .setMessage("HA 令牌和设备 token 被打码成 ***REDACTED***，导入后需要到「HA 连接设置」重新填令牌，"
                         + "否则小爱发 HA 会 401。设备清单、别名、转发规则都正常导入。继续？")
-                .setPositiveButton("继续导入", (d, w) -> confirmImport(parsed))
+                .setPositiveButton("继续导入", (d, w) -> applyMerge(planMerge(parsed, true), true))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
@@ -1308,6 +1335,7 @@ public class MainActivity extends AppCompatActivity {
         SimDevice device;
         String mapJson;
         String configRaw;
+        String raw;
     }
 
     private String readClipboardText() {
@@ -1339,6 +1367,7 @@ public class MainActivity extends AppCompatActivity {
     private ClipCandidate recognizeClipboard(String raw) {
         ClipCandidate c = new ClipCandidate();
         String text = stripFences(raw);
+        c.raw = text;
         if (text == null || text.isEmpty()) return c;
         int brace = text.indexOf('{'), brack = text.indexOf('[');
         int start;
@@ -1425,22 +1454,46 @@ public class MainActivity extends AppCompatActivity {
             confirmImport(c.config, HealthCheck.isRedacted(c.configRaw == null ? "" : c.configRaw));
         } else if (c.kind == ClipCandidate.DEVICE) {
             final SimDevice d = c.device;
-            java.util.Set<String> taken = new HashSet<>();
-            for (SimDevice x : cfg.devices) taken.add(x.did);
-            d.did = SimDevice.newDid(taken);
-            d.token = SimDevice.newToken();
-            d.mac = SimDevice.newMac();
-            d.name = SimDevice.taggedName(d.name, d.model);
-            d.sort = cfg.size() + 1;
-            d.addedAt = System.currentTimeMillis();
+            final SimDevice dup = SimDevice.fromJson(d.toJsonSafe());
+            final boolean redacted = HealthCheck.isRedacted(c.raw == null ? "" : c.raw);
+            SimDevice existing = null;
+            for (SimDevice x : cfg.devices) {
+                if (x != null && x.did != null && x.did.equals(d.did)) {
+                    existing = x;
+                    break;
+                }
+            }
+            String verdict;
+            if (existing == null) {
+                verdict = "新增设备";
+            } else if (!existing.configFingerprint().isEmpty()
+                    && existing.configFingerprint().equals(d.configFingerprint())) {
+                verdict = "跳过（配置未变动）";
+            } else {
+                verdict = "覆盖同 DID 设备";
+            }
+            SimConfig one = new SimConfig();
+            one.devices.add(d);
+            final MergeResult mr = planMerge(one, redacted);
             new AlertDialog.Builder(this)
                     .setTitle("导入单台设备")
-                    .setMessage("将新增「" + d.name + "」到当前清单（did/token 已重新生成避免冲突）。继续？")
-                    .setPositiveButton(R.string.action_import, (dd, ww) -> {
-                        cfg.devices.add(d);
+                    .setMessage("设备：" + label(d) + "\n按 DID 判定：" + verdict
+                            + "\n\n新增 " + mr.added + " / 覆盖 " + mr.replaced
+                            + " / 跳过 " + mr.unchanged + "。\n全局设置保持当前值不变。")
+                    .setPositiveButton("按 DID 合并", (dd, ww) -> applyMerge(mr, redacted))
+                    .setNeutralButton("作为新设备追加", (dd, ww) -> {
+                        java.util.Set<String> taken = new HashSet<>();
+                        for (SimDevice x : cfg.devices) taken.add(x.did);
+                        dup.did = SimDevice.newDid(taken);
+                        dup.token = SimDevice.newToken();
+                        dup.mac = SimDevice.newMac();
+                        dup.name = SimDevice.taggedName(dup.name, dup.model);
+                        dup.sort = cfg.size() + 1;
+                        dup.addedAt = System.currentTimeMillis();
+                        cfg.devices.add(dup);
                         persist();
                         adapter.reload();
-                        toast("已新增：" + d.name);
+                        toast("已新增副本：" + dup.name);
                     })
                     .setNegativeButton(R.string.action_cancel, null)
                     .show();
@@ -1482,22 +1535,160 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 文件导入和剪贴板导入共用的确认框。 */
-    private void confirmImport(final SimConfig parsed) {
+    /* ---------- v397：增量导入（新增 / 覆盖 / 跳过） ---------- */
+
+    private static final class MergeResult {
+        SimConfig config;
+        int added, replaced, unchanged;
+        final java.util.List<String> changes = new ArrayList<>();
+    }
+
+    /**
+     * 按设备 DID 合并导入配置，不再整包覆盖：
+     * 同 DID 且配置指纹一致 → 跳过；同 DID 但配置变了 → 覆盖；新 DID → 追加。
+     * 全局设置（HA 令牌/各类开关）一律以本机当前值为准，避免导入把已填好的令牌冲掉。
+     */
+    private MergeResult planMerge(SimConfig incoming, boolean redacted) {
+        MergeResult r = new MergeResult();
+        SimConfig base = SimConfig.parse(UiBackend.config().toJsonString());
+        if (base == null) base = new SimConfig();
+        if (!redacted) {
+            if ((base.haToken == null || base.haToken.isEmpty())
+                    && incoming.haToken != null && !incoming.haToken.isEmpty()) {
+                base.haToken = incoming.haToken;
+            }
+            if ((base.haBaseUrl == null || base.haBaseUrl.isEmpty())
+                    && incoming.haBaseUrl != null && !incoming.haBaseUrl.isEmpty()) {
+                base.haBaseUrl = incoming.haBaseUrl;
+            }
+        }
+        base.updatedAt = System.currentTimeMillis();
+
+        java.util.Map<String, SimDevice> byDid = new java.util.LinkedHashMap<>();
+        for (SimDevice d : base.devices) if (d != null && d.did != null) byDid.put(d.did, d);
+        java.util.Set<String> taken = new java.util.HashSet<>(byDid.keySet());
+
+        for (SimDevice in : incoming.devices) {
+            if (in == null) continue;
+            String did = in.did == null ? "" : in.did.trim();
+            if (did.isEmpty()) {
+                did = SimDevice.newDid(taken);
+                in.did = did;
+                in.token = SimDevice.newToken();
+                in.mac = SimDevice.newMac();
+            }
+            SimDevice old = byDid.get(did);
+            if (old == null) {
+                if (in.token == null || in.token.isEmpty()
+                        || "***REDACTED***".equals(in.token)) in.token = SimDevice.newToken();
+                in.sort = base.devices.size() + 1;
+                in.addedAt = System.currentTimeMillis();
+                base.devices.add(in);
+                byDid.put(did, in);
+                taken.add(did);
+                r.added++;
+                r.changes.add("+ " + label(in));
+                continue;
+            }
+            String oldFp = old.configFingerprint();
+            if (!oldFp.isEmpty() && oldFp.equals(in.configFingerprint())) {
+                r.unchanged++;
+                continue;
+            }
+            // 覆盖：脱敏配置没有 token，沿用本机原 token，否则设备直接失效
+            if (in.token == null || in.token.isEmpty() || "***REDACTED***".equals(in.token)) {
+                in.token = old.token == null ? SimDevice.newToken() : old.token;
+            }
+            in.sort = old.sort;
+            in.addedAt = old.addedAt;
+            int idx = base.devices.indexOf(old);
+            if (idx >= 0) base.devices.set(idx, in);
+            else base.devices.add(in);
+            byDid.put(did, in);
+            r.replaced++;
+            r.changes.add("~ " + label(in));
+        }
+        r.config = base;
+        return r;
+    }
+
+    private static String label(SimDevice d) {
+        String n = (d.name == null || d.name.isEmpty()) ? d.model : d.name;
+        return n + " / " + d.did;
+    }
+
+    /** 增量导入确认框：把新增/覆盖/跳过数量摆出来，用户确认后才落库。 */
+    private void applyMerge(final MergeResult r, boolean redacted) {
+        if (r == null || r.config == null) {
+            toast(getString(R.string.msg_import_failed));
+            return;
+        }
+        if (r.added == 0 && r.replaced == 0 && r.unchanged == 0) {
+            toast("导入内容与当前配置一致，没有变化");
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append("新增 ").append(r.added).append(" 台，覆盖 ").append(r.replaced)
+                .append(" 台，跳过 ").append(r.unchanged).append(" 台（未变动）\n");
+        if (!r.changes.isEmpty()) {
+            msg.append('\n');
+            int n = Math.min(6, r.changes.size());
+            for (int i = 0; i < n; i++) msg.append(r.changes.get(i)).append('\n');
+            if (r.changes.size() > n) msg.append("… 等 ").append(r.changes.size()).append(" 项\n");
+        }
+        final boolean changed = r.added > 0 || r.replaced > 0;
+        msg.append("\n全局设置（HA 令牌、开关）保持当前值不变。");
+        if (changed) {
+            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启米家和小爱让配置立即生效"
+                    + "（下次打开米家即可，不会自动弹窗）；无权限则只导入，需你手动重启米家。");
+        }
         new AlertDialog.Builder(this)
-                .setTitle(R.string.title_import)
-                .setMessage(getString(R.string.confirm_import_body, parsed.size()))
+                .setTitle("增量导入配置")
+                .setMessage(msg.toString())
                 .setPositiveButton(R.string.action_import, (d, w) -> {
-                    scrubRedactedTokens(parsed);
-                    if (UiBackend.save(this, parsed)) {
+                    scrubRedactedTokens(r.config);
+                    if (UiBackend.save(this, r.config)) {
                         loadAndRefresh();
-                        toast(getString(R.string.msg_imported) + " " + parsed.size());
+                        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced
+                                + " / 跳过 " + r.unchanged);
+                        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
+                        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
+                        if (changed) restartAfterImport();
                     } else {
                         toast(getString(R.string.msg_save_failed));
                     }
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
+    }
+
+    /**
+     * v400：配置导入成功后处理重启。先在后台探测 root：
+     * 有权限→直接重启；没权限→明确提示需要手动重启（不再提供「仅导入」按钮）。
+     * 失败只提示、不回滚（配置已落库）。
+     */
+    private void restartAfterImport() {
+        toast("配置已保存，正在检测 root 权限…");
+        new Thread(() -> {
+            final ProcessRestarter.Result root = ProcessRestarter.hasRoot();
+            if (!root.ok) {
+                runOnUiThread(() -> toast("配置已导入，但当前没有 root 权限，无法自动重启。"
+                        + "请手动重启米家（彻底杀掉米家进程后重开）让新配置生效。"
+                        + "原因：" + root.message));
+                return;
+            }
+            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启米家和小爱…"));
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> toast(r.ok
+                    ? "已重启，下次打开米家即加载新配置"
+                    : "配置已保存，但自动重启未完成：" + r.message
+                            + " 请手动重启米家"));
+        }, "restart-after-import").start();
+    }
+
+    /** 兼容旧调用点：非脱敏整份配置走增量合并。 */
+    private void confirmImport(final SimConfig parsed) {
+        applyMerge(planMerge(parsed, false), false);
     }
 
     /* ---------- 列表 ---------- */
