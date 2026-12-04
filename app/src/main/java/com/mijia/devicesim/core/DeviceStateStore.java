@@ -46,6 +46,8 @@ public final class DeviceStateStore {
      * volatile 保证写线程与观察者线程之间的可见性。
      */
     private static volatile String sLastFlushedDigest;
+    /** v413：落盘失败限流时间戳，30 秒内只留一条，避免 Provider 被拦时刷屏。*/
+    private static long sLastWriteFailWarnMs;
 
     /**
      * 写完成监听：任何通道（详情页 / 卡片 / HA / 语音）落完状态机都回调一次。
@@ -60,30 +62,13 @@ public final class DeviceStateStore {
     }
 
     public static void init(Context ctx) {
-        retireStaleRootState();
         ensureLoaded(ctx);
         observeStateChanges(ctx);
     }
-
-    /**
-     * v412：状态写入只走 Provider，读取却优先看 /data/local/tmp 的根兜底文件。
-     * 一旦那份旧 state.json 还在（早期 adb push 调试留下的），读回就永远是旧内容，
-     * 而写进 Provider 的新值每次落盘都被旧快照覆盖 —— 面板卡在旧值、状态反复回退。
-     * 这里在首次加载前把残留根文件改名为 .bak 停用，此后只认 Provider 与镜像。
-     * 米家进程是普通 uid，未必有权限改 /data/local/tmp：改不动就只记日志，不阻断启动
-     * （那种情况通常也读不到该文件，rootFile 的 canRead 会返回 null，不触发分裂）。
-     */
-    private static void retireStaleRootState() {
-        try {
-            java.io.File stale = new java.io.File(ConfigChannel.rootDir(), "state.json");
-            if (!stale.isFile()) return;
-            java.io.File bak = new java.io.File(stale.getParentFile(), "state.json.bak");
-            boolean ok = stale.renameTo(bak);
-            Log.w("检测到根兜底 state.json，已停用（ok=" + ok + "）");
-        } catch (Throwable t) {
-            Log.v("停用根兜底 state.json 失败: " + t);
-        }
-    }
+    /* v413：移除 v412 的 retireStaleRootState()。它想在米家进程（普通 uid）里把
+     * /data/local/tmp 下的残留 state.json 改名，但该目录属 shell/root，普通 uid 无权写，
+     * renameTo 必失败 —— 补丁在任何输入下都不改变行为，还留一条「已停用」的误导日志。
+     * 根治改在 ConfigChannel.readStateWithSource：直接从 state 读取路径删掉根兜底分支。*/
 
     /**
      * 界面在「实时调试」页手工改过一个属性值，写的是 Provider 里的 state.json；
@@ -419,6 +404,14 @@ public final class DeviceStateStore {
             // v412：只在写成功时登记指纹。写失败不登记，回调届时老实重载。
             if (ConfigChannel.writeState(ctx, json)) {
                 sLastFlushedDigest = digest(json);
+            } else {
+                // v413：写失败留痕。Provider 被 MIUI 拦掉时「改了不生效」终于有线索；
+                // 30 秒限流避免每次滑动都刷一条。
+                long now = System.currentTimeMillis();
+                if (now - sLastWriteFailWarnMs >= 30_000L) {
+                    sLastWriteFailWarnMs = now;
+                    Log.w("状态落盘失败：Provider 写入被拒，面板改动可能不生效（30s 内不再提示）");
+                }
             }
         } catch (Throwable t) {
             Log.e("状态落盘失败", t);

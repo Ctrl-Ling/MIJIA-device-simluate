@@ -101,7 +101,8 @@ public class DebugActivity extends AppCompatActivity {
                 .append(" 台　参与注入：").append(valid).append(" 台");
         if (!active) sb.append('\n').append(getString(R.string.msg_module_inactive));
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
-        if (StateBridge.rootConfigShadowed() || StateBridge.rootStateShadowed()) {
+        // v413：state 已不走根兜底，只提示 config 的影子（config 根兜底仍是合法播种流程）
+        if (StateBridge.rootConfigShadowed()) {
             sb.append('\n').append(getString(R.string.lbl_root_hint));
         }
         // 两侧各报一次：界面进程读到什么、米家进程读到什么，差在哪一眼就看出来

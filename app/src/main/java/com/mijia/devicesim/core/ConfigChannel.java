@@ -213,10 +213,15 @@ public final class ConfigChannel {
         return new Payload(Consts.SOURCE_NONE, null);
     }
 
-    /** 状态读取顺序和配置一致。*/
+    /**
+     * 状态读取：Provider → 宿主本地镜像，不再读 /data/local/tmp 的根兜底文件。
+     * v413：state 是运行时状态、Provider 是唯一真源，写入只走 Provider。
+     * 早期版本曾优先读根目录 state.json，一旦残留旧快照，写进 Provider 的新值
+     * 每次落盘都被旧文件盖回（面板卡旧值、状态反复回退），且米家进程普通 uid
+     * 无权删除该文件。根治办法是从读取路径彻底移除根兜底分支 —— 与 config
+     * 不同，state 没有「adb 灌文件播种」的合法场景，删掉不会影响任何正常流程。
+     */
     public static Payload readStateWithSource(Context ctx) {
-        String root = rootFile("state.json");
-        if (root != null) return new Payload(Consts.SOURCE_ROOT, root);
         String viaProvider = providerGet(ctx, Consts.CALL_GET_STATE, null);
         if (viaProvider != null) return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
         String mirror = mirrorRead(ctx, Consts.MIRROR_STATE);
