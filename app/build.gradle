@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 12:28:30 +08:00
+ * Last Modified At: 2026-12-04 09:39:10 +08:00
  */
 plugins {
     id 'com.android.application'
@@ -18,20 +18,25 @@ def thisVersionCode = (versionProps.getProperty('versionCode') ?: '194').toInteg
 def thisVersionName = versionProps.getProperty('versionName')
         ?: "1.${compiledAt.format('yy')}.${compiledAt.format('MMddHHmm')}"
 
+// release 签名口令只从构建环境读取（环境变量优先，其次 -PksPass），不在仓库任何文件里留明文。
+def ksPass = System.getenv('MIJIA_SIM_KS_PASS')
+if (ksPass == null && project.hasProperty('ksPass')) ksPass = project.property('ksPass')
+if (ksPass == null) ksPass = ''
+
 android {
     namespace 'com.mijia.devicesim'
     compileSdk 34
 
-    // v361：release 恢复用仓库内的 p12（keystore/mijia-sim-release-nopass.p12），
-    // 与上一个公开 release（tag `release`，v172）同一张证书（SHA-256 AF:BC:CE:…:71:42），
-    // 保证老用户能覆盖升级；debug 包仍由 AGP 默认 debug keystore 签名，互不影响。
-    // 无口令：keystore 由 openssl 生成，storepass / keypass 都是空串。
+    // v390：换用带口令的新 release 签名密钥（keystore/mijia-sim-release.p12，RSA 4096）。
+    // 口令不入库：构建时由环境变量 MIJIA_SIM_KS_PASS（或 -PksPass=...）传入，
+    // 仓库里任何文件都只出现变量名，不出现口令本身。
+    // 例：MIJIA_SIM_KS_PASS='***' gradle assembleRelease
     signingConfigs {
         release {
-            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release-nopass.p12")
-            storePassword ""
+            storeFile file("${rootProject.projectDir}/keystore/mijia-sim-release.p12")
+            storePassword ksPass
             keyAlias "mijia-sim"
-            keyPassword ""
+            keyPassword ksPass
         }
     }
 
@@ -68,6 +73,13 @@ android {
     lint {
         abortOnError false
         checkReleaseBuilds false
+    }
+}
+
+// 打 release 时没有口令就直接报错，避免产出一个签名失败的空壳包。
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name == 'assembleRelease' } && ksPass.isEmpty()) {
+        throw new GradleException("release 签名口令缺失：请用环境变量 MIJIA_SIM_KS_PASS 传入（口令不入库）")
     }
 }
 
