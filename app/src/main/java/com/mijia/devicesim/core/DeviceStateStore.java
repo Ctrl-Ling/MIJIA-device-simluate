@@ -60,8 +60,29 @@ public final class DeviceStateStore {
     }
 
     public static void init(Context ctx) {
+        retireStaleRootState();
         ensureLoaded(ctx);
         observeStateChanges(ctx);
+    }
+
+    /**
+     * v412：状态写入只走 Provider，读取却优先看 /data/local/tmp 的根兜底文件。
+     * 一旦那份旧 state.json 还在（早期 adb push 调试留下的），读回就永远是旧内容，
+     * 而写进 Provider 的新值每次落盘都被旧快照覆盖 —— 面板卡在旧值、状态反复回退。
+     * 这里在首次加载前把残留根文件改名为 .bak 停用，此后只认 Provider 与镜像。
+     * 米家进程是普通 uid，未必有权限改 /data/local/tmp：改不动就只记日志，不阻断启动
+     * （那种情况通常也读不到该文件，rootFile 的 canRead 会返回 null，不触发分裂）。
+     */
+    private static void retireStaleRootState() {
+        try {
+            java.io.File stale = new java.io.File(ConfigChannel.rootDir(), "state.json");
+            if (!stale.isFile()) return;
+            java.io.File bak = new java.io.File(stale.getParentFile(), "state.json.bak");
+            boolean ok = stale.renameTo(bak);
+            Log.w("检测到根兜底 state.json，已停用（ok=" + ok + "）");
+        } catch (Throwable t) {
+            Log.v("停用根兜底 state.json 失败: " + t);
+        }
     }
 
     /**
@@ -395,16 +416,20 @@ public final class DeviceStateStore {
                 root.put(e.getKey(), per);
             }
             String json = root.toString();
-            ConfigChannel.writeState(ctx, json);
-            // v409：只在写成功后登记指纹。写失败不登记，这样即使误触发回调也会老实重载。
-            sLastFlushedDigest = digest(json);
+            // v412：只在写成功时登记指纹。写失败不登记，回调届时老实重载。
+            if (ConfigChannel.writeState(ctx, json)) {
+                sLastFlushedDigest = digest(json);
+            }
         } catch (Throwable t) {
             Log.e("状态落盘失败", t);
         }
     }
 
-    /** 内容指纹：只用于判断「这次变化是不是我自己写的」，非加密用途，hashCode 足够。*/
+    /**
+     * 内容指纹：只用于判断「这次变化是不是我自己写的」，非加密用途。
+     * v412：长度 + hashCode 两段组合，比单 hashCode 更难碰撞，成本不变。
+     */
     private static String digest(String s) {
-        return String.valueOf(s.hashCode());
+        return s.length() + ":" + s.hashCode();
     }
 }
