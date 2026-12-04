@@ -98,6 +98,10 @@ public final class HaBridge {
      *                用于"米家一个模式枚举 ↔ HA 多个独立开关"的场景。
      *   numOffset    可选，数值偏移（默认 0）。米家→HA 下发 value+offset，
      *                HA→米家回写 value-offset。用于米家档位 0/1/2 ↔ HA 2/3/4。
+     *   numScale     可选，数值缩放（默认 1）。米家→HA 下发 value*scale，
+     *                HA→米家回写 value/scale。用于米家 0-100 音量 ↔ HA 0-1，
+     *                或米家 -6~6 EQ ↔ HA -12~12。scale 必须 > 0，否则按 1 处理。
+     *                与 numOffset 同时存在时，先缩放后偏移：HA=mi*scale+offset。
      */
     private static final class Rule {
         String prop = "";
@@ -112,6 +116,7 @@ public final class HaBridge {
         String enumMap = "";
         String caseMap = "";
         double numOffset = 0d;
+        double numScale = 1d;
         boolean read = true;
     }
 
@@ -196,6 +201,10 @@ public final class HaBridge {
                 r.enumMap = o.optString("enumMap", "").trim();
                 r.caseMap = o.optString("caseMap", "").trim();
                 try { r.numOffset = o.optDouble("numOffset", 0d); } catch (Throwable ignored) { }
+                try {
+                    double sc = o.optDouble("numScale", 1d);
+                    r.numScale = (sc > 0d && Double.isFinite(sc)) ? sc : 1d;
+                } catch (Throwable ignored) { }
                 r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
                 if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
             }
@@ -534,7 +543,10 @@ public final class HaBridge {
                 if (!rules.isEmpty()) {
                     // 多实体映射：一台设备的不同属性分别从不同 HA 实体回写
                     for (Rule r : rules) {
-                        if (!r.read) continue;
+                        // 纯动作规则（配了 actionService）不是数据源，禁止参与状态回写。
+                        // 否则 media_player 的主状态字符串（如 "paused"）会被灌进 4:aiidN
+                        // 这类动作属性，插件读取后认为状态异常，播放卡片直接灰掉。
+                        if (!r.read || !r.actionService.isEmpty()) continue;
                         JSONObject state = byId.get(r.entity);
                         if (state == null) continue;
                         Object value = valueFromState(state, r.attr);
@@ -565,9 +577,10 @@ public final class HaBridge {
                             Integer mi = miEnum(r.enumMap, value);
                             if (mi == null) continue;
                             value = mi;
-                        } else if (r.numOffset != 0d && value instanceof Number) {
-                            // 数值偏移：HA 档位减回 offset 得到米家值（如 HA 2/3/4 → 米家 0/1/2）
-                            double n = ((Number) value).doubleValue() - r.numOffset;
+                        } else if ((r.numOffset != 0d || r.numScale != 1d) && value instanceof Number) {
+                            // 数值换算：HA 值先除 scale 再减 offset 还原成米家值。
+                            // 音量 HA 0.31 /0.01 → 米家 31；EQ HA 6 /2 → 米家 3。
+                            double n = ((Number) value).doubleValue() / r.numScale - r.numOffset;
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
                         if (!applyRemoteSafe(ctx, dev, r.prop, value)) continue;
@@ -607,13 +620,21 @@ public final class HaBridge {
         }
     }
 
-    /** HA state → Mi Home prop value. Attribute override first, then state. */
+    /**
+     * HA state → Mi Home prop value.
+     *
+     * v396 修正：规则明确指定了 attr 时，**只**认这个属性；取不到就返回 null 让调用方
+     * 跳过回写、保留米家本地值。旧版会继续回退到实体主 state，于是 media_player 暂停时
+     * media_duration / media_position 被写成字符串 "paused"，插件解析媒体信息失败、
+     * 播放卡片整片灰掉。只有没配 attr 的规则才读主 state（枚举/开关映射靠这条）。
+     */
     private static Object valueFromState(JSONObject state, String attr) {
         try {
             if (attr != null && !attr.trim().isEmpty()) {
                 JSONObject attrs = state.optJSONObject("attributes");
                 Object v = attrs == null ? null : attrs.opt(attr.trim());
-                if (v != null && v != JSONObject.NULL) return coerceScalar(v);
+                if (v == null || v == JSONObject.NULL) return null;
+                return coerceScalar(v);
             }
             String raw = state.optString("state", "");
             if ("on".equalsIgnoreCase(raw) || "true".equalsIgnoreCase(raw)) return Boolean.TRUE;
@@ -695,6 +716,7 @@ public final class HaBridge {
         final String enumMap;
         final String caseMap;
         final double numOffset;
+        final double numScale;
         if (rule != null) {
             eid = rule.entity;
             attr = rule.attr;
@@ -706,6 +728,7 @@ public final class HaBridge {
             enumMap = rule.enumMap;
             caseMap = rule.caseMap;
             numOffset = rule.numOffset;
+            numScale = rule.numScale;
         } else {
             eid = dev.extra.get(K_ENTITY);
             if (eid == null || eid.trim().isEmpty()) return;
@@ -718,6 +741,7 @@ public final class HaBridge {
             enumMap = "";
             caseMap = "";
             numOffset = 0d;
+            numScale = 1d;
         }
 
         // 按值分发：米家模式整数 → 打开对应 HA 实体、关闭组内其余实体（互斥）。
@@ -799,7 +823,8 @@ public final class HaBridge {
                 Log.v(TAG + " 数值属性未配置 numService/numAttr，跳过 " + did + " " + key);
                 return;
             }
-            double n = ((Number) value).doubleValue() + numOffset;
+            // 数值换算：米家值先乘 scale 再加 offset（音量 31*0.01=0.31；EQ 3*2=6）
+            double n = ((Number) value).doubleValue() * numScale + numOffset;
             Object out = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
             JSONObject payload = new JSONObject();
             try {

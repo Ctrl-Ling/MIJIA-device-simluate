@@ -29,6 +29,9 @@ public final class DeviceStateStore {
 
     /** did -> ("siid:piid" -> value) */
     private static final Map<String, Map<String, Object>> sState = new ConcurrentHashMap<>();
+    /** v393：每台设备的强制默认值只记一条诊断流水，避免读属性刷屏。*/
+    private static final java.util.Set<String> sForcedLogged = ConcurrentHashMap.newKeySet();
+
     private static final Object LOAD_LOCK = new Object();
     private static volatile boolean sLoaded;
     private static volatile Handler sFlushHandler;
@@ -154,18 +157,57 @@ public final class DeviceStateStore {
         if (dev == null) return null;
         ensureLoaded(ctx);
         String key = Consts.propKey(siid, piid);
+        MiotSpec.Prop def = spec == null ? null : spec.findProp(siid, piid);
+        // 该属性是否在 haMap 里绑定了 HA 实体：有真实数据源就尊重 HA，不去伪造默认值。
+        boolean mapped = dev.hasHaMapping(key);
+        // v393：强制默认值必须放在 live 之前。
+        // v392 把它放在 live 之后，一旦插件页把「未连接」写回状态机（或历史状态里残留 1），
+        // live 就会盖掉强制值，页面依旧显示未连接——这正是 11:17 诊断里看到的现象。
+        // 1) 连接状态（connect-state，蓝牙音箱/门锁/麦克风普遍带）：虚拟设备没有真实链路，
+        //    没有 HA 映射时一律强制回「已连接」（oh3s 是枚举 2）；配了 HA 映射就走 HA 真实状态。
+        if (def != null && def.isConnectState() && !mapped) {
+            Object connected = def.connectedValue();
+            if (connected != null) {
+                logForced(ctx, dev, key, connected, "connect-state->connected");
+                return connected;
+            }
+        }
+        // 2) 电量：没有 HA 映射才强制 100（避免「电量不足」拦住添加用户流程）。
+        if (def != null && def.isBatteryLevel() && !mapped) return 100;
         Map<String, Object> per = sState.get(dev.did);
         if (per != null) {
             Object live = per.get(key);
-            if (live != null) return live;
+            // v396：旧版本 HA 回写会把 media_player 主状态字符串（"paused" 等）灌进
+            // media_duration / media_position / aiid 属性，持久化后一直盖着正确值。
+            // 这种泄漏值一律当不存在，回落到配置初值。
+            if (live != null && !looksLikeHaStateLeak(live)) return live;
         }
         Object initial = dev.initialProps.get(key);
-        MiotSpec.Prop def = spec == null ? null : spec.findProp(siid, piid);
-        // 上游 v362：独立电源的模拟设备统一满电，避免页面顶「电量不足」拦住添加用户流程。
-        // 放在初值之前：不让配置里遗留的低电量初值把页面顶成低电；上面 live（面板实时写过）仍优先。
-        if (def != null && def.isBatteryLevel()) return 100;
         if (initial != null) return def == null ? initial : spec.coerce(def, initial);
         return def == null ? null : spec.defaultValue(def);
+    }
+
+    /**
+     * HA 主状态词泄漏识别：这些是 media_player/light 等的 state 字符串，
+     * 不可能是米家数值属性或动作属性的合法值。命中即当脏数据丢弃。
+     */
+    private static boolean looksLikeHaStateLeak(Object v) {
+        if (!(v instanceof String)) return false;
+        String s = ((String) v).trim().toLowerCase(java.util.Locale.ROOT);
+        return "paused".equals(s) || "playing".equals(s) || "idle".equals(s)
+                || "standby".equals(s) || "buffering".equals(s)
+                || "unavailable".equals(s) || "unknown".equals(s);
+    }
+
+    /** 强制默认值落一条流水，诊断导出里能直接看到「连接状态确实被伪造了」。*/
+    private static void logForced(Context ctx, SimDevice dev, String key, Object value, String note) {
+        String k = dev.did + "|" + key;
+        if (!sForcedLogged.add(k)) return;
+        try {
+            CallLog.record(ctx, CallLog.OP_GET, dev.did, dev.model, key,
+                    "forced-default", value, 0L, note);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 写一个属性，返回真正落下的（已按 spec 校正的）值。*/
@@ -223,7 +265,14 @@ public final class DeviceStateStore {
         }
         ensureLoaded(ctx);
         Map<String, Object> per = sState.get(dev.did);
-        if (per != null) out.putAll(per);   // spec 之外手工写进去的值也要能看见
+        if (per != null) {
+            // spec 之外手工写进去的值也要能看见；但 v396 之前泄漏进来的 HA 主状态
+            // 字符串必须挡掉，否则 propInfo 又把 "paused" 喂给插件页。
+            for (Map.Entry<String, Object> e : per.entrySet()) {
+                if (looksLikeHaStateLeak(e.getValue())) continue;
+                out.put(e.getKey(), e.getValue());
+            }
+        }
         return out;
     }
 
