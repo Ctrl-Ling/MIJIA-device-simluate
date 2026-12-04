@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 19:07:40 +08:00
+ * Last Modified At: 2026-12-04 01:07:30 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -21,6 +21,7 @@ import java.lang.reflect.Method;
 import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -58,8 +59,78 @@ public final class RnPropInfoHook {
         }
         int n = HookSniper.hookOnClass(cls, GROUP, new String[]{"doGetConstants"},
                 HookSniper.Shape.anyArgs(null), "doGetConstants", PATCH);
-        HookReport.ok(GROUP, CL_DEVICE, "RN 初始属性注入 " + n + " 个挂点");
-        Log.d("RnPropInfo 已接入: " + n + " 个挂点");
+        // v385：常量里的 propInfo 是从 RN 运行时持有的 DeviceStat 现取的，光改常量 Map
+        // 在 11.10.623 上写不回去（回读还是空串）。直接在源头把这个 DeviceStat 的
+        // propInfo 字段换成状态机快照，常量、getDevice()、字段读取三条路一起正。
+        int m = HookSniper.hook(lpparam.classLoader, GROUP, CL_RUNTIME,
+                new String[]{"Oooooo"},
+                HookSniper.Shape.of(null, "DeviceStat", null, null, "int", "boolean"),
+                "RNRuntime.Oooooo", PATCH_STAT);
+        // 实测 11.10.623 的运行时复用路径不经过 Oooooo（字段由静态 setter 直接写），
+        // 但每个 NativeModule 都会 getDevice() 拿同一份 DeviceStat —— 在出口补一次最稳。
+        int g = HookSniper.hook(lpparam.classLoader, GROUP, CL_BASE,
+                new String[]{"getDevice"},
+                HookSniper.Shape.noArgs(null), "Base.getDevice", PATCH_GET_DEVICE);
+        HookReport.ok(GROUP, CL_DEVICE, "RN 初始属性注入 " + n + " 个挂点, DeviceStat " + (m + g));
+        Log.d("RnPropInfo 已接入: " + n + " 个常量挂点, " + (m + g) + " 个 DeviceStat 挂点");
+    }
+
+    private static final String CL_RUNTIME = "com.xiaomi.smarthome.framework.plugin.rn.RNRuntime";
+    private static final String CL_BASE =
+            "com.xiaomi.smarthome.framework.plugin.rn.nativemodule.MIOTBaseJavaModule";
+
+    /** getDevice() 的出口：返回同一份 DeviceStat，顺手把 propInfo 换成状态机快照。*/
+    private static final XC_MethodHook PATCH_GET_DEVICE = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                patchDeviceStat(param.getResult());
+            } catch (Throwable t) {
+                Log.v("RN getDevice 注入放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 运行时初始化时拿到的 DeviceStat：把 propInfo 换成状态机快照再放进去。*/
+    private static final XC_MethodHook PATCH_STAT = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null || param.args.length == 0) return;
+                patchDeviceStat(param.args[0]);
+            } catch (Throwable t) {
+                Log.v("RN DeviceStat 注入放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 把 DeviceStat.propInfo 换成启用中模拟设备的状态机快照；真设备原样放行。*/
+    private static void patchDeviceStat(Object stat) {
+        if (stat == null) return;
+        String did = null;
+        try {
+            Object d = XposedHelpers.getObjectField(stat, "did");
+            if (d instanceof String) did = (String) d;
+        } catch (Throwable ignored) {
+            // 字段改了名就退回 getter
+        }
+        if (did == null) {
+            try {
+                Object d = XposedHelpers.callMethod(stat, "getDid");
+                if (d instanceof String) did = (String) d;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (did == null || !Consts.isSimulatedDid(did)) return;
+        SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+        if (dev == null) return;
+        Context ctx = DeviceListHook.context();
+        if (ctx == null) return;
+        MiotSpec spec = DeviceListHook.specOf(dev);
+        if (spec == null) return;
+        JSONObject info = DeviceStateStore.propInfo(ctx, dev, spec);
+        XposedHelpers.setObjectField(stat, "propInfo", info);
+        Log.d("RN DeviceStat.propInfo 注入: " + did + " " + info.optJSONObject("2:1"));
     }
 
     private static final XC_MethodHook PATCH = new XC_MethodHook() {
@@ -105,6 +176,7 @@ public final class RnPropInfoHook {
                             + " 2:2=" + value(raw, "2:2")
                             + " 新容器=" + rebuilt.getClass().getSimpleName()
                             + " 回读=" + cut(read(rebuilt, KEY), 90));
+                    logDeviceType(did, rebuilt);
                 } else {
                     // 造新 Map 失败时退回直接写；写不进去也不会崩页面
                     put(container, KEY, json);
@@ -223,6 +295,24 @@ public final class RnPropInfoHook {
             return v == null ? null : String.valueOf(v);
         } catch (Throwable t) {
             return "<" + HookUtil.shortMsg(t) + ">";
+        }
+    }
+
+    /** 每台模拟设备只打一条：RN 侧到底把这个设备当成什么 pid（{@code _miot.Device.type} 读的就是它）。*/
+    private static final java.util.Set<String> sTypeLogged =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static void logDeviceType(String did, Object container) {
+        if (did == null || !sTypeLogged.add(did)) return;
+        try {
+            Method to = container.getClass().getMethod("toHashMap");
+            Object map = to.invoke(container);
+            if (!(map instanceof Map)) return;
+            Map<?, ?> m = (Map<?, ?>) map;
+            Log.d("RN 设备类型常量: " + did + " pid=" + m.get("pid") + " type=" + m.get("type")
+                    + " isOnline=" + m.get("isOnline") + " ownerId=" + m.get("ownerId"));
+        } catch (Throwable t) {
+            Log.d("RN 设备类型常量读取失败: " + HookUtil.shortMsg(t));
         }
     }
 

@@ -1,12 +1,13 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-27 09:14:44 +08:00
+ * Last Modified At: 2026-12-04 00:58:15 +08:00
  */
 package com.mijia.devicesim.hook;
 
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -57,8 +58,14 @@ public final class BleGatewayStub {
     /** 轻量插件（tiny）原生模块，接口同款但多了 by-did 版本。*/
     private static final String CL_TINY =
             "com.xiaomi.smarthome.framework.plugin.tiny.nativemodule.MIOTBluetoothModuleTiny";
+    /** 插件进程里的宿主 API 实现（{@code setCurrentDid} 在这里）。*/
+    private static final String CL_MPK =
+            "com.xiaomi.smarthome.framework.plugin.mpk.PluginHostApiImpl";
 
     private static volatile boolean sInstalled;
+
+    /** 插件进程里页面正在打开的 did（{@code PluginHostApiImpl#setCurrentDid} 抓的）。*/
+    private static volatile String sPageDid;
 
     /** 同一条「设备+方法」只打一条日志，别把日志刷爆。*/
     private static final Set<String> sLogged = ConcurrentHashMap.newKeySet();
@@ -86,8 +93,30 @@ public final class BleGatewayStub {
                 new String[]{"isBleOrMeshGatewayConnectedByDid"},
                 HookSniper.Shape.of(null, "String", "boolean", "Callback", "String"), GATEWAY_CONNECTED_BY_DID);
 
+        // 插件页打开时宿主会把 did 送进 PluginHostApiImpl#setCurrentDid。记下来当兜底：
+        // 模拟设备的 mac 在配置里是空的，页面拿 mac 来问网关状态时 isSimMac() 认不出，
+        // 于是回落到云端/蓝牙栈，返回「未连接」→ RN 页压根不启动取数服务（见 MainPage
+        // componentDidMount：网关未连只走 BLE 分支），开关/亮度永远停在 JS 默认值。
+        int page = HookSniper.hook(lpparam.classLoader, GROUP, CL_MPK,
+                new String[]{"setCurrentDid"}, HookSniper.Shape.of(null, "String"),
+                "setCurrentDid", PAGE_DID);
+        n += page;
+        HookReport.ok(GROUP, CL_CORE, "蓝牙网关应答安装 " + n + " 个方法（页面 did 通道 " + page + "）");
         Log.d("蓝牙网关应答安装: " + n + " 个方法");
     }
+
+    /** {@code PluginHostApiImpl#setCurrentDid(String)}：记住当前页面的 did。*/
+    private static final XC_MethodHook PAGE_DID = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null || param.args.length < 1) return;
+                String did = asString(param.args[0]);
+                if (did != null && !did.isEmpty()) sPageDid = did;
+            } catch (Throwable ignored) {
+            }
+        }
+    };
 
     /* ---------- 三个回调 ---------- */
 
@@ -99,7 +128,10 @@ public final class BleGatewayStub {
                 if (param.args == null || param.args.length < 3) return;
                 String mac = asString(param.args[0]);
                 Object cb = param.args[2];
-                if (!isSimMac(mac)) return; // 真设备：原样走
+                if (!isSimPage(mac)) { // 真设备：原样走
+                    logQuery("isBleOrMeshGatewayConnected", mac);
+                    return;
+                }
                 Object body = connectedMap(param);
                 if (body == null) return;
                 if (invoke(cb, Boolean.TRUE, body)) {
@@ -141,7 +173,10 @@ public final class BleGatewayStub {
                 if (param.args == null || param.args.length < 2) return;
                 String mac = asString(param.args[0]);
                 Object cb = param.args[1];
-                if (!isSimMac(mac)) return;
+                if (!isSimPage(mac)) {
+                    logQuery("isBleGatewayConnected", mac);
+                    return;
+                }
                 if (invoke(cb, Integer.valueOf(0))) {
                     param.setResult(null);
                     logOnce("isBleGatewayConnected", mac);
@@ -156,6 +191,18 @@ public final class BleGatewayStub {
 
     private static boolean isSimDid(String did) {
         return Consts.isSimulatedDid(did) && ConfigRepository.current().findEnabledByDid(did) != null;
+    }
+
+    /**
+     * 页面问网关状态时认设备：先认 mac（老配置里带 mac 的），再认页面 did。
+     *
+     * <p>模拟设备的 mac 默认是空的，{@code _miot.Device.mac} 传过来也是空串，
+     * 只认 mac 会漏掉全部没填 mac 的模拟设备 —— 表现就是 RN 页不启动取数服务。
+     */
+    private static boolean isSimPage(String mac) {
+        if (isSimMac(mac)) return true;
+        String did = sPageDid;
+        return did != null && isSimDid(did);
     }
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/
@@ -231,5 +278,13 @@ public final class BleGatewayStub {
         if (key == null) return;
         if (!sLogged.add(api + "|" + normalizeMac(key))) return;
         Log.d("蓝牙网关本地应答 " + api + " → 已连接 (" + key + ")");
+    }
+
+    /** 页面来问网关状态但没认出是模拟设备时打一条，方便定位 mac 为空的设备。*/
+    private static void logQuery(String method, String mac) {
+        String key = "query|" + method + "|" + mac + "|" + sPageDid;
+        if (!sLogged.add(key)) return;
+        Log.d("网关查询放行: " + method + " mac=" + (mac == null ? "null" : "'" + mac + "'")
+                + " 页面did=" + sPageDid);
     }
 }

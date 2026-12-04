@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-12 18:45:53 +08:00
+ * Last Modified At: 2026-12-04 01:09:20 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -307,7 +307,21 @@ public final class DeviceBeanFactory {
             if (v != null) return v;
             c = c.getSuperclass();
         }
-        Log.v("读不到 " + fieldName + "，pid 留默认");
+        // 11.10.623 起 Device 上不再声明 PID_*（实机 dex 里已经没有 PID_BLUETOOTH）。
+        // pid 是 RN 插件页 `_miot.Device.type` 的唯一来源（sdk.bundle 里 type 读的就是 pid）：
+        // 留 0 会被当成 WIFI_SINGLE_MODEL_DEVICE('0')，灯的 Mesh 面板直接跳过
+        // _handleGatewayConnection，取数服务永不启动 → 灯页永远显示 JS 默认的关灯/1% 。
+        // 所以读不到静态字段时按米家 DEVICE_TYPE 语义回退（值和 sdk.bundle 对得上）。
+        int fallback = defaultPid(type);
+        Log.v("读不到 " + fieldName + "，pid 回退 " + fallback);
+        return fallback;
+    }
+
+    /** 米家 DEVICE_TYPE：0=WiFi 3=Zigbee 6=蓝牙 16=BLE Mesh。*/
+    static int defaultPid(String type) {
+        if (Consts.TYPE_BLE.equals(type)) return 6;
+        if (Consts.TYPE_BLE_MESH.equals(type)) return 16;
+        if (Consts.TYPE_ZIGBEE_SUB.equals(type)) return 3;
         return 0;
     }
 

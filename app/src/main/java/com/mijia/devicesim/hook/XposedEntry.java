@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 20:41:05 +08:00
+ * Last Modified At: 2026-12-04 00:36:35 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -152,6 +152,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // v381：RN 详情页的属性读最终落到 DeviceCardApi.OooOO0o → HTTP /miotspec/prop/get，
             // 假设备云端不存在 → 页面永远画默认「关灯」。这层对全模拟批次用状态机就地应答（见 SpecCardReadStub）
             SpecCardReadStub.install(lpparam);
+            // v384：「更多操作 → 设备控制页」走 PluginRNActivity 的 subscribeDeviceV2，
+            // 订阅成功后只等云端推送；假设备收不到推送 → 页面永远默认「关灯」。这层对模拟设备
+            // 就地回 onSuccess + onReceive（状态机快照），退出重进照样拿到当前值（见 SpecSubscribeStub）
+            SpecSubscribeStub.install(lpparam);
             // spec 下发之后插件还要查一次云端隐私授权（/device/batchdevicedatas），
             // 假设备云端不存在 → code -1018，页面卡在「加载中」；这条由本地直接回「已授权」（见 RnCloudStub）
             RnCloudStub.install(lpparam);
