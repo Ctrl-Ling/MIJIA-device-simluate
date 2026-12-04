@@ -86,6 +86,22 @@ private static String servicePath(String service) {
 - 语音命中但小爱答"我还在学习中"：看 VOICE 流水 out，401=令牌错，200 仍无反应=HA 侧实体问题。
 - "本地那条正常不代表 HA 那条也正常"——两条路线独立，分开验。
 
+## Haier 中央空调映射实战（v404–v405，第三方空调范本）
+
+五台 Haier 中央空调（`9784479287`/`9526415185`/`9008412408`/`9378673484`/`9088948174`，家庭 `504001865015`）按美的空调需求映射到米家，配置整包一次导入（按 DID 增量合并：新增/覆盖/跳过，同 DID 不重复建设备）。踩过的坑：
+
+- **enumMap 多对一，反查取第一个匹配项**：`miEnum()` 反查 HA 值→米家值时取 enumMap 里**第一个**匹配项。风速若写 `7:high,8:high`，HA 回写 `high` 会掉到 7（低档）。正确写法把期望回写值放最前：`0:auto,8:high,7:high,6:high,5:medium,4:medium,3:medium,2:low,1:low`（high→8 最高档）。
+- **HA 侧 `climate.fan_modes` 只有 auto/low/medium/high**，`high` 即最高档（设备实际约 80%，不存在 100% 可控档位）。别在 HA 侧造 100% 档。
+- **模式切换自动重置风速**：`hvac_mode` 规则切换模式（值真变化，米家/HA 两侧均可）会自动把同设备 `fan_mode` 重置成 enumMap 里的 auto；电源规则（enumMap 含 off）不触发。可用 `modeResetFan=false` 关闭。
+- **电源 Boolean 别被 enumMap 拦截**（v404）：`HaBridge` 下发时，仅当 value 是 Boolean（或「非 enum 且字符串」）才当开关处理；enumMap 非空时字符串值不应误判。判断式：
+  ```java
+  boolean isEnum = !enumMap.isEmpty();
+  Boolean bool = (value instanceof Boolean) ? asBoolean(value)
+      : ((!isEnum && value instanceof String) ? asBoolean(value) : null);
+  ```
+  否则米家点电源 HA 无反应。
+- **温湿度**：湿度走百分比 `numScale`/`numOffset` 对齐；HA 主状态不要污染数值属性（v396 已修）。
+
 ## 同步上游后重打补丁
 
 工作区有幂等脚本 `apply_ha_bridge_patch.py`：

@@ -51,12 +51,14 @@
 | 冷启动米家什么都没有 | MIUI 自启动管控，先打开一次模块界面再进米家，或安全中心放开自启动 |
 | 加了设备但注入台数比列表少 | 那几台型号为空不参与注入；行尾会写"未参与注入：型号为空" |
 | 新增设备没填型号就退出 | 半成品自动删掉，不用手动清理 |
+| 面板卡旧值 / 状态反复回退（v413 前） | 早期 state 优先读 `/data/local/tmp/mijia_devicesim/state.json`，残留旧快照盖住 Provider 新值。v413 已从读取路径删掉根兜底分支，state 只认 Provider→镜像；升级到 v413+ 即解决。诊断包看 `configSource`/state 来源 |
+| 日志"状态落盘失败：Provider 写入被拒" | MIUI 拦了 Provider 写入，面板改动可能不生效（30s 限流日志）。查模块是否被禁用/没装完整，或系统是否限制后台写入 |
 
 ## 安装 / 激活类
 
 | 现象 | 根因 / 处理 |
 |---|---|
-| 覆盖安装提示签名不一致 | 用了未签名/不同签名包。release 必须配 signingConfig 指向 debug keystore，核对证书 SHA-256 `db83f8da…a828ef` |
+| 覆盖安装提示签名不一致 | v412+ 用新密钥体系：release 口令走环境变量 `MIJIA_SIM_KS_PASS`（不入库），keystore 是仓库内 `keystore/mijia-sim-release.p12`，证书 SHA-256 `30de2d86…37d6`。旧 debug 证书 `db83f8da…a828ef` 已废弃 → 从旧模块覆盖安装须先卸载旧模块 |
 | 主界面显示"未勾选自身"/模块未激活 | v343 已删误导项；`moduleActive=false` 是正常的（自挂探针测模块自身进程恒 false）。看设备注入/语音两路 |
 | 米家升级后列表空了 | 开"详细日志"，实时调试看哪行红了，按 docs/HOOKS.md 补候选类名 |
 | hook 后米家明显卡顿 | v353 根治：默认关"绑定真实设备"让采集链空转 + CAPTURE_HOME 对象级缓存；v352 切断递归/签名缓存/节流 |

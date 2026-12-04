@@ -22,6 +22,16 @@
 - **音箱语音不在覆盖范围内**（音箱走云端不经手机界面）。音箱方案只能走对话记录传感器 / 巴法云 / 虚拟事件 / 米家场景通知旁路。
 - 诊断：实时调试日志里 `ASR` 类型记录显示实际捕获文本。有"候选文本"无"命中" → Hook 生效但 phrase 没对上，改 phrase；一条都没有 → 作用域/进程没勾对或小爱不用 TextView。
 
+## 延时语音任务（v406–v408，手机小爱）
+
+支持"半小时后关闭主卧空调"这类动态时长口令，是对云端定时无效（虚拟设备云端定时不生效）的本地替代方案：
+
+- **链路**：手机小爱 TextView Hook 解析时长 + 匹配已有语音口令 → 写 `delayedtasks.json` → 米家进程 `DelayedVoiceRunner` 到点发 HA。需 LSPosed **同时勾米家 + 小爱同学**；**只覆盖手机小爱，不支持音箱**。
+- **必须走 Provider 通道**（v407 修正）：小爱/米家都是普通 uid，写不了 `/data/local/tmp/mijia_devicesim/`。v406 直接写 root 文件实测 100% 失败；改走 ContentProvider + ContentObserver 写入即检查。别回退到 root 文件。
+- **消歧卡片**（v407）：小爱对多台同名虚拟设备弹"你有 X 和 Y，你想操作第几个？"时，两个选项按钮文字会被 TextView Hook 各自当口令 → 多开关同开。`XiaoaiTextHook.maybeHandleDisambiguation()` 识别问句、按默认指令自动选定目标、吞掉按钮文字，也支持回"第N个"手动选；刚登记延时的不提前执行。默认指令 key→target 配置（如「打开除醛仪」→「打开除醛仪智能模式」）因此生效。
+- **Toast 收敛**（v408）：`feedbackToast()` 复用单个 Toast 实例 `setText+show` 覆盖 + 2.5s 内相同文案跳过 + LENGTH_SHORT。别每次 `makeText().show()` 新建（会排队逐条弹）。
+- **执行去重待办**：诊断曾见同一定时任务下发 HA 4 次（TICK 与 ContentObserver 并发 tick()），对 turn_on 幂等无害；模式类指令若要严谨需加执行去重锁。
+
 ## 口令匹配与冲突防护（v330+）
 
 - 三层匹配：精确 / 归一化（同音错字、"除醛仪"→"除全仪"）/ 倒装。中文数字也能命中；但开与关、温度数字严格区分。

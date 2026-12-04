@@ -42,9 +42,13 @@ agent_created: true
 
 四次真实改型号的教训（详见 `references/device-matching.md`）：扫地机 M30→a64（砍地图）、门锁 5Max→5s（砍摄像头）、油烟机烟灶套装→纯烟机、除醛仪 352→小米空气净化器 4（自家插件面板完整）。**门锁安全密码/扫地机连接中是品类级行为，换型号救不了。**
 
+近期新增的五台 Haier 中央空调映射（v404–v405）是「第三方空调 → 米家空调面板」的范本，踩过的 enumMap 多对一、风速回写掉档、模式切换重置风速三个坑见 `references/ha-bridge-mapping.md` 的「Haier 中央空调映射实战」段。配置按 DID 增量合并导入、一次只发本次改动设备整包。
+
 ## 三个必须先记住的底层事实
 
-1. **三条配置读取通道**（优先级从高到低）：`/data/local/tmp/mijia_devicesim/` 下的 root 兜底文件 → Provider 实时 → 各进程本地镜像。界面保存走 Provider，改完 `notifyChange` 热重载，**不用重启米家**。但若 root 兜底目录存在同名文件，界面保存会被它盖住——排查"改了没生效"先查这一层。用 `adb shell content call --uri content://com.mijia.devicesim.provider/config --method getReport` 看 `configSource`。
+1. **配置读取通道**（优先级从高到低）：`/data/local/tmp/mijia_devicesim/` 下的 root 兜底文件 → Provider 实时 → 各进程本地镜像。config/rooms/homes/realdevs/specs 保留 root 兜底（早期 adb 播种的合法流程）；**state 自 v413 起只读 Provider → 镜像**（见下条）。界面保存走 Provider，改完 `notifyChange` 热重载，**不用重启米家**。config 若被 root 兜底文件盖住，排查"改了没生效"先查这一层。用 `adb shell content call --uri content://com.mijia.devicesim.provider/config --method getReport` 看 `configSource`。
+
+1b. **state 读写同源（v413）**：state 写入只走 Provider；读取曾优先读根目录 `state.json`，残留旧快照会让面板卡旧值/状态反复回退。根治是从读取路径删掉根兜底分支（v412 的"改名停用"补丁无效——米家进程普通 uid 无权改 `/data/local/tmp`，已删）。诊断日志"状态落盘失败：Provider 写入被拒"= MIUI 拦了 Provider，面板改动可能不生效。排障见 `references/troubleshooting.md`。
 
 2. **did 分段约定**：以 9 开头是本模块保留的假 did 段。真设备 did 通常 10~11 位、不以 9 开头。转发目标若误填 9 开头假 did，会被当设备自身处理、转发不生效。
 
@@ -76,7 +80,7 @@ agent_created: true
 ## 最贵的几个坑（先读这段能省大量回合）
 
 - **编译**：系统默认 Java 9 会报 AGP 需 Java 11+；必须显式 `JAVA_HOME=<workspace>/android-build/jdk17`，用 `android-build/gradle-8.2/bin/gradle`（仓库根没有 gradlew），离线 `--offline`。详见 `references/build-and-release.md`。
-- **签名**：用 `assembleRelease` 但 release 未配 signingConfig 会打出未签名包→覆盖安装报签名不一致。已在 build.gradle 固定 debug keystore，务必核对证书 SHA-256 `db83f8da…a828ef`。
+- **签名（v412+，别走回头路）**：release 必须用环境变量提供口令 `MIJIA_SIM_KS_PASS`（值由用户保管），口令**绝不写入代码库任何文件**；keystore 用仓库内 `keystore/mijia-sim-release.p12`（alias `mijia-sim`），证书 SHA-256 `30de2d86…37d6`。旧 debug 证书 `db83f8da…a828ef` 已废弃——新旧证书不同，覆盖安装需先卸载旧模块。详见 `references/build-and-release.md`。
 - **资源目录的 .bak**：`res/values/` 或 `res/menu/` 下任何 `.bak` 文件都会让 AAPT2 报 "file name must end with .xml"→合并失败。备份只能放 java 的 backups/ 或项目外。
 - **Context 与时机**：`readXxx(null)` 只能读 root 兜底文件，真机普通进程读不到 Provider 配置、也写不进 root 目录——真设备清单恢复务必用真 Context。`install()` 早于 `bootstrap()`，任何依赖配置/Context 的初始化必须挂 ConfigRepository 监听或放到 bootstrap 后。
 - **列表一直降级/空指针**：先查置顶哨兵行（如"不转发"行）的字段有没有初始化成空串，`null.isEmpty()` 是这类 NPE 的常见根因。
