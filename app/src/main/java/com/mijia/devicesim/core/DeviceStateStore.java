@@ -157,7 +157,9 @@ public final class DeviceStateStore {
         Map<String, Object> per = sState.get(dev.did);
         if (per != null) {
             Object live = per.get(key);
-            if (live != null) return live;
+            // HA 回写曾把 media_player 主状态字符串（"paused" 等）灌进数值/动作属性并持久化，
+            // 这种泄漏值当不存在处理，回落到配置初值，避免插件解析媒体信息失败。
+            if (live != null && !looksLikeHaStateLeak(live)) return live;
         }
         Object initial = dev.initialProps.get(key);
         MiotSpec.Prop def = spec == null ? null : spec.findProp(siid, piid);
@@ -166,6 +168,18 @@ public final class DeviceStateStore {
         if (def != null && def.isBatteryLevel()) return 100;
         if (initial != null) return def == null ? initial : spec.coerce(def, initial);
         return def == null ? null : spec.defaultValue(def);
+    }
+
+    /**
+     * HA 主状态词泄漏识别：这些是 media_player/light 的 state 字符串，
+     * 不可能是米家数值属性或动作属性的合法值。命中即当脏数据丢弃。
+     */
+    private static boolean looksLikeHaStateLeak(Object v) {
+        if (!(v instanceof String)) return false;
+        String s = ((String) v).trim().toLowerCase(java.util.Locale.ROOT);
+        return "paused".equals(s) || "playing".equals(s) || "idle".equals(s)
+                || "standby".equals(s) || "buffering".equals(s)
+                || "unavailable".equals(s) || "unknown".equals(s);
     }
 
     /** 写一个属性，返回真正落下的（已按 spec 校正的）值。*/
@@ -223,7 +237,13 @@ public final class DeviceStateStore {
         }
         ensureLoaded(ctx);
         Map<String, Object> per = sState.get(dev.did);
-        if (per != null) out.putAll(per);   // spec 之外手工写进去的值也要能看见
+        if (per != null) {
+            // 挡掉历史泄漏进来的 HA 主状态字符串，避免 propInfo 把 "paused" 喂给插件页。
+            for (Map.Entry<String, Object> e : per.entrySet()) {
+                if (looksLikeHaStateLeak(e.getValue())) continue;
+                out.put(e.getKey(), e.getValue());
+            }
+        }
         return out;
     }
 

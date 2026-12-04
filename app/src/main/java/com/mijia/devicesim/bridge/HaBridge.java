@@ -534,7 +534,10 @@ public final class HaBridge {
                 if (!rules.isEmpty()) {
                     // 多实体映射：一台设备的不同属性分别从不同 HA 实体回写
                     for (Rule r : rules) {
-                        if (!r.read) continue;
+                        // 纯动作规则（配了 actionService）不是数据源，禁止参与状态回写。
+                        // 否则 media_player 的主状态字符串（如 "paused"）会被灌进 4:aiidN
+                        // 这类动作属性，插件读取后认为状态异常，播放卡片直接灰掉。
+                        if (!r.read || !r.actionService.isEmpty()) continue;
                         JSONObject state = byId.get(r.entity);
                         if (state == null) continue;
                         Object value = valueFromState(state, r.attr);
@@ -613,7 +616,10 @@ public final class HaBridge {
             if (attr != null && !attr.trim().isEmpty()) {
                 JSONObject attrs = state.optJSONObject("attributes");
                 Object v = attrs == null ? null : attrs.opt(attr.trim());
-                if (v != null && v != JSONObject.NULL) return coerceScalar(v);
+                // 明确指定了 attr 就只认这个属性；取不到返回 null，不回退到主 state。
+                // 旧版回退会把 media_player 的 "paused" 当数值写进媒体属性。
+                if (v == null || v == JSONObject.NULL) return null;
+                return coerceScalar(v);
             }
             String raw = state.optString("state", "");
             if ("on".equalsIgnoreCase(raw) || "true".equalsIgnoreCase(raw)) return Boolean.TRUE;
