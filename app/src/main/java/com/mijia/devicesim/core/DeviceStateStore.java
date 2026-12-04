@@ -38,7 +38,14 @@ public final class DeviceStateStore {
     private static volatile boolean sDirty;
     private static volatile boolean sObserving;
     /** 标记「接下来那次 notifyChange 是自己落盘引起的」，观察者据此跳过重载。*/
-    private static volatile boolean sSelfWrite;
+    /**
+     * v409：自写抑制从布尔标志改为内容指纹。原来 sSelfWrite 在 writeState 返回时就被 finally
+     * 清零，而 onChange 要等下一轮消息循环才执行，判断恒为 false（死逻辑），每次落盘都白白
+     * 重载一次；且重载会用旧快照覆盖刚写进内存的新值。指纹方案：落盘后记住写入内容的摘要，
+     * 观察者读回内容摘要一致就判定为自己所写、跳过重载；不一致说明有真实外部变更，正常重载。
+     * volatile 保证写线程与观察者线程之间的可见性。
+     */
+    private static volatile String sLastFlushedDigest;
 
     /**
      * 写完成监听：任何通道（详情页 / 卡片 / HA / 语音）落完状态机都回调一次。
@@ -72,9 +79,12 @@ public final class DeviceStateStore {
                     new android.database.ContentObserver(handler) {
                         @Override
                         public void onChange(boolean selfChange) {
-                            if (sSelfWrite) {
-                                sSelfWrite = false;
-                                return;
+                            String mine = sLastFlushedDigest;
+                            if (mine != null) {
+                                String cur = ConfigChannel.readState(ctx);
+                                // 读回内容与自己刚写的完全一致 → 是自己落盘触发的，跳过重载。
+                                // 不一致（含读不到）说明是别的进程改的，必须重载，否则会漏掉外部变更。
+                                if (cur != null && mine.equals(digest(cur))) return;
                             }
                             reloadFromSource(ctx);
                         }
@@ -384,12 +394,17 @@ public final class DeviceStateStore {
                 }
                 root.put(e.getKey(), per);
             }
-            sSelfWrite = true;
-            ConfigChannel.writeState(ctx, root.toString());
+            String json = root.toString();
+            ConfigChannel.writeState(ctx, json);
+            // v409：只在写成功后登记指纹。写失败不登记，这样即使误触发回调也会老实重载。
+            sLastFlushedDigest = digest(json);
         } catch (Throwable t) {
             Log.e("状态落盘失败", t);
-        } finally {
-            sSelfWrite = false;
         }
+    }
+
+    /** 内容指纹：只用于判断「这次变化是不是我自己写的」，非加密用途，hashCode 足够。*/
+    private static String digest(String s) {
+        return String.valueOf(s.hashCode());
     }
 }

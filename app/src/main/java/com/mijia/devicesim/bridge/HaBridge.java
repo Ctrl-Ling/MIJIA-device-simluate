@@ -694,7 +694,13 @@ public final class HaBridge {
             public void run() {
                 Integer now = sWriteGen.get(slot);
                 if (now == null || now != gen) return; // 已经有更新的值排队，这次丢掉
-                onPropertyWrittenNow(ctx, did, siid, piid, value);
+                // v409：这是甩回宿主主线程的回调，必须第一层兜底——配置被改坏或某条映射
+                // 规则字段类型异常时，未捕获异常会直接终止米家进程（全库其余主线程回调同样约定）。
+                try {
+                    onPropertyWrittenNow(ctx, did, siid, piid, value);
+                } catch (Throwable t) {
+                    Log.e("HA 写回失败 " + did + " " + siid + ":" + piid, t);
+                }
             }
         }, 180L);
     }
