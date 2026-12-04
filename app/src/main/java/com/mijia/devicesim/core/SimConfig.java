@@ -65,6 +65,13 @@ public class SimConfig {
     /** 详细日志（定位新版米家钩子失效时打开）。*/
     public boolean verboseLog = false;
     /**
+     * v411：诊断探针总开关（功能面板 → 更多开关 → 全局开关）。默认开——诊断包里的
+     * hookReport 依赖 HostApiProbe / RnProviderProbe / RnBridgeProbe 这三个探针采集的
+     * 「类加载了吗、铺开几个方法」；关掉后探针不安装，hookReport 会少这些分组。
+     * 平时排障需要诊断数据，所以默认开；只在确认不需要诊断、想少挂几层钩子时关掉。
+     */
+    public boolean probesEnabled = true;
+    /**
      * 门锁/账号安全密码绕过。官方语义：这是账号级支付密码校验，不是设备能力，
      * 默认关闭；只有明确要在模拟门锁场景里跳过的用户才打开（米家开关里也有同一个闸）。
      */
@@ -125,6 +132,7 @@ public class SimConfig {
         o.put("acceptShortCircuit", acceptShortCircuit);
         o.put("persistState", persistState);
         o.put("verboseLog", verboseLog);
+        o.put("probesEnabled", probesEnabled);
         o.put("passwordBypass", passwordBypass);
         o.put("updatedAt", updatedAt);
         o.put("haEnabled", haEnabled);
@@ -153,6 +161,8 @@ public class SimConfig {
         c.acceptShortCircuit = o.optBoolean("acceptShortCircuit", true);
         c.persistState = o.optBoolean("persistState", true);
         c.verboseLog = o.optBoolean("verboseLog", false);
+        // v411：老配置没有这个键时默认开，与当前诊断行为一致
+        c.probesEnabled = o.optBoolean("probesEnabled", true);
         c.passwordBypass = o.optBoolean("passwordBypass", false);
         c.updatedAt = o.optLong("updatedAt");
         c.haEnabled = o.optBoolean("haEnabled", false);
@@ -189,6 +199,8 @@ public class SimConfig {
             if (!o.has("haPollMs")) putQuiet(o, "haPollMs", 1500L);
             if (!o.has("updatedAt")) putQuiet(o, "updatedAt", 0L);
         }
+        // v411：诊断探针开关缺省即开，无条件补齐让 Provider/镜像/导出三份形状一致
+        if (!o.has("probesEnabled")) putQuiet(o, "probesEnabled", true);
         putQuiet(o, "version", CURRENT_VERSION);
         putQuiet(o, "schemaVersion", CURRENT_VERSION);
         return from;

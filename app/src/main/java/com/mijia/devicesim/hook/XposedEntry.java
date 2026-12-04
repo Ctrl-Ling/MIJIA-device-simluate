@@ -133,16 +133,29 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // getDeviceProp）。不挂这层，页面读不到假设备属性就弹「数据获取异常」、控件全灰、开关点了没反应
             HostApiPanelHook.install(lpparam);
             // v379 观测：详情页首次读值到底叫了实现类的哪个方法（见 HostApiProbe 注释）
-            HostApiProbe.install(lpparam);
+            // v411：诊断探针可在「更多开关 → 全局开关」关掉，默认开保持原诊断行为
+            if (ConfigRepository.current().probesEnabled) {
+                HostApiProbe.install(lpparam);
+            } else {
+                HookReport.skip("probes", "HostApiProbe", "用户已关闭诊断探针");
+            }
             // v380 观测：JS 手里的 Provider 对象（JSI 直调）被叫了哪些方法——
             // 属性读不走 NativeModule，也不走 HostApi，只能在这层现形（见 RnProviderProbe）
-            RnProviderProbe.install(lpparam);
+            if (ConfigRepository.current().probesEnabled) {
+                RnProviderProbe.install(lpparam);
+            } else {
+                HookReport.skip("probes", "RnProviderProbe", "用户已关闭诊断探针");
+            }
             // 上游 v367（issue #7）：首页卡片快捷按钮 ↔ 详情页双向同步——卡片写落状态机、
             // 卡片读被状态机覆盖、假设备卡片 RPC 本地回成功；并通过 WriteListener 反向推卡片。
             CardPropSyncHook.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
-            RnBridgeProbe.install(lpparam);
+            if (ConfigRepository.current().probesEnabled) {
+                RnBridgeProbe.install(lpparam);
+            } else {
+                HookReport.skip("probes", "RnBridgeProbe", "用户已关闭诊断探针");
+            }
             // RN 详情页真正的数据闸口：MIOTSpec.getSpecString / getProperty / setProperty。
             // 页面打开时 did 传的是 null，拿不到 spec 就永远「加载中」、控件全灰（见 RnSpecHook 注释）
             RnSpecHook.install(lpparam);

@@ -433,10 +433,12 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.label_scan_injection),
                 getString(R.string.label_persist_state),
                 getString(R.string.label_verbose),
+                "诊断探针（排障用，默认开）",
                 "安全密码绕过（账号级，默认关）",
         };
+        final boolean oldProbes = cfg.probesEnabled;
         boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
-                cfg.persistState, cfg.verboseLog, cfg.passwordBypass};
+                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass};
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_more_switches)
                 .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
@@ -446,10 +448,15 @@ public class MainActivity extends AppCompatActivity {
                     cfg.scanInjection = state[2];
                     cfg.persistState = state[3];
                     cfg.verboseLog = state[4];
-                    cfg.passwordBypass = state[5];
+                    cfg.probesEnabled = state[5];
+                    cfg.passwordBypass = state[6];
                     Log.setVerbose(state[4]);
                     // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
                     persist();
+                    // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
+                    if (cfg.probesEnabled != oldProbes) {
+                        toast("诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭") + "，重启米家后生效");
+                    }
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
