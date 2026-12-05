@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——读数、开关、动作、扫描卡片、自动化能力全部由本地状态机和本地登记表应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v361**（`1.26.12031219-v361-release`）。
+本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v422**（`1.26.12051923-v422-diag-export`）。
 
 实测环境：小米手机（HyperOS / Android 16）+ 米家 **11.10.623**（此前 11.9.705 也验证过）。模块本身支持 Android 9.0（API 28）及以上。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -79,7 +79,7 @@
 **6. HA 双向桥接（本 fork 新增）**
 
 - 假设备 ↔ Home Assistant 实体**双向同步**：米家面板点开关 → HA 真实设备动作；HA 改实体状态 → 米家面板约 1.5 秒刷新。
-- 连接配置和实体映射全在 App 内点选填写（`haEntityId` / `haProp` / `haOn`/`haOff` / `haAttr` / `haNumService`+`haNumAttr` / `haActionService`+`haActionPayload`），配置走 ContentProvider 通道热重载，不用 adb / root / push 文件。
+- 连接配置和实体映射全在 App 内点选填写：长按设备 → **HA 映射** → 添加一条或多条规则，每条规则填 `prop`（属性 `siid:piid`）、`entity`（HA 实体），按需填 `attr` / `on`/`off` / `numService`+`numAttr` / `actionService`+`actionPayload` / `enumMap` 等；多条规则统一存成设备 `extra.haMap` 数组。配置走 ContentProvider 通道热重载，不用 adb / root / push 文件。字段全表见 [`HA_BRIDGE.md`](HA_BRIDGE.md) 第 3 节，可直接导入的样例见 `sim_devices_example.json`。
 - 「测试连接」先用输入框当前值验证，不必先保存：绿字=通、401=令牌错、404=地址不是 HA、连不上=网络/未连 Tailscale。
 - 下发按 180ms 合并去抖，连续拖动滑条不会把 HA 打爆。详见 [`HA_BRIDGE.md`](HA_BRIDGE.md)。
 
@@ -123,7 +123,7 @@
 
 ### 一、安装与首次配置
 
-1. 安装 `米家设备模拟-*.apk`（debug 或 release 均可，release 用固定 keystore 签名，可直接覆盖升级）。
+1. 安装 `米家设备模拟-*.apk`（debug 或 release 均可；release 用固定 keystore 签名，`v390` 及以后可原地覆盖升级，`v390` 之前的安装包需先卸载）。
 2. 打开 **LSPosed → 模块 → 启用「米家设备模拟」**。
 3. 作用域按需勾选：
    - **只用模拟设备**：勾 `米家` 即可。
@@ -257,6 +257,21 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | v357–v358 | 门锁补齐 0107 读锁信息应答（不再误判未连接）；主动推 8115 锁状态保持订阅一致 |
 | v359–v360 | 长按开锁直通（不再弹「解锁失败」）；开锁后主动上报状态，页面切到「已开锁」 |
 | v361 | 本轮发版：README 按 v361 能力重写，打包 release |
+| v383–v408 | Haier 空调 HA 映射与电源/自动风/风速档位修正；小爱语音延时任务（Provider 通道）、消歧默认指令与 Toast 收敛；家庭/房间列表显示全部家庭 |
+| v409 | 代码审查 P2 修复：HA 写回主线程回调异常兜底；设备归属改用 isOwnDid 避免误伤真设备；状态落盘自写抑制改为内容指纹 |
+| v410 | 重构：抽取 HaHttp 统一 HA 请求；手动/对话框同步轮询合并；仓库瘦身（移出 recon、删 stubs/重复技能包、截图重压缩 7.7MB→968KB） |
+| v411 | 诊断探针开关：三个探针改为可配，默认开，「更多开关 → 全局开关」可关，重启米家生效 |
+| v412 | 复审修复：停用残留根兜底 state.json（只认 Provider）；落盘只在写入成功时登记指纹；指纹升级为「长度:hashCode」；版本信息同步到 v412 |
+| v413 | 状态来源根治：从读取路径彻底移除 state 根兜底分支（v412 的改名补丁无效已删除），state 只认 Provider 与镜像；落盘失败加 30 秒限流日志，MIUI 拦截时有线索可查 |
+| v414 | 复审稳态优化：轮询节流前移（6.6）；HA 离线 3/10/30/60s 指数退避 + 同错流水只记一条（3.2）；writeState 成功同步落镜像消除读写不对称（2.5.4） |
+| v415 | 复审修正：allowBackup=false + 脱敏 fail-open 修复（6.1/5.2）；历史 2MB 上限可见提示（5.5）；示例与手册改 haMap 格式（5.4）。状态镜像无条件写 + 移出主线程两项已被 v416 撤回 |
+| v416 | 修复状态双真源：writeState 恢复只写 Provider、删除后台镜像写线程，解决列表与详情页开关状态不匹配；v415 的状态镜像两项改动已撤回，其余安全/提示/文档改动保留 |
+| v417 | 列表与详情页开关状态绑定：移除 digest 自写抑制，状态通知每次都重载并刷新卡片（对齐上游），解决列表开关打开后自动关回、详情页保持打开的问题 |
+| v418 | HA 回写防抖改为「值追上才撤牌」（30s 硬上限）：修复回前台全量回写（间隔超旧 4s 窗口）把 HA 未收敛旧值刷回导致列表卡片弹回 off、详情页保持 on 的残余问题 |
+| v419 | 结构性修复列表卡片回弹四根因：脏键合并落盘（3.1）+ 重载前先落盘（3.2）+ HA last_changed 判权威（3.4）+ 卡片对账写拦截（3.3）+ CallLog 打点（3.5） |
+| v420 | 修复 v419 引入的 P0 防抖牌永不撤（立牌前移 + 15s 硬上限 + 仅映射设备立牌）；P1 属性规则改看 last_updated；P2 脏键快照合并与 caseMap 命中实体时间戳；P3 时间解析三格式兼容 |
+| v421 | 切家庭卡顿诊断埋点（切换耗时/配置重载/逐台判定走 CallLog）；属性历史改环形缓冲不再停写；判定逻辑抽纯函数并补 10 用例自检 + CI 先测后出包 |
+| v422 | 导出诊断包卡顿治理：四段时间戳打点 + 体检/导出后台化 + 去重读与单次序列化 + 跨进程 800ms 超时兜底；默认直存下载目录并支持自定义 SAF 目录 |
 
 ## 已知边界
 
@@ -273,6 +288,41 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - **HA 需可达**：HA 地址与手机要能互通（同局域网或 Tailscale 之类），地址不可达时诊断会显示下发失败。
 - **转发目标要在线**：真设备离线 / did 漂移会导致转发失效，用体检的「did 漂移迁移」修复。
 
+## 相对上游的差异与同步流程
+
+本 fork 基于上游 `Ctrl-Ling/MIJIA-device-simluate`。当前相对上游 `e99a754` 为纯快进（behind 0；ahead 数字以 [PR #12](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/12) 页面为准），差异按包集中，不跨包散落：
+
+| 包 / 目录 | fork 侧主要内容 | 对应能力 |
+|---|---|---|
+| `bridge/` | `HaBridge` / `ForwardBridge` / `ForwardAligner` / `HostApiCaller` / `LocalForwardDispatcher` / `DelayedVoiceRunner` / `VoiceCmdExecutor` | HA 双向桥接、状态对账、真设备转发、语音执行 |
+| `core/` | `ConfigChannel` / `DeviceStateStore` / `ConfigRepository` / `HomeScope` / `CallLog` / `HaHttp` / `DeviceBeanMirror` / `SwitchPerfProbe` | 状态单真源、配置通道、诊断流水、切家庭测量 |
+| `logic/` | `EchoGate` / `HaTimestamp` / `DirtyKeyMerger` | 判定逻辑纯函数，可由 `gradle verifyLogic` 在 JVM 上单测 |
+| `hook/` | HA 同步、卡片对账、门锁、BLE、RN、场景、列表注入等 hook 类 | 各运行时注入点 |
+| `voice/` | 口令匹配、别名、规则存储、延时任务等 7 个类 | 小爱语音控制 |
+| `provider/` | `ConfigProvider` 与多个 Blob（配置 / 状态 / 历史 / 诊断 / 家庭等） | 跨进程唯一落地点 |
+| `ui/` | `HealthCheck` / `HealthActivity` / `DebugActivity` / `VoiceRulesActivity` | 一键体检、诊断包、配置界面 |
+| `docs/` `skill/` `HA_BRIDGE.md` | fork 手册、skill references、HA 字段表 | 使用与维护文档 |
+
+### 上游同步节奏
+
+```bash
+# 一次性配置
+git remote add upstream https://github.com/Ctrl-Ling/MIJIA-device-simluate.git
+git fetch upstream
+
+# 每个版本发版后同步一次；上游有提交就 rebase，别攒到几十个提交
+git fetch upstream
+git rebase upstream/main
+# 已回输的段会变成空提交，rebase 时自动丢弃
+git push --force-with-lease origin main
+```
+
+`--force-with-lease` 会改写 fork main 的历史，操作前确认没有其他人基于它工作；PR #12 的 head 会自动跟随新的 main。
+
+### 上游回输现状
+
+PR #12 目前仍是一个大 PR（多提交、多文件），上游尚未表态。按包拆成六段堆叠 PR 的方案已评估但**暂缓执行**：先等上游对 [issue #13](https://github.com/Ctrl-Ling/MIJIA-device-simluate/issues/13) 与 PR #12 有回应，避免切好的分支白做。每段能独立编译、独立评审是拆分的硬性前提。
+
 ## 目录
 
 - [`HA_BRIDGE.md`](HA_BRIDGE.md) — HA 双向桥接的配置与字段说明
@@ -283,26 +333,32 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - [`docs/THIRD_PARTY_POSSESSION.md`](docs/THIRD_PARTY_POSSESSION.md) — 用第三方设备夺舍米家设备的可行性与方案
 - [`skill/mijia-sim-ha-bridge/`](skill/mijia-sim-ha-bridge/) — 给 AI 助手的实战手册（HA 桥接 / 真设备转发 / 型号选型 / 编译发版 / 排障）
 - `app/src/main/assets/changelog.json` — App 内「关于」读取的最近更新日志
+- `tools/` — 型号库生成脚本，依赖被忽略的 `hookapk/` 目录，见「构建与发版」
 
 ## 构建与发版
 
-本项目用离线依赖，仓库根没有 `gradlew`，直接调用缓存里的 Gradle 发行版（JDK 17）：
+本项目使用离线依赖，仓库根目录不提供 `gradlew`，需使用本机已安装的 Gradle 8.2 及以上版本（AGP 8.2.0，JDK 17）。
 
 ```bash
-export JAVA_HOME=/c/android-sdk/jdk-17.0.2
-GRADLE=~/.gradle/wrapper/dists/gradle-8.8-bin/4u0rgm4geyrm56fyhoco0c9in/gradle-8.8/bin/gradle
+export JAVA_HOME=<你的 JDK 17 目录>
 
-# 1) 版本进位（独立命令，不要和 assemble 串在同一次调用里）
-$GRADLE :app:bumpVersion -Psuffix=release --offline --no-daemon
+# 1) 版本进位（独立命令，不要与 assemble 串在同一次调用里）
+gradle :app:bumpVersion -Psuffix=release --offline --no-daemon
 
-# 2) 打 release 包
-$GRADLE :app:assembleRelease --offline --no-daemon
+# 2) 打 release 包（签名口令从环境变量读取，不要写进任何文件）
+export MIJIA_SIM_KS_PASS='<你的口令>'
+gradle :app:assembleRelease --offline --no-daemon
 ```
 
 - 产物：`build/release/米家设备模拟-<versionName>-release.apk`（同时保留 `app/build/outputs/apk/release/app-release.apk`）。
-- 签名：release 固定使用仓库内 `keystore/mijia-sim-release-nopass.p12`（alias `mijia-sim`，空口令，证书 SHA-256 `AF:BC:CE:…:71:42`），与上一个公开 release（v172）同一张证书，保证覆盖升级；debug 包仍用 Android 默认 debug keystore。装包前用 `apksigner verify --print-certs` 核对证书。
+- 签名：使用仓库内 `keystore/mijia-sim-release.p12`（alias `mijia-sim`，RSA 4096）。口令不入库：由环境变量 `MIJIA_SIM_KS_PASS` 或 `-PksPass=...` 传入，缺失时按空口令尝试。证书 SHA-256（两种写法等价，按所用工具对照）：
+  - 连续格式：`30de2d8612a847920d76c373fdd3a52fd418c17ce00a297a5ed5e765579c37d6`
+  - 带冒号格式：`30:de:2d:86:12:a8:47:92:0d:76:c3:73:fd:d3:a5:2f:d4:18:c1:7c:e0:0a:29:7a:5e:d5:e7:65:57:9c:37:d6`
+
+  装包前用 `apksigner verify --print-certs` 核对。`v390` 之前签名的安装包证书不同，需先卸载；`v390` 及以后可原地覆盖升级。
 - 版本号：`versionCode` / `versionName` 只在 `app/version.properties` 里，`bumpVersion` 自动 +1 并按编译时刻生成 `versionName`，不要再手改 `build.gradle`。
 - 编译坑：`res/values`、`res/menu` 下不要留任何 `.bak` 文件（AAPT2 会报 `file name must end with .xml`）；AGP 需要 JDK 11+，本机用 JDK 17。
+- `tools/gen_catalog.mjs`、`tools/gen_names.mjs` 依赖 `hookapk/` 目录里的米家安装包，该目录已被 `.gitignore` 排除；干净 clone 后需自行放入米家 APK 才能重跑这两个脚本。
 
 ## 开源署名
 

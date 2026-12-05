@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -237,7 +239,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
         cm.setPrimaryClip(ClipData.newPlainText(label, value));
-        Toast.makeText(this, getString(R.string.msg_copied_field, label), Toast.LENGTH_SHORT).show();
+        Toasts.show(this, getString(R.string.msg_copied_field, label));
     }
 
     /** 原值怎么显示：时间字段转成可读日期，数组拼成逗号串，空值标「（空）」。*/

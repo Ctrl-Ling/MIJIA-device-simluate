@@ -197,6 +197,7 @@ public final class ConfigRepository {
 
     private static void reloadLocked() {
         ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(sAppContext);
+        SwitchPerfProbe.onConfigReload(p.source);   // v421：切家庭窗口内的真实配置重载次数
         sSource = p.source;
         sLoaded = p.loaded();
         SimConfig parsed = SimConfig.parse(p.json);

@@ -4,11 +4,20 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -31,11 +40,23 @@ import androidx.core.content.ContextCompat;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.CallLog;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 
+import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 一键体检页：把「配了但没生效」的所有常见原因做成一次自动检查。
@@ -54,8 +75,42 @@ public class HealthActivity extends AppCompatActivity {
 
     private int C_TEXT, C_SUB, C_ACCENT, C_WARN, C_FAIL, C_OK;
 
+    /** v422：体检 / 导出各用一条单线程执行器，串行避免重入，daemon 不拖进程退出。*/
+    private static final ExecutorService CHECK_EXEC = namedSingle("health-check");
+    private static final ExecutorService EXPORT_EXEC = namedSingle("diag-export");
+
+    private static ExecutorService namedSingle(final String name) {
+        return Executors.newSingleThreadExecutor(new ThreadFactory() {
+            private final AtomicInteger seq = new AtomicInteger();
+            @Override public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, name + "-" + seq.incrementAndGet());
+                t.setDaemon(true);
+                return t;
+            }
+        });
+    }
+
+    /** v422：自检代次，切走页面/重复体检时让旧的后台结果作废，不覆盖新渲染。*/
+    private final AtomicInteger checkSeq = new AtomicInteger();
+    /** v422：导出防重入，生成期间按钮置灰。*/
+    private final AtomicBoolean exporting = new AtomicBoolean(false);
+    private Button dumpBtn;
+    private TextView dirLabel;
+
+    /** v422：导出打点时间戳（主线程点击 → launch → 用户选定 → 写完）。*/
+    private long tClick, tLaunch;
+
+    /** v422：自定义导出目录（OpenDocumentTree 授权后持久化）。*/
+    private static final String PREFS = "mijia_export";
+    private static final String KEY_DIR_URI = "dir_uri";
+    private static final String KEY_DIR_NAME = "dir_name";
+
     private final ActivityResultLauncher<String> dumpLauncher =
             registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), this::doDump);
+
+    /** v422：自定义目录选择（API 28+ 通用的 SAF 目录授权）。*/
+    private final ActivityResultLauncher<Uri> dirLauncher =
+            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), this::onDirPicked);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,8 +146,9 @@ public class HealthActivity extends AppCompatActivity {
         Button debug = button("实时调试");
         debug.setOnClickListener(v -> startActivity(new Intent(this, DebugActivity.class)));
         // v364：原「实时调试包」已合并进来，按钮统一叫「导出诊断包」，一份文件带全部字段。
-        Button dump = button("导出诊断包");
-        dump.setOnClickListener(v -> dumpLauncher.launch("mijia-devicesim-diagnostic-" + UiBackend.stamp() + ".json"));
+        // v422：API 29+ 或已设自定义目录时点一下直存，不再弹系统文件管理；其余仍走 SAF。
+        dumpBtn = button("导出诊断包");
+        dumpBtn.setOnClickListener(v -> onExportClick());
         LinearLayout.LayoutParams rp = weight(1f);
         rp.rightMargin = dp(4);
         bar.addView(run, rp);
@@ -102,8 +158,25 @@ public class HealthActivity extends AppCompatActivity {
         bar.addView(debug, dp2);
         LinearLayout.LayoutParams bp = weight(1f);
         bp.leftMargin = dp(4);
-        bar.addView(dump, bp);
+        bar.addView(dumpBtn, bp);
         root.addView(bar);
+
+        // v422：导出位置一行 —— 显示当前目标 + 自定义目录 + 另存为二级入口。
+        LinearLayout dirRow = new LinearLayout(this);
+        dirRow.setOrientation(LinearLayout.HORIZONTAL);
+        dirRow.setPadding(0, dp(6), 0, dp(2));
+        dirLabel = text("导出位置：下载/米家设备模拟", 12, false, C_SUB);
+        dirLabel.setLayoutParams(weight(1f));
+        dirRow.addView(dirLabel);
+        Button pickDir = button("指定目录");
+        pickDir.setOnClickListener(v -> dirLauncher.launch(null));
+        dirRow.addView(pickDir);
+        Button resetDir = button("默认");
+        resetDir.setOnClickListener(v -> resetDir());
+        dirRow.addView(resetDir);
+        root.addView(dirRow);
+
+        updateDirLabel();
 
         summary = text("正在检查…", 13, true, C_TEXT);
         summary.setPadding(0, dp(12), 0, dp(6));
@@ -117,28 +190,49 @@ public class HealthActivity extends AppCompatActivity {
         startCheck();
     }
 
-    /** 后台测 HA（唯一会阻塞的一步），测完回主线程渲染整页。*/
+    /**
+     * v422 / 6.1 体检整体后台化：主线程只渲染占位和最终结果，所有跨进程读取
+     * （ensure/reload、HealthCheck.run 里的 hostInjected/providerAlive/realDevices/findDrifts）
+     * 都搬到后台线程，避免体检页打开时主线程被 ContentResolver.call 占住、连带把
+     * 「导出诊断包」选择器的启动请求压在队列里。
+     */
     private void startCheck() {
+        final int seq = checkSeq.incrementAndGet();
         summary.setText("正在检查…（HA 连接测试最多 4 秒）");
         checksBox.removeAllViews();
         driftBox.removeAllViews();
-        UiBackend.ensure(this);
-        cfg = UiBackend.config();
-        final SimConfig snap = cfg;
-        new Thread(() -> {
-            HaBridge.TestResult ha = null;
+        CHECK_EXEC.execute(() -> {
             try {
-                if (snap.haEnabled && !snap.haBaseUrl.trim().isEmpty() && !snap.haToken.trim().isEmpty()) {
-                    ha = HaBridge.testConnection(snap.haBaseUrl, snap.haToken);
+                // ① 配置重载（跨进程）在后台做
+                UiBackend.ensure(HealthActivity.this);
+                final SimConfig snap = UiBackend.config();
+
+                // ② HA 连接测试（最多 4 秒）同在后台
+                HaBridge.TestResult ha = null;
+                try {
+                    if (snap != null && snap.haEnabled && !snap.haBaseUrl.trim().isEmpty()
+                            && !snap.haToken.trim().isEmpty()) {
+                        ha = HaBridge.testConnection(snap.haBaseUrl, snap.haToken);
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
+
+                // ③ 全量检查（多次跨进程读取）仍在后台
+                final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha);
+                ui.post(() -> {
+                    if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
+                    cfg = snap;
+                    result = hr;
+                    render();
+                });
+            } catch (Throwable t) {
+                Log.w("体检后台执行失败: " + t);
+                ui.post(() -> {
+                    if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
+                    summary.setText("体检失败：" + t);
+                });
             }
-            final HaBridge.TestResult hr = ha;
-            ui.post(() -> {
-                result = HealthCheck.run(HealthActivity.this, snap, hr);
-                render();
-            });
-        }, "health-check").start();
+        });
     }
 
     private void render() {
@@ -242,25 +336,278 @@ public class HealthActivity extends AppCompatActivity {
                 .show();
     }
 
-    /** 诊断包：默认脱敏，导出前弹窗让用户选。*/
+    /* ---------- v422：导出链路（打点 + 后台化 + 直存/自定义目录） ---------- */
+
+    /** 点击「导出诊断包」：记录 t0 / t1，能直存就直存，否则走 SAF 选择器。*/
+    private void onExportClick() {
+        if (exporting.get()) {
+            toast("正在生成诊断包，请稍候…");
+            return;
+        }
+        tClick = System.currentTimeMillis();
+        CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_CLICK",
+                "t0=" + tClick, "", 0, "export-click");
+
+        String custom = customDirUri();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || custom != null) {
+            // 直存路径：不需要系统文件管理，直接问脱敏方式后后台写。
+            tLaunch = tClick;
+            CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_LAUNCH",
+                    "t1=" + tLaunch, "direct", 0, "export-launch");
+            askRedactAndSave(custom);
+        } else {
+            // API 28 且没设自定义目录：保留原 SAF 流程。
+            tLaunch = System.currentTimeMillis();
+            CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_LAUNCH",
+                    "t1=" + tLaunch, "saf", 0, "export-launch");
+            dumpLauncher.launch(dumpFileName());
+        }
+    }
+
+    private String dumpFileName() {
+        return "mijia-devicesim-diagnostic-" + UiBackend.stamp() + ".json";
+    }
+
+    /** SAF 选完位置回调：t2 = 用户选定点。*/
     private void doDump(Uri uri) {
         if (uri == null) return;
+        long t2 = System.currentTimeMillis();
+        CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_PICK",
+                "t2=" + t2, "saf=" + uri, t2 - tLaunch, "export-pick");
         new AlertDialog.Builder(this)
                 .setTitle("诊断包要脱敏吗？")
                 .setMessage("脱敏（推荐分享给别人）：令牌打码，方便发群里求助。\n"
                         + "完整（自己备份）：保留令牌，恢复时不需重新填。")
-                .setPositiveButton("脱敏", (d, w) -> writeDump(uri, true))
-                .setNegativeButton("完整", (d, w) -> writeDump(uri, false))
+                .setPositiveButton("脱敏", (d, w) -> writeDump(uri, true, t2, false))
+                .setNegativeButton("完整", (d, w) -> writeDump(uri, false, t2, false))
                 .setNeutralButton(android.R.string.cancel, null)
                 .show();
     }
 
-    private void writeDump(Uri uri, boolean redact) {
-        String json = ConfigRepository.current().toJsonString();
-        if (redact) json = HealthCheck.redactConfig(json);
-        String bundle = HealthCheck.diagnosticBundle(this, json, redact);
-        boolean ok = UiBackend.writeText(this, uri, bundle);
-        toast(ok ? "诊断包已导出（含实时调试数据）" : "导出失败");
+    /** 直存路径：t2 = 点击后立即进入生成（无选择器等待）。*/
+    private void askRedactAndSave(final String customDir) {
+        new AlertDialog.Builder(this)
+                .setTitle("诊断包要脱敏吗？")
+                .setMessage("脱敏（推荐分享给别人）：令牌打码，方便发群里求助。\n"
+                        + "完整（自己备份）：保留令牌，恢复时不需重新填。\n\n"
+                        + "导出后可直接打开或分享。")
+                .setPositiveButton("脱敏", (d, w) -> directSave(customDir, true))
+                .setNegativeButton("完整", (d, w) -> directSave(customDir, false))
+                .setNeutralButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void directSave(final String customDir, final boolean redact) {
+        long t2 = System.currentTimeMillis();
+        CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_PICK",
+                "t2=" + t2, "direct", t2 - tLaunch, "export-pick");
+        // 先拿到目标 Uri（这一步在 UI 线程做 MediaStore.insert / DocumentsContract.createDocument，
+        // 只是一次轻量 content provider 调用；真正的序列化+写流在后台线程）。
+        Uri target = null;
+        boolean viaSaf = false;
+        try {
+            if (customDir != null && !customDir.trim().isEmpty()) {
+                target = createInCustomDir(Uri.parse(customDir));
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                target = createInDownloads();
+            }
+        } catch (Throwable t) {
+            Log.w("直存目标创建失败，回退 SAF: " + t);
+            target = null;
+        }
+        if (target == null) {
+            // 创建失败（目录权限被撤销等）→ 回退到让用户自己选位置
+            viaSaf = true;
+            tLaunch = System.currentTimeMillis();
+            dumpLauncher.launch(dumpFileName());
+            return;
+        }
+        writeDump(target, redact, t2, viaSaf);
+    }
+
+    /** API 29+：写进 Download/米家设备模拟/，不需要任何权限弹窗。*/
+    private Uri createInDownloads() {
+        ContentValues v = new ContentValues();
+        String name = dumpFileName();
+        v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        v.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+        v.put(MediaStore.Downloads.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/米家设备模拟");
+        return getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+    }
+
+    /** 自定义目录：在用户授权的 tree 下新建文档。*/
+    private Uri createInCustomDir(Uri treeUri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+            return DocumentsContract.createDocument(getContentResolver(), parent,
+                    "application/json", dumpFileName());
+        } catch (Throwable t) {
+            Log.w("自定义目录建文件失败: " + t);
+            return null;
+        }
+    }
+
+    /** 6.2 导出全链路后台化：拼装 + 双写（临时文件 → 目标 Uri）都在后台线程。*/
+    private void writeDump(final Uri uri, final boolean redact, final long t2, final boolean viaSaf) {
+        if (!exporting.compareAndSet(false, true)) {
+            toast("正在生成诊断包，请稍候…");
+            return;
+        }
+        setExportUi(true);
+        EXPORT_EXEC.execute(() -> {
+            boolean ok = false;
+            long bytes = 0;
+            try {
+                String json = ConfigRepository.current().toJsonString();
+                if (redact) json = HealthCheck.redactConfig(json);
+                String bundle = HealthCheck.diagnosticBundle(HealthActivity.this, json, redact);
+
+                // 先落应用私有临时文件：拼装失败不会在目标位置留下半截文件。
+                File tmp = new File(getCacheDir(), "diag-" + System.currentTimeMillis() + ".json");
+                if (!writeFile(tmp, bundle)) throw new IllegalStateException("临时文件写入失败");
+                bytes = tmp.length();
+
+                // 再复制到用户选定的 Uri（SAF / MediaStore / 自定义目录）。
+                ok = copyToUri(uri, tmp);
+                if (!tmp.delete()) tmp.deleteOnExit();
+            } catch (Throwable t) {
+                Log.w("诊断包生成失败: " + t);
+            } finally {
+                final boolean done = ok;
+                final long size = bytes;
+                final long t3 = System.currentTimeMillis();
+                CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_WRITE",
+                        "t3=" + t3, "bytes=" + size + " ok=" + done, t3 - t2, "export-write");
+                ui.post(() -> {
+                    setExportUi(false);
+                    exporting.set(false);
+                    if (done) {
+                        offerOpenOrShare(uri);
+                    } else {
+                        toast("导出失败");
+                    }
+                });
+            }
+        });
+    }
+
+    /** 按钮置灰 + 文案，避免重复点击攒下多个导出任务。*/
+    private void setExportUi(boolean busy) {
+        if (dumpBtn == null) return;
+        dumpBtn.setEnabled(!busy);
+        dumpBtn.setText(busy ? "正在生成…" : "导出诊断包");
+    }
+
+    /** 写临时文件（应用私有目录，一定可写）。*/
+    private boolean writeFile(File f, String text) {
+        try (OutputStream out = new FileOutputStream(f)) {
+            out.write(text.getBytes("UTF-8"));
+            out.flush();
+            return true;
+        } catch (Throwable t) {
+            Log.w("写诊断包临时文件失败: " + t);
+            return false;
+        }
+    }
+
+    /** 从临时文件复制到目标 Uri。*/
+    private boolean copyToUri(Uri uri, File src) {
+        try (InputStream in = new java.io.FileInputStream(src);
+             OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) return false;
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            return true;
+        } catch (Throwable t) {
+            Log.w("诊断包写入目标失败: " + t);
+            return false;
+        }
+    }
+
+    /** 导出成功：给「打开 / 分享」两个入口，不必再翻文件管理。*/
+    private void offerOpenOrShare(final Uri uri) {
+        new AlertDialog.Builder(this)
+                .setTitle("诊断包已导出")
+                .setMessage("文件已保存，可直接打开查看或分享出去。")
+                .setPositiveButton("打开", (d, w) -> {
+                    try {
+                        Intent it = new Intent(Intent.ACTION_VIEW);
+                        it.setDataAndType(uri, "application/json");
+                        it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(it);
+                    } catch (Throwable t) {
+                        toast("没有可用的查看器");
+                    }
+                })
+                .setNegativeButton("分享", (d, w) -> {
+                    try {
+                        Intent it = new Intent(Intent.ACTION_SEND);
+                        it.setType("application/json");
+                        it.putExtra(Intent.EXTRA_STREAM, uri);
+                        it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(it, "分享诊断包"));
+                    } catch (Throwable t) {
+                        toast("分享失败");
+                    }
+                })
+                .setNeutralButton("完成", null)
+                .show();
+    }
+
+    /* ---------- v422：自定义导出目录 ---------- */
+
+    private String customDirUri() {
+        SharedPreferences p = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return p.getString(KEY_DIR_URI, null);
+    }
+
+    private void onDirPicked(Uri treeUri) {
+        if (treeUri == null) return;
+        try {
+            // 持久化目录访问权限，下次冷启动仍可直存。
+            getContentResolver().takePersistableUriPermission(treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            String name = displayNameOf(treeUri);
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_DIR_URI, treeUri.toString())
+                    .putString(KEY_DIR_NAME, name)
+                    .apply();
+            updateDirLabel();
+            toast("导出目录已设为：" + name);
+        } catch (Throwable t) {
+            toast("目录授权失败：" + t);
+        }
+    }
+
+    private void resetDir() {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_DIR_URI).remove(KEY_DIR_NAME).apply();
+        updateDirLabel();
+        toast("已恢复默认下载目录");
+    }
+
+    private void updateDirLabel() {
+        if (dirLabel == null) return;
+        SharedPreferences p = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String name = p.getString(KEY_DIR_NAME, null);
+        dirLabel.setText("导出位置：" + (name == null ? "下载/米家设备模拟" : name));
+    }
+
+    private String displayNameOf(Uri treeUri) {
+        try {
+            String id = DocumentsContract.getTreeDocumentId(treeUri);
+            if (id != null) {
+                int colon = id.indexOf(':');
+                String leaf = colon >= 0 ? id.substring(colon + 1) : id;
+                if (!leaf.isEmpty()) return leaf;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "自定义目录";
     }
 
     // ---------- UI 辅助 ----------
@@ -310,6 +657,6 @@ public class HealthActivity extends AppCompatActivity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, s);
     }
 }

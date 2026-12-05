@@ -23,6 +23,19 @@ public final class ProcessRestarter {
     private ProcessRestarter() {
     }
 
+    /**
+     * v400：只探测 root 是否可用（不执行 force-stop），给配置导入后决定是否自动重启。
+     * 和 {@link #restartAll()} 用同一套 su 查找 + 授权探测，口径一致；
+     * 放调用方的后台线程执行（su 探测会阻塞几秒）。
+     */
+    public static Result hasRoot() {
+        String su = findSu();
+        if (su == null) {
+            return Result.fail("找不到 su：请确认手机已 root，并在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+        }
+        return checkRoot(su);
+    }
+
     /** 执行结果。ok=false 时 message 是可直接给用户看的原因。 */
     public static final class Result {
         public final boolean ok;

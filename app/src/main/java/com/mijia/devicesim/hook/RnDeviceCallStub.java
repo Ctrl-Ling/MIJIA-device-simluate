@@ -12,6 +12,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiioCode;
 import com.mijia.devicesim.core.MiotSpec;
@@ -82,7 +83,8 @@ public final class RnDeviceCallStub {
                 String method = (String) param.args[1];
                 String params = (String) param.args[2];
                 Object cb = param.args[4];
-                if (!Consts.isSimulatedDid(did) || method == null) return;
+                // v409：归属判定替代纯语法判定，避免 10 位 9 开头的真设备被本地应答成 0。
+                if (!Devices.isOwnDid(did) || method == null) return;
 
                 String lower = method.toLowerCase();
 
@@ -183,7 +185,12 @@ public final class RnDeviceCallStub {
         // （节流在 HaBridge 内部；不接这条，HA 改了开关米家面板要等到首页列表刷新才变）。
         HaBridge.pollThrottled(ctx);
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
-        MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+        if (dev == null) {
+            // v409：不在清单里的 did 一律不本地应答。原来 dev=null 仍回 code=OK/value=0，
+            // 会把真设备的云端真实值吞成 0，面板显示关机或零值。返回 null 让原方法走云端。
+            return null;
+        }
+        MiotSpec spec = DeviceListHook.specOf(dev);
         JSONArray result = new JSONArray();
         try {
             for (int i = 0; i < req.length(); i++) {
@@ -224,7 +231,12 @@ public final class RnDeviceCallStub {
         if (req == null) return null;
         Context ctx = DeviceListHook.context();
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
-        MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+        if (dev == null) {
+            // v409：不在清单里的 did 一律不本地应答。原来 dev=null 仍回 code=OK/value=0，
+            // 会把真设备的云端真实值吞成 0，面板显示关机或零值。返回 null 让原方法走云端。
+            return null;
+        }
+        MiotSpec spec = DeviceListHook.specOf(dev);
         JSONArray result = new JSONArray();
         try {
             for (int i = 0; i < req.length(); i++) {

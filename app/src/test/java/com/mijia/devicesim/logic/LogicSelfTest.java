@@ -1,0 +1,102 @@
+/*
+ * v422：判定逻辑最小用例集（10 条）。零依赖纯 Java，gradle verifyLogic 直接跑。
+ *
+ * 用 main + 断言而不是 JUnit：本机与 CI 都是离线构建，gradle 缓存里没有 junit 依赖，
+ * 引入它反而会让 assembleRelease 的前提变脆弱。这里只测不依赖 Android 的纯函数，
+ * 失败时非零退出，CI 因此不出包。
+ */
+package com.mijia.devicesim.logic;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+public final class LogicSelfTest {
+
+    private static int passed;
+    private static int failed;
+
+    private LogicSelfTest() {
+    }
+
+    public static void main(String[] args) {
+        final long writeAt = 1_000_000L;
+        final long maxAge = 15_000L;
+
+        // 1. 立牌后 HA 未确认，5 秒内读到不同值 → 拦截
+        check("01 立牌后 5s 内读到不同值 → 拦截",
+                EchoGate.decide(Boolean.TRUE, writeAt, Boolean.FALSE, 0L,
+                        writeAt + 5_000L, maxAge) == EchoGate.Decision.BLOCK);
+
+        // 2. 立牌后 20 秒才读到 HA 值 → 放行并撤牌（硬上限）
+        check("02 立牌后 20s → 放行撤牌",
+                EchoGate.decide(Boolean.TRUE, writeAt, Boolean.FALSE, 0L,
+                        writeAt + 20_000L, maxAge) == EchoGate.Decision.RELEASE);
+
+        // 3. 设备没有 HA 映射 → 从不立牌，读写直通
+        check("03 无 HA 映射 → 不立牌", !EchoGate.shouldGuard(false, true));
+
+        // 4. HA 未启用时写属性 → 不立牌
+        check("04 HA 未启用 → 不立牌", !EchoGate.shouldGuard(true, false));
+
+        // 5. HA 时间戳早于本地写入 → 旧快照，拦截
+        check("05 HA 时间戳早于写入 → 拦截",
+                EchoGate.decide(Boolean.TRUE, writeAt, Boolean.FALSE, writeAt - 5_000L,
+                        writeAt + 1_000L, maxAge) == EchoGate.Decision.BLOCK);
+
+        // 6. HA 时间戳晚于本地写入 → 放行并撤牌
+        check("06 HA 时间戳晚于写入 → 放行撤牌",
+                EchoGate.decide(Boolean.TRUE, writeAt, Boolean.FALSE, writeAt + 2_000L,
+                        writeAt + 3_000L, maxAge) == EchoGate.Decision.RELEASE);
+
+        // 7. state 规则读 state 字段 → 取 last_changed
+        eq("07 state 规则 → last_changed", HaTimestamp.fieldFor(false), "last_changed");
+
+        // 8. attribute 规则读 brightness → 取 last_updated
+        eq("08 attribute 规则 → last_updated", HaTimestamp.fieldFor(true), "last_updated");
+
+        // 9. 三种时间格式都要解析成正确毫秒
+        long withMs = HaTimestamp.parse("2026-12-05T13:42:18.123456+08:00");
+        long noFrac = HaTimestamp.parse("2026-12-05T13:42:18+08:00");
+        long utc = HaTimestamp.parse("2026-12-05T05:42:18Z");
+        check("09a 带毫秒可解析", withMs > 0L);
+        check("09b 不带小数可解析", noFrac > 0L);
+        check("09c 纯秒 UTC 可解析", utc > 0L);
+        eq("09d 微秒截到毫秒", withMs - noFrac, 123L);
+        eq("09e 时区等价", noFrac, utc);
+        eq("09f 非法串返回 0", HaTimestamp.parse("not-a-time"), 0L);
+
+        // 10. 落盘期间并发写入新键 → 新键保留、本次键移除、不退回整表
+        Set<String> dirty = new HashSet<String>(Arrays.asList("d1|2:1", "d2|2:1"));
+        Set<String> snap = DirtyKeyMerger.snapshot(dirty);
+        dirty.add("d3|2:1");                       // 模拟落盘期间并发新增
+        DirtyKeyMerger.committed(dirty, snap);
+        check("10a 并发新键不被清空", dirty.contains("d3|2:1"));
+        check("10b 本次已提交键被移除", !dirty.contains("d1|2:1") && !dirty.contains("d2|2:1"));
+        check("10c 无脏键且非删除语义 → 不落盘",
+                !DirtyKeyMerger.needed(false, Collections.<String>emptySet()));
+        check("10d 删除语义 → 仍落盘", DirtyKeyMerger.needed(true, Collections.<String>emptySet()));
+        eq("10e 脏键拆分", Arrays.toString(DirtyKeyMerger.splitSlot("9202631638|2:1")),
+                "[9202631638, 2:1]");
+
+        System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+
+    private static void check(String name, boolean ok) {
+        if (ok) {
+            passed++;
+            System.out.println("  PASS " + name);
+        } else {
+            failed++;
+            System.out.println("  FAIL " + name);
+        }
+    }
+
+    private static void eq(String name, Object actual, Object expected) {
+        boolean ok = actual == null ? expected == null : actual.equals(expected);
+        if (!ok) System.out.println("    expected=" + expected + " actual=" + actual);
+        check(name, ok);
+    }
+}

@@ -119,3 +119,22 @@ android.applicationVariants.all { variant ->
         }
     }
 }
+
+// v422：判定逻辑自检（10 用例），零依赖纯 Java，离线可跑。
+// 不引 JUnit 是因为本机与 CI 都离线构建、gradle 缓存里没有该依赖；
+// 测试只覆盖 logic 包里不依赖 Android 的纯函数，失败即非零退出，CI 不出包。
+task compileLogicTest(type: JavaCompile) {
+    source = files('src/main/java/com/mijia/devicesim/logic',
+                   'src/test/java/com/mijia/devicesim/logic')
+    classpath = files()
+    destinationDirectory = file("${buildDir}/logic-test/classes")
+    options.encoding = 'UTF-8'
+    options.release = 8
+}
+
+task verifyLogic(type: JavaExec, dependsOn: compileLogicTest) {
+    classpath = files(compileLogicTest.destinationDirectory)
+    mainClass = 'com.mijia.devicesim.logic.LogicSelfTest'
+}
+
+tasks.named('check') { dependsOn verifyLogic }

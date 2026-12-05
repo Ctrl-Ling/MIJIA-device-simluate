@@ -4,6 +4,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -150,7 +152,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         Button btnRefresh = button("刷新");
         btnRefresh.setOnClickListener(v -> {
             render();
-            Toast.makeText(this, "已刷新", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "已刷新");
         });
         Button btnGen = button("生成语音指令表");
         btnGen.setOnClickListener(v -> regenerate());
@@ -746,7 +748,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         go.setOnClickListener(v -> {
             String s = input.getText() == null ? "" : input.getText().toString().trim();
             if (s.isEmpty()) {
-                Toast.makeText(this, "先输入一句话", Toast.LENGTH_SHORT).show();
+                Toasts.show(this, "先输入一句话");
                 return;
             }
             // v333：与运行时下发共用 resolve，默认指令参与匹配本身，「试一句」所见即所得
@@ -1050,10 +1052,9 @@ public class VoiceRulesActivity extends AppCompatActivity {
         }
         boolean ok = VoiceRuleStore.saveDefaults(this, map);
         mDefaultsEditing = false;
-        Toast.makeText(this, ok
+        Toasts.show(this, ok
                         ? "默认指令已保存" + (missing > 0 ? "（" + missing + " 条目标不在口令表里，将不生效）" : "")
-                        : "保存失败（配置未就绪）",
-                Toast.LENGTH_LONG).show();
+                        : "保存失败（配置未就绪）");
         if (ok) render();
     }
 
@@ -1241,13 +1242,12 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private void persistAliases(Map<String, List<String>> aliases) {
         boolean ok = VoiceRuleStore.saveAliases(this, aliases);
         mAliasEditing = false;
-        Toast.makeText(this, ok ? "别名已保存，对小爱喊一次试试" : "保存失败（配置未就绪）",
-                Toast.LENGTH_LONG).show();
+        Toasts.show(this, ok ? "别名已保存，对小爱喊一次试试" : "保存失败（配置未就绪）");
         if (ok) render();
     }
 
     private void regenerate() {
-        Toast.makeText(this, "正在生成，请稍候…", Toast.LENGTH_SHORT).show();
+        Toasts.show(this, "正在生成，请稍候…");
         new Thread(() -> {
             final int[] n = {-2};
             final List<String> notes = new ArrayList<String>();
@@ -1275,7 +1275,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
                             .setPositiveButton("知道了", null)
                             .show();
                 } else {
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                    Toasts.show(this, msg);
                 }
                 render();
             });

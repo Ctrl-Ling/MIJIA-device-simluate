@@ -12,6 +12,7 @@ import android.os.Looper;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -92,7 +93,8 @@ public final class SpecSubscribeStub {
                 Object[] args = param.args;
                 if (args == null || args.length == 0) return;
                 String did = args[0] instanceof String ? (String) args[0] : null;
-                if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                // v409：归属判定替代纯语法判定，真设备订阅不能被本地吞成成功。
+                if (did == null || did.isEmpty() || !Devices.isOwnDid(did)) return;
 
                 Context ctx = DeviceListHook.context();
                 if (ctx == null) return;
@@ -130,7 +132,8 @@ public final class SpecSubscribeStub {
                 Object[] args = param.args;
                 if (args == null || args.length == 0) return;
                 String did = args[0] instanceof String ? (String) args[0] : null;
-                if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                // v409：归属判定替代纯语法判定，真设备订阅不能被本地吞成成功。
+                if (did == null || did.isEmpty() || !Devices.isOwnDid(did)) return;
                 Object cb = findCallback(args, "onSuccess", 0);
                 if (cb == null) return;
                 param.setResult(null);
@@ -151,7 +154,8 @@ public final class SpecSubscribeStub {
                 Object[] args = param.args;
                 if (args == null || args.length < 3) return;
                 String did = args[0] instanceof String ? (String) args[0] : null;
-                if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                // v409：归属判定替代纯语法判定，真设备订阅不能被本地吞成成功。
+                if (did == null || did.isEmpty() || !Devices.isOwnDid(did)) return;
                 JSONArray attrs = args[2] instanceof JSONArray ? (JSONArray) args[2] : null;
                 if (attrs != null && attrs.length() > 0) return;
                 Context ctx = DeviceListHook.context();
