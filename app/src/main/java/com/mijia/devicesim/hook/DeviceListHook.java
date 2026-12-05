@@ -919,12 +919,14 @@ public final class DeviceListHook {
 
     /** 一份「这个家庭要补哪些假 did」的计算结果；cfg 换了引用即视为失效。*/
     private static final class HomeWant {
-        final SimConfig cfg;
+        /** v425：按 stagger 指纹比较，不按对象引用——每次配置 reload 都会新建 SimConfig，
+         * 用引用比较等于缓存永远失效（诊断包里 matches 仍有 1 万+ 就是这个原因）。*/
+        final int stamp;
         final Set<String> rooms;
         final List<String> dids;
 
-        HomeWant(SimConfig cfg, Set<String> rooms, List<String> dids) {
-            this.cfg = cfg;
+        HomeWant(int stamp, Set<String> rooms, List<String> dids) {
+            this.stamp = stamp;
             this.rooms = rooms;
             this.dids = dids;
         }
@@ -942,9 +944,10 @@ public final class DeviceListHook {
                                                boolean all, Set<String> rooms) {
         String key = (homeId == null ? "" : homeId) + "|" + method + "|"
                 + (rooms == null ? "-" : Integer.toHexString(rooms.hashCode()));
+        int stamp = stamp(cfg);
         synchronized (sHomeWant) {
             HomeWant hit = sHomeWant.get(key);
-            if (hit != null && hit.cfg == cfg && (rooms == null || rooms.equals(hit.rooms))) return hit.dids;
+            if (hit != null && hit.stamp == stamp && (rooms == null || rooms.equals(hit.rooms))) return hit.dids;
         }
         List<String> want = new ArrayList<>();
         for (SimDevice d : cfg.enabledDevices()) {
@@ -956,7 +959,7 @@ public final class DeviceListHook {
             want.add(d.did);
         }
         synchronized (sHomeWant) {
-            sHomeWant.put(key, new HomeWant(cfg, rooms, want));
+            sHomeWant.put(key, new HomeWant(stamp, rooms, want));
         }
         return want;
     }
@@ -968,13 +971,14 @@ public final class DeviceListHook {
 
     private static Set<String> homeRoomNamesCached(Object home, SimConfig cfg) {
         long now = System.currentTimeMillis();
+        int stamp = stamp(cfg);
         Object[] hit = sRoomCache.get(home);
-        if (hit != null && hit[0] == cfg && now - (Long) hit[1] < ROOM_CACHE_MS) {
+        if (hit != null && ((Integer) hit[0]) == stamp && now - (Long) hit[1] < ROOM_CACHE_MS) {
             //noinspection unchecked
             return (Set<String>) hit[2];
         }
         Set<String> rooms = homeRoomNames(home);
-        sRoomCache.put(home, new Object[]{cfg, now, rooms});
+        sRoomCache.put(home, new Object[]{stamp, now, rooms});
         return rooms;
     }
 

@@ -96,36 +96,36 @@ public class XposedEntry implements IXposedHookLoadPackage {
             FreqDeviceHook.install(lpparam);
             // 自动化触发条件：假设备没有云端场景配置会被过滤掉，这里给它们补一份；
             // 选设备页还会用 _m_j.dxe#OooOO0(did) 二次解析，同一条路直接放行（见 SceneConfigHook 注释）
-            SceneConfigHook.install(lpparam);
+            defer(() -> SceneConfigHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 11.10.623 真正的保存出口（t5n.OooOooo / x0p.OooO0OO）含模拟设备就地判成功；
             // v93/v111 的 dpd/o29 死点位已删（见 SceneCreateLocalHook 注释）
-            SceneCreateLocalHook.install(lpparam);
+            defer(() -> SceneCreateLocalHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 保存成功但「智能」tab 列表不见：623 列表行是 qjq，解析完按本地场景表补行
-            SceneListLocalHook.install(lpparam);
+            defer(() -> SceneListLocalHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 补出来的 #行云端查不到详情，米家会把它记进「正在拉详情」集合且永远还不掉，
             // 而长按多选的入口第一句就是「该集合非空 → 弹操作失败」；这里把本地 id 的详情请求就地跳过
-            SceneDetailGuard.install(lpparam);
+            defer(() -> SceneDetailGuard.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 本地场景查不到场景对象，选择态刷新时重命名/复制/删除三个按钮全被算成「不可用」；
             // 这里对「恰好选中一条本地场景」强制显示底栏三个按钮，点击走本地改名/复制/删除
             // （见 SceneMenuLocalHook 注释）
-            SceneMenuLocalHook.install(lpparam);
+            defer(() -> SceneMenuLocalHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 选设备页的数据源遍历的是 Room#getDids()/Home#getDids()，假 did 不在名单里就遍历不到；
             // 按房间名把启用中的模拟设备补进名单（见 RoomDidsHook 注释）
-            RoomDidsHook.install(lpparam);
+            defer(() -> RoomDidsHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 选完设备之后那一页「可触发能力列表」：本地 TCA 库里没有假型号，靠这里补数据（见 SceneTcaDataHook）
-            SceneTcaDataHook.install(lpparam);
+            defer(() -> SceneTcaDataHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 11.10.623 起能力页改走 specscene 新仓库，旧挂点全失效；这层把假 did 的查询改成
             // 「必走远端 + 借同品类型号」，页面才列得出可触发能力（见 SceneTcaSeedHook 注释）
-            SceneTcaSeedHook.install(lpparam);
+            defer(() -> SceneTcaSeedHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 编辑页「不在当前家庭/部分功能已失效/创建点不了」：623 把家庭判定搬进
             // lhr$OooO0O0 的四个谓词，这里对启用中的模拟 did 一律放行（见 SceneDeviceStateHook）
-            SceneDeviceStateHook.install(lpparam);
+            defer(() -> SceneDeviceStateHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 选设备页总出口：623 的 SpecSceneDeviceListViewModel 按「本地 TCA 库有没有可触发能力」
             // 过滤，模拟 did 永远过不了；这里补名单 + 并入 TCA 结果集（见 ScenePickerListHook）
-            ScenePickerListHook.install(lpparam);
+            defer(() -> ScenePickerListHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 同一症状的校验码层兜底：a38 单条校验码 + who 汇总校验码对模拟设备清零，
             // 黄条和「创建」闸门都吃这组码（见 SceneValidationHook）
-            SceneValidationHook.install(lpparam);
+            defer(() -> SceneValidationHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 卡片页「更多操作」：恢复米家原插件链路，只打点不拦截（见 CardMoreActionHook）
             CardMoreActionHook.install(lpparam);
             SpecPanelHook.install(lpparam);
@@ -135,14 +135,14 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // v379 观测：详情页首次读值到底叫了实现类的哪个方法（见 HostApiProbe 注释）
             // v411：诊断探针可在「更多开关 → 全局开关」关掉，默认开保持原诊断行为
             if (ConfigRepository.current().probesEnabled) {
-                HostApiProbe.install(lpparam);
+                defer(() -> HostApiProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             } else {
                 HookReport.skip("probes", "HostApiProbe", "用户已关闭诊断探针");
             }
             // v380 观测：JS 手里的 Provider 对象（JSI 直调）被叫了哪些方法——
             // 属性读不走 NativeModule，也不走 HostApi，只能在这层现形（见 RnProviderProbe）
             if (ConfigRepository.current().probesEnabled) {
-                RnProviderProbe.install(lpparam);
+                defer(() -> RnProviderProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             } else {
                 HookReport.skip("probes", "RnProviderProbe", "用户已关闭诊断探针");
             }
@@ -152,7 +152,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             if (ConfigRepository.current().probesEnabled) {
-                RnBridgeProbe.install(lpparam);
+                defer(() -> RnBridgeProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             } else {
                 HookReport.skip("probes", "RnBridgeProbe", "用户已关闭诊断探针");
             }
@@ -178,43 +178,85 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 走蓝牙网关的假设备（子擎存在传感器 / 人体传感器 2 这类 BLE  accessory）：
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
-            BleGatewayStub.install(lpparam);
+            defer(() -> BleGatewayStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 门锁这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
             // 模拟 mac 一律回「已连接」，否则点「添加用户」弹「蓝牙未连接」（见 BleConnectStub）
-            BleConnectStub.install(lpparam);
+            defer(() -> BleConnectStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 门锁这类直连 BLE 的插件页：补「虚拟外设」应答层 —— 连上后广播服务/特征值发现，
             // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
             // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）
-            LockBleSimStub.install(lpparam);
+            defer(() -> LockBleSimStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 上游 v362：4 Pro（xiaomi.lock.s1）这类新协议门锁走 spec-over-BLE，
             // 原生 SpecManager 对假设备一律 -1008，页面读不到电量就顶「电量不足」；
             // 在 RN 原生模块出口本地应答，真设备原样放行（见 SpecOverBleStub）
-            SpecOverBleStub.install(lpparam);
+            defer(() -> SpecOverBleStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 门锁「验证安全密码」UI 层绕过（仅模拟设备）：让 JS 认为密码正确、继续发起
             // unlock action，动作仍走 RnDeviceCallStub → HA。真设备不碰（见 LockPasswordBypass 注释）
-            LockPasswordBypass.install(lpparam);
+            defer(() -> LockPasswordBypass.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 账号级「验证安全密码」弹窗（PaymentCheckPasswordActivity）绕过：
             // 真机定位确认门锁那个密码框是账号支付级校验、不是蓝牙密码，v180 挂错链。
             // 这条走 Activity 成功路径直接放行，让门锁详情页不再被挡（见 SecurityPasswordBypass 注释）
-            SecurityPasswordBypass.install(lpparam);
+            defer(() -> SecurityPasswordBypass.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 插件宿主自带的「设备 PIN」判断（PluginHostActivity.doCreate → openVerfyPincode）：
             // 模拟门锁进门锁操作页时被拉去「验证安全密码」，这里在判断出口吞掉调用（见 DevicePinVerifyBypass 注释）
-            DevicePinVerifyBypass.install(lpparam);
+            defer(() -> DevicePinVerifyBypass.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 「更多操作」的标准插件候选兜底：本机元配置白名单里有型号，但服务端 category 映射没下发时补上候选
-            StdPluginRouteHook.install(lpparam);
+            defer(() -> StdPluginRouteHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             CloudSyncGuard.install(lpparam);
-            AddFlowHook.install(lpparam);
+            defer(() -> AddFlowHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 「设备已重置 → 扫描中」这一页的原生卡片注入 + 点击短路（重写版，见 ScanPageHook 注释）
-            ScanPageHook.install(lpparam);
+            defer(() -> ScanPageHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 蓝牙型号的「扫描设备」页（ScanChooseBluetoothDeviceV2），另一套字段、同一个思路
-            BleScanPageHook.install(lpparam);
+            defer(() -> BleScanPageHook.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
 
-            HookReport.ok("entry", process, "钩子安装流程走完，共 " + HookUtil.installedCount() + " 个挂点");
+            HookReport.ok("entry", process, "首屏挂点安装完成，共 " + HookUtil.installedCount() + " 个挂点");
             publishSoon();
+            // v425：场景 / 门锁 BLE / 扫描页 / 诊断探针这些「页面级」挂点，统一推迟到首帧之后。
+            // 原来一次冷启动要在 2 秒内挂 300+ 个方法（诊断包里 install 段 46587→48874 就是这段），
+            // 模块更新后第一次打开米家就卡在这里。首屏真正需要的是列表/属性/卡片这条链，已在上面挂完。
+            scheduleDeferred(process);
         } catch (Throwable t) {
             // 任何一步炸了都不能把米家带崩
             HookUtil.hookFailed("entry", process, t);
             XposedBridge.log(TAG + " 安装钩子异常: " + t);
+        }
+    }
+
+    /* ---------- v425：页面级挂点延迟安装 ---------- */
+
+    private static final long DEFERRED_INSTALL_DELAY_MS = 1200L;
+    private static final java.util.List<Runnable> sDeferred = new java.util.ArrayList<>();
+
+    private static void defer(Runnable r) {
+        synchronized (sDeferred) {
+            sDeferred.add(r);
+        }
+    }
+
+    /** 首帧后再挂：用户此时多半还在首页，场景/门锁/扫描页都还没进。*/
+    private static void scheduleDeferred(final String process) {
+        try {
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                java.util.List<Runnable> copy;
+                synchronized (sDeferred) {
+                    copy = new java.util.ArrayList<>(sDeferred);
+                    sDeferred.clear();
+                }
+                int failed = 0;
+                for (Runnable r : copy) {
+                    try {
+                        r.run();
+                    } catch (Throwable t) {
+                        failed++;
+                        XposedBridge.log(TAG + " 延迟挂点失败: " + t);
+                    }
+                }
+                HookReport.ok("entry", "deferred", "延迟挂点完成 " + (copy.size() - failed) + "/" + copy.size()
+                        + "，累计 " + HookUtil.installedCount() + " 个挂点");
+                publishSoon();
+            }, DEFERRED_INSTALL_DELAY_MS);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " 延迟挂点投递失败: " + t);
         }
     }
 

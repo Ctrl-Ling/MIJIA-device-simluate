@@ -253,6 +253,10 @@ public final class ConfigChannel {
     /* ---------- 语义化读写 ---------- */
 
     /** 一次读取的结果：内容 + 到底从哪读来的（界面和报告都要显示这个）。*/
+    /** v425：配置三路全空后的退避时间戳（0 = 上次读成功）。*/
+    private static volatile long sLastConfigMissMs;
+    private static final long CONFIG_MISS_BACKOFF_MS = 800L;
+
     public static final class Payload {
         public final String source;
         public final String json;
@@ -274,10 +278,23 @@ public final class ConfigChannel {
     public static Payload readConfigWithSource(Context ctx) {
         String root = rootFile("config.json");
         if (root != null) return new Payload(Consts.SOURCE_ROOT, root);
-        String viaProvider = providerGet(ctx, Consts.CALL_GET_CONFIG, null);
-        if (viaProvider != null) return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
+        // v425：Provider 冷启动未就绪时的退避窗口。
+        // 三路全空的瞬间，紧接着会有几十上百个 hook 来问配置（诊断包里 3 秒内 3 条
+        // FALLBACK_UNAVAILABLE 就是这波），每次都是一趟跨进程读（v422 起还带 800ms 上限）。
+        // 800ms 内不再打 Provider，只走本地镜像；窗口过了再试。
+        boolean backoff = sLastConfigMissMs > 0
+                && System.currentTimeMillis() - sLastConfigMissMs < CONFIG_MISS_BACKOFF_MS;
+        String viaProvider = backoff ? null : providerGet(ctx, Consts.CALL_GET_CONFIG, null);
+        if (viaProvider != null) {
+            sLastConfigMissMs = 0;
+            return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
+        }
         String mirror = mirrorRead(ctx, Consts.MIRROR_CONFIG);
-        if (mirror != null) return new Payload(Consts.SOURCE_MIRROR, mirror);
+        if (mirror != null) {
+            sLastConfigMissMs = 0;
+            return new Payload(Consts.SOURCE_MIRROR, mirror);
+        }
+        sLastConfigMissMs = System.currentTimeMillis();
         // v422：三路全空时明确记一条流水。报告建议改 ROOT_DIR 到模块可读目录，但那会
         // 破坏「root/adb 用户直接放文件、米家进程也能读」的跨进程兜底约定（见类头注释），
         // 故采用报告同条的替代分支「明确记录兜底不可用」，不静默返回 null。
