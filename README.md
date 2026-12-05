@@ -123,7 +123,7 @@
 
 ### 一、安装与首次配置
 
-1. 安装 `米家设备模拟-*.apk`（debug 或 release 均可，release 用固定 keystore 签名，可直接覆盖升级）。
+1. 安装 `米家设备模拟-*.apk`（debug 或 release 均可；release 用固定 keystore 签名，`v390` 及以后可原地覆盖升级，`v390` 之前的安装包需先卸载）。
 2. 打开 **LSPosed → 模块 → 启用「米家设备模拟」**。
 3. 作用域按需勾选：
    - **只用模拟设备**：勾 `米家` 即可。
@@ -314,7 +314,11 @@ gradle :app:assembleRelease --offline --no-daemon
 ```
 
 - 产物：`build/release/米家设备模拟-<versionName>-release.apk`（同时保留 `app/build/outputs/apk/release/app-release.apk`）。
-- 签名：使用仓库内 `keystore/mijia-sim-release.p12`（alias `mijia-sim`，RSA 4096）。口令不入库：由环境变量 `MIJIA_SIM_KS_PASS` 或 `-PksPass=...` 传入，缺失时按空口令尝试。证书 SHA-256 应为 `30de2d8612a847920d76c373fdd3a52fd418c17ce00a297a5ed5e765579c37d6`，装包前用 `apksigner verify --print-certs` 核对；与早期公开版证书不同，覆盖安装旧模块前需先卸载。
+- 签名：使用仓库内 `keystore/mijia-sim-release.p12`（alias `mijia-sim`，RSA 4096）。口令不入库：由环境变量 `MIJIA_SIM_KS_PASS` 或 `-PksPass=...` 传入，缺失时按空口令尝试。证书 SHA-256（两种写法等价，按所用工具对照）：
+  - 连续格式：`30de2d8612a847920d76c373fdd3a52fd418c17ce00a297a5ed5e765579c37d6`
+  - 带冒号格式：`30:de:2d:86:12:a8:47:92:0d:76:c3:73:fd:d3:a5:2f:d4:18:c1:7c:e0:0a:29:7a:5e:d5:e7:65:57:9c:37:d6`
+
+  装包前用 `apksigner verify --print-certs` 核对。`v390` 之前签名的安装包证书不同，需先卸载；`v390` 及以后可原地覆盖升级。
 - 版本号：`versionCode` / `versionName` 只在 `app/version.properties` 里，`bumpVersion` 自动 +1 并按编译时刻生成 `versionName`，不要再手改 `build.gradle`。
 - 编译坑：`res/values`、`res/menu` 下不要留任何 `.bak` 文件（AAPT2 会报 `file name must end with .xml`）；AGP 需要 JDK 11+，本机用 JDK 17。
 - `tools/gen_catalog.mjs`、`tools/gen_names.mjs` 依赖 `hookapk/` 目录里的米家安装包，该目录已被 `.gitignore` 排除；干净 clone 后需自行放入米家 APK 才能重跑这两个脚本。
