@@ -101,7 +101,35 @@ public final class DeviceBeanMirror {
      * 由 DeviceStateStore.reloadFromSource 在收到跨进程 state 通知后调用——
      * 这样主进程（卡片 Bean 所在）也能跟上插件进程里 HA 回写的状态变化。
      */
+    /** v426：把 150ms 内的多次对齐合并成一次——切家庭/退出详情页时状态通知会连发。*/
+    private static volatile boolean sRefreshPending;
+    private static volatile android.os.Handler sMainHandler;
+
     public static void refreshAll(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        if (sRefreshPending) return;
+        sRefreshPending = true;
+        mainHandler().postDelayed(() -> {
+            sRefreshPending = false;
+            try {
+                refreshAllNow(app);
+            } catch (Throwable t) {
+                Log.v(TAG + " refreshAll 延迟执行失败: " + t);
+            }
+        }, 150L);
+    }
+
+    private static android.os.Handler mainHandler() {
+        android.os.Handler h = sMainHandler;
+        if (h != null) return h;
+        synchronized (DeviceBeanMirror.class) {
+            if (sMainHandler == null) sMainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            return sMainHandler;
+        }
+    }
+
+    private static void refreshAllNow(Context ctx) {
         if (ctx == null) return;
         SimConfig cfg = ConfigRepository.current();
         if (cfg == null) return;
