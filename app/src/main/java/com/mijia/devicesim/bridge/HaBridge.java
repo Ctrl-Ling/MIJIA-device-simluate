@@ -317,14 +317,21 @@ public final class HaBridge {
      */
     private static final class EchoGuard {
         final Object value;
-        final long expireAt;
-        EchoGuard(Object value, long expireAt) {
+        final long createdAt;
+        EchoGuard(Object value, long createdAt) {
             this.value = value;
-            this.expireAt = expireAt;
+            this.createdAt = createdAt;
         }
     }
     private static final Map<String, EchoGuard> sLocalWrites = new ConcurrentHashMap<>();
-    private static final long ECHO_GUARD_MS = 4000L;
+    /**
+     * v418：本地写入的回写保护有效期。v417 及上游是固定 4 秒后撤牌——
+     * 但实测「列表点开 → 回前台触发全量 HA 回写」间隔可达 5.6s（见 13:42 诊断），
+     * 牌早过期，HA 尚未稳定时旧值被放行刷回，列表卡片被刷成 off、详情页却保持 on。
+     * 现在改为「HA 值真正追上才撤牌」，这个数字只作硬上限兜底，防止 HA 永久不追上
+     * 时把外部真实变化一直挡掉。30 秒远大于任何一次正常 turn_on 的收敛时间。
+     */
+    private static final long ECHO_GUARD_MAX_MS = 30_000L;
 
     /** Called once from XposedEntry.bootstrap(). */
     public static void init(Context ctx) {
@@ -508,14 +515,19 @@ public final class HaBridge {
         if (did == null || key == null || value == null) return;
         try {
             sLocalWrites.put(did + "|" + key,
-                    new EchoGuard(value, System.currentTimeMillis() + ECHO_GUARD_MS));
+                    new EchoGuard(value, System.currentTimeMillis()));
         } catch (Throwable ignored) {
         }
     }
 
     /**
      * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
-     * HA 一旦追上了（值相同）就立刻撤掉保护，后续真实变化照常回写。
+     *
+     * v418：撤牌条件从「固定时间到」改为「HA 值真正追上本地值」——
+     * 只要 HA 回读仍与本地写入值不同，就持续拦截（哪怕已经过了 4 秒），
+     * 直到 HA 追上或到达 30 秒硬上限。这样即便回前台全量回写发生在 5~6 秒后，
+     * 也不会把 HA 尚未收敛的旧值刷回本地、把列表卡片弹回旧状态。
+     * HA 一旦追上（值相同）立刻撤牌，后续用户的真实外部变化照常回写。
      */
     private static boolean staleEcho(String did, String key, Object haValue) {
         if (did == null || key == null) return false;
@@ -523,14 +535,17 @@ public final class HaBridge {
         EchoGuard g = sLocalWrites.get(slot);
         if (g == null) return false;
         long now = System.currentTimeMillis();
-        if (now > g.expireAt) {
-            sLocalWrites.remove(slot, g);
-            return false;
-        }
+        // HA 值已经追上本地写入值 → 保护完成，撤牌，后续真实变化照常回写。
         if (sameValue(g.value, haValue)) {
             sLocalWrites.remove(slot, g);
             return false;
         }
+        // 值还没追上：30 秒硬上限兜底，防止 HA 永久不追上时把外部变化一直挡掉。
+        if (now - g.createdAt > ECHO_GUARD_MAX_MS) {
+            sLocalWrites.remove(slot, g);
+            return false;
+        }
+        // HA 回读还是旧值，而本地刚写过——拦住，别让它覆盖列表卡片。
         return true;
     }
 

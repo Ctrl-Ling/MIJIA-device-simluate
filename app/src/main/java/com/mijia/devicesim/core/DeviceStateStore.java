@@ -37,17 +37,12 @@ public final class DeviceStateStore {
     private static volatile Handler sFlushHandler;
     private static volatile boolean sDirty;
     private static volatile boolean sObserving;
-    /** 标记「接下来那次 notifyChange 是自己落盘引起的」，观察者据此跳过重载。*/
-    /**
-     * v409：自写抑制从布尔标志改为内容指纹。原来 sSelfWrite 在 writeState 返回时就被 finally
-     * 清零，而 onChange 要等下一轮消息循环才执行，判断恒为 false（死逻辑），每次落盘都白白
-     * 重载一次；且重载会用旧快照覆盖刚写进内存的新值。指纹方案：落盘后记住写入内容的摘要，
-     * 观察者读回内容摘要一致就判定为自己所写、跳过重载；不一致说明有真实外部变更，正常重载。
-     * volatile 保证写线程与观察者线程之间的可见性。
-     */
-    private static volatile String sLastFlushedDigest;
     /** v413：落盘失败限流时间戳，30 秒内只留一条，避免 Provider 被拦时刷屏。*/
     private static long sLastWriteFailWarnMs;
+    /* v417：移除 v409 的 sLastFlushedDigest 自写抑制。上游的 sSelfWrite 是恒 false 的死逻辑，
+     * 每次 notify 都 reloadFromSource；正是这个「白白重载」让所有进程在每次状态变更后都
+     * 收敛到 Provider 的同一份快照。digest 抑制让刚写过的进程跳过 reload、别的进程照常
+     * reload，多进程副本在交错写入时停在不同代——列表卡片被刷回旧值、详情页保持新值。*/
 
     /**
      * 写完成监听：任何通道（详情页 / 卡片 / HA / 语音）落完状态机都回调一次。
@@ -85,13 +80,11 @@ public final class DeviceStateStore {
                     new android.database.ContentObserver(handler) {
                         @Override
                         public void onChange(boolean selfChange) {
-                            String mine = sLastFlushedDigest;
-                            if (mine != null) {
-                                String cur = ConfigChannel.readState(ctx);
-                                // 读回内容与自己刚写的完全一致 → 是自己落盘触发的，跳过重载。
-                                // 不一致（含读不到）说明是别的进程改的，必须重载，否则会漏掉外部变更。
-                                if (cur != null && mine.equals(digest(cur))) return;
-                            }
+                            // v417：回到上游行为——每次状态通知都无条件重载并刷新卡片。
+                            // 上游的 sSelfWrite 恒 false（落盘返回时 finally 就清零，回调异步才到），
+                            // 所以它每次都 reload，各进程状态副本始终收敛到 Provider 同一份快照。
+                            // v409 的 digest 抑制让「刚写过」的进程跳过 reload，多进程交错写入时
+                            // 彼此停在不同代：列表卡片读到旧值自动关回、详情页却保持新值。
                             reloadFromSource(ctx);
                         }
                     });
@@ -401,12 +394,10 @@ public final class DeviceStateStore {
                 root.put(e.getKey(), per);
             }
             String json = root.toString();
-            // v412：只在写成功时登记指纹。写失败不登记，回调届时老实重载。
-            if (ConfigChannel.writeState(ctx, json)) {
-                sLastFlushedDigest = digest(json);
-            } else {
-                // v413：写失败留痕。Provider 被 MIUI 拦掉时「改了不生效」终于有线索；
-                // 30 秒限流避免每次滑动都刷一条。
+            // v417：不再登记自写指纹（digest 抑制已移除，见文件头 v417 注释）。
+            // 写失败留痕保留：Provider 被 MIUI 拦掉时「改了不生效」终于有线索；
+            // 30 秒限流避免每次滑动都刷一条。
+            if (!ConfigChannel.writeState(ctx, json)) {
                 long now = System.currentTimeMillis();
                 if (now - sLastWriteFailWarnMs >= 30_000L) {
                     sLastWriteFailWarnMs = now;
@@ -416,13 +407,5 @@ public final class DeviceStateStore {
         } catch (Throwable t) {
             Log.e("状态落盘失败", t);
         }
-    }
-
-    /**
-     * 内容指纹：只用于判断「这次变化是不是我自己写的」，非加密用途。
-     * v412：长度 + hashCode 两段组合，比单 hashCode 更难碰撞，成本不变。
-     */
-    private static String digest(String s) {
-        return s.length() + ":" + s.hashCode();
     }
 }
