@@ -11,6 +11,8 @@ import android.os.Looper;
 
 import org.json.JSONObject;
 
+import com.mijia.devicesim.logic.DirtyKeyMerger;
+
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -415,10 +417,10 @@ public final class DeviceStateStore {
     public static synchronized boolean persistNow(Context ctx) {
         // v420/P2：无脏键且非删除语义就别写——sDirty 单独为真（并发窗口新增的键已被
         // 上一轮成功路径清掉）时走整表覆盖，正是 3.1 想消除的行为。
-        if (!sFullPersist && sDirtyKeys.isEmpty()) return true;
+        if (!DirtyKeyMerger.needed(sFullPersist, sDirtyKeys)) return true;
         sDirty = false;
-        // v420/P2：快照脏键集合；落盘期间并发新增的键不在快照里，成功时只移除快照。
-        java.util.Set<String> snapshot = new java.util.HashSet<>(sDirtyKeys);
+        // v422：快照判定抽到 logic.DirtyKeyMerger（纯函数、有单测），行为不变
+        java.util.Set<String> snapshot = DirtyKeyMerger.snapshot(sDirtyKeys);
         try {
             JSONObject root = null;
             if (!sFullPersist && !snapshot.isEmpty()) {
@@ -440,10 +442,10 @@ public final class DeviceStateStore {
                 }
             } else {
                 for (String slot : snapshot) {
-                    int bar = slot.indexOf('|');
-                    if (bar <= 0) continue;
-                    String did = slot.substring(0, bar);
-                    String key = slot.substring(bar + 1);
+                    String[] parts = DirtyKeyMerger.splitSlot(slot);
+                    if (parts == null) continue;
+                    String did = parts[0];
+                    String key = parts[1];
                     Map<String, Object> per = sState.get(did);
                     if (per == null || !per.containsKey(key)) continue;
                     JSONObject node = root.optJSONObject(did);
@@ -458,7 +460,7 @@ public final class DeviceStateStore {
             boolean ok = ConfigChannel.writeState(ctx, json);
             if (ok) {
                 // 写成功只移除本次快照里的键；落盘期间并发新增的脏键留到下一轮。
-                sDirtyKeys.removeAll(snapshot);
+                DirtyKeyMerger.committed(sDirtyKeys, snapshot);
                 sFullPersist = false;
             } else {
                 // 写失败留痕：Provider 被 MIUI 拦掉时「改了不生效」有线索；30 秒限流

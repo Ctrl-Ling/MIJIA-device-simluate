@@ -10,6 +10,7 @@ import android.content.Context;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SwitchPerfProbe;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -374,6 +375,7 @@ public final class ForwardBridge {
      */
     public static boolean tryActiveForward(Context ctx, SimDevice dev, String did,
                                            int siid, int subId, String kind, Object want) {
+        SwitchPerfProbe.onForward();   // v421：切家庭窗口内的实际转发下发次数
         try {
             ActiveRule ar = activeRuleFor(dev, siid, subId, kind, want);
             if (ar == null) return false;

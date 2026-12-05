@@ -22,6 +22,8 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.logic.EchoGate;
+import com.mijia.devicesim.logic.HaTimestamp;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -512,6 +514,8 @@ public final class HaBridge {
 
     private static void markLocalWrite(String did, String key, Object value) {
         if (did == null || key == null || value == null) return;
+        // v422：立牌条件抽到 logic.EchoGate.shouldGuard（纯函数、有单测）
+        if (!EchoGate.shouldGuard(hasHaMapping(did, key), ready())) return;
         try {
             sLocalWrites.put(did + "|" + key,
                     new EchoGuard(value, System.currentTimeMillis()));
@@ -538,23 +542,9 @@ public final class HaBridge {
         if (state == null) return 0L;
         String s = state.optString(field, "");
         if (s == null || s.isEmpty()) return 0L;
-        try {
-            String ms = s.replaceFirst("(\\.\\d{3})\\d*", "$1");
-            java.text.SimpleDateFormat[] formats = {
-                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US),
-                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US),
-                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-            };
-            for (java.text.SimpleDateFormat f : formats) {
-                try {
-                    f.setLenient(false);
-                    java.util.Date d = f.parse(ms);
-                    if (d != null) return d.getTime();
-                } catch (Throwable ignored) {
-                }
-            }
-        } catch (Throwable ignored) {
-        }
+        // v422：三格式解析抽到 logic.HaTimestamp（纯函数、有单测），行为不变
+        long parsed = HaTimestamp.parse(s);
+        if (parsed != 0L) return parsed;
         // 三种格式都失败：记一条限流诊断，返回值比较兜底
         long now = System.currentTimeMillis();
         if (now - sLastHaStampWarnMs >= 30_000L) {
@@ -592,20 +582,10 @@ public final class HaBridge {
         String slot = did + "|" + key;
         EchoGuard g = sLocalWrites.get(slot);
         if (g == null) return false;
-        // 硬上限：无论有没有时间戳，超龄即撤牌
-        if (System.currentTimeMillis() - g.createdAt > ECHO_GUARD_MAX_MS) {
-            sLocalWrites.remove(slot, g);
-            return false;
-        }
-        if (haChanged > 0L) {
-            if (haChanged >= g.createdAt - 1000L) {
-                sLocalWrites.remove(slot, g);   // 命令生效后的新值：采纳
-                return false;
-            }
-            return true;                        // 明确早于命令：旧快照，丢
-        }
-        // 无时间戳：退回 v418 值比较
-        if (sameValue(g.value, haValue)) {
+        // v422：判定抽到 logic.EchoGate（纯函数、有单测）；RELEASE 时这里负责撤牌
+        EchoGate.Decision d = EchoGate.decide(g.value, g.createdAt, haValue, haChanged,
+                System.currentTimeMillis(), ECHO_GUARD_MAX_MS);
+        if (d == EchoGate.Decision.RELEASE) {
             sLocalWrites.remove(slot, g);
             return false;
         }
@@ -630,17 +610,9 @@ public final class HaBridge {
         return g == null ? null : g.value;
     }
 
+    /** v422：值相等判定委托给 logic.EchoGate，供非防抖场景（模式切换去重）复用。*/
     private static boolean sameValue(Object a, Object b) {
-        if (a == null || b == null) return false;
-        if (a.equals(b)) return true;
-        Boolean ba = asBoolean(a);
-        Boolean bb = asBoolean(b);
-        if (ba != null && bb != null) return ba.equals(bb);
-        try {
-            return Math.abs(((Number) a).doubleValue() - ((Number) b).doubleValue()) < 0.0001d;
-        } catch (Throwable ignored) {
-            return String.valueOf(a).equalsIgnoreCase(String.valueOf(b));
-        }
+        return EchoGate.sameValue(a, b);
     }
 
     /** 回写前过一道防抖闸：本地刚改过而 HA 还是旧值就跳过，避免把用户操作吞掉。 */
@@ -748,8 +720,9 @@ public final class HaBridge {
                     String key = dev.extra.get(K_PROP);
                     if (key == null || key.trim().isEmpty()) key = "2:1";
                     String oldAttr = dev.extra.get(K_ATTR);
-                    long oldStamp = (oldAttr != null && !oldAttr.trim().isEmpty())
-                            ? haUpdatedMs(state) : haChangedMs(state);
+                    // v422：字段选择抽到 logic.HaTimestamp.fieldFor（纯函数、有单测）
+                    long oldStamp = haStampMs(state,
+                            HaTimestamp.fieldFor(oldAttr != null && !oldAttr.trim().isEmpty()));
                     if (!applyRemoteSafe(ctx, dev, key.trim(), value, oldStamp)) continue;
                     changed++;
                     changedDids.add(dev.did);

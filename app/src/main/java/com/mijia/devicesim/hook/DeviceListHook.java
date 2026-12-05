@@ -18,6 +18,7 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.core.SwitchPerfProbe;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -933,12 +934,16 @@ public final class DeviceListHook {
         if (result == null) {
             param.setResult(new ArrayList<Object>(want));
             CallLog.record(context(), CallLog.OP_INJECT, "dids", where, "", 0, want.size(), 0, methodName(param));
+            if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, want.size());
             return;
         }
         Set<Object> present = new HashSet<>(result);
         List<String> missing = new ArrayList<>();
         for (String did : want) if (!present.contains(did)) missing.add(did);
-        if (missing.isEmpty()) return;
+        if (missing.isEmpty()) {
+            if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, result.size());
+            return;
+        }
         int before = result.size();
         // 不直接改 Home 里那份活列表：Home.dids 是会被序列化/上报云端的字段，
         // 往里塞假 did 等于把假设备写进家庭数据，云端一合并就可能被当成真实成员。
@@ -947,6 +952,7 @@ public final class DeviceListHook {
         merged.addAll(missing);
         param.setResult(merged);
         CallLog.record(context(), CallLog.OP_INJECT, "dids", where, "", before, merged.size(), 0, methodName(param));
+        if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, merged.size());
     }
 
     private static String firstNonEmpty(Object target, String... names) {

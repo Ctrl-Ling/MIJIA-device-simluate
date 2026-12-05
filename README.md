@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——读数、开关、动作、扫描卡片、自动化能力全部由本地状态机和本地登记表应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v420**（`1.26.12051505-v420-structfix`）。
+本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v421**（`1.26.12051640-v421-diag`）。
 
 实测环境：小米手机（HyperOS / Android 16）+ 米家 **11.10.623**（此前 11.9.705 也验证过）。模块本身支持 Android 9.0（API 28）及以上。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -270,6 +270,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | v418 | HA 回写防抖改为「值追上才撤牌」（30s 硬上限）：修复回前台全量回写（间隔超旧 4s 窗口）把 HA 未收敛旧值刷回导致列表卡片弹回 off、详情页保持 on 的残余问题 |
 | v419 | 结构性修复列表卡片回弹四根因：脏键合并落盘（3.1）+ 重载前先落盘（3.2）+ HA last_changed 判权威（3.4）+ 卡片对账写拦截（3.3）+ CallLog 打点（3.5） |
 | v420 | 修复 v419 引入的 P0 防抖牌永不撤（立牌前移 + 15s 硬上限 + 仅映射设备立牌）；P1 属性规则改看 last_updated；P2 脏键快照合并与 caseMap 命中实体时间戳；P3 时间解析三格式兼容 |
+| v421 | 切家庭卡顿诊断埋点（切换耗时/配置重载/逐台判定走 CallLog）；属性历史改环形缓冲不再停写；判定逻辑抽纯函数并补 10 用例自检 + CI 先测后出包 |
 
 ## 已知边界
 
@@ -285,6 +286,41 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - **语音口令表要先生成**：新装 / 换 HA 实体后必须点一次「生成语音指令表」，否则小爱喊口令不会命中。
 - **HA 需可达**：HA 地址与手机要能互通（同局域网或 Tailscale 之类），地址不可达时诊断会显示下发失败。
 - **转发目标要在线**：真设备离线 / did 漂移会导致转发失效，用体检的「did 漂移迁移」修复。
+
+## 相对上游的差异与同步流程
+
+本 fork 基于上游 `Ctrl-Ling/MIJIA-device-simluate`。当前相对上游 `e99a754` 为纯快进（behind 0；ahead 数字以 [PR #12](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/12) 页面为准），差异按包集中，不跨包散落：
+
+| 包 / 目录 | fork 侧主要内容 | 对应能力 |
+|---|---|---|
+| `bridge/` | `HaBridge` / `ForwardBridge` / `ForwardAligner` / `HostApiCaller` / `LocalForwardDispatcher` / `DelayedVoiceRunner` / `VoiceCmdExecutor` | HA 双向桥接、状态对账、真设备转发、语音执行 |
+| `core/` | `ConfigChannel` / `DeviceStateStore` / `ConfigRepository` / `HomeScope` / `CallLog` / `HaHttp` / `DeviceBeanMirror` / `SwitchPerfProbe` | 状态单真源、配置通道、诊断流水、切家庭测量 |
+| `logic/` | `EchoGate` / `HaTimestamp` / `DirtyKeyMerger` | 判定逻辑纯函数，可由 `gradle verifyLogic` 在 JVM 上单测 |
+| `hook/` | HA 同步、卡片对账、门锁、BLE、RN、场景、列表注入等 hook 类 | 各运行时注入点 |
+| `voice/` | 口令匹配、别名、规则存储、延时任务等 7 个类 | 小爱语音控制 |
+| `provider/` | `ConfigProvider` 与多个 Blob（配置 / 状态 / 历史 / 诊断 / 家庭等） | 跨进程唯一落地点 |
+| `ui/` | `HealthCheck` / `HealthActivity` / `DebugActivity` / `VoiceRulesActivity` | 一键体检、诊断包、配置界面 |
+| `docs/` `skill/` `HA_BRIDGE.md` | fork 手册、skill references、HA 字段表 | 使用与维护文档 |
+
+### 上游同步节奏
+
+```bash
+# 一次性配置
+git remote add upstream https://github.com/Ctrl-Ling/MIJIA-device-simluate.git
+git fetch upstream
+
+# 每个版本发版后同步一次；上游有提交就 rebase，别攒到几十个提交
+git fetch upstream
+git rebase upstream/main
+# 已回输的段会变成空提交，rebase 时自动丢弃
+git push --force-with-lease origin main
+```
+
+`--force-with-lease` 会改写 fork main 的历史，操作前确认没有其他人基于它工作；PR #12 的 head 会自动跟随新的 main。
+
+### 上游回输现状
+
+PR #12 目前仍是一个大 PR（多提交、多文件），上游尚未表态。按包拆成六段堆叠 PR 的方案已评估但**暂缓执行**：先等上游对 [issue #13](https://github.com/Ctrl-Ling/MIJIA-device-simluate/issues/13) 与 PR #12 有回应，避免切好的分支白做。每段能独立编译、独立评审是拆分的硬性前提。
 
 ## 目录
 

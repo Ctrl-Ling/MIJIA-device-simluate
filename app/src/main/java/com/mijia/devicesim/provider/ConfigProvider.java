@@ -309,27 +309,18 @@ public class ConfigProvider extends ContentProvider {
     private static final long HISTORY_RETENTION_MS = 185L * 24L * 3600L * 1000L;
     private static final Object HISTORY_LOCK = new Object();
 
-    /** 历史文件接近 2MB 上限时，写入会被静默拒绝；提前 128KB 进入"暂停记录"提示区。*/
-    private static final int HISTORY_WARN_BYTES = MAX_BYTES - 128 * 1024;
+    /** v421：历史改为环形缓冲——撞到预算就覆盖最旧采样，不再停写。留 64KB 余量给 write() 的 2MB 硬上限。*/
+    private static final int HISTORY_BUDGET_BYTES = MAX_BYTES - 64 * 1024;
 
     /** 读某台设备的属性历史数组；did 为空时返回整份。*/
     private String readHistoryFor(String did) {
         String all = read(FILE_HISTORY);
         if (all == null) return null;
         if (did == null || did.isEmpty()) return all;
-        // v415/5.5：历史撞到 2MB 上限后 appendHistory 被静默拒绝，用户只看到"历史坏了"。
-        // 在回放末尾注入一条可见提示（走既有 Entry 渲染，不加新控件/通道）。
-        boolean capped = all.getBytes(UTF8).length >= HISTORY_WARN_BYTES;
+        // v421：历史已改环形缓冲，撞到预算只覆盖最旧采样、不再停写，故不再注入"暂停记录"提示。
         try {
             JSONArray arr = new JSONObject(all).optJSONArray(did);
             if (arr == null) arr = new JSONArray();
-            if (capped) {
-                JSONObject notice = new JSONObject();
-                notice.put("t", System.currentTimeMillis());
-                notice.put("k", "⚠ 历史已达上限");
-                notice.put("v", "暂停记录，可清除本模块数据重置");
-                arr.put(notice);
-            }
             return arr.toString();
         } catch (Throwable t) {
             Log.w("历史读取失败 did=" + did + ": " + t);
@@ -373,11 +364,66 @@ public class ConfigProvider extends ContentProvider {
                 }
                 while (kept.length() > HISTORY_MAX_PER_DEVICE) kept.remove(0);
                 root.put(did, kept);
+                trimHistoryToBudget(root);
                 return write(FILE_HISTORY, root.toString());
             } catch (Throwable t) {
                 Log.e("历史追加失败 did=" + did, t);
                 return false;
             }
+        }
+    }
+
+    /**
+     * v421：历史环形缓冲。总大小撞到预算时，按采样时间全局升序淘汰最旧条目，
+     * 直到回到预算内——2MB 从「停止写入条件」变成「容量参数」。淘汰跨设备生效：
+     * 某台设备长期不活跃时，它的旧采样会先被活跃设备的新采样覆盖，总大小恒定。
+     * 单设备 1000 条 / 185 天两级裁剪仍在 appendHistory 之前执行，环只兜总容量。
+     */
+    private static void trimHistoryToBudget(JSONObject root) {
+        try {
+            long total = root.toString().getBytes(UTF8).length;
+            if (total <= HISTORY_BUDGET_BYTES) return;
+            final List<Object[]> items = new ArrayList<>();   // {t, did, 条目对象}
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String did = keys.next();
+                JSONArray arr = root.optJSONArray(did);
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject one = arr.optJSONObject(i);
+                    if (one != null) items.add(new Object[]{one.optLong("t", 0L), did, one});
+                }
+            }
+            java.util.Collections.sort(items, new java.util.Comparator<Object[]>() {
+                @Override public int compare(Object[] a, Object[] b) {
+                    long x = (Long) a[0], y = (Long) b[0];
+                    return x < y ? -1 : (x > y ? 1 : 0);
+                }
+            });
+            for (Object[] item : items) {
+                JSONArray arr = root.optJSONArray((String) item[1]);
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    if (arr.opt(i) == item[2]) {
+                        JSONObject one = (JSONObject) item[2];
+                        total -= one.toString().getBytes(UTF8).length + 1; // +1 为数组分隔符
+                        arr.remove(i);
+                        break;
+                    }
+                }
+                if (total <= HISTORY_BUDGET_BYTES) break;
+            }
+            // 清掉被淘汰空的设备桶，避免残留空数组
+            List<String> empty = new ArrayList<>();
+            keys = root.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONArray arr = root.optJSONArray(k);
+                if (arr == null || arr.length() == 0) empty.add(k);
+            }
+            for (String k : empty) root.remove(k);
+        } catch (Throwable t) {
+            Log.w("历史环形裁剪失败（保留未裁剪内容）: " + t);
         }
     }
 
