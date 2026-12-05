@@ -15,8 +15,6 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * 跨进程读写通道。米家进程拿不到本模块的私有目录（SELinux 挡死），所以：
@@ -42,17 +40,6 @@ public final class ConfigChannel {
     public static final String EXTRA_OK = "ok";
     /** 本地镜像上限：配置最多几百 KB，超了说明数据有问题，宁可不写也别把宿主目录塞满。*/
     public static final int MAX_MIRROR_BYTES = 1024 * 1024;
-
-    /**
-     * v415/3.2：镜像写投递到这个单线程后台执行，不再占用调用方的 Looper（多数是米家主线程）。
-     * 单线程保证有序——最后一次投递的镜像一定是最新状态。镜像只是进程被杀后的兜底，
-     * 晚几百毫秒落盘没有任何影响；但 .tmp + delete + rename 的磁盘写不能压在主线程。
-     */
-    private static final ExecutorService MIRROR_WRITER = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "mijia-sim-mirror-writer");
-        t.setDaemon(true);
-        return t;
-    });
 
     /**
      * 让所有注册了配置观察的进程（= 米家那几个进程）立刻重读一次配置。
@@ -256,15 +243,13 @@ public final class ConfigChannel {
     }
 
     public static boolean writeState(Context ctx, String json) {
-        // v415/3.1：镜像无条件写，且投递后台线程（3.2）。
-        // v414 的 if(ok) 把镜像写在了唯一不需要它的分支：Provider 写成功时它本身是真源、
-        // 镜像只是冗余副本；Provider 被 MIUI 拦掉时恰恰需要镜像却没写，回退仍读到旧快照。
-        // 现在镜像始终反映本进程最后一次已知状态：Provider 只是同步通道，镜像才是本地兜底。
-        // 取舍：Provider 被拦、配置实际未生效时，镜像会保存一份"米家进程认为生效"的本地值；
-        // 这比"回退到旧值、用户以为丢配置"要好（报告 3.1 已论证）。
-        // 写入失败不影响返回值：返回的是 Provider 结果，镜像只是尽力兜底。
-        final Context appCtx = ctx == null ? null : ctx.getApplicationContext();
-        MIRROR_WRITER.execute(() -> mirrorWrite(appCtx, Consts.MIRROR_STATE, json));
+        // v416：回到单一真源——只写 Provider，state 镜像只在 DeviceStateStore.ensureLoaded
+        // 确实从 Provider 读到新值之后才落盘。v415 曾在写路径无条件 + 异步写镜像，
+        // 一旦 Provider 被 MIUI 拦下（writeState 返回 false），Provider 留旧值、镜像却是新值，
+        // readStateWithSource「Provider 优先、读不到才回退镜像」就会让列表页和详情页
+        // 在不同时刻读到不同代的状态快照 —— 实测为开关状态对不上。
+        // 上游版本一直只写 Provider，是唯一真实的来源；镜像只能反映「确实从 Provider 读到的值」，
+        // 绝不能记录一个写失败、根本没生效的新值。
         return providerPut(ctx, Consts.CALL_PUT_STATE, null, json);
     }
 
