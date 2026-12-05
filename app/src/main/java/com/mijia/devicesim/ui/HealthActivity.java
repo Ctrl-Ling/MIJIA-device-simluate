@@ -4,6 +4,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -655,6 +657,6 @@ public class HealthActivity extends AppCompatActivity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, s);
     }
 }

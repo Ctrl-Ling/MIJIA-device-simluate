@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -465,7 +467,7 @@ public final class SceneMenuLocalHook {
 
     private static void toast(View v, String msg) {
         try {
-            Toast.makeText(v.getContext().getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
+            Toasts.show(v.getContext().getApplicationContext(), msg);
         } catch (Throwable ignored) {
             // 宿主 Context 不可用就只留日志
             Log.d(msg);

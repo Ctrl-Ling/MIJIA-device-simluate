@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -735,14 +737,14 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
         if (launch == null) {
-            Toast.makeText(this, "未找到米家 App", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "未找到米家 App");
             return;
         }
         try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(launch);
         } catch (Exception e) {
-            Toast.makeText(this, "打开米家失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "打开米家失败：" + e.getMessage());
         }
     }
 
@@ -1030,7 +1032,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, s);
     }
 
     /* ---------- 菜单 ---------- */

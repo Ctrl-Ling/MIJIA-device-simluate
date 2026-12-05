@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -151,7 +153,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         String did = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_DID);
         dev = did == null ? null : cfg.findByDid(did);
         if (dev == null) {
-            Toast.makeText(this, "配置里没有这台设备（可能已被删除）", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "配置里没有这台设备（可能已被删除）");
             finish();
             return;
         }
@@ -355,7 +357,7 @@ public class DeviceEditActivity extends AppCompatActivity {
     }
 
     private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, msg);
     }
 
     /**
@@ -1357,7 +1359,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         b.btnFetchSpec.setOnClickListener(v -> fetchSpecOnline());
         b.btnResetState.setOnClickListener(v -> {
             if (StateBridge.resetDevice(this, dev.did)) {
-                Toast.makeText(this, R.string.msg_state_reset, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_state_reset);
                 rebuildPropRows();
             }
         });
@@ -1418,7 +1420,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         if (names.size() == 1) {
-            Toast.makeText(this, R.string.msg_homes_empty, Toast.LENGTH_LONG).show();
+            Toasts.show(this, R.string.msg_homes_empty);
         }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_pick_home)
@@ -1486,7 +1488,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         if (names.isEmpty()) {
-            Toast.makeText(this, R.string.msg_rooms_empty, Toast.LENGTH_LONG).show();
+            Toasts.show(this, R.string.msg_rooms_empty);
             return;
         }
         new AlertDialog.Builder(this)
@@ -1568,7 +1570,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     private void fetchSpecOnline() {
         if (dev.model.trim().isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         b.specSummary.setText("正在从 miot-spec.org 取 " + dev.model + " …");
@@ -1585,7 +1587,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     private void save() {
         if (dev.model.trim().isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         // 别名若有硬冲突（撞别的设备名/别名），先提醒并让用户确认，避免喊错设备
@@ -1651,11 +1653,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (UiBackend.save(this, cfg)) {
             commitAliases(aliasOriginalName);
             commitDefaults(aliasOriginalName);
-            Toast.makeText(this, R.string.msg_saved, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_saved);
             setResult(RESULT_OK);
             finish();
         } else {
-            Toast.makeText(this, R.string.msg_save_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_save_failed);
         }
     }
 }

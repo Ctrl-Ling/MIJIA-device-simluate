@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -507,8 +509,7 @@ public final class BleScanPageHook {
         HookReport.ok(GROUP, "accept", "已添加 " + d.model + " did=" + d.did + " 落库=" + saved);
 
         try {
-            Toast.makeText(ctx, "已添加模拟设备：" + (d.name == null || d.name.isEmpty() ? d.model : d.name),
-                    Toast.LENGTH_LONG).show();
+            Toasts.show(ctx, "已添加模拟设备：" + (d.name == null || d.name.isEmpty() ? d.model : d.name));
         } catch (Throwable ignored) {
         }
 

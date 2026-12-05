@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -340,8 +342,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 selSubs.clear();
                 selBrands.clear();
                 onCatalogReady(ok.catalog);
-                Toast.makeText(this, getString(R.string.msg_catalog_synced, ok.models, ok.mijiaVersion),
-                        Toast.LENGTH_LONG).show();
+                Toasts.show(this, getString(R.string.msg_catalog_synced, ok.models, ok.mijiaVersion));
             });
         }, "catalog-sync").start();
     }
@@ -350,7 +351,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
     private void restoreCatalog() {
         if (syncing) return;
         if (!DeviceCatalog.hasSyncedCache(this)) {
-            Toast.makeText(this, R.string.msg_catalog_builtin_already, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_catalog_builtin_already);
             return;
         }
         syncing = true;
@@ -378,7 +379,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 selSubs.clear();
                 selBrands.clear();
                 onCatalogReady(ok);
-                Toast.makeText(this, R.string.msg_catalog_restored, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_catalog_restored);
             });
         }, "catalog-restore").start();
     }
@@ -934,7 +935,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
     private void searchOnline() {
         final String model = b.inputModelQuery.getText().toString().trim();
         if (model.isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         setOnlineResult("正在查 miot-spec.org 的 " + model + " …（型号要对得上，例如 xiaomi.plug.mcn003）");
@@ -943,7 +944,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
             if (ok) {
                 setOnlineResult("已导入：" + name + "\n" + SpecRepository.describe(this, name));
                 refresh();
-                Toast.makeText(this, R.string.msg_imported, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_imported);
             } else {
                 setOnlineResult(payload);
             }
@@ -985,7 +986,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
         if (uri == null) return;
         String text = UiBackend.readText(this, uri);
         if (text == null) {
-            Toast.makeText(this, R.string.msg_import_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_import_failed);
             return;
         }
         int imported = 0;
@@ -1011,10 +1012,10 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 }
             }
         } catch (Throwable t) {
-            Toast.makeText(this, R.string.msg_import_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_import_failed);
             return;
         }
-        Toast.makeText(this, getString(R.string.msg_imported) + " " + imported + " 个型号", Toast.LENGTH_SHORT).show();
+        Toasts.show(this, getString(R.string.msg_imported) + " " + imported + " 个型号");
         refresh();
     }
 
@@ -1044,8 +1045,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
             text = out.toString();   // 缩进失败不影响内容，退化成单行
         }
         boolean ok = UiBackend.writeText(this, uri, text);
-        Toast.makeText(this, ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
-                : getString(R.string.msg_export_failed), Toast.LENGTH_SHORT).show();
+        Toasts.show(this, ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
+                : getString(R.string.msg_export_failed));
     }
 
     /* ---------- 行操作 ---------- */
@@ -1116,10 +1117,10 @@ public class ModelLibraryActivity extends AppCompatActivity {
 
     private void deleteImportedSpec(String model) {
         if (SpecRepository.deleteSpec(this, model)) {
-            Toast.makeText(this, R.string.msg_deleted, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_deleted);
             refresh();
         } else {
-            Toast.makeText(this, R.string.msg_spec_not_imported, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_spec_not_imported);
         }
     }
 
@@ -1149,7 +1150,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
             i.putExtra(DeviceEditActivity.EXTRA_AUTO_SPEC, true);
             startActivity(i);
         } else {
-            Toast.makeText(this, R.string.msg_save_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_save_failed);
         }
     }
 
