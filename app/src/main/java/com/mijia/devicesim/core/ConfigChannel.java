@@ -15,6 +15,14 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 跨进程读写通道。米家进程拿不到本模块的私有目录（SELinux 挡死），所以：
@@ -42,6 +50,37 @@ public final class ConfigChannel {
     public static final int MAX_MIRROR_BYTES = 1024 * 1024;
 
     /**
+     * v422：跨进程读取超时上限。ContentResolver.call 没有超时参数，对方进程（米家）冷启动
+     * 或无响应时同步调用会一直挂住，catch 根本没机会执行。这里用独立线程池 + Future.get
+     * 设上限，超时返回 null 让上层走镜像兜底。
+     */
+    public static final long PROVIDER_TIMEOUT_MS = 800L;
+
+    /**
+     * daemon 线程池：超时后 binder 调用本身可能还在后台挂着，线程不能是主线程/前台线程，
+     * 否则会拖住进程退出。用 cached 而非 single，避免一次超时把后续所有读取堵在同一队列
+     * （报告骨架用 singleThreadExecutor 会让超时任务排队，反而放大卡顿）。
+     */
+    private static final ExecutorService PROVIDER_IO = Executors.newCachedThreadPool(new ThreadFactory() {
+        private final AtomicInteger seq = new AtomicInteger();
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "cfg-provider-get-" + seq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
+    /**
+     * v422：唯一标记「本次读是否超时」，供上层在诊断包里区分「Provider 真返回空」和
+     * 「读超时按兜底处理」。仅本进程内有效，不跨进程。
+     */
+    private static final ThreadLocal<Boolean> sTimedOut = new ThreadLocal<>();
+
+    public static boolean lastGetTimedOut() {
+        return Boolean.TRUE.equals(sTimedOut.get());
+    }
+
+    /**
      * 让所有注册了配置观察的进程（= 米家那几个进程）立刻重读一次配置。
      * 界面每次打开、每次保存都喊一嗓子，米家侧就不需要靠定时器去猜配置有没有变。
      */
@@ -64,6 +103,35 @@ public final class ConfigChannel {
 
     public static String providerGet(Context ctx, String method, String arg) {
         if (ctx == null) return null;
+        sTimedOut.set(Boolean.FALSE);
+        try {
+            // v422：把真正可能挂住的 binder 调用丢到 daemon 线程池，主线程只等上限时间。
+            Future<String> f = PROVIDER_IO.submit(new Callable<String>() {
+                @Override public String call() {
+                    return providerGetRaw(ctx, method, arg);
+                }
+            });
+            try {
+                return f.get(PROVIDER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException te) {
+                // cancel 中断不了 binder 调用本身，但能让 Future 不再被引用；挂住的
+                // daemon 线程随进程退出，不阻塞。只记内存流水，绝不 scheduleFlush，
+                // 否则 flush 的 mergeWithStored 又读 CallLog → 自我循环。
+                f.cancel(true);
+                sTimedOut.set(Boolean.TRUE);
+                CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PROVIDER_TIMEOUT",
+                        method, arg, PROVIDER_TIMEOUT_MS, "provider-get-timeout");
+                Log.v("providerGet " + method + " 超时 " + PROVIDER_TIMEOUT_MS + "ms，走兜底");
+                return null;
+            }
+        } catch (Throwable t) {
+            Log.v("providerGet " + method + " 失败: " + t);
+            return null;
+        }
+    }
+
+    /** 真正的一次同步跨进程读取（不含超时包裹）。*/
+    private static String providerGetRaw(Context ctx, String method, String arg) {
         try {
             Bundle in = new Bundle();
             if (arg != null) in.putString(EXTRA_ARG, arg);
@@ -210,6 +278,11 @@ public final class ConfigChannel {
         if (viaProvider != null) return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
         String mirror = mirrorRead(ctx, Consts.MIRROR_CONFIG);
         if (mirror != null) return new Payload(Consts.SOURCE_MIRROR, mirror);
+        // v422：三路全空时明确记一条流水。报告建议改 ROOT_DIR 到模块可读目录，但那会
+        // 破坏「root/adb 用户直接放文件、米家进程也能读」的跨进程兜底约定（见类头注释），
+        // 故采用报告同条的替代分支「明确记录兜底不可用」，不静默返回 null。
+        CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "FALLBACK_UNAVAILABLE",
+                "config", "root/provider/mirror all null", 0, "config-fallback-unavailable");
         return new Payload(Consts.SOURCE_NONE, null);
     }
 

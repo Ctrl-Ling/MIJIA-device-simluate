@@ -82,13 +82,32 @@ public final class CallLog {
 
     public static void record(Context ctx, String op, String did, String model, String key,
                               Object input, Object output, long costMs, String note) {
+        Entry e = add(op, did, model, key, input, output, costMs, note);
+        scheduleFlush(ctx);
+    }
+
+    /**
+     * v422：只进本进程内存流水、不触发跨进程 flush。
+     *
+     * <p>给「跨进程读取本身超时」这类事件用：{@link #record} 会 scheduleFlush，
+     * 而 flush 里的 mergeWithStored 又要跨进程读 CallLog —— 若那次读也超时并再 record，
+     * 就会形成「超时 → flush → 读超时 → 再 record」的自我循环。此处只记内存，
+     * 诊断包导出时由 HealthCheck 主动合并本地流水，既能被看到又不会自激。
+     */
+    public static void recordQuiet(String op, String did, String model, String key,
+                                   Object input, Object output, long costMs, String note) {
+        add(op, did, model, key, input, output, costMs, note);
+    }
+
+    private static Entry add(String op, String did, String model, String key,
+                             Object input, Object output, long costMs, String note) {
         Entry e = new Entry(op, did, model, key, brief(input), brief(output), costMs, note);
         synchronized (sEntries) {
             sEntries.addFirst(e);
             while (sEntries.size() > CAP) sEntries.removeLast();
         }
         Log.v(op + " " + did + " " + key + " in=" + e.input + " out=" + e.output + " " + costMs + "ms");
-        scheduleFlush(ctx);
+        return e;
     }
 
     /** 最近 n 条，新的在前。*/
