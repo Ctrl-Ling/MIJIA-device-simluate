@@ -7,6 +7,8 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -76,6 +78,19 @@ public final class CardPropSyncHook {
     private static final ThreadLocal<Boolean> IN_NOTIFY = new ThreadLocal<>();
     /** notify 嵌套深度：publish 会重入 notify，用计数保证内层退出不会清掉外层标志。*/
     private static final ThreadLocal<Integer> NOTIFY_DEPTH = new ThreadLocal<>();
+
+    /**
+     * v419/4.4：RPC 意图优先标记。卡片点击一定先发 set_propert RPC，在 RPC_LOCAL_OK 里
+     * 打一个短标记；NOTIFY 见到标记就放行，避免「1~3 秒内连点两次（开→关）」把第二次
+     * 真实用户操作误判成对账而拦掉。只按 did 记时间，不按 key——两次连点通常是同一台。
+     */
+    private static volatile long sLastRpcIntentMs;
+    private static volatile String sLastRpcIntentDid;
+    private static final long RPC_INTENT_MS = 2000L;
+
+    /** v419/4.5：打点去重——同 did|key|type|栈 3 秒一条，别把 CallLog 200 条冲掉。*/
+    private static final Map<String, Long> sNotifyLogAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long NOTIFY_LOG_GAP_MS = 3000L;
 
     private CardPropSyncHook() {
     }
@@ -162,6 +177,27 @@ public final class CardPropSyncHook {
 
                 Object current = DeviceStateStore.read(ctx, dev, spec, sp[0], sp[1]);
                 if (sameValue(current, value)) return;   // 成功回执/重复写，不重复发 HA
+
+                // v419/4.5：把最有价值的证据从 Log.d 复制进可导出的 CallLog。
+                // 三轮排查都看不到「7.4 秒那次 false 是谁写的、type 几、什么栈」，根源就在这里。
+                String propKey = sp[0] + ":" + sp[1];
+                recordNotify(ctx, did, dev.model, propKey, value, type, "card-notify");
+
+                // v419/4.4：用户刚点过、HA 还没用 last_changed 确认，米家自己把旧值
+                // 推回来（列表刷新/对账，无用户手势）→ 不是用户意图，别让它进状态机、
+                // 别下发 HA、别形成「错误值→turn_off→回读确认」的自激环。
+                // 例外：刚发过 set_propert RPC（2s 内）说明是真实连点，放行。
+                Object pending = HaBridge.pendingLocalValue(did, propKey);
+                boolean rpcIntent = System.currentTimeMillis() - sLastRpcIntentMs < RPC_INTENT_MS
+                        && did.equals(sLastRpcIntentDid);
+                if (pending != null && !rpcIntent && !sameValue(pending, value)) {
+                    CallLog.record(ctx, CallLog.OP_EVENT, did, dev.model, propKey,
+                            brief(value), brief(pending), 0L,
+                            "reconcile-blocked type=" + type + " stack=" + stack());
+                    param.setResult(null);                        // 不落进共享状态
+                    publish(did, sp[0], sp[1], pending, true);     // 反向推回状态机的值，卡片不回弹
+                    return;
+                }
 
                 Object applied = DeviceStateStore.write(ctx, dev, spec, sp[0], sp[1], value);
                 if (applied != null) param.args[2] = applied;   // 共享状态存校正后的值
@@ -278,6 +314,9 @@ public final class CardPropSyncHook {
                 // 只放行「写属性」这一条：读属性 / 场景 / 其它 RPC 的回调各不相同，
                 // 乱回空 JSON 可能让别的流程解析出错；写属性这条的失败回调才是「开关回滚」元凶。
                 if (method == null || !method.startsWith("set_propert")) return;
+                markRpcIntent(did);   // v419/4.4：紧随其后的 NOTIFY 是真实用户操作，别当对账拦
+                CallLog.record(DeviceListHook.context(), CallLog.OP_EVENT, did, "", method,
+                        "", "", 0L, "card-rpc intent");   // v419/4.5：确认「点击是否伴随 RPC」
                 Object callback = param.args[5];
                 // 云端没有这台设备，请求必然失败 → 失败回调会把卡片回滚成旧值
                 // （实测 _m_j.yh3.onFailure 里 notify(旧值, type=3)），所以不再发，直接成功。
@@ -311,6 +350,9 @@ public final class CardPropSyncHook {
                             + " args=" + param.args.length);
                 }
                 if (method == null || !method.startsWith("set_propert")) return;
+                markRpcIntent(did);   // v419/4.4：同上，4 参重载
+                CallLog.record(DeviceListHook.context(), CallLog.OP_EVENT, did, "", method,
+                        "", "", 0L, "card-rpc intent(4)");
                 Object callback = param.args[3];
                 param.setResult(null);
                 if (callback != null) {
@@ -333,17 +375,21 @@ public final class CardPropSyncHook {
     private static final DeviceStateStore.WriteListener WRITE_SINK = new DeviceStateStore.WriteListener() {
         @Override
         public void onWritten(String did, int siid, int piid, Object applied) {
-            publish(did, siid, piid, applied);
+            publish(did, siid, piid, applied, false);
         }
     };
 
-    /** 把状态机的值推给共享属性服务；没有共享服务（其它进程/未初始化）时静默跳过。*/
-    private static void publish(String did, int siid, int piid, Object value) {
+    /**
+     * 把状态机的值推给共享属性服务；没有共享服务（其它进程/未初始化）时静默跳过。
+     * @param fromNotify v419/4.4：对账拦截时需要把值反向推回卡片，此时仍在这场 notify 里，
+     *                   允许绕过 IN_NOTIFY 检查；PUBLISHING 仍会挡住重入写状态机。
+     */
+    private static void publish(String did, int siid, int piid, Object value, boolean fromNotify) {
         Object holder = sHolder;
         Method notify = sNotifyMethod;
         if (holder == null || notify == null || value == null) return;
         if (PUBLISHING.get() != null) return;
-        if (IN_NOTIFY.get() != null) return;   // 已经在这场 notify 里，宿主自己会写共享状态
+        if (!fromNotify && IN_NOTIFY.get() != null) return;   // 已经在这场 notify 里，宿主自己会写共享状态
         PUBLISHING.set(Boolean.TRUE);
         try {
             notify.invoke(holder, did, PROP_PREFIX + siid + "." + piid, value,
@@ -504,6 +550,32 @@ public final class CardPropSyncHook {
             sb.append(st[i].getClassName()).append('.').append(st[i].getMethodName());
         }
         return sb.toString();
+    }
+
+    /**
+     * v419/4.5：把 NOTIFY 的写入打进可导出的 CallLog（同 did|key|type|栈 3 秒一条）。
+     * 诊断包只导出 CallLog，Log.d 里的调用栈永远进不了报告——这是三轮定位不到写入者的根源。
+     */
+    private static void recordNotify(Context ctx, String did, String model, String key,
+                                     Object value, byte type, String note) {
+        try {
+            String st = stack();
+            String dedup = did + "|" + key + "|" + type + "|" + st.hashCode();
+            long now = System.currentTimeMillis();
+            Long last = sNotifyLogAt.get(dedup);
+            if (last != null && now - last < NOTIFY_LOG_GAP_MS) return;
+            sNotifyLogAt.put(dedup, now);
+            if (sNotifyLogAt.size() > 200) sNotifyLogAt.clear();
+            CallLog.record(ctx, CallLog.OP_SET, did, model, key,
+                    brief(value), String.valueOf(type), 0L, note + " type=" + type + " stack=" + st);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v419/4.4：记一次卡片 set_propert RPC，给随后的 NOTIFY 打「用户意图」标记。*/
+    private static void markRpcIntent(String did) {
+        sLastRpcIntentDid = did;
+        sLastRpcIntentMs = System.currentTimeMillis();
     }
 
     private static byte argsByte(Object v) {

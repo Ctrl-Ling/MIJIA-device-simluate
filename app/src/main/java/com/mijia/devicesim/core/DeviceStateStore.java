@@ -37,6 +37,14 @@ public final class DeviceStateStore {
     private static volatile Handler sFlushHandler;
     private static volatile boolean sDirty;
     private static volatile boolean sObserving;
+    /**
+     * v419/3.1：本进程改过哪些键（did|key）。persistNow 只把这些键合并回 Provider，
+     * 不再用本进程的全量 sState 整表覆盖——多进程各持一份副本时，整表覆盖会让
+     * 「最后落盘者」把别的进程刚写的值整体回退。TOCTOU 窗口缩到同一次读改写。
+     */
+    private static final java.util.Set<String> sDirtyKeys = ConcurrentHashMap.newKeySet();
+    /** v419：resetDevice / clearAll 是删除语义，必须整表覆盖，不能走脏键合并。*/
+    private static volatile boolean sFullPersist;
     /** v413：落盘失败限流时间戳，30 秒内只留一条，避免 Provider 被拦时刷屏。*/
     private static long sLastWriteFailWarnMs;
     /* v417：移除 v409 的 sLastFlushedDigest 自写抑制。上游的 sSelfWrite 是恒 false 的死逻辑，
@@ -97,6 +105,18 @@ public final class DeviceStateStore {
     /** 丢掉内存里那份，按 Provider/兜底文件重新载入。*/
     public static void reloadFromSource(Context ctx) {
         synchronized (LOAD_LOCK) {
+            // v419/3.2：重载前先把本进程还没落盘的脏值同步落一次。
+            // v417 删掉 digest 抑制后，onChange 无条件 reload + sState.clear()，
+            // 用户在 +0ms 写的新值要 +400ms 才落盘；这 400ms 内任何一次通知都会
+            // 从 Provider 读回旧值把新值盖掉（v364 的回弹风暴）。先落盘再重载，
+            // 既保住多进程收敛，又不吞掉本进程的新值。落盘失败（Provider 被拦）
+            // 就保留内存新值、放弃这次重载——总比显示一个错误的旧值诚实。
+            if (!sDirtyKeys.isEmpty()) {
+                if (!persistNow(ctx)) {
+                    Log.w("状态落盘失败，跳过本次重载以保留本进程新值");
+                    return;
+                }
+            }
             sState.clear();
             sLoaded = false;
             ensureLoaded(ctx);
@@ -231,8 +251,12 @@ public final class DeviceStateStore {
             per = new ConcurrentHashMap<>();
             sState.put(dev.did, per);
         }
-        per.put(Consts.propKey(siid, piid), applied);
-        if (ConfigRepository.current().persistState) schedulePersist(ctx);
+        String key = Consts.propKey(siid, piid);
+        per.put(key, applied);
+        if (ConfigRepository.current().persistState) {
+            sDirtyKeys.add(dev.did + "|" + key);   // v419/3.1：记脏键，落盘时只合并这一格
+            schedulePersist(ctx);
+        }
 
         // 米家 -> HA 的根治触发点：任何一条写通道（HostApi / SpecPanel / RN setProperty /
         // RN set_properties）最终都会落到这个 write()。把下发挂在这里，就再也不用猜
@@ -347,6 +371,7 @@ public final class DeviceStateStore {
         // 正确做法：只走 persistNow。ConfigProvider 的 CALL_PUT_STATE 写完文件会自己
         // notify(PATH_STATE)，各进程在"新值已落盘"之后才重载，顺序就对了。
         if (ConfigRepository.current().persistState) {
+            sDirtyKeys.add(did + "|" + key);   // v419/3.1：HA 回写也是一次落值
             schedulePersist(ctx);
         }
     }
@@ -355,11 +380,13 @@ public final class DeviceStateStore {
         ensureLoaded(ctx);
         sState.remove(did);
         DeviceHistory.forget(did);
+        sFullPersist = true;   // v419：删除整台设备，必须整表覆盖（合并无法表达"删"）
         schedulePersist(ctx);
     }
 
     public static void clearAll(Context ctx) {
         sState.clear();
+        sFullPersist = true;   // v419：清空同理
         schedulePersist(ctx);
     }
 
@@ -381,31 +408,66 @@ public final class DeviceStateStore {
         fh.postDelayed(() -> persistNow(ctx), FLUSH_DELAY_MS);
     }
 
-    public static synchronized void persistNow(Context ctx) {
-        if (!sDirty) return;
+    /**
+     * v419/3.1：脏键合并落盘。返回是否写成功——reloadFromSource 据此决定能否安全重载。
+     * 整表覆盖只在 sFullPersist（resetDevice/clearAll）或读不到现有状态时兜底。
+     */
+    public static synchronized boolean persistNow(Context ctx) {
+        if (!sDirty && sDirtyKeys.isEmpty() && !sFullPersist) return true;
         sDirty = false;
         try {
-            JSONObject root = new JSONObject();
-            for (Map.Entry<String, Map<String, Object>> e : sState.entrySet()) {
-                JSONObject per = new JSONObject();
-                for (Map.Entry<String, Object> v : new HashMap<>(e.getValue()).entrySet()) {
-                    per.put(v.getKey(), v.getValue());
+            JSONObject root = null;
+            if (!sFullPersist && !sDirtyKeys.isEmpty()) {
+                // 先读 Provider 现有状态，只覆盖本进程改过的键，保住别的进程刚写的值。
+                String cur = ConfigChannel.readState(ctx);
+                if (cur != null) {
+                    try { root = new JSONObject(cur); } catch (Throwable ignored) { root = null; }
                 }
-                root.put(e.getKey(), per);
+            }
+            if (root == null) {
+                // 删除语义 / 读不出来 / 没有脏键：退回整表（原行为），至少不丢本进程的值
+                root = new JSONObject();
+                for (Map.Entry<String, Map<String, Object>> e : sState.entrySet()) {
+                    JSONObject per = new JSONObject();
+                    for (Map.Entry<String, Object> v : new HashMap<>(e.getValue()).entrySet()) {
+                        per.put(v.getKey(), v.getValue());
+                    }
+                    root.put(e.getKey(), per);
+                }
+            } else {
+                for (String slot : sDirtyKeys) {
+                    int bar = slot.indexOf('|');
+                    if (bar <= 0) continue;
+                    String did = slot.substring(0, bar);
+                    String key = slot.substring(bar + 1);
+                    Map<String, Object> per = sState.get(did);
+                    if (per == null || !per.containsKey(key)) continue;
+                    JSONObject node = root.optJSONObject(did);
+                    if (node == null) {
+                        node = new JSONObject();
+                        root.put(did, node);
+                    }
+                    node.put(key, per.get(key));
+                }
             }
             String json = root.toString();
-            // v417：不再登记自写指纹（digest 抑制已移除，见文件头 v417 注释）。
-            // 写失败留痕保留：Provider 被 MIUI 拦掉时「改了不生效」终于有线索；
-            // 30 秒限流避免每次滑动都刷一条。
-            if (!ConfigChannel.writeState(ctx, json)) {
+            boolean ok = ConfigChannel.writeState(ctx, json);
+            if (ok) {
+                // 写成功才清脏键：失败时保留，供 reloadFromSource 判断"有未落盘新值"
+                sDirtyKeys.clear();
+                sFullPersist = false;
+            } else {
+                // 写失败留痕：Provider 被 MIUI 拦掉时「改了不生效」有线索；30 秒限流
                 long now = System.currentTimeMillis();
                 if (now - sLastWriteFailWarnMs >= 30_000L) {
                     sLastWriteFailWarnMs = now;
                     Log.w("状态落盘失败：Provider 写入被拒，面板改动可能不生效（30s 内不再提示）");
                 }
             }
+            return ok;
         } catch (Throwable t) {
             Log.e("状态落盘失败", t);
+            return false;
         }
     }
 }

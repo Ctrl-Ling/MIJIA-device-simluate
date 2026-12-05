@@ -521,32 +521,59 @@ public final class HaBridge {
     }
 
     /**
+     * HA state 的 last_changed → 毫秒时间戳。解析不出来返回 0（调用方退回值比较兜底）。
+     * HA 返回形如 2026-12-05T13:42:18.123456+08:00 / ...Z，SimpleDateFormat 不认 6 位小数，
+     * 先截到毫秒。这是 v419/3.4 的权威判据：值相同不代表是新值，时间戳才是。
+     */
+    private static long haChangedMs(JSONObject state) {
+        if (state == null) return 0L;
+        String s = state.optString("last_changed", "");
+        if (s == null || s.isEmpty()) return 0L;
+        try {
+            s = s.replaceFirst("(\\.\\d{3})\\d*", "$1");
+            java.text.SimpleDateFormat f =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
+            return f.parse(s).getTime();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /**
      * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
      *
-     * v418：撤牌条件从「固定时间到」改为「HA 值真正追上本地值」——
-     * 只要 HA 回读仍与本地写入值不同，就持续拦截（哪怕已经过了 4 秒），
-     * 直到 HA 追上或到达 30 秒硬上限。这样即便回前台全量回写发生在 5~6 秒后，
-     * 也不会把 HA 尚未收敛的旧值刷回本地、把列表卡片弹回旧状态。
-     * HA 一旦追上（值相同）立刻撤牌，后续用户的真实外部变化照常回写。
+     * v419/3.4：撤牌判据从「值相等」改为 HA 的 last_changed——
+     * 时间戳晚于本地写入（含 1s 时钟容差）= 命令生效后的新值，采纳并撤牌；
+     * 时间戳明确早于本地写入 = 命令前的旧快照，无论隔多久都丢。
+     * 拿不到时间戳才退回 v418 的值比较 + 30 秒硬上限。
      */
-    private static boolean staleEcho(String did, String key, Object haValue) {
+    private static boolean staleEcho(String did, String key, Object haValue, long haChanged) {
         if (did == null || key == null) return false;
         String slot = did + "|" + key;
         EchoGuard g = sLocalWrites.get(slot);
         if (g == null) return false;
-        long now = System.currentTimeMillis();
-        // HA 值已经追上本地写入值 → 保护完成，撤牌，后续真实变化照常回写。
+        if (haChanged > 0L && haChanged >= g.createdAt - 1000L) {
+            sLocalWrites.remove(slot, g);   // 命令生效后的新值：采纳
+            return false;
+        }
+        if (haChanged > 0L) return true;    // 明确早于命令：旧快照，丢
+        // 无时间戳：退回 v418 值比较 + 30 秒硬上限
         if (sameValue(g.value, haValue)) {
             sLocalWrites.remove(slot, g);
             return false;
         }
-        // 值还没追上：30 秒硬上限兜底，防止 HA 永久不追上时把外部变化一直挡掉。
-        if (now - g.createdAt > ECHO_GUARD_MAX_MS) {
+        if (System.currentTimeMillis() - g.createdAt > ECHO_GUARD_MAX_MS) {
             sLocalWrites.remove(slot, g);
             return false;
         }
-        // HA 回读还是旧值，而本地刚写过——拦住，别让它覆盖列表卡片。
         return true;
+    }
+
+    /** v419/4.4：当前是否有一个「用户刚写、HA 尚未确认」的意图值；没有牌返回 null。*/
+    public static Object pendingLocalValue(String did, String key) {
+        if (did == null || key == null) return null;
+        EchoGuard g = sLocalWrites.get(did + "|" + key);
+        return g == null ? null : g.value;
     }
 
     private static boolean sameValue(Object a, Object b) {
@@ -563,8 +590,8 @@ public final class HaBridge {
     }
 
     /** 回写前过一道防抖闸：本地刚改过而 HA 还是旧值就跳过，避免把用户操作吞掉。 */
-    private static boolean applyRemoteSafe(Context ctx, SimDevice dev, String key, Object value) {
-        if (staleEcho(dev.did, key, value)) return false;
+    private static boolean applyRemoteSafe(Context ctx, SimDevice dev, String key, Object value, long haChanged) {
+        if (staleEcho(dev.did, key, value, haChanged)) return false;
         DeviceStateStore.applyRemote(ctx, dev.did, key, value);
         return true;
     }
@@ -630,7 +657,7 @@ public final class HaBridge {
                                 }
                             }
                             if (miVal == null) continue;
-                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal)) continue;
+                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal, haChangedMs(state))) continue;
                             changed++;
                             changedDids.add(dev.did);
                             continue;
@@ -646,7 +673,7 @@ public final class HaBridge {
                             double n = ((Number) value).doubleValue() / r.numScale - r.numOffset;
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
-                        if (!applyRemoteSafe(ctx, dev, r.prop, value)) continue;
+                        if (!applyRemoteSafe(ctx, dev, r.prop, value, haChangedMs(state))) continue;
                         // v405：HA 侧切模式也重置风速；电源规则（带 off）在方法内部跳过
                         if (!r.enumMap.isEmpty()) resetFanOnModeChange(ctx, dev, r, value);
                         changed++;
@@ -662,7 +689,7 @@ public final class HaBridge {
                     if (value == null) continue;
                     String key = dev.extra.get(K_PROP);
                     if (key == null || key.trim().isEmpty()) key = "2:1";
-                    if (!applyRemoteSafe(ctx, dev, key.trim(), value)) continue;
+                    if (!applyRemoteSafe(ctx, dev, key.trim(), value, haChangedMs(state))) continue;
                     changed++;
                     changedDids.add(dev.did);
                 }
