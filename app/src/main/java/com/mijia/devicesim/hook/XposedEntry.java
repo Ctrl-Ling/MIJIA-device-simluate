@@ -135,14 +135,14 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // v379 观测：详情页首次读值到底叫了实现类的哪个方法（见 HostApiProbe 注释）
             // v411：诊断探针可在「更多开关 → 全局开关」关掉，默认开保持原诊断行为
             if (ConfigRepository.current().probesEnabled) {
-                defer(() -> HostApiProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
+                deferProbe(() -> HostApiProbe.install(lpparam));   // v427：诊断探针，首帧 8 秒后再扫
             } else {
                 HookReport.skip("probes", "HostApiProbe", "用户已关闭诊断探针");
             }
             // v380 观测：JS 手里的 Provider 对象（JSI 直调）被叫了哪些方法——
             // 属性读不走 NativeModule，也不走 HostApi，只能在这层现形（见 RnProviderProbe）
             if (ConfigRepository.current().probesEnabled) {
-                defer(() -> RnProviderProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
+                deferProbe(() -> RnProviderProbe.install(lpparam));   // v427：诊断探针，首帧 8 秒后再扫
             } else {
                 HookReport.skip("probes", "RnProviderProbe", "用户已关闭诊断探针");
             }
@@ -152,7 +152,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             if (ConfigRepository.current().probesEnabled) {
-                defer(() -> RnBridgeProbe.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
+                deferProbe(() -> RnBridgeProbe.install(lpparam));   // v427：诊断探针，首帧 8 秒后再扫
             } else {
                 HookReport.skip("probes", "RnBridgeProbe", "用户已关闭诊断探针");
             }
@@ -225,7 +225,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
     /* ---------- v425：页面级挂点延迟安装 ---------- */
 
     private static final long DEFERRED_INSTALL_DELAY_MS = 1200L;
+    private static final long PROBE_INSTALL_DELAY_MS = 8000L;
     private static final java.util.List<Runnable> sDeferred = new java.util.ArrayList<>();
+    private static final java.util.List<Runnable> sProbes = new java.util.ArrayList<>();
 
     private static void defer(Runnable r) {
         synchronized (sDeferred) {
@@ -233,31 +235,63 @@ public class XposedEntry implements IXposedHookLoadPackage {
         }
     }
 
-    /** 首帧后再挂：用户此时多半还在首页，场景/门锁/扫描页都还没进。*/
-    private static void scheduleDeferred(final String process) {
-        try {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                java.util.List<Runnable> copy;
-                synchronized (sDeferred) {
-                    copy = new java.util.ArrayList<>(sDeferred);
-                    sDeferred.clear();
-                }
-                int failed = 0;
-                for (Runnable r : copy) {
-                    try {
-                        r.run();
-                    } catch (Throwable t) {
-                        failed++;
-                        XposedBridge.log(TAG + " 延迟挂点失败: " + t);
-                    }
-                }
-                HookReport.ok("entry", "deferred", "延迟挂点完成 " + (copy.size() - failed) + "/" + copy.size()
-                        + "，累计 " + HookUtil.installedCount() + " 个挂点");
-                publishSoon();
-            }, DEFERRED_INSTALL_DELAY_MS);
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + " 延迟挂点投递失败: " + t);
+    private static void deferProbe(Runnable r) {
+        synchronized (sProbes) {
+            sProbes.add(r);
         }
+    }
+
+    /**
+     * v427：延迟挂点从「主线程 postDelayed」改成「后台线程」。
+     *
+     * <p>v425 的 1.2 秒只是排队，实际执行仍然在主线程：v426 的诊断包里延迟组从 1.3 秒
+     * 拖到 5.0 秒才跑完（场景 0.4 秒、探针 0.8 秒，中间全是等主线程空档），而这段时间
+     * 正好是米家自己加载首屏的时间，所以「首次打开」依旧卡。现在这批挂点在
+     * mijia-hook-defer 线程上跑，主线程只负责装完后刷新一次界面。
+     *
+     * <p>诊断探针（HostApiProbe / RnProviderProbe / RnBridgeProbe）要反射铺开几百个方法，
+     * 单独再往后放 8 秒。
+     */
+    private static void scheduleDeferred(final String process) {
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(DEFERRED_INSTALL_DELAY_MS);
+            } catch (InterruptedException ignored) {
+            }
+            int ok = runAll(sDeferred);
+            HookReport.ok("entry", "deferred", "延迟挂点完成 " + ok + " 个");
+            publishSoon();
+            try {
+                Thread.sleep(PROBE_INSTALL_DELAY_MS);
+            } catch (InterruptedException ignored) {
+            }
+            int probeOk = runAll(sProbes);
+            if (probeOk > 0) {
+                HookReport.ok("entry", "probes", "诊断探针完成 " + probeOk + " 个");
+                publishSoon();
+            }
+        }, "mijia-hook-defer");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.start();
+    }
+
+    private static int runAll(java.util.List<Runnable> list) {
+        java.util.List<Runnable> copy;
+        synchronized (list) {
+            copy = new java.util.ArrayList<>(list);
+            list.clear();
+        }
+        int ok = 0;
+        for (Runnable r : copy) {
+            try {
+                r.run();
+                ok++;
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " 延迟挂点失败: " + t);
+            }
+        }
+        return ok;
     }
 
     /**
