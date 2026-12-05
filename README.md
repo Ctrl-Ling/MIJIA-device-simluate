@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——读数、开关、动作、扫描卡片、自动化能力全部由本地状态机和本地登记表应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v414**（`1.26.12051118-v414-throttlebackoff`）。
+本 fork 在原版基础上加了五块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v415**（`1.26.12051119-v415-reviewfix`）。
 
 实测环境：小米手机（HyperOS / Android 16）+ 米家 **11.10.623**（此前 11.9.705 也验证过）。模块本身支持 Android 9.0（API 28）及以上。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -79,7 +79,7 @@
 **6. HA 双向桥接（本 fork 新增）**
 
 - 假设备 ↔ Home Assistant 实体**双向同步**：米家面板点开关 → HA 真实设备动作；HA 改实体状态 → 米家面板约 1.5 秒刷新。
-- 连接配置和实体映射全在 App 内点选填写（`haEntityId` / `haProp` / `haOn`/`haOff` / `haAttr` / `haNumService`+`haNumAttr` / `haActionService`+`haActionPayload`），配置走 ContentProvider 通道热重载，不用 adb / root / push 文件。
+- 连接配置和实体映射全在 App 内点选填写：长按设备 → **HA 映射** → 添加一条或多条规则，每条规则填 `prop`（属性 `siid:piid`）、`entity`（HA 实体），按需填 `attr` / `on`/`off` / `numService`+`numAttr` / `actionService`+`actionPayload` / `enumMap` 等；多条规则统一存成设备 `extra.haMap` 数组。配置走 ContentProvider 通道热重载，不用 adb / root / push 文件。字段全表见 [`HA_BRIDGE.md`](HA_BRIDGE.md) 第 3 节，可直接导入的样例见 `sim_devices_example.json`。
 - 「测试连接」先用输入框当前值验证，不必先保存：绿字=通、401=令牌错、404=地址不是 HA、连不上=网络/未连 Tailscale。
 - 下发按 180ms 合并去抖，连续拖动滑条不会把 HA 打爆。详见 [`HA_BRIDGE.md`](HA_BRIDGE.md)。
 
@@ -263,6 +263,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | v411 | 诊断探针开关：三个探针改为可配，默认开，「更多开关 → 全局开关」可关，重启米家生效 |
 | v412 | 复审修复：停用残留根兜底 state.json（只认 Provider）；落盘只在写入成功时登记指纹；指纹升级为「长度:hashCode」；版本信息同步到 v412 |
 | v413 | 状态来源根治：从读取路径彻底移除 state 根兜底分支（v412 的改名补丁无效已删除），state 只认 Provider 与镜像；落盘失败加 30 秒限流日志，MIUI 拦截时有线索可查 |
+| v415 | v414 复审修正：状态镜像改无条件写并移出主线程（3.1/3.2）；allowBackup=false + 脱敏 fail-open 修复（6.1/5.2）；历史 2MB 上限可见提示（5.5）；示例与手册改 haMap 格式（5.4） |
 | v414 | 复审稳态优化：轮询节流前移（6.6）；HA 离线 3/10/30/60s 指数退避 + 同错流水只记一条（3.2）；writeState 成功同步落镜像消除读写不对称（2.5.4） |
 
 ## 已知边界

@@ -309,14 +309,28 @@ public class ConfigProvider extends ContentProvider {
     private static final long HISTORY_RETENTION_MS = 185L * 24L * 3600L * 1000L;
     private static final Object HISTORY_LOCK = new Object();
 
+    /** 历史文件接近 2MB 上限时，写入会被静默拒绝；提前 128KB 进入"暂停记录"提示区。*/
+    private static final int HISTORY_WARN_BYTES = MAX_BYTES - 128 * 1024;
+
     /** 读某台设备的属性历史数组；did 为空时返回整份。*/
     private String readHistoryFor(String did) {
         String all = read(FILE_HISTORY);
         if (all == null) return null;
         if (did == null || did.isEmpty()) return all;
+        // v415/5.5：历史撞到 2MB 上限后 appendHistory 被静默拒绝，用户只看到"历史坏了"。
+        // 在回放末尾注入一条可见提示（走既有 Entry 渲染，不加新控件/通道）。
+        boolean capped = all.getBytes(UTF8).length >= HISTORY_WARN_BYTES;
         try {
             JSONArray arr = new JSONObject(all).optJSONArray(did);
-            return arr == null ? null : arr.toString();
+            if (arr == null) arr = new JSONArray();
+            if (capped) {
+                JSONObject notice = new JSONObject();
+                notice.put("t", System.currentTimeMillis());
+                notice.put("k", "⚠ 历史已达上限");
+                notice.put("v", "暂停记录，可清除本模块数据重置");
+                arr.put(notice);
+            }
+            return arr.toString();
         } catch (Throwable t) {
             Log.w("历史读取失败 did=" + did + ": " + t);
             return null;

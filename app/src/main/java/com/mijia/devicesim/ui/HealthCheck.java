@@ -546,7 +546,18 @@ public final class HealthCheck {
             }
             return o.toString(2);
         } catch (Throwable t) {
-            return json;
+            // v415/5.2：脱敏失败绝不能静默降级成"原文导出"——那样用户选了脱敏、
+            // 界面也提示已脱敏，导出的却是含 haToken / device token 的原文。
+            // 返回带 _redacted 标记的占位 JSON：即使内容为空，也不会泄露令牌；
+            // 调用方按 isRedacted() 识别后照常提示补 token（正常配置不会走到这里）。
+            try {
+                JSONObject err = new JSONObject();
+                err.put("_redacted", true);
+                err.put("_redactError", "脱敏失败，已阻止导出以保障令牌安全：" + t);
+                return err.toString(2);
+            } catch (Throwable ignored) {
+                return "{\"_redacted\":true,\"_redactError\":\"脱敏失败，已阻止导出\"}";
+            }
         }
     }
 

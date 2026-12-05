@@ -42,19 +42,23 @@
 
 ### 3. 给假设备加映射（App 内完成）
 
-模块管理界面**长按**对应设备 → **HA 映射**，逐项填写：
+模块管理界面**长按**对应设备 → **HA 映射** → **添加一条或多条规则**。一条规则对应一个属性 ↔ 一个 HA 实体的映射，多条规则统一存进设备的 `extra.haMap` 数组（一条 JSON 数组字符串）：
 
 | 字段 | 说明 |
 |---|---|
-| `haEntityId` | **必填**，HA 实体 id，如 `light.living_room` |
-| `haProp` | 状态写到假设备的哪个属性，默认 `2:1` |
-| `haOn` / `haOff` | 开关类服务，如 `light.turn_on` / `light.turn_off`；不填则按实体 domain 自动拼 `turn_on`/`turn_off` |
-| `haAttr` | 从 HA attributes 取值（如 `brightness`），不填则取 `state` |
-| `haNumService` / `haNumAttr` | 数值属性回写：服务名 + 参数名，如 `light.turn_on` + `brightness` |
-| `haActionService` | 按钮动作对应的服务 |
-| `haActionPayload` | 动作的额外参数，JSON 字符串，如 `{"brightness_pct": 50}` |
+| `prop` | **必填**，假设备的属性 `siid:piid`，如 `2:1` / `2:4` / `4:7` |
+| `entity` | **必填**，HA 实体 id，如 `light.living_room` |
+| `attr` | 从 HA attributes 取值（如 `brightness`），不填则取 `state` |
+| `on` / `off` | 布尔服务，如 `light.turn_on` / `light.turn_off`；不填则按实体 domain 自动拼 `turn_on`/`turn_off` |
+| `numService` / `numAttr` | 数值属性回写：服务名 + 参数名，如 `climate.set_temperature` + `temperature` |
+| `actionService` / `actionPayload` | 按钮动作对应的服务与额外参数（JSON 字符串，如 `{"brightness_pct": 50}`） |
+| `enumMap` | 枚举转换表 `米家整数:HA字符串,...`，如 `2:cool,3:dry,4:fan_only,5:heat,6:auto`；多对一时把期望回写值放最前 |
+| `caseMap` | 一个米家枚举 ↔ 多个 HA 开关（互斥组），如 `3=switch.睡眠,5=switch.母婴,0=switch.智能` |
+| `numOffset` / `numScale` | 数值偏移与缩放（先缩放后偏移：HA=mi*scale+offset） |
+| `read` | `"false"` 表示 HA→米家不回写这条，默认回写 |
+| `modeResetFan` | `"false"` 关闭「切换 hvac_mode 时把风速重置为 auto」，默认开启 |
 
-留空的字段会自动清除，点「清空映射」可一键移除。参考 `sim_devices_example.json`（灯 + 插座两台示例）了解字段取值。
+留空的字段会自动清除，点「清空映射」可一键移除整条规则。`sim_devices_example.json`（灯 + 插座两台示例）是可以直接导入的 haMap 格式样例。旧版 `haEntityId` / `haProp` / `haOn` 等单映射键仍兼容读取，但新增配置请统一用 haMap 数组。
 
 ### 4. 验证
 
