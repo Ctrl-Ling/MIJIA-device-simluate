@@ -17,6 +17,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 假设备的实时属性状态机（plan Phase 2 的「内存+持久化属性状态」）。
@@ -36,8 +40,24 @@ public final class DeviceStateStore {
 
     private static final Object LOAD_LOCK = new Object();
     private static volatile boolean sLoaded;
-    private static volatile Handler sFlushHandler;
     private static volatile boolean sDirty;
+
+    /* v423：状态落盘与跨进程重载统一挪到一条后台线程（原实现取调用方 Looper，
+     * 也就是米家主线程：每 400ms 一次跨进程读改写、每次通知一次整份 JSON 解析，
+     * 打开界面就卡在这两件事上）。同一条线程保证「先落盘、再重载」的顺序不变。*/
+    private static final ScheduledExecutorService sWorker =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "mijia-state-io");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+    private static volatile ScheduledFuture<?> sPersistFuture;
+    private static volatile ScheduledFuture<?> sReloadFuture;
+    /** 本进程写过 sState 的次数：重载期间有新写入就放弃这次替换，避免盖掉新值（v417 语义）。*/
+    private static final AtomicLong sWriteSeq = new AtomicLong();
+    private static final long RELOAD_DEBOUNCE_MS = 250L;
+    private static volatile Handler sMainHandler;
     private static volatile boolean sObserving;
     /**
      * v419/3.1：本进程改过哪些键（did|key）。persistNow 只把这些键合并回 Provider，
@@ -90,12 +110,14 @@ public final class DeviceStateStore {
                     new android.database.ContentObserver(handler) {
                         @Override
                         public void onChange(boolean selfChange) {
-                            // v417：回到上游行为——每次状态通知都无条件重载并刷新卡片。
+                            // v417：回到上游行为——每次状态通知都重载并刷新卡片。
                             // 上游的 sSelfWrite 恒 false（落盘返回时 finally 就清零，回调异步才到），
                             // 所以它每次都 reload，各进程状态副本始终收敛到 Provider 同一份快照。
                             // v409 的 digest 抑制让「刚写过」的进程跳过 reload，多进程交错写入时
                             // 彼此停在不同代：列表卡片读到旧值自动关回、详情页却保持新值。
-                            reloadFromSource(ctx);
+                            // v423：只做「排队」，250ms 内的连续通知合并成一次；解析与替换在
+                            // mijia-state-io 线程完成，主线程不再解析整份 state。
+                            scheduleReload(ctx);
                         }
                     });
         } catch (Throwable t) {
@@ -105,7 +127,9 @@ public final class DeviceStateStore {
     }
 
     /** 丢掉内存里那份，按 Provider/兜底文件重新载入。*/
-    public static void reloadFromSource(Context ctx) {
+    public static void reloadFromSource(final Context ctx) {
+        long t0 = System.currentTimeMillis();
+        final long seq = sWriteSeq.get();
         synchronized (LOAD_LOCK) {
             // v419/3.2：重载前先把本进程还没落盘的脏值同步落一次。
             // v417 删掉 digest 抑制后，onChange 无条件 reload + sState.clear()，
@@ -119,14 +143,92 @@ public final class DeviceStateStore {
                     return;
                 }
             }
+        }
+        // v423：读 + 解析都在 LOAD_LOCK 之外、并且在后台线程完成；只有最后的整表替换
+        // 进锁。解析期间若本进程又写了新值（sWriteSeq 变了），直接放弃这次替换。
+        ConfigChannel.Payload p = ConfigChannel.readStateWithSource(ctx);
+        Map<String, Map<String, Object>> fresh = parseState(p, ctx);
+        synchronized (LOAD_LOCK) {
+            if (sWriteSeq.get() != seq) {
+                Log.v("重载期间有新写入，跳过本次整表替换以保住新值");
+                return;
+            }
             sState.clear();
-            sLoaded = false;
-            ensureLoaded(ctx);
+            if (fresh != null) sState.putAll(fresh);
+            sLoaded = true;
         }
         // v363：跨进程对齐的关键。HA 回写发生在插件进程，首页卡片 Bean 却登记在主进程。
         // 主进程的 state ContentObserver 收到 notifyStateChanged 后走到这里，重载完状态机，
         // 立刻把本进程还活着的卡片 Bean 按最新状态刷新一遍——这才是"HA 变了卡片跟着变"。
-        if (ctx != null) DeviceBeanMirror.refreshAll(ctx);
+        // v423：Bean 只能在主线程碰，所以从这里 post 回主线程。
+        if (ctx != null) mainHandler().post(() -> {
+            try {
+                DeviceBeanMirror.refreshAll(ctx);
+            } catch (Throwable t) {
+                Log.v("Bean 对齐失败: " + t);
+            }
+        });
+        long cost = System.currentTimeMillis() - t0;
+        if (cost > 50L) Log.v("PERF state-reload " + cost + "ms dids=" + sState.size());   // v423
+    }
+
+    /** v423：250ms 去抖；连续通知合并成一次重载。*/
+    static void scheduleReload(Context ctx) {
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        synchronized (DeviceStateStore.class) {
+            if (sReloadFuture != null) sReloadFuture.cancel(false);
+            sReloadFuture = sWorker.schedule(() -> {
+                try {
+                    reloadFromSource(app);
+                } catch (Throwable t) {
+                    Log.w("状态重载异常: " + t);
+                }
+            }, RELOAD_DEBOUNCE_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static Handler mainHandler() {
+        Handler h = sMainHandler;
+        if (h != null) return h;
+        synchronized (DeviceStateStore.class) {
+            if (sMainHandler == null) sMainHandler = new Handler(Looper.getMainLooper());
+            return sMainHandler;
+        }
+    }
+
+    /** v423：把 Provider 的状态 JSON 解析成新表，不碰当前 sState。*/
+    private static Map<String, Map<String, Object>> parseState(ConfigChannel.Payload p, Context ctx) {
+        if (p == null || p.json == null) {
+            Log.d("没有历史状态，保留配置初值");
+            return null;
+        }
+        if (!Consts.SOURCE_MIRROR.equals(p.source)) {
+            // 真从 Provider/兜底读到的状态才留一份镜像：MIUI 拦自启动时冷启动也能接上上次的面板值
+            ConfigChannel.mirrorWrite(ctx, Consts.MIRROR_STATE, p.json);
+        }
+        Map<String, Map<String, Object>> fresh = new HashMap<>();
+        try {
+            JSONObject root = new JSONObject(p.json);
+            java.util.Iterator<String> dids = root.keys();
+            while (dids.hasNext()) {
+                String did = dids.next();
+                JSONObject per = root.optJSONObject(did);
+                if (per == null) continue;
+                Map<String, Object> map = new ConcurrentHashMap<>();
+                java.util.Iterator<String> keys = per.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    Object v = per.opt(k);
+                    if (v != null && v != JSONObject.NULL) map.put(k, normalize(v));
+                }
+                fresh.put(did, map);
+            }
+        } catch (Throwable t) {
+            Log.e("状态解析失败，忽略历史状态", t);
+            return null;
+        }
+        return fresh;
     }
 
     private static void ensureLoaded(Context ctx) {
@@ -255,6 +357,7 @@ public final class DeviceStateStore {
         }
         String key = Consts.propKey(siid, piid);
         per.put(key, applied);
+        sWriteSeq.incrementAndGet();   // v423：告诉重载线程"本进程刚写过，别拿旧快照盖掉"
         if (ConfigRepository.current().persistState) {
             sDirtyKeys.add(dev.did + "|" + key);   // v419/3.1：记脏键，落盘时只合并这一格
             schedulePersist(ctx);
@@ -354,6 +457,7 @@ public final class DeviceStateStore {
             per = new ConcurrentHashMap<>();
             sState.put(did, per);
         }
+        sWriteSeq.incrementAndGet();   // v423
         Object old = per.get(key);
         if (old != null && old.equals(applied)) {
             // v363：值相等也要让首页卡片对齐一次——卡片 Bean 是造列表时用配置初值填的，
@@ -381,6 +485,7 @@ public final class DeviceStateStore {
     public static void resetDevice(Context ctx, String did) {
         ensureLoaded(ctx);
         sState.remove(did);
+        sWriteSeq.incrementAndGet();   // v423
         DeviceHistory.forget(did);
         sFullPersist = true;   // v419：删除整台设备，必须整表覆盖（合并无法表达"删"）
         schedulePersist(ctx);
@@ -388,6 +493,7 @@ public final class DeviceStateStore {
 
     public static void clearAll(Context ctx) {
         sState.clear();
+        sWriteSeq.incrementAndGet();   // v423
         sFullPersist = true;   // v419：清空同理
         schedulePersist(ctx);
     }
@@ -396,18 +502,25 @@ public final class DeviceStateStore {
 
     private static final long FLUSH_DELAY_MS = 400L;
 
+    /**
+     * v423：落盘改到 mijia-state-io 线程。原实现把 persistNow（跨进程读改写）挂在
+     * 调用方 Looper 上，也就是米家主线程，每 400ms 一次；连续拖动滑块时主线程被
+     * 这段 I/O 反复打断，是「打开界面就卡」的另一半。
+     */
     private static void schedulePersist(Context ctx) {
         sDirty = true;
-        Looper looper = Looper.myLooper();
-        if (looper == null) looper = Looper.getMainLooper();
-        Handler h = sFlushHandler;
-        if (h == null || h.getLooper() != looper) {
-            h = new Handler(looper);
-            sFlushHandler = h;
+        if (ctx == null) return;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        synchronized (DeviceStateStore.class) {
+            if (sPersistFuture != null) sPersistFuture.cancel(false);
+            sPersistFuture = sWorker.schedule(() -> {
+                try {
+                    persistNow(app);
+                } catch (Throwable t) {
+                    Log.w("状态落盘异常: " + t);
+                }
+            }, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
         }
-        final Handler fh = h;
-        fh.removeCallbacksAndMessages(null);
-        fh.postDelayed(() -> persistNow(ctx), FLUSH_DELAY_MS);
     }
 
     /**
