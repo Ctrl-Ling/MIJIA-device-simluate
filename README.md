@@ -263,13 +263,13 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | v411 | 诊断探针开关：三个探针改为可配，默认开，「更多开关 → 全局开关」可关，重启米家生效 |
 | v412 | 复审修复：停用残留根兜底 state.json（只认 Provider）；落盘只在写入成功时登记指纹；指纹升级为「长度:hashCode」；版本信息同步到 v412 |
 | v413 | 状态来源根治：从读取路径彻底移除 state 根兜底分支（v412 的改名补丁无效已删除），state 只认 Provider 与镜像；落盘失败加 30 秒限流日志，MIUI 拦截时有线索可查 |
+| v414 | 复审稳态优化：轮询节流前移（6.6）；HA 离线 3/10/30/60s 指数退避 + 同错流水只记一条（3.2）；writeState 成功同步落镜像消除读写不对称（2.5.4） |
+| v415 | 复审修正：allowBackup=false + 脱敏 fail-open 修复（6.1/5.2）；历史 2MB 上限可见提示（5.5）；示例与手册改 haMap 格式（5.4）。状态镜像无条件写 + 移出主线程两项已被 v416 撤回 |
+| v416 | 修复状态双真源：writeState 恢复只写 Provider、删除后台镜像写线程，解决列表与详情页开关状态不匹配；v415 的状态镜像两项改动已撤回，其余安全/提示/文档改动保留 |
 | v417 | 列表与详情页开关状态绑定：移除 digest 自写抑制，状态通知每次都重载并刷新卡片（对齐上游），解决列表开关打开后自动关回、详情页保持打开的问题 |
 | v418 | HA 回写防抖改为「值追上才撤牌」（30s 硬上限）：修复回前台全量回写（间隔超旧 4s 窗口）把 HA 未收敛旧值刷回导致列表卡片弹回 off、详情页保持 on 的残余问题 |
 | v419 | 结构性修复列表卡片回弹四根因：脏键合并落盘（3.1）+ 重载前先落盘（3.2）+ HA last_changed 判权威（3.4）+ 卡片对账写拦截（3.3）+ CallLog 打点（3.5） |
 | v420 | 修复 v419 引入的 P0 防抖牌永不撤（立牌前移 + 15s 硬上限 + 仅映射设备立牌）；P1 属性规则改看 last_updated；P2 脏键快照合并与 caseMap 命中实体时间戳；P3 时间解析三格式兼容 |
-| v416 | 修复状态双真源：writeState 恢复只写 Provider、删除后台镜像写线程，解决列表与详情页开关状态不匹配；v415 的状态镜像两项改动已撤回，其余安全/提示/文档改动保留 |
-| v415 | 复审修正：allowBackup=false + 脱敏 fail-open 修复（6.1/5.2）；历史 2MB 上限可见提示（5.5）；示例与手册改 haMap 格式（5.4）。状态镜像无条件写 + 移出主线程两项已被 v416 撤回 |
-| v414 | 复审稳态优化：轮询节流前移（6.6）；HA 离线 3/10/30/60s 指数退避 + 同错流水只记一条（3.2）；writeState 成功同步落镜像消除读写不对称（2.5.4） |
 
 ## 已知边界
 
@@ -296,26 +296,28 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 - [`docs/THIRD_PARTY_POSSESSION.md`](docs/THIRD_PARTY_POSSESSION.md) — 用第三方设备夺舍米家设备的可行性与方案
 - [`skill/mijia-sim-ha-bridge/`](skill/mijia-sim-ha-bridge/) — 给 AI 助手的实战手册（HA 桥接 / 真设备转发 / 型号选型 / 编译发版 / 排障）
 - `app/src/main/assets/changelog.json` — App 内「关于」读取的最近更新日志
+- `tools/` — 型号库生成脚本，依赖被忽略的 `hookapk/` 目录，见「构建与发版」
 
 ## 构建与发版
 
-本项目用离线依赖，仓库根没有 `gradlew`，直接调用缓存里的 Gradle 发行版（JDK 17）：
+本项目使用离线依赖，仓库根目录不提供 `gradlew`，需使用本机已安装的 Gradle 8.2 及以上版本（AGP 8.2.0，JDK 17）。
 
 ```bash
-export JAVA_HOME=/c/android-sdk/jdk-17.0.2
-GRADLE=~/.gradle/wrapper/dists/gradle-8.8-bin/4u0rgm4geyrm56fyhoco0c9in/gradle-8.8/bin/gradle
+export JAVA_HOME=<你的 JDK 17 目录>
 
-# 1) 版本进位（独立命令，不要和 assemble 串在同一次调用里）
-$GRADLE :app:bumpVersion -Psuffix=release --offline --no-daemon
+# 1) 版本进位（独立命令，不要与 assemble 串在同一次调用里）
+gradle :app:bumpVersion -Psuffix=release --offline --no-daemon
 
-# 2) 打 release 包
-$GRADLE :app:assembleRelease --offline --no-daemon
+# 2) 打 release 包（签名口令从环境变量读取，不要写进任何文件）
+export MIJIA_SIM_KS_PASS='<你的口令>'
+gradle :app:assembleRelease --offline --no-daemon
 ```
 
 - 产物：`build/release/米家设备模拟-<versionName>-release.apk`（同时保留 `app/build/outputs/apk/release/app-release.apk`）。
-- 签名：release 固定使用仓库内 `keystore/mijia-sim-release-nopass.p12`（alias `mijia-sim`，空口令，证书 SHA-256 `AF:BC:CE:…:71:42`），与上一个公开 release（v172）同一张证书，保证覆盖升级；debug 包仍用 Android 默认 debug keystore。装包前用 `apksigner verify --print-certs` 核对证书。
+- 签名：使用仓库内 `keystore/mijia-sim-release.p12`（alias `mijia-sim`，RSA 4096）。口令不入库：由环境变量 `MIJIA_SIM_KS_PASS` 或 `-PksPass=...` 传入，缺失时按空口令尝试。证书 SHA-256 应为 `30de2d8612a847920d76c373fdd3a52fd418c17ce00a297a5ed5e765579c37d6`，装包前用 `apksigner verify --print-certs` 核对；与早期公开版证书不同，覆盖安装旧模块前需先卸载。
 - 版本号：`versionCode` / `versionName` 只在 `app/version.properties` 里，`bumpVersion` 自动 +1 并按编译时刻生成 `versionName`，不要再手改 `build.gradle`。
 - 编译坑：`res/values`、`res/menu` 下不要留任何 `.bak` 文件（AAPT2 会报 `file name must end with .xml`）；AGP 需要 JDK 11+，本机用 JDK 17。
+- `tools/gen_catalog.mjs`、`tools/gen_names.mjs` 依赖 `hookapk/` 目录里的米家安装包，该目录已被 `.gitignore` 排除；干净 clone 后需自行放入米家 APK 才能重跑这两个脚本。
 
 ## 开源署名
 

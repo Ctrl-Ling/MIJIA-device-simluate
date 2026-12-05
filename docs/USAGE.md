@@ -174,7 +174,17 @@ adb shell content call --uri content://com.mijia.devicesim.provider/config --met
 
 `props` 的键是 `siid:piid`，取自该型号 spec；界面上的属性编辑器就是在写这一段。
 
-## 九、不做什么
+## 九、fork 新增能力入口
+
+本 fork 在原版之上新增的能力，配置入口与细节文档如下：
+
+- **HA 双向桥接**：App 右上角菜单「HA 连接设置」填地址与令牌；设备长按 →「HA 映射」编辑 `extra.haMap` 数组。字段表见仓库根目录 [`HA_BRIDGE.md`](../HA_BRIDGE.md)，协议与映射细节见 [`skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md`](../skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md)。
+- **真设备转发**：把模拟设备的读写转发到同账号真实设备，配置见 [`skill/mijia-sim-ha-bridge/references/real-device-forward.md`](../skill/mijia-sim-ha-bridge/references/real-device-forward.md)。
+- **门锁 BLE 模拟**：虚拟 BLE 外设应答层与密码/指纹帧处理，代码在 `hook/` 下 `Lock*` / `Ble*` 类。
+- **小爱语音口令表**：App「更多开关 → 生成语音指令表」，口令匹配规则见 `voice/` 与 `docs/VOICE_NLU_RESEARCH.md`。
+- **小爱延时语音任务**：如「半小时后关闭主卧空调」，走 Provider + ContentObserver 队列，代码在 `bridge/DelayedVoiceRunner.java` 与 `voice/DelayedVoiceTasks.java`。
+
+## 十、不做什么
 
 - 不联网伪造云端绑定、不改账号、不碰 token 校验逻辑：全部靠米家本地的列表读取和控制入口；
 - 假 did 一律走保留段并打 `mijiaSimulated` 标记，写侧还会从 `Home/Room#setDids` 里摘掉，

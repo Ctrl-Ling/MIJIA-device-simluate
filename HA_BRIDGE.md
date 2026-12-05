@@ -66,6 +66,14 @@
 - HA 里改实体状态 → 米家面板约 1.5 秒内刷新
 - LSPosed 日志里搜 `HaBridge` 能看到载入、命令下发等记录
 
+## 深入资料
+
+本文只保留 App 内的配置步骤与 `haMap` 字段表。协议细节、真设备转发、排障案例维护在给 AI 助手的手册里，避免两处各写一份：
+
+- [`skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md`](skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md) — HA 映射协议与状态对账时序
+- [`skill/mijia-sim-ha-bridge/references/real-device-forward.md`](skill/mijia-sim-ha-bridge/references/real-device-forward.md) — 真设备转发配置与限制
+- [`skill/mijia-sim-ha-bridge/references/troubleshooting.md`](skill/mijia-sim-ha-bridge/references/troubleshooting.md) — 常见故障与诊断包解读
+
 ## 同步上游后如何重打补丁
 
 上游更新后，本 fork 的桥接改动可能冲突。工作区里的 `apply_ha_bridge_patch.py` 是幂等的补丁脚本：
