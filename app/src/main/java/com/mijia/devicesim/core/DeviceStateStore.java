@@ -413,11 +413,15 @@ public final class DeviceStateStore {
      * 整表覆盖只在 sFullPersist（resetDevice/clearAll）或读不到现有状态时兜底。
      */
     public static synchronized boolean persistNow(Context ctx) {
-        if (!sDirty && sDirtyKeys.isEmpty() && !sFullPersist) return true;
+        // v420/P2：无脏键且非删除语义就别写——sDirty 单独为真（并发窗口新增的键已被
+        // 上一轮成功路径清掉）时走整表覆盖，正是 3.1 想消除的行为。
+        if (!sFullPersist && sDirtyKeys.isEmpty()) return true;
         sDirty = false;
+        // v420/P2：快照脏键集合；落盘期间并发新增的键不在快照里，成功时只移除快照。
+        java.util.Set<String> snapshot = new java.util.HashSet<>(sDirtyKeys);
         try {
             JSONObject root = null;
-            if (!sFullPersist && !sDirtyKeys.isEmpty()) {
+            if (!sFullPersist && !snapshot.isEmpty()) {
                 // 先读 Provider 现有状态，只覆盖本进程改过的键，保住别的进程刚写的值。
                 String cur = ConfigChannel.readState(ctx);
                 if (cur != null) {
@@ -425,7 +429,7 @@ public final class DeviceStateStore {
                 }
             }
             if (root == null) {
-                // 删除语义 / 读不出来 / 没有脏键：退回整表（原行为），至少不丢本进程的值
+                // 删除语义 / 读不出来：退回整表（原行为），至少不丢本进程的值
                 root = new JSONObject();
                 for (Map.Entry<String, Map<String, Object>> e : sState.entrySet()) {
                     JSONObject per = new JSONObject();
@@ -435,7 +439,7 @@ public final class DeviceStateStore {
                     root.put(e.getKey(), per);
                 }
             } else {
-                for (String slot : sDirtyKeys) {
+                for (String slot : snapshot) {
                     int bar = slot.indexOf('|');
                     if (bar <= 0) continue;
                     String did = slot.substring(0, bar);
@@ -453,8 +457,8 @@ public final class DeviceStateStore {
             String json = root.toString();
             boolean ok = ConfigChannel.writeState(ctx, json);
             if (ok) {
-                // 写成功才清脏键：失败时保留，供 reloadFromSource 判断"有未落盘新值"
-                sDirtyKeys.clear();
+                // 写成功只移除本次快照里的键；落盘期间并发新增的脏键留到下一轮。
+                sDirtyKeys.removeAll(snapshot);
                 sFullPersist = false;
             } else {
                 // 写失败留痕：Provider 被 MIUI 拦掉时「改了不生效」有线索；30 秒限流

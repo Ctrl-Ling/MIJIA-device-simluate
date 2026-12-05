@@ -325,13 +325,12 @@ public final class HaBridge {
     }
     private static final Map<String, EchoGuard> sLocalWrites = new ConcurrentHashMap<>();
     /**
-     * v418：本地写入的回写保护有效期。v417 及上游是固定 4 秒后撤牌——
-     * 但实测「列表点开 → 回前台触发全量 HA 回写」间隔可达 5.6s（见 13:42 诊断），
-     * 牌早过期，HA 尚未稳定时旧值被放行刷回，列表卡片被刷成 off、详情页却保持 on。
-     * 现在改为「HA 值真正追上才撤牌」，这个数字只作硬上限兜底，防止 HA 永久不追上
-     * 时把外部真实变化一直挡掉。30 秒远大于任何一次正常 turn_on 的收敛时间。
+     * 本地写入的回写保护硬上限。v417 及上游固定 4 秒后撤牌——实测「列表点开 →
+     * 回前台全量 HA 回写」间隔可达 5.6s（见 13:42 诊断），牌早过期导致旧值刷回。
+     * v418 改为「HA 值追上才撤牌」，30s 兜底；v420/P0 进一步收紧到 15s，并让
+     * 时间戳分支也受它约束——HA 永久不确认（无映射 / 下发失败）时牌到点必撤。
      */
-    private static final long ECHO_GUARD_MAX_MS = 30_000L;
+    private static final long ECHO_GUARD_MAX_MS = 15_000L;
 
     /** Called once from XposedEntry.bootstrap(). */
     public static void init(Context ctx) {
@@ -520,58 +519,113 @@ public final class HaBridge {
         }
     }
 
-    /**
-     * HA state 的 last_changed → 毫秒时间戳。解析不出来返回 0（调用方退回值比较兜底）。
-     * HA 返回形如 2026-12-05T13:42:18.123456+08:00 / ...Z，SimpleDateFormat 不认 6 位小数，
-     * 先截到毫秒。这是 v419/3.4 的权威判据：值相同不代表是新值，时间戳才是。
-     */
-    private static long haChangedMs(JSONObject state) {
-        if (state == null) return 0L;
-        String s = state.optString("last_changed", "");
-        if (s == null || s.isEmpty()) return 0L;
+    /** v420/P0：早退路径显式撤牌，避免无 HA 规则 / 下发失败时留下永不失效的牌。*/
+    private static void clearLocalWrite(String did, String key) {
+        if (did == null || key == null) return;
         try {
-            s = s.replaceFirst("(\\.\\d{3})\\d*", "$1");
-            java.text.SimpleDateFormat f =
-                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
-            return f.parse(s).getTime();
-        } catch (Throwable t) {
-            return 0L;
+            sLocalWrites.remove(did + "|" + key);
+        } catch (Throwable ignored) {
         }
     }
 
     /**
+     * HA state 的时间戳 → 毫秒。解析不出来返回 0（调用方退回值比较兜底）。
+     * v420/P3：HA 输出格式不固定（微秒恰好为 0 时不带小数），按三种格式依次尝试：
+     *   带毫秒 .SSSXXX / 不带小数 XXX / 纯秒 XXX（Z 或 +08:00 由 XXX 统一处理）。
+     * 解析失败计数每 30s 打一条诊断，便于以后发现 HA 时间格式变化。
+     */
+    private static long haStampMs(JSONObject state, String field) {
+        if (state == null) return 0L;
+        String s = state.optString(field, "");
+        if (s == null || s.isEmpty()) return 0L;
+        try {
+            String ms = s.replaceFirst("(\\.\\d{3})\\d*", "$1");
+            java.text.SimpleDateFormat[] formats = {
+                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US),
+                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US),
+                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+            };
+            for (java.text.SimpleDateFormat f : formats) {
+                try {
+                    f.setLenient(false);
+                    java.util.Date d = f.parse(ms);
+                    if (d != null) return d.getTime();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 三种格式都失败：记一条限流诊断，返回值比较兜底
+        long now = System.currentTimeMillis();
+        if (now - sLastHaStampWarnMs >= 30_000L) {
+            sLastHaStampWarnMs = now;
+            sHaStampParseFails++;
+            Log.w(TAG + " HA 时间戳解析失败 " + field + "=" + s
+                    + "（累计 " + sHaStampParseFails + " 次，退回值比较）");
+        }
+        return 0L;
+    }
+
+    /** v419 旧入口保留：state 规则取 last_changed。*/
+    private static long haChangedMs(JSONObject state) {
+        return haStampMs(state, "last_changed");
+    }
+
+    /** v420/P1：attribute 规则（亮度/温度/风速等读 attributes 的映射）取 last_updated。
+     *  last_changed 只在 state 字符串变化时更新，只改属性时它不动，会永久早于本地写入。*/
+    private static long haUpdatedMs(JSONObject state) {
+        return haStampMs(state, "last_updated");
+    }
+
+    private static volatile long sLastHaStampWarnMs;
+    private static volatile long sHaStampParseFails;
+
+    /**
      * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
      *
-     * v419/3.4：撤牌判据从「值相等」改为 HA 的 last_changed——
-     * 时间戳晚于本地写入（含 1s 时钟容差）= 命令生效后的新值，采纳并撤牌；
-     * 时间戳明确早于本地写入 = 命令前的旧快照，无论隔多久都丢。
-     * 拿不到时间戳才退回 v418 的值比较 + 30 秒硬上限。
+     * v420/P0：15s 硬上限提到最前面，两种时间戳分支都兜底——
+     * 只要 HA 一直不确认（无映射 / 下发失败 / 实体不更新），牌到点必撤，
+     * 杜绝「牌永挂 → 用户第二次点开关被 4.4 当对账拦掉」。
      */
     private static boolean staleEcho(String did, String key, Object haValue, long haChanged) {
         if (did == null || key == null) return false;
         String slot = did + "|" + key;
         EchoGuard g = sLocalWrites.get(slot);
         if (g == null) return false;
-        if (haChanged > 0L && haChanged >= g.createdAt - 1000L) {
-            sLocalWrites.remove(slot, g);   // 命令生效后的新值：采纳
-            return false;
-        }
-        if (haChanged > 0L) return true;    // 明确早于命令：旧快照，丢
-        // 无时间戳：退回 v418 值比较 + 30 秒硬上限
-        if (sameValue(g.value, haValue)) {
+        // 硬上限：无论有没有时间戳，超龄即撤牌
+        if (System.currentTimeMillis() - g.createdAt > ECHO_GUARD_MAX_MS) {
             sLocalWrites.remove(slot, g);
             return false;
         }
-        if (System.currentTimeMillis() - g.createdAt > ECHO_GUARD_MAX_MS) {
+        if (haChanged > 0L) {
+            if (haChanged >= g.createdAt - 1000L) {
+                sLocalWrites.remove(slot, g);   // 命令生效后的新值：采纳
+                return false;
+            }
+            return true;                        // 明确早于命令：旧快照，丢
+        }
+        // 无时间戳：退回 v418 值比较
+        if (sameValue(g.value, haValue)) {
             sLocalWrites.remove(slot, g);
             return false;
         }
         return true;
     }
 
+    /** v420/P0：只有配置了 HA 映射的设备才立牌/参与对账拦截；纯模拟设备永不拦。*/
+    private static boolean hasHaMapping(String did, String key) {
+        if (did == null) return false;
+        SimDevice dev = device(did);
+        if (dev == null || dev.extra == null) return false;
+        if (ruleFor(dev, key) != null) return true;
+        String eid = dev.extra.get(K_ENTITY);
+        return eid != null && !eid.trim().isEmpty();
+    }
+
     /** v419/4.4：当前是否有一个「用户刚写、HA 尚未确认」的意图值；没有牌返回 null。*/
     public static Object pendingLocalValue(String did, String key) {
         if (did == null || key == null) return null;
+        if (!hasHaMapping(did, key)) return null;
         EchoGuard g = sLocalWrites.get(did + "|" + key);
         return g == null ? null : g.value;
     }
@@ -646,6 +700,7 @@ public final class HaBridge {
                         if (!r.caseMap.isEmpty()) {
                             java.util.List<Case> cases = casesOf(r.caseMap);
                             Object miVal = null;
+                            JSONObject hitState = null;
                             for (Case c : cases) {
                                 JSONObject cs = byId.get(c.entity);
                                 if (cs == null) continue;
@@ -653,11 +708,12 @@ public final class HaBridge {
                                 Boolean b = asBoolean(cv);
                                 if (b != null && b) {
                                     try { miVal = Integer.valueOf(c.miValue); } catch (Exception ignored) { }
+                                    hitState = cs;   // v420/P2：时间戳取命中的 case 实体，不是规则主实体
                                     break;
                                 }
                             }
                             if (miVal == null) continue;
-                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal, haChangedMs(state))) continue;
+                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal, haChangedMs(hitState))) continue;
                             changed++;
                             changedDids.add(dev.did);
                             continue;
@@ -673,7 +729,9 @@ public final class HaBridge {
                             double n = ((Number) value).doubleValue() / r.numScale - r.numOffset;
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
-                        if (!applyRemoteSafe(ctx, dev, r.prop, value, haChangedMs(state))) continue;
+                        // v420/P1：读 attributes 的规则看 last_updated，读 state 的看 last_changed
+                        long stamp = (!r.attr.isEmpty()) ? haUpdatedMs(state) : haChangedMs(state);
+                        if (!applyRemoteSafe(ctx, dev, r.prop, value, stamp)) continue;
                         // v405：HA 侧切模式也重置风速；电源规则（带 off）在方法内部跳过
                         if (!r.enumMap.isEmpty()) resetFanOnModeChange(ctx, dev, r, value);
                         changed++;
@@ -689,7 +747,10 @@ public final class HaBridge {
                     if (value == null) continue;
                     String key = dev.extra.get(K_PROP);
                     if (key == null || key.trim().isEmpty()) key = "2:1";
-                    if (!applyRemoteSafe(ctx, dev, key.trim(), value, haChangedMs(state))) continue;
+                    String oldAttr = dev.extra.get(K_ATTR);
+                    long oldStamp = (oldAttr != null && !oldAttr.trim().isEmpty())
+                            ? haUpdatedMs(state) : haChangedMs(state);
+                    if (!applyRemoteSafe(ctx, dev, key.trim(), value, oldStamp)) continue;
                     changed++;
                     changedDids.add(dev.did);
                 }
@@ -767,8 +828,8 @@ public final class HaBridge {
      */
     public static void onPropertyWritten(final Context ctx, final String did, final int siid, final int piid, final Object value) {
         final String slot = did + "|" + siid + ":" + piid;
-        // v362：本地值先立牌，接下来几秒 HA 回传的旧值不许覆盖它。
-        markLocalWrite(did, siid + ":" + piid, value);
+        // v420/P0：立牌从这里移到 onPropertyWrittenNow 的真正下发处——
+        // 无 HA 规则 / 下发失败 / 设备开关关的早退路径不再留下永不失效的牌。
         Integer prev = sWriteGen.get(slot);
         final int gen = prev == null ? 1 : prev + 1;
         sWriteGen.put(slot, gen);
@@ -794,13 +855,15 @@ public final class HaBridge {
 
     /** 真正的下发实现（合并窗口结束后调用）。*/
     private static void onPropertyWrittenNow(Context ctx, String did, int siid, int piid, Object value) {
+        final String key = siid + ":" + piid;
+        // v420/P0：进来先撤旧牌（上次写入可能残留），下面只有真正下发时才重新立牌。
+        clearLocalWrite(did, key);
         reloadConfigIfChanged();
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
         // v382：HA 开关关掉 = 这台设备不再往 HA 写
         if (!isDeviceSwitchOn(dev)) return;
-        final String key = siid + ":" + piid;
         final String model = dev.model;
 
         // 优先用 haMap 里匹配该属性的规则；没配 haMap 才回退到旧的单映射字段
@@ -843,11 +906,19 @@ public final class HaBridge {
             numScale = 1d;
         }
 
+        // v420/P0：确认有映射且实体 ID 有效，才在这里真正立牌——
+        // 早退路径（ready 失败 / 无映射 / 设备开关关 / eid 空）都不会留下牌。
+        markLocalWrite(did, key, value);
+
         // 按值分发：米家模式整数 → 打开对应 HA 实体、关闭组内其余实体（互斥）。
         // 必须放在 bool 判断之前，否则米家值 0（自动）会被误判成「关」。
         if (!caseMap.isEmpty() && value instanceof Number) {
             String miVal = String.valueOf(Math.round(((Number) value).doubleValue()));
             java.util.List<Case> cases = casesOf(caseMap);
+            if (cases.isEmpty()) {
+                clearLocalWrite(did, key);
+                return;
+            }
             Case hit = null;
             for (Case c : cases) if (c.miValue.equals(miVal)) { hit = c; break; }
             if (hit != null) {
@@ -895,6 +966,7 @@ public final class HaBridge {
             try {
                 payload.put("entity_id", eid.trim());
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(service.trim(), payload, ctx, did, model, key);
@@ -906,10 +978,12 @@ public final class HaBridge {
             String haVal = haEnum(enumMap, value);
             if (haVal == null) {
                 Log.v(TAG + " 枚举值未在 enumMap 中，跳过 " + did + " " + key + " value=" + value);
+                clearLocalWrite(did, key);
                 return;
             }
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
                 Log.v(TAG + " 枚举属性未配置 numService/numAttr，跳过 " + did + " " + key);
+                clearLocalWrite(did, key);
                 return;
             }
             JSONObject payload = new JSONObject();
@@ -917,6 +991,7 @@ public final class HaBridge {
                 payload.put("entity_id", eid.trim());
                 payload.put(numAttr.trim(), haVal);
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
@@ -928,6 +1003,7 @@ public final class HaBridge {
         if (value instanceof Number) {
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
                 Log.v(TAG + " 数值属性未配置 numService/numAttr，跳过 " + did + " " + key);
+                clearLocalWrite(did, key);
                 return;
             }
             // 数值换算：米家值先乘 scale 再加 offset（音量 31*0.01=0.31；EQ 3*2=6）
@@ -938,6 +1014,7 @@ public final class HaBridge {
                 payload.put("entity_id", eid.trim());
                 payload.put(numAttr.trim(), out);
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
