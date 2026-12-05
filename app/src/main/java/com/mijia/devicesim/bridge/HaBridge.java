@@ -296,6 +296,10 @@ public final class HaBridge {
     /** 配置指纹：app 配置优先，没配时才看 ha.json；变了才重载。*/
     private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
+    /** v414：HA 连续失败次数，用于指数退避（3/10/30/60s）；成功或配置变更即清零。*/
+    private static volatile int sFailStreak;
+    /** v414：上次失败摘要；相同失败不重复记流水，避免 200 条诊断窗口被同一失败刷满。*/
+    private static volatile String sLastFailOutcome;
     private static volatile boolean sInited;
     private static volatile boolean sPollLogged;
     /** v361：同一个 HA 拉取只允许一个在飞，避免前台+返回首页两个触发点并发打 HA。*/
@@ -379,6 +383,7 @@ public final class HaBridge {
                     "base=" + sBaseUrl + " fromApp=" + fromApp + " ready=" + (sEnabled && sBaseUrl != null && sBaseUrl.length() > 0),
                     0L, "ha-config-reload");
             sLastPoll = 0L;
+            markHaOk(); // v414：配置重载（含 HA 地址变更）后清零旧退避，避免带着旧失败状态空等
         } catch (Throwable t) {
             sEnabled = false;
             Log.e(TAG + " HA 配置载入失败，同步关闭", t);
@@ -398,12 +403,44 @@ public final class HaBridge {
      * MIUI killing the module process.
      */
     public static void pollThrottled(final Context ctx) {
+        // v414/6.6：节流判断前移到 reload 之前 —— 设备列表 getter 每次都会调这里，
+        // 原来的顺序等于每次 getter 都先做一次配置指纹重载判定，1.5s 节流形同虚设。
+        long now = System.currentTimeMillis();
+        if (now - sLastPoll < effectivePollGap()) return;
         reloadConfigIfChanged();
         if (!ready()) return;
-        long now = System.currentTimeMillis();
-        if (now - sLastPoll < sPollMs) return;
         sLastPoll = now;
         doPoll(ctx, "poll", false);
+    }
+
+    /**
+     * v414/3.2：HA 离线指数退避。连续失败时把轮询间隔从 1.5s 拉到 3/10/30/60s，
+     * 避免 HA 挂掉期间每 1.5s 空打一次、并把诊断流水刷满同一条失败。
+     * 成功一次即清零恢复常速；manual 入口（refreshNow）不查这个，仍可立即同步。
+     */
+    private static long effectivePollGap() {
+        if (sFailStreak <= 0) return sPollMs;
+        long[] steps = {3000L, 10000L, 30000L, 60000L};
+        int i = sFailStreak - 1;
+        if (i >= steps.length) i = steps.length - 1;
+        return Math.max(sPollMs, steps[i]);
+    }
+
+    /** 失败计数 +1；返回 true = 失败摘要变化（调用方此时才记一条流水，同错不刷屏）。*/
+    private static boolean markHaFail(String outcome) {
+        sFailStreak++;
+        if (!outcome.equals(sLastFailOutcome)) {
+            sLastFailOutcome = outcome;
+            Log.w(TAG + " HA 连续失败 " + sFailStreak + " 次: " + outcome);
+            return true;
+        }
+        return false;
+    }
+
+    /** 拉取成功：清零退避与失败摘要，恢复常速。*/
+    private static void markHaOk() {
+        sFailStreak = 0;
+        sLastFailOutcome = null;
     }
 
     /**
@@ -526,11 +563,13 @@ public final class HaBridge {
             int code = conn.getResponseCode();
             if (code != 200) {
                 Log.w(TAG + " GET /api/states -> " + code);
-                recordHa(ctx, null, "", "GET /api/states", "HTTP " + code, 0L);
+                String outcome = "HTTP " + code;
+                if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
                 return -1;
             }
             String body = readAll(conn.getInputStream());
             JSONArray states = new JSONArray(body);
+            markHaOk(); // v414：成功一次即清零退避，HA 恢复后立刻回到常速
             if (!sPollLogged) {
                 sPollLogged = true;
                 recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
@@ -624,7 +663,8 @@ public final class HaBridge {
             return changed;
         } catch (Throwable t) {
             Log.e(TAG + " 拉取 HA 状态失败", t);
-            recordHa(ctx, null, "", "GET /api/states", "异常 " + brief(t), 0L);
+            String outcome = "异常 " + brief(t);
+            if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
             return -1;
         } finally {
             close(conn);

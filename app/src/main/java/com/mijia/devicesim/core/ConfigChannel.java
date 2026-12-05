@@ -243,7 +243,13 @@ public final class ConfigChannel {
     }
 
     public static boolean writeState(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_STATE, null, json);
+        boolean ok = providerPut(ctx, Consts.CALL_PUT_STATE, null, json);
+        // v414/2.5.4：读写对称。readStateWithSource 在 Provider 不可用时回退镜像，
+        // 旧版 writeState 只写 Provider、不写镜像 —— MIUI 拦掉 Provider 后回退读到的
+        // 是上一份旧快照，面板卡在旧值。写成功即同步落一份镜像，让回退路径也拿到最新值。
+        // 镜像写入失败不影响返回值：Provider 仍是真源，镜像只是兜底。
+        if (ok) mirrorWrite(ctx, Consts.MIRROR_STATE, json);
+        return ok;
     }
 
     /**
