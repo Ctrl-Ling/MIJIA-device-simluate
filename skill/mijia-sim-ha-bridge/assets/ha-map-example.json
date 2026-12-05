@@ -1,0 +1,22 @@
+[
+  {
+    "prop": "2:1",
+    "entity": "light.living_room",
+    "on": "light.turn_on",
+    "off": "light.turn_off"
+  },
+  {
+    "prop": "2:2",
+    "entity": "light.living_room",
+    "attr": "brightness",
+    "numService": "light.turn_on",
+    "numAttr": "brightness",
+    "numScale": 2.55
+  },
+  {
+    "prop": "2:4",
+    "entity": "climate.bedroom",
+    "attr": "hvac_mode",
+    "enumMap": "2:cool,3:dry,4:fan_only,5:heat,6:auto"
+  }
+]

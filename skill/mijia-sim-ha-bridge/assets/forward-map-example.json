@@ -1,0 +1,24 @@
+[
+  {
+    "from": "2:1",
+    "to": "2:1",
+    "kind": "property"
+  },
+  {
+    "from": "2:3",
+    "to": "3:1",
+    "kind": "action"
+  },
+  {
+    "from": "2:5",
+    "value": "1",
+    "toAction": "5:1",
+    "toDid": "1000000001",
+    "args": [
+      {
+        "name": "key",
+        "value": 1
+      }
+    ]
+  }
+]
