@@ -1,5 +1,50 @@
 [
   {
+    "label": "v427",
+    "date": "2026-12-06",
+    "items": [
+      "【优化】延迟挂点从主线程改到专用后台线程 mijia-hook-defer（优先级降一档）：v425 的 1.2 秒只是排队，实际执行仍在主线程，诊断包里延迟组从 1.3 秒拖到 5.06 秒，正压着米家自己加载首屏。",
+      "【优化】HostApiProbe / RnProviderProbe / RnBridgeProbe 三个要反射铺开几百个方法的诊断探针，单独后置到首帧后 8 秒。",
+      "【实测】同步挂点安装耗时 126–154ms（三份诊断包 154/128/126ms），延迟组从 5.06 秒降到 1.2 秒量级；首次打开、冷启动、退出详情页上滑三处均有可感知好转。"
+    ]
+  },
+  {
+    "label": "v426",
+    "date": "2026-12-06",
+    "items": [
+      "【优化】设备卡片刷新改 150ms 合并（sRefreshPending + 主线程 postDelayed），正文逻辑移入 refreshAllNow，消除退出详情页上滑时同一帧多次全表刷新造成的顿感。"
+    ]
+  },
+  {
+    "label": "v425",
+    "date": "2026-12-06",
+    "items": [
+      "【优化】25 个页面级挂点（场景、探针、BLE/门锁/扫描页）改为首帧后 1200ms 安装，首屏只留列表/属性/卡片这条链。",
+      "【优化】配置读取加 800ms 未命中退避：三路全空后窗口内不再打 Provider，只走内存镜像。",
+      "【优化】HomeWant 与房间名缓存由 cfg 引用比较改为 stamp(cfg) 指纹比较，避免同内容新对象导致反复失效。",
+      "【实测】切家庭 getDids 660ms/69ms，getAllDids 0–4ms，matches 降到 255–300，FALLBACK_UNAVAILABLE 消失。"
+    ]
+  },
+  {
+    "label": "v424",
+    "date": "2026-12-06",
+    "items": [
+      "【优化】真设备链路延迟启动：restoreRealDevsFromDisk / refreshRealDevsFamily / maybeRescanAfterRestart 从 install() 同步执行改为首帧后 3 秒进 mijia-realdev 线程。",
+      "【优化】did 名单变化改 1.5 秒防抖，APPEND_HOME_DIDS 增加 cachedHomeDids 与房间名 2 秒缓存，不再每次变化都整表重算 106 台真设备。",
+      "【优化】新增 core/Toasts 统一提示出口：单提示位替换、1.5 秒同文去重、过程态（正在…/请稍候）不弹、超 22 字截断，替换 11 个文件约百处 Toast.makeText。",
+      "【实测】切家庭窗口 getDids 3418→2702/1267/706ms，matches 21555→10515。"
+    ]
+  },
+  {
+    "label": "v423",
+    "date": "2026-12-06",
+    "items": [
+      "【优化】CallLog 落盘从调用方 Looper（多为米家主线程）移到专用 mijia-calllog-flush 线程，单待执行任务合并、GET 流水按 did|key 1 秒去重。",
+      "【优化】DeviceStateStore 的 400ms 落盘与状态重载统一进 mijia-state-io 单线程，改为锁外读+解析、锁内整表替换，sWriteSeq 防止旧快照回盖。",
+      "【优化】DeviceBeanMirror.refreshAll 回到主线程提交；慢事件打 PERF calllog-flush / PERF state-reload 便于诊断包定位。"
+    ]
+  },
+  {
     "label": "v422",
     "date": "2026-12-05",
     "items": [
