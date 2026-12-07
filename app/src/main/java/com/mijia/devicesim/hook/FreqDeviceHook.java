@@ -151,8 +151,7 @@ public final class FreqDeviceHook {
                 List<Object> want = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d,
-                            DeviceListHook.specOf(d), DeviceListHook.stamp(cfg));
+                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d, DeviceListHook.stamp(cfg));
                     if (bean != null) want.add(bean);
                 }
                 if (want.isEmpty()) return;

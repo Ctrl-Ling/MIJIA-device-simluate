@@ -641,9 +641,9 @@ public final class DeviceListHook {
     /** 按调用方声明的返回类型决定造 Device 还是 DeviceStat。*/
     static Object beanFor(Class<?> want, SimDevice d, SimConfig cfg) {
         if (want != null && want.getName().equals(DeviceBeanFactory.CL_DEVICE_STAT)) {
-            return DeviceBeanFactory.deviceStatFor(context(), d, specOf(d), stamp(cfg));
+            return DeviceBeanFactory.deviceStatFor(context(), d, stamp(cfg));
         }
-        return DeviceBeanFactory.deviceFor(context(), d, specOf(d), stamp(cfg));
+        return DeviceBeanFactory.deviceFor(context(), d, stamp(cfg));
     }
 
     /** 按 did 取设备：假 did 直接给假对象，真 did 原样放行。*/
@@ -700,7 +700,7 @@ public final class DeviceListHook {
                 List<Object> kids = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!parentDid.equals(d.parentDid)) continue;
-                    Object bean = DeviceBeanFactory.deviceFor(context(), d, specOf(d), stamp(cfg));
+                    Object bean = DeviceBeanFactory.deviceFor(context(), d, stamp(cfg));
                     if (bean != null) kids.add(bean);
                 }
                 if (kids.isEmpty()) return;
@@ -1111,7 +1111,7 @@ public final class DeviceListHook {
                 List<Object> stats = new ArrayList<>();
                 List<String> statsDids = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
-                    Object s = DeviceBeanFactory.deviceStatFor(context(), d, specOf(d), stamp(cfg));
+                    Object s = DeviceBeanFactory.deviceStatFor(context(), d, stamp(cfg));
                     if (s != null) {
                         stats.add(s);
                         statsDids.add(d.did);
@@ -1150,7 +1150,7 @@ public final class DeviceListHook {
                 List<Object> stats = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!models.contains(d.model)) continue;
-                    Object s = DeviceBeanFactory.deviceStatFor(context(), d, specOf(d), stamp(cfg));
+                    Object s = DeviceBeanFactory.deviceStatFor(context(), d, stamp(cfg));
                     if (s != null) stats.add(s);
                 }
                 if (stats.isEmpty()) return;

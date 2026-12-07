@@ -171,15 +171,38 @@ public final class HookUtil {
     }
 
     /** 反射调用一个静态/实例方法，失败返回 null。*/
+    /** 已解析的方法（含「确认没有」的否定结果）：列表每一行都要读几个字段，别再每次 getDeclaredMethod。*/
+    private static final java.util.Map<String, Object> sMethodCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Object MISSING = new Object();
+
     public static Object invokeQuiet(Object receiver, Class<?> clazz, String methodName, Class<?>[] paramTypes, Object... args) {
         try {
-            Method m = clazz.getDeclaredMethod(methodName, paramTypes);
-            m.setAccessible(true);
+            Method m = resolve(clazz, methodName, paramTypes);
+            if (m == null) return null;
             return m.invoke(receiver, args);
         } catch (Throwable t) {
             Log.v("反射调用失败 " + clazz.getName() + "#" + methodName + ": " + shortMsg(t));
             return null;
         }
+    }
+
+    private static Method resolve(Class<?> clazz, String name, Class<?>[] paramTypes) {
+        StringBuilder k = new StringBuilder(clazz.getName()).append('#').append(name).append('(');
+        if (paramTypes != null) for (Class<?> pt : paramTypes) k.append(pt == null ? "null" : pt.getName()).append(',');
+        String key = k.append(')').toString();
+        Object hit = sMethodCache.get(key);
+        if (hit == null) {
+            Method m = null;
+            try {
+                m = clazz.getDeclaredMethod(name, paramTypes);
+                m.setAccessible(true);
+            } catch (Throwable t) {
+                m = null;   // 不存在或不可访问：照样记下来，别每次都抛一次
+            }
+            sMethodCache.put(key, m == null ? MISSING : m);
+            return m;
+        }
+        return hit == MISSING ? null : (Method) hit;
     }
 
     /** 系统 API（Instrumentation / Application）挂不上时单独记一条，便于定位。*/

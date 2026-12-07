@@ -121,8 +121,7 @@ public final class HomeRoomDeviceHook {
                             ? d.roomId.equals(roomId)
                             : wantRoom.equals(normalize(Consts.effectiveRoom(d.roomName)));
                     if (!hit) continue;
-                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d,
-                            DeviceListHook.specOf(d), DeviceListHook.stamp(cfg));
+                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d, DeviceListHook.stamp(cfg));
                     if (bean != null) want.add(bean);
                 }
                 if (want.isEmpty()) return;

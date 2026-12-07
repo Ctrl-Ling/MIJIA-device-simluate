@@ -9,6 +9,7 @@ import android.content.Context;
 import android.os.Bundle;
 
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
@@ -80,6 +81,21 @@ public final class DeviceBeanFactory {
         }
     }
 
+    /**
+     * 不带 spec 的重载：spec 只在「缓存未命中、真要造对象」时才去取。
+     *
+     * <p>以前调用方写的是 {@code deviceFor(ctx, d, specOf(d), stamp)} —— Java 先算实参再进方法，
+     * 于是缓存命中也白跑一次 spec 查找：命中时是纯浪费，未命中时是「跨进程查 Provider + 读 asset」，
+     * 而设备列表 getter 每帧都会走到这里。
+     */
+    public static Object deviceFor(Context ctx, SimDevice cfg, int configStamp) {
+        return deviceFor(ctx, cfg, null, configStamp);
+    }
+
+    public static Object deviceStatFor(Context ctx, SimDevice cfg, int configStamp) {
+        return deviceStatFor(ctx, cfg, null, configStamp);
+    }
+
     /** 一个 did 一台假设备对应的 Device 对象（同一次配置里必须复用同一实例，米家按引用比较）。*/
     public static Object deviceFor(Context ctx, SimDevice cfg, MiotSpec spec, int configStamp) {
         if (cfg == null || sDeviceClass == null) return null;
@@ -87,9 +103,10 @@ public final class DeviceBeanFactory {
             Integer stamp = sDeviceStamp.get(cfg.did);
             Object cached = sDeviceCache.get(cfg.did);
             if (cached != null && stamp != null && stamp == configStamp) {
-                ensureIcon(cached, ctx, cfg);   // 首轮 assets 没就绪时，这里补上设备图
+                ensureIcon(cached, ctx, cfg);   // 首轮 assets 没就绪时，这里补上设备图（补过一次就不再进）
                 return cached;
             }
+            if (spec == null) spec = SpecRepository.forModelOnline(ctx, cfg.model);  // 只在真要造对象时取
             Object built = buildDevice(ctx, cfg, spec);
             if (built != null) {
                 sDeviceCache.put(cfg.did, built);
@@ -105,9 +122,10 @@ public final class DeviceBeanFactory {
             Integer stamp = sStatStamp.get(cfg.did);
             Object cached = sStatCache.get(cfg.did);
             if (cached != null && stamp != null && stamp == configStamp) {
-                ensureIcon(cached, ctx, cfg);   // 首轮 assets 没就绪时，这里补上设备图
+                ensureIcon(cached, ctx, cfg);   // 首轮 assets 没就绪时，这里补上设备图（补过一次就不再进）
                 return cached;
             }
+            if (spec == null) spec = SpecRepository.forModelOnline(ctx, cfg.model);  // 只在真要造对象时取
             Object built = buildDeviceStat(ctx, cfg, spec);
             if (built != null) {
                 sStatCache.put(cfg.did, built);
@@ -261,13 +279,20 @@ public final class DeviceBeanFactory {
      * 占位图。这里按型号从米家自带的产品目录里取 {@code icon_real} 填上，形状与真设备
      * 一致（真设备的 devPicInfo 一般是 null，所以这里不写它，免得变成另一条分支）。
      */
+    /** 每个 did 只补一次图标：补过之后命中缓存就直接返回，不再做字段反射。*/
+    private static final java.util.Set<String> sIconDone = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     static void ensureIcon(Object bean, Context ctx, SimDevice cfg) {
         if (bean == null || cfg == null) return;
+        // 按 did+型号 记「补过」：型号改了要重新补，不能拿旧型号的标记挡住。
+        String key = cfg.did == null ? null : cfg.did + '|' + (cfg.model == null ? "" : cfg.model);
+        if (key != null && sIconDone.contains(key)) return;
         try {
             String url = MijiaIcons.iconFor(ctx, cfg.model);
-            if (url == null) return;
+            if (url == null) return;   // 目录还没就绪或这个型号没有图：不记标记，下次再试（只是一次查表）
             setIfPresent(bean, "icon", url);
             setIfPresent(bean, "deviceIconReal", url);
+            if (key != null) sIconDone.add(key);
             synchronized (sIconLogged) {
                 if (sIconLogged.add(cfg.model)) {
                     Log.d("设备图已补: " + cfg.model + " → " + url);

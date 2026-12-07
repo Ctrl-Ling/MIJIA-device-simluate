@@ -48,28 +48,38 @@ public final class SpecRepository {
         return forModel(ctx, model, true);
     }
 
+    /** 本地确认没有 / 解析失败的型号：直接短路，不再读盘、不再发下载。*/
+    private static final java.util.Set<String> sMissing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 已经为这个型号试过在线取一次：失败后别在热路径上反复发请求。*/
+    private static final java.util.Set<String> sFetchTried = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static MiotSpec forModel(Context ctx, String model, boolean allowFetch) {
         if (model == null || model.isEmpty()) return null;
         MiotSpec cached = sCache.get(model);
         if (cached != null) return cached;
+        // 负缓存：本地确认没有、或解析不出来的型号，别每次都重走「跨进程查 Provider + 读 asset」。
+        // 设备列表 getter 每帧都调 specOf()，一次没取到就会变成每帧一次 IPC。
+        if (sMissing.contains(model)) return null;
         String json = loadJson(ctx, model);
         if (json == null) {
-            if (allowFetch) {
+            if (allowFetch && sFetchTried.add(model)) {
                 // 本地真没有：去官方库取一份真的。异步、同型号只跑一次；
                 // 取不到就继续按缺失处理（页面空白也比假控件诚实），下次再打开会用取到的那份。
                 SpecFetcher.fetchForModel(ctx, model, null);
             }
+            sMissing.add(model);
             return null;
         }
         try {
             MiotSpec spec = new MiotSpec(new JSONObject(json));
             if (!spec.isValid()) {
-                Log.w("spec 没有 services，按无效处理: " + model);
+                if (sMissing.add(model)) Log.w("spec 没有 services，按无效处理: " + model);
                 return null;
             }
             sCache.put(model, spec);
             return spec;
         } catch (Throwable t) {
+            sMissing.add(model);
             Log.e("spec 解析失败 " + model, t);
             return null;
         }
@@ -77,11 +87,18 @@ public final class SpecRepository {
 
     public static void clearCache() {
         sCache.clear();
+        sMissing.clear();
+        sFetchTried.clear();
     }
 
     /** 某个型号的 spec 变了（在线取到 / 重新导入 / 删除），丢掉它的缓存。*/
     public static void invalidate(String model) {
-        if (model != null) sCache.remove(model);
+        if (model == null) return;
+        sCache.remove(model);
+        // 新版本到了 / 重新导入了 / 被删了：负缓存和「试过下载」的标记一起作废，
+        // 否则这台型号会一直被当成「本地没有」。
+        sMissing.remove(model);
+        sFetchTried.remove(model);
     }
 
     /** 本地有没有该型号自己的 spec（只看本地，不触发联网）。*/
