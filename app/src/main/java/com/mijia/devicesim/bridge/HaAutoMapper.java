@@ -309,7 +309,8 @@ public final class HaAutoMapper {
             Proposal p = new Proposal(fan.key(), e.id, nameOf(fan));
             p.title = "风速";
             JSONArray fanModes = a.optJSONArray("fan_modes");
-            if (fanModes != null && fanModes.length() > 0) {
+            boolean numericModes = isNumericModes(fanModes);
+            if (fanModes != null && fanModes.length() > 0 && !numericModes) {
                 p.numService = "climate.set_fan_mode";
                 p.numAttr = "fan_mode";
                 p.detail = "读 attributes.fan_mode，下发 climate.set_fan_mode(fan_mode)";
@@ -320,10 +321,24 @@ public final class HaAutoMapper {
                 } else {
                     fillSlots(p, fan, fanModes, Kind.FAN);
                 }
+            } else if (numericModes || hasPercentFan(a)) {
+                // HA 侧风速是 0-100 的百分比档（fan_modes 里全是 "0".."100" 这种数字，
+                // 或实体声明了百分比调速），而米家是 0-7 这种固定挡位：
+                // 第 i 挡折算成 i*100/N，双向取最近档。见 fillLevelPercentSlots。
+                p.numService = "climate.set_fan_mode";
+                p.numAttr = "fan_mode";
+                if (isWideRange(fan)) {
+                    // 两边都是连续量：直接 1:1 透传，不折算不吸附
+                    p.attr = "fan_mode";
+                    p.detail = "HA 与米家都是 0-100 连续调速，1:1 直接透传 attributes.fan_mode";
+                } else {
+                    fillGearPercentSlots(p, fan, fanModes);
+                }
             } else {
                 p.supported = false;
                 p.status = Status.UNSUPPORTED;
-                p.warning = "HA 实体没有 fan_modes；如果它是 fan 实体，请改选 fan.xxx 生成百分比映射";
+                p.warning = "HA 实体既没有 fan_modes、也没有百分比调速（supported_features 无风速位）；"
+                        + "如果它其实是 fan 实体，请改选 fan.xxx 生成百分比映射";
             }
             out.add(p);
         }
@@ -654,9 +669,12 @@ public final class HaAutoMapper {
             }
             Slot s = new Slot(mi, labelOf(v));
             String label = canonical(s.miLabel);
-            if (mi == 0 || label.contains("自动") || label.equals("auto")
+            if (label.contains("自动") || label.equals("auto")
                     || label.contains("关") || label.equals("off")
-                    || label.contains("空") || label.contains("停")) {
+                    || label.contains("空") || label.contains("停")
+                    || (mi == 0 && label.isEmpty())) {
+                // 注意：不能因为 mi==0 就一律当自动档 —— 中央空调的 0 档常是最低风，
+                // 硬丢掉会让 8 档只剩 7 个点。只有标签明说是自动/关才跳过。
                 // 自动/关不是挡位，不占百分比，留给电源或预设模式
                 s.ignored = true;
                 p.slots.add(s);
@@ -755,6 +773,121 @@ public final class HaAutoMapper {
                 + n + " 个固定挡位；按比例推断为 " + joinPairs(miVals, ha)
                 + (zeroHa != null ? "，0 档记为 " + zeroHa : "")
                 + "，勾选前请核对";
+    }
+
+    /** HA 的 fan_modes 里是不是一串纯数字（"0".."100" 这种百分比档，而不是 low/medium/high）。*/
+    private static boolean isNumericModes(JSONArray modes) {
+        if (modes == null || modes.length() < 2) return false;
+        int numeric = 0;
+        for (int i = 0; i < modes.length(); i++) {
+            String v = modes.optString(i, "").trim();
+            if (v.isEmpty()) continue;
+            try {
+                Double.parseDouble(v);
+                numeric++;
+            } catch (Exception ignored) {
+            }
+        }
+        return numeric >= modes.length() * 3 / 4;   // 四分之三以上是数字就按百分比档处理
+    }
+
+    /** climate 实体是否声明了百分比风速（部分集成不给 fan_modes，只靠 attributes.percentage）。*/
+    private static boolean hasPercentFan(JSONObject a) {
+        if (a == null) return false;
+        if (a.has("percentage") || a.has("percentage_step")) return true;
+        // climate 域的 FAN_MODE 是 bit3（8）；bit0 是 TARGET_TEMPERATURE，不能用它判风速
+        return (a.optInt("supported_features", 0) & 8) != 0 && a.has("fan_mode");
+    }
+
+    /**
+     * 米家固定挡位 ↔ HA 百分比档（0-100）的折算。
+     *
+     * <p>场景就是中央空调：米家 3:2 是 1..7 共 7 个挡，HA 侧风扇速度是 0-100。
+     * 第 i 挡落到 {@code i*100/N}（7 挡 → 14/28/43/57/71/86/100），双向取最近档。
+     *
+     * <p>和 {@link #fillLevelPercentSlots} 的区别：那边是「HA 只要百分比服务、任意值都收」，
+     * 可以直接写自造的 33/66/100；这里 HA 的 fan_modes 是枚举列表，
+     * {@code set_fan_mode} 只接受列表里存在的值，所以每个落点必须从候选里挑最近的，
+     * 不能硬塞 43 给一个只有 0/25/50/75/100 五档的实体。
+     */
+    private static void fillGearPercentSlots(Proposal p, MiotSpec.Prop prop, JSONArray haValues) {
+        java.util.List<Double> cand = new ArrayList<Double>();
+        java.util.List<String> candRaw = new ArrayList<String>();
+        if (haValues != null) {
+            for (int i = 0; i < haValues.length(); i++) {
+                String raw = haValues.optString(i, "").trim();
+                if (raw.isEmpty()) continue;
+                try {
+                    cand.add(Double.parseDouble(raw));
+                    candRaw.add(raw);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        java.util.Collections.sort(cand);
+
+        List<Slot> gears = new ArrayList<Slot>();
+        for (MiotSpec.ValueUnit v : prop.valueList) {
+            int mi;
+            try {
+                mi = Integer.parseInt(String.valueOf(v.value).trim());
+            } catch (Exception ex) {
+                continue;
+            }
+            Slot s = new Slot(mi, labelOf(v));
+            String label = canonical(s.miLabel);
+            if (label.contains("自动") || label.equals("auto")
+                    || label.contains("关") || label.equals("off")
+                    || label.contains("空") || label.contains("停")) {
+                s.ignored = true;      // 自动/关不是挡位，不占百分比
+            } else {
+                gears.add(s);
+            }
+            s.options.addAll(candRaw);
+            p.slots.add(s);
+        }
+        int n = gears.size();
+        if (n == 0) {
+            p.supported = false;
+            p.status = Status.UNSUPPORTED;
+            p.warning = "米家风速属性没有可用的固定挡位";
+            return;
+        }
+        StringBuilder pairs = new StringBuilder();
+        for (int i = 1; i <= n; i++) {
+            double ideal = i * 100d / n;
+            Slot s = gears.get(i - 1);
+            String ha;
+            if (cand.isEmpty()) {
+                ha = String.valueOf((long) Math.round(ideal));
+            } else {
+                int best = 0;
+                double diff = Double.MAX_VALUE;
+                for (int c = 0; c < cand.size(); c++) {
+                    double d = Math.abs(cand.get(c) - ideal);
+                    if (d < diff) {
+                        diff = d;
+                        best = c;
+                    }
+                }
+                ha = candRaw.get(best);
+            }
+            s.ha = ha;
+            s.inferred = true;
+            if (pairs.length() > 0) pairs.append('/');
+            pairs.append(s.mi).append(':').append(ha);
+        }
+        p.attr = "fan_mode";
+        p.round = true;
+        p.status = Status.NEEDS_CHOICE;
+        p.detail = "HA 是 0-100 百分比档，米家是 " + n + " 个固定挡位；"
+                + "HA→米家按最近百分比反查挡位，米家→HA 下发 climate.set_fan_mode(fan_mode) 百分比";
+        p.warning = "按 i*100/N 折算为 " + pairs + "，勾选前请核对"
+                + (cand.isEmpty() ? ""
+                : "（落点取 HA fan_modes 里最近的值"
+                + (cand.size() < n ? "；HA 只有 " + cand.size() + " 个百分比值，米家 " + n
+                + " 档会合并成 " + cand.size() + " 个实际档位" : "")
+                + "）");
     }
 
     /** 米家风速是宽量程（0-100 这类无极值），按挡位补槽没有意义，要走区间折算。*/

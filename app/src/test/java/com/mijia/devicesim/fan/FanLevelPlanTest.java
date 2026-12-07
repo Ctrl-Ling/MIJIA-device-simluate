@@ -83,7 +83,21 @@ public class FanLevelPlanTest {
         assertTrue(FanLevelPlan.isAutoOrOff("关"));
         assertTrue(FanLevelPlan.isAutoOrOff(""));
         assertFalse(FanLevelPlan.isAutoOrOff("低速"));
-        assertTrue(FanLevelPlan.isAutoSlot(0, "静音"));
+        // 中央空调 0 档是最低风（标签「静音」），不能当自动档丢掉，否则 8 档只剩 7 个点
+        assertFalse(FanLevelPlan.isAutoSlot(0, "静音"));
+        assertFalse(FanLevelPlan.isAutoSlot(0, "0档"));
+        assertTrue(FanLevelPlan.isAutoSlot(0, ""));      // 标签为空时才按惯例当自动/关
+        assertTrue(FanLevelPlan.isAutoSlot(0, "Auto"));
+        assertTrue(FanLevelPlan.isAutoSlot(5, "关闭"));
         assertFalse(FanLevelPlan.isAutoSlot(1, "低速"));
+    }
+    @Test
+    public void sevenGearsThreeLevels_lowTwoMidTwoHighThree() {
+        // 7 档 3 档：边界 floor(7/3)=2、floor(14/3)=4 → 2/2/3。
+        // 与 8 档的 2/3/3 同一套边界算法（8 档时命中手写配置：1-2 low / 3-5 medium / 6-8 high）
+        int[] want = {0, 0, 1, 1, 2, 2, 2};
+        for (int i = 0; i < 7; i++) {
+            assertEquals("gear " + (i + 1), want[i], FanLevelPlan.bucket(i, 7, 3));
+        }
     }
 }

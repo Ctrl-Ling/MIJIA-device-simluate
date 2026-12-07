@@ -37,9 +37,16 @@ public final class FanLevelPlan {
                 || c.equals("关闭") || c.equals("关机");
     }
 
-    /** 米家挡位是不是「自动/关闭」档（0 挡按惯例是自动风）。*/
+    /**
+     * 米家挡位是不是「自动/关闭」档。
+     *
+     * <p>只认标签（自动/关/空/停），不硬认 {@code mi == 0}：中央空调的 0 挡常是最低风，
+     * 一律当自动档会让 8 档只剩 7 个点参与均分，档位整体偏一档。
+     * 只有标签为空且值确实是 0 时，才按惯例当成自动/关。
+     */
     public static boolean isAutoSlot(int mi, String label) {
-        return mi == 0 || isAutoOrOff(label);
+        if (label != null && !label.trim().isEmpty()) return isAutoOrOff(label);
+        return mi == 0;
     }
 
     /** HA 侧真正可均分的挡位（去掉自动/关闭/开）。*/
