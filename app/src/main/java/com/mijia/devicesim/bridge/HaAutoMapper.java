@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-07 19:25:36 +08:00
+ * Last Modified At: 2026-12-07 20:12:11 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -41,10 +41,39 @@ public final class HaAutoMapper {
     private HaAutoMapper() {
     }
 
+    /** 候选映射的确认状态。*/
+    public enum Status {
+        /** spec 与 HA 能力一一对应，可直接用。*/
+        OK,
+        /** 枚举有缺口 / 档位靠推断 / 需要换实体，必须用户确认。*/
+        NEEDS_CHOICE,
+        /** HA 完全没这个能力，只展示原因。*/
+        UNSUPPORTED
+    }
+
+    /** 枚举对照表的一行：米家值 ↔ HA 值。*/
+    public static final class Slot {
+        public final int mi;
+        public final String miLabel;
+        /** 该实体中可作为映射目标的 HA 值（hvac_modes / fan_modes / ...）。*/
+        public final List<String> options = new ArrayList<String>();
+        /** 当前选中的 HA 值；空串表示未选。*/
+        public String ha = "";
+        public boolean ignored;
+        /** 这个 HA 值是推断出来的，不是从 spec 文本直接匹配到的。*/
+        public boolean inferred;
+
+        Slot(int mi, String miLabel) {
+            this.mi = mi;
+            this.miLabel = miLabel == null ? "" : miLabel;
+        }
+    }
+
     /** 一条候选映射。字段为空表示不写进 JSON。*/
     public static final class Proposal {
         public final String prop;
-        public final String entity;
+        /** 源实体；设定湿度这类需要换实体的场景会在确认时被改掉。*/
+        public String entity;
         public final String propName;
         public String attr = "";
         public String on = "";
@@ -54,10 +83,19 @@ public final class HaAutoMapper {
         public String enumMap = "";
         public double numScale = 1d;
         public double numOffset = 0d;
+        /** 挡位↔百分比折算：enumMap 双向对不上时取最近一档（写 enumRound=true）。*/
+        public boolean round;
         /** 只读同步规则：没有下发服务，米家侧改动不回 HA。*/
         public boolean readOnly;
         /** false = 能力对不上/缺字段，界面默认不勾选，只展示原因。*/
         public boolean supported = true;
+        public Status status = Status.OK;
+        /** 枚举对照表；非空时 enumMap 由用户在界面上选完后生成。*/
+        public final List<Slot> slots = new ArrayList<Slot>();
+        /** HA 侧多出来、米家没有对应值的枚举（只提示，不写进规则）。*/
+        public final List<String> extraHa = new ArrayList<String>();
+        /** 需要用户另选实体（如设定湿度不在 climate 上）。*/
+        public boolean needsEntity;
         public String title = "";
         public String detail = "";
         public String warning = "";
@@ -66,6 +104,17 @@ public final class HaAutoMapper {
             this.prop = prop;
             this.entity = entity;
             this.propName = propName == null ? "" : propName;
+        }
+
+        /** 用对照表生成 "米家值:HA值,..."；全部忽略时返回空串。*/
+        public String enumMapOfSlots() {
+            StringBuilder sb = new StringBuilder();
+            for (Slot s : slots) {
+                if (s.ignored || s.ha == null || s.ha.trim().isEmpty()) continue;
+                if (sb.length() > 0) sb.append(',');
+                sb.append(s.mi).append(':').append(s.ha.trim());
+            }
+            return sb.toString();
         }
 
         public JSONObject toJson() throws Exception {
@@ -77,7 +126,10 @@ public final class HaAutoMapper {
             if (!off.isEmpty()) o.put("off", off);
             if (!numService.isEmpty()) o.put("numService", numService);
             if (!numAttr.isEmpty()) o.put("numAttr", numAttr);
-            if (!enumMap.isEmpty()) o.put("enumMap", enumMap);
+            String enums = enumMap;
+            if (!slots.isEmpty()) enums = enumMapOfSlots();
+            if (!enums.isEmpty()) o.put("enumMap", enums);
+            if (round && !enums.isEmpty()) o.put("enumRound", "true");
             if (numScale != 1d) o.put("numScale", numScale);
             if (numOffset != 0d) o.put("numOffset", numOffset);
             if (!readOnly) o.put("read", "true");
@@ -95,7 +147,8 @@ public final class HaAutoMapper {
             } else {
                 sb.append("主状态 state");
             }
-            if (!on.isEmpty() || !numService.isEmpty()) {
+            if (!slots.isEmpty()) sb.append("  ／  按下方对照表（" + slots.size() + " 档）");
+            else if (!on.isEmpty() || !numService.isEmpty()) {
                 sb.append("  ／ 下发 ");
                 if (!on.isEmpty()) sb.append(on).append(" / ").append(off);
                 else sb.append(numService).append('(').append(numAttr).append(')');
@@ -107,7 +160,7 @@ public final class HaAutoMapper {
     /** 米家属性的语义分类。*/
     private enum Kind {
         POWER, BRIGHTNESS, COLOR_TEMP, MODE, TARGET_TEMP, FAN, SWING,
-        POSITION, VOLUME, TEMPERATURE, HUMIDITY, BATTERY, PM25, CO2, OTHER
+        POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, OTHER
     }
 
     /* ---------- 入口 ---------- */
@@ -172,10 +225,15 @@ public final class HaAutoMapper {
         if (bright != null) {
             Proposal p = new Proposal(bright.key(), e.id, nameOf(bright));
             p.title = "亮度";
-            p.attr = "brightness_pct";
             p.numService = "light.turn_on";
             p.numAttr = "brightness_pct";
-            p.detail = "HA→米家读 attributes.brightness_pct（0-100%）；米家→HA 用 light.turn_on 下发百分比";
+            if (bright.hasValueList()) {
+                // 米家亮度是几档、HA 是无极百分比：按挡位折算，待用户确认
+                fillLevelPercentSlots(p, bright, "brightness_pct");
+            } else {
+                p.attr = "brightness_pct";
+                p.detail = "HA→米家读 attributes.brightness_pct（0-100%）；米家→HA 用 light.turn_on 下发百分比";
+            }
             if (!supportsBrightness) {
                 p.supported = false;
                 p.warning = "HA 实体只支持开关，没有亮度能力";
@@ -224,13 +282,7 @@ public final class HaAutoMapper {
             p.numService = "climate.set_hvac_mode";
             p.numAttr = "hvac_mode";
             p.detail = "读 HA 主状态（hvac mode），下发 climate.set_hvac_mode(hvac_mode)";
-            EnumResult er = enumMap(mode, hvacModes);
-            p.enumMap = er.map;
-            p.warning = er.warning();
-            if (er.matched == 0) {
-                p.supported = false;
-                p.warning = "米家模式值与 HA hvac_modes 对不上，需要手工写 enumMap";
-            }
+            fillSlots(p, mode, hvacModes, Kind.MODE);
             out.add(p);
         }
 
@@ -258,15 +310,10 @@ public final class HaAutoMapper {
                 p.numService = "climate.set_fan_mode";
                 p.numAttr = "fan_mode";
                 p.detail = "读 attributes.fan_mode，下发 climate.set_fan_mode(fan_mode)";
-                EnumResult er = enumMap(fan, fanModes);
-                p.enumMap = er.map;
-                p.warning = er.warning();
-                if (er.matched == 0) {
-                    p.supported = false;
-                    p.warning = "米家风速值与 HA fan_modes 对不上，需要手工写 enumMap";
-                }
+                fillSlots(p, fan, fanModes, Kind.FAN);
             } else {
                 p.supported = false;
+                p.status = Status.UNSUPPORTED;
                 p.warning = "HA 实体没有 fan_modes；如果它是 fan 实体，请改选 fan.xxx 生成百分比映射";
             }
             out.add(p);
@@ -281,22 +328,18 @@ public final class HaAutoMapper {
                 p.numService = "climate.set_swing_mode";
                 p.numAttr = "swing_mode";
                 p.detail = "读 attributes.swing_mode，下发 climate.set_swing_mode(swing_mode)";
-                EnumResult er = enumMap(swing, swings);
-                p.enumMap = er.map;
-                p.warning = er.warning();
-                if (er.matched == 0) {
-                    p.supported = false;
-                    p.warning = "米家摆风值与 HA swing_modes 对不上，需要手工写 enumMap";
-                }
+                fillSlots(p, swing, swings, Kind.SWING);
             } else if (swing.isBool()) {
                 // 布尔摆风只能走 set_swing_mode(swing_mode=on/off)，但米家布尔值下发
                 // 走的是 on/off 服务（只带 entity_id），没有 numAttr 的入口，
                 // 自动规则生成不了正确的下发，标成需手工配置。
                 p.supported = false;
+                p.status = Status.UNSUPPORTED;
                 p.warning = "米家摆风是布尔属性，自动规则无法下发；请在 haMap 里手工配 "
                         + "numService=climate.set_swing_mode、numAttr=swing_mode、enumMap=1:on,0:off";
             } else {
                 p.supported = false;
+                p.status = Status.UNSUPPORTED;
                 p.warning = "HA 实体没有 swing_modes";
             }
             out.add(p);
@@ -309,6 +352,18 @@ public final class HaAutoMapper {
             p.attr = "current_temperature";
             p.readOnly = true;
             p.detail = "只把 HA 的 current_temperature 回写到米家只读温度属性，米家侧改动不回 HA";
+            out.add(p);
+        }
+
+        // 设定湿度：HA 的 climate 实体一般只有 current_humidity，没有“目标湿度”能力。
+        // 这里不能拿当前湿度顶替，必须让用户另选一个 number/sensor 实体。
+        MiotSpec.Prop targetHum = take(spec, Kind.TARGET_HUMIDITY, true, used);
+        if (targetHum != null) {
+            Proposal p = new Proposal(targetHum.key(), e.id, nameOf(targetHum));
+            p.title = "设定湿度";
+            p.status = Status.NEEDS_CHOICE;
+            p.needsEntity = true;
+            p.detail = "HA 空调实体没有设定湿度能力，点「选择实体」挑一个 number/sensor 实体作为目标湿度来源";
             out.add(p);
         }
 
@@ -351,27 +406,37 @@ public final class HaAutoMapper {
         if (fan == null) fan = take(spec, Kind.MODE, true, used);
         if (fan == null) return;
 
+        boolean hasPresets = presets != null && presets.length() > 0;
+        boolean seePercent = e.attrs.has("percentage") || e.attrs.has("percentage_step")
+                || (e.attrs.optInt("supported_features", 0) & 1) != 0;
+
         Proposal p = new Proposal(fan.key(), e.id, nameOf(fan));
         p.title = "风速";
-        if (fan.hasValueList() && presets != null && presets.length() > 0) {
+        if (fan.hasValueList() && hasPresets) {
             p.numService = "fan.set_preset_mode";
             p.numAttr = "preset_mode";
             p.detail = "读 attributes.preset_mode，下发 fan.set_preset_mode(preset_mode)";
-            EnumResult er = enumMap(fan, presets);
-            p.enumMap = er.map;
-            p.warning = er.warning();
-            if (er.matched == 0) {
-                p.supported = false;
-                p.warning = "米家风速枚举与 HA preset_modes 对不上，需要手工写 enumMap";
+            fillSlots(p, fan, presets, Kind.FAN);
+        } else if (fan.hasValueList()) {
+            // 米家固定挡位 vs HA 无极百分比：按 i×100/N 折算成 33/66/100 这类挡位
+            p.numService = "fan.set_percentage";
+            p.numAttr = "percentage";
+            fillLevelPercentSlots(p, fan, "percentage");
+            if (!seePercent) {
+                p.warning = p.warning.isEmpty()
+                        ? "HA 风扇没显示 percentage/supported_features，若下发失败说明它不支持调速"
+                        : p.warning + "；HA 风扇没显示调速能力，若下发失败说明它不支持调速";
             }
-        } else if (!fan.hasValueList()) {
+        } else if (hasPresets) {
+            // 米家无极风速 vs HA 预设挡位：把预设按区间折算成米家百分比
+            p.numService = "fan.set_preset_mode";
+            p.numAttr = "preset_mode";
+            fillRangeEnumSlots(p, fan, presets, "preset_mode");
+        } else {
             p.attr = "percentage";
             p.numService = "fan.set_percentage";
             p.numAttr = "percentage";
             p.detail = "HA→米家读 attributes.percentage；米家→HA 下发 fan.set_percentage(percentage)";
-        } else {
-            p.supported = false;
-            p.warning = "HA 实体没有 preset_modes；米家风速是枚举，暂时对不上";
         }
         out.add(p);
     }
@@ -474,53 +539,289 @@ public final class HaAutoMapper {
         return sb.toString();
     }
 
-    private static final class EnumResult {
-        String map = "";
-        int matched;
-        int total;
-        String warning() {
-            if (total == 0) return "";
-            if (matched == 0) return "枚举值全部对不上";
-            if (matched < total) return "有 " + (total - matched) + " 个枚举值未自动匹配，请核对";
-            return "";
-        }
-    }
-
-    /** spec 的 value-list ↔ HA 枚举数组，按中英文同义词归一后生成 "米家值:HA字符串,..."。*/
-    private static EnumResult enumMap(MiotSpec.Prop prop, JSONArray haValues) {
-        EnumResult r = new EnumResult();
-        if (prop == null || !prop.hasValueList()) return r;
-        r.total = prop.valueList.size();
-        if (haValues == null || haValues.length() == 0) return r;
-        StringBuilder sb = new StringBuilder();
-        Set<Integer> usedMi = new HashSet<>();
-        for (int i = 0; i < haValues.length(); i++) {
-            String hv = haValues.optString(i, "").trim();
-            if (hv.isEmpty()) continue;
-            String hc = canonical(hv);
-            for (MiotSpec.ValueUnit v : prop.valueList) {
-                int mi;
-                try {
-                    mi = Integer.parseInt(String.valueOf(v.value).trim());
-                } catch (Exception ex) {
-                    continue;
-                }
-                if (usedMi.contains(mi)) continue;
-                String text = (v.comment == null ? "" : v.comment) + " "
-                        + (v.description == null ? "" : v.description);
-                String tf = canonical(text);
-                if (tf.isEmpty()) continue;   // 没有中文名可对，别拿空串乱匹配
-                if (tf.contains(hc) || hc.contains(tf)) {
-                    if (sb.length() > 0) sb.append(',');
-                    sb.append(mi).append(':').append(hv);
-                    usedMi.add(mi);
-                    r.matched++;
-                    break;
-                }
+    /**
+     * 给枚举属性生成逐值对照表：每个米家 value-list 项一行，
+     * 能按名称对上的直接选中；对不上的用推断值并标 inferred，等用户确认。
+     */
+    private static void fillSlots(Proposal p, MiotSpec.Prop prop, JSONArray haValues, Kind kind) {
+        List<String> ha = new ArrayList<String>();
+        Set<String> seen = new HashSet<String>();
+        if (haValues != null) {
+            for (int i = 0; i < haValues.length(); i++) {
+                String hv = haValues.optString(i, "").trim();
+                if (hv.isEmpty() || !seen.add(hv.toLowerCase(Locale.ROOT))) continue;
+                ha.add(hv);
             }
         }
-        r.map = sb.toString();
-        return r;
+        Set<String> usedHa = new HashSet<String>();
+        List<Slot> missing = new ArrayList<Slot>();
+        for (MiotSpec.ValueUnit v : prop.valueList) {
+            int mi;
+            try {
+                mi = Integer.parseInt(String.valueOf(v.value).trim());
+            } catch (Exception ex) {
+                continue;
+            }
+            Slot s = new Slot(mi, labelOf(v));
+            s.options.addAll(ha);
+            String hit = matchHa(s, v, ha);
+            if (hit != null) {
+                s.ha = hit;
+                usedHa.add(hit.toLowerCase(Locale.ROOT));
+            } else {
+                missing.add(s);
+            }
+            p.slots.add(s);
+        }
+
+        boolean anyInferred = false;
+        for (Slot s : missing) {
+            String guess = guessHa(p, s, kind, ha);
+            if (guess != null) {
+                s.ha = guess;
+                s.inferred = true;
+                anyInferred = true;
+            }
+        }
+
+        for (String hv : ha) {
+            if (!usedHa.contains(hv.toLowerCase(Locale.ROOT))) p.extraHa.add(hv);
+        }
+
+        int unfilled = 0;
+        int inferred = 0;
+        for (Slot s : p.slots) {
+            if (s.ha.isEmpty()) unfilled++;
+            else if (s.inferred) inferred++;
+        }
+        if (unfilled > 0 || inferred > 0) p.status = Status.NEEDS_CHOICE;
+        StringBuilder w = new StringBuilder();
+        if (ha.isEmpty()) w.append("HA 实体没有可用的枚举值");
+        if (unfilled > 0) {
+            if (w.length() > 0) w.append("；");
+            w.append("有 ").append(unfilled).append(" 个米家值没自动匹配，请在下表选择（留空=忽略）");
+        }
+        if (inferred > 0) {
+            if (w.length() > 0) w.append("；");
+            w.append(inferred).append(" 个值是推断的，已标「推断」，请核对");
+        }
+        if (!p.extraHa.isEmpty()) {
+            if (w.length() > 0) w.append("；");
+            w.append("HA 还多出 ").append(joinStrings(p.extraHa)).append("，米家没有对应值");
+        }
+        p.warning = w.toString();
+    }
+
+    /**
+     * 米家固定挡位 ↔ HA 0-100 无极百分比。
+     *
+     * <p>第 i 挡按 {@code i*100/N} 折算（3 挡 → 33/66/100，7 挡 → 14/28/…/100），
+     * 自动/关这类非挡位不参与折算；折算值全部标 inferred、整条规则默认不勾选，
+     * 由用户核对后再写进 haMap；写 enumRound=true，运行时双向取最近挡位。
+     */
+    private static void fillLevelPercentSlots(Proposal p, MiotSpec.Prop prop, String haAttr) {
+        List<Slot> gears = new ArrayList<Slot>();
+        for (MiotSpec.ValueUnit v : prop.valueList) {
+            int mi;
+            try {
+                mi = Integer.parseInt(String.valueOf(v.value).trim());
+            } catch (Exception ex) {
+                continue;
+            }
+            Slot s = new Slot(mi, labelOf(v));
+            String label = canonical(s.miLabel);
+            if (mi == 0 || label.contains("自动") || label.equals("auto")
+                    || label.contains("关") || label.equals("off")
+                    || label.contains("空") || label.contains("停")) {
+                // 自动/关不是挡位，不占百分比，留给电源或预设模式
+                s.ignored = true;
+                p.slots.add(s);
+                continue;
+            }
+            gears.add(s);
+            p.slots.add(s);
+        }
+        int n = gears.size();
+        if (n == 0) {
+            p.supported = false;
+            p.status = Status.UNSUPPORTED;
+            p.warning = "米家属性没有可用的固定挡位";
+            return;
+        }
+        List<String> options = new ArrayList<String>();
+        for (int i = 1; i <= n; i++) options.add(String.valueOf(i * 100 / n));
+        for (int i = 0; i < n; i++) {
+            Slot s = gears.get(i);
+            s.options.addAll(options);
+            s.ha = options.get(i);
+            s.inferred = true;
+        }
+        p.attr = haAttr;
+        p.round = true;
+        p.status = Status.NEEDS_CHOICE;
+        p.detail = "HA→米家读 attributes." + haAttr + "；米家→HA 下发 "
+                + p.numService + "(" + p.numAttr + ")，双向按最近挡位取整";
+        p.warning = "HA 是无极调节（0-100），米家是 " + n + " 个固定挡位；推断为 "
+                + joinStrings(options) + "%，勾选前请核对";
+    }
+
+    /**
+     * 米家连续数值 ↔ HA 固定枚举的反向折算：第 i 个 HA 值落在数值区间的 i/N 处，
+     * 例如米家 0-100 分 3 挡 → 33:low / 66:medium / 100:high。
+     */
+    private static void fillRangeEnumSlots(Proposal p, MiotSpec.Prop prop, JSONArray haValues, String haAttr) {
+        List<String> ha = new ArrayList<String>();
+        Set<String> seen = new HashSet<String>();
+        if (haValues != null) {
+            for (int i = 0; i < haValues.length(); i++) {
+                String hv = haValues.optString(i, "").trim();
+                if (hv.isEmpty() || !seen.add(hv.toLowerCase(Locale.ROOT))) continue;
+                ha.add(hv);
+            }
+        }
+        int n = ha.size();
+        if (n == 0) {
+            p.supported = false;
+            p.status = Status.UNSUPPORTED;
+            p.warning = "HA 实体没有可用的枚举值";
+            return;
+        }
+        double min = prop.range != null && prop.range.length > 0 ? prop.range[0] : 0d;
+        double max = prop.range != null && prop.range.length > 1 ? prop.range[1] : 100d;
+        if (max - min < n) {
+            p.supported = false;
+            p.status = Status.UNSUPPORTED;
+            p.warning = "米家取值范围 " + trimNum(min) + "-" + trimNum(max) + " 太窄，分不出 " + n + " 档";
+            return;
+        }
+        List<String> miVals = new ArrayList<String>();
+        for (int i = 1; i <= n; i++) {
+            double v = min + (max - min) * i / n;
+            miVals.add(String.valueOf((long) Math.floor(v + 1e-6)));
+        }
+        for (int i = 0; i < n; i++) {
+            Slot s = new Slot(Integer.parseInt(miVals.get(i)), miVals.get(i));
+            s.options.addAll(ha);
+            s.ha = ha.get(i);
+            s.inferred = true;
+            p.slots.add(s);
+        }
+        p.attr = haAttr;
+        p.round = true;
+        p.status = Status.NEEDS_CHOICE;
+        p.detail = "HA→米家读 attributes." + haAttr + "；米家→HA 下发 "
+                + p.numService + "(" + p.numAttr + ")，双向按最近值取整";
+        p.warning = "米家是无极数值（" + trimNum(min) + "-" + trimNum(max) + "），HA 是 "
+                + n + " 个固定挡位；推断为 " + joinPairs(miVals, ha) + "，勾选前请核对";
+    }
+
+    private static String trimNum(double d) {
+        return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(d);
+    }
+
+    private static String joinPairs(List<String> miVals, List<String> ha) {
+        StringBuilder sb = new StringBuilder();
+        int n = Math.min(miVals.size(), ha.size());
+        for (int i = 0; i < n; i++) {
+            if (sb.length() > 0) sb.append('/');
+            sb.append(miVals.get(i)).append(':').append(ha.get(i));
+        }
+        return sb.toString();
+    }
+
+    /** 一个米家值可能同时有 comment / description / 数字值，三者都拿来跟 HA 值对。*/    private static String matchHa(Slot s, MiotSpec.ValueUnit v, List<String> ha) {
+        List<String> tokens = new ArrayList<String>();
+        addToken(tokens, v.comment);
+        addToken(tokens, v.description);
+        addToken(tokens, String.valueOf(v.value));
+        for (String hv : ha) {
+            String hc = canonical(hv);
+            if (hc.isEmpty()) continue;
+            for (String token : tokens) {
+                String tf = canonical(token);
+                if (tf.isEmpty()) continue;
+                if (tf.equals(hc) || tf.contains(hc) || hc.contains(tf)) return hv;
+            }
+        }
+        return null;
+    }
+
+    private static void addToken(List<String> tokens, String s) {
+        if (s == null) return;
+        String t = s.trim();
+        if (!t.isEmpty() && !tokens.contains(t)) tokens.add(t);
+    }
+
+    /**
+     * 对不上时的推断：
+     * <ul>
+     *   <li>风机档位按名次三等分到 low / medium / high；</li>
+     *   <li>“空模式/关”推断成 off，“自动”推断成 auto。</li>
+     * </ul>
+     * 推断值一律标 inferred，界面默认不勾选整条规则。
+     */
+    private static String guessHa(Proposal p, Slot s, Kind kind, List<String> ha) {
+        if (kind == Kind.FAN) {
+            String g = guessFanLevel(p, s, ha);
+            if (g != null) return g;
+        }
+        String label = canonical(s.miLabel);
+        if (label.contains("空") || label.contains("关") || label.equals("off")) {
+            String off = findOption(ha, "off");
+            if (off != null) return off;
+        }
+        if (label.contains("自动") || label.equals("auto")) {
+            String auto = findOption(ha, "auto");
+            if (auto != null) return auto;
+        }
+        return null;
+    }
+
+    /** 档位均分：按 spec 顺序（排除自动档）把 1..N 档分到 HA 的 low/medium/high。*/
+    private static String guessFanLevel(Proposal p, Slot s, List<String> ha) {
+        String low = findOption(ha, "low");
+        String medium = findOption(ha, "medium");
+        String high = findOption(ha, "high");
+        if (low == null || medium == null || high == null) return null;
+        int index = -1;
+        int count = 0;
+        for (Slot each : p.slots) {
+            if (isAutoSlot(each)) continue;
+            if (each == s) index = count;
+            count++;
+        }
+        if (index < 0 || count == 0) return null;
+        int bucket = Math.min(2, index * 3 / count);
+        return bucket == 0 ? low : bucket == 1 ? medium : high;
+    }
+
+    private static boolean isAutoSlot(Slot s) {
+        String label = canonical(s.miLabel);
+        return s.mi == 0 || label.contains("自动") || label.equals("auto");
+    }
+
+    private static String findOption(List<String> ha, String token) {
+        for (String hv : ha) if (token.equals(canonical(hv))) return hv;
+        // medium / mid 都认
+        if ("medium".equals(token)) {
+            for (String hv : ha) if ("mid".equals(canonical(hv))) return hv;
+        }
+        return null;
+    }
+
+    private static String labelOf(MiotSpec.ValueUnit v) {
+        if (v.comment != null && !v.comment.trim().isEmpty()) return v.comment.trim();
+        if (v.description != null && !v.description.trim().isEmpty()) return v.description.trim();
+        return String.valueOf(v.value);
+    }
+
+    private static String joinStrings(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : list) {
+            if (sb.length() > 0) sb.append("/");
+            sb.append(s);
+        }
+        return sb.toString();
     }
 
     /** 枚举同义词归一：中英文、常见写法都落到同一个 token。*/
@@ -545,6 +846,8 @@ public final class HaAutoMapper {
             case "dry":
                 return "dry";
             case "送风":
+            case "风扇":
+            case "风扇模式":
             case "fan":
             case "fanon":
                 return "fanonly";
@@ -621,6 +924,9 @@ public final class HaAutoMapper {
         if (slug.contains("position") || text.contains("开合") || text.contains("位置")) return Kind.POSITION;
         if (slug.contains("volume") || text.contains("音量")) return Kind.VOLUME;
         if (slug.contains("temperature") || text.contains("温度")) return Kind.TEMPERATURE;
+        if (slug.contains("target-humidity") || text.contains("设定湿度") || text.contains("目标湿度")) {
+            return Kind.TARGET_HUMIDITY;
+        }
         if (slug.contains("humidity") || text.contains("湿度")) return Kind.HUMIDITY;
         if (slug.contains("battery") || text.contains("电量") || text.contains("电池")) return Kind.BATTERY;
         if (slug.contains("pm2") || text.contains("pm2")) return Kind.PM25;

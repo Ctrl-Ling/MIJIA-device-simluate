@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-07 19:25:36 +08:00
+ * Last Modified At: 2026-12-07 20:12:11 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -815,7 +815,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         showAux.setOnCheckedChangeListener((v, checked) -> refill.run());
         lv.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= shown.size()) return;
-            showProposalDialog(field, spec, shown.get(position));
+            showProposalDialog(field, spec, shown.get(position), all);
             dlg.dismiss();
         });
         dlg.show();
@@ -841,8 +841,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         ad.notifyDataSetChanged();
     }
 
-    /** ③ 按实体能力生成候选映射，勾选后合并写回 haMap 文本。*/
-    private void showProposalDialog(final EditText field, final MiotSpec spec, final HaEntity entity) {
+    /** ③ 按实体能力生成候选映射；对不上的枚举在弹窗里逐值确认后写回 haMap。*/
+    private void showProposalDialog(final EditText field, final MiotSpec spec,
+                                    final HaEntity entity, final List<HaEntity> allEntities) {
         final List<HaAutoMapper.Proposal> proposals = HaAutoMapper.propose(spec, entity);
         String head = entity.id + "　[" + entity.state + "]"
                 + (entity.capabilitySummary().isEmpty() ? "" : "\n" + entity.capabilitySummary());
@@ -857,6 +858,13 @@ public class DeviceEditActivity extends AppCompatActivity {
             return;
         }
 
+        int needChoice = 0;
+        int unsupported = 0;
+        for (HaAutoMapper.Proposal p : proposals) {
+            if (p.status == HaAutoMapper.Status.NEEDS_CHOICE) needChoice++;
+            else if (p.status == HaAutoMapper.Status.UNSUPPORTED) unsupported++;
+        }
+
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(16), dp(6), dp(16), dp(4));
@@ -867,14 +875,30 @@ public class DeviceEditActivity extends AppCompatActivity {
         headView.setPadding(0, 0, 0, dp(6));
         wrap.addView(headView);
 
+        TextView summary = new TextView(this);
+        summary.setText("共 " + proposals.size() + " 条：已匹配 " + (proposals.size() - needChoice - unsupported)
+                + " · 待确认 " + needChoice + " · 无法映射 " + unsupported);
+        summary.setTextSize(12f);
+        summary.setTextColor(getColor(R.color.ink));
+        summary.setPadding(0, 0, 0, dp(6));
+        wrap.addView(summary);
+
         final List<android.widget.CheckBox> boxes = new ArrayList<android.widget.CheckBox>();
         final List<HaAutoMapper.Proposal> boxed = new ArrayList<HaAutoMapper.Proposal>();
+        final java.util.Map<HaAutoMapper.Proposal, List<android.widget.Spinner>> slotSpinners =
+                new java.util.HashMap<HaAutoMapper.Proposal, List<android.widget.Spinner>>();
+        final java.util.Map<android.widget.Spinner, List<String>> spinnerOptions =
+                new java.util.HashMap<android.widget.Spinner, List<String>>();
+
         for (HaAutoMapper.Proposal p : proposals) {
             android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            cb.setText(p.title + "　" + p.prop + (p.readOnly ? "（只读同步）" : ""));
+            String suffix = p.readOnly ? "（只读同步）" : "";
+            if (p.status == HaAutoMapper.Status.NEEDS_CHOICE) suffix += "（待确认）";
+            if (p.status == HaAutoMapper.Status.UNSUPPORTED) suffix += "（无法映射）";
+            cb.setText(p.title + "　" + p.prop + suffix);
             cb.setTextSize(13f);
-            cb.setChecked(p.supported);
-            cb.setEnabled(p.supported);
+            cb.setChecked(p.status == HaAutoMapper.Status.OK && p.supported);
+            cb.setEnabled(p.supported && !p.needsEntity);
             wrap.addView(cb);
             boxes.add(cb);
             boxed.add(p);
@@ -885,6 +909,56 @@ public class DeviceEditActivity extends AppCompatActivity {
             detail.setTextColor(getColor(R.color.ink_muted));
             detail.setPadding(dp(30), 0, 0, dp(2));
             wrap.addView(detail);
+
+            if (p.needsEntity) {
+                final android.widget.CheckBox fcb = cb;
+                final TextView src = new TextView(this);
+                src.setText("来源实体：未选择");
+                src.setTextSize(11f);
+                src.setTextColor(getColor(R.color.ink));
+                src.setPadding(dp(30), 0, 0, dp(2));
+                wrap.addView(src);
+                Button choose = pillButton("选择实体…");
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                lp.leftMargin = dp(30);
+                lp.bottomMargin = dp(4);
+                wrap.addView(choose, lp);
+                choose.setOnClickListener(v -> chooseSourceEntity(p, allEntities, fcb, src));
+            }
+
+            if (!p.slots.isEmpty() && p.status != HaAutoMapper.Status.OK) {
+                final List<android.widget.Spinner> sps = new ArrayList<android.widget.Spinner>();
+                for (HaAutoMapper.Slot s : p.slots) {
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(30), 0, 0, dp(2));
+                    TextView mi = new TextView(this);
+                    mi.setText(s.mi + "　" + s.miLabel + (s.inferred ? "（推断）" : ""));
+                    mi.setTextSize(12f);
+                    mi.setLayoutParams(new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f));
+                    row.addView(mi);
+                    List<String> opts = new ArrayList<String>();
+                    opts.add("（忽略）");
+                    opts.addAll(s.options);
+                    android.widget.Spinner sp = new android.widget.Spinner(this);
+                    ArrayAdapter<String> sa = new ArrayAdapter<String>(this,
+                            android.R.layout.simple_spinner_item, opts);
+                    sa.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                    sp.setAdapter(sa);
+                    int sel = s.ha.isEmpty() ? 0 : opts.indexOf(s.ha);
+                    sp.setSelection(Math.max(0, sel));
+                    sp.setLayoutParams(new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f));
+                    row.addView(sp);
+                    wrap.addView(row);
+                    sps.add(sp);
+                    spinnerOptions.put(sp, opts);
+                }
+                slotSpinners.put(p, sps);
+            }
             if (!p.warning.isEmpty()) {
                 TextView warn = new TextView(this);
                 warn.setText("⚠ " + p.warning);
@@ -899,26 +973,147 @@ public class DeviceEditActivity extends AppCompatActivity {
         sv.addView(wrap);
 
         new AlertDialog.Builder(this)
-                .setTitle("③ 确认映射（" + proposals.size() + " 条候选）")
+                .setTitle("③ 确认映射（" + needChoice + " 条待确认）")
                 .setView(sv)
                 .setPositiveButton("写入 haMap", (d, w) -> {
                     List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
+                    int skipped = 0;
                     for (int i = 0; i < boxes.size(); i++) {
-                        if (boxes.get(i).isChecked()) chosen.add(boxed.get(i));
+                        if (!boxes.get(i).isChecked()) continue;
+                        HaAutoMapper.Proposal p = boxed.get(i);
+                        if (p.needsEntity) {   // 还没选来源实体，不能写
+                            skipped++;
+                            continue;
+                        }
+                        List<android.widget.Spinner> sps = slotSpinners.get(p);
+                        if (sps != null && !sps.isEmpty()) {
+                            for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
+                                android.widget.Spinner sp = sps.get(j);
+                                HaAutoMapper.Slot s = p.slots.get(j);
+                                List<String> opts = spinnerOptions.get(sp);
+                                int pos = sp.getSelectedItemPosition();
+                                if (opts == null || pos <= 0) {
+                                    s.ignored = true;
+                                    s.ha = "";
+                                } else {
+                                    s.ignored = false;
+                                    s.ha = opts.get(pos);
+                                }
+                            }
+                            // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
+                            if (p.enumMapOfSlots().isEmpty()
+                                    && (!p.numService.isEmpty() || !p.on.isEmpty())) {
+                                skipped++;
+                                continue;
+                            }
+                        }
+                        chosen.add(p);
                     }
                     if (chosen.isEmpty()) {
-                        toast("没有勾选任何映射");
+                        toast(skipped > 0 ? "没有可写入的映射（" + skipped + " 条未确认）" : "没有勾选任何映射");
                         return;
                     }
                     try {
                         field.setText(HaAutoMapper.merge(field.getText().toString(), chosen));
-                        toast("已写入 " + chosen.size() + " 条映射，记得点「保存」");
+                        toast("已写入 " + chosen.size() + " 条映射"
+                                + (skipped > 0 ? "，跳过 " + skipped + " 条未确认" : "")
+                                + "，记得点「保存」");
                     } catch (Throwable t) {
                         toast("生成 haMap 失败：" + t.getMessage());
                     }
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /** 设定湿度这类属性不在 climate 实体上：从已拉到的实体里挑一个 number/sensor。*/
+    private void chooseSourceEntity(final HaAutoMapper.Proposal p, final List<HaEntity> all,
+                                    final android.widget.CheckBox cb, final TextView src) {
+        final List<HaEntity> candidates = new ArrayList<HaEntity>();
+        for (HaEntity e : all) {
+            if (e.hiddenByDefault()) continue;
+            switch (e.domain) {
+                case "number":
+                case "input_number":
+                case "sensor":
+                    candidates.add(e);
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (candidates.isEmpty()) {
+            toast("HA 里没有 number / input_number / sensor 实体可当来源");
+            return;
+        }
+        java.util.Collections.sort(candidates, (a, b) -> a.id.compareToIgnoreCase(b.id));
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(16), dp(6), dp(16), 0);
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("搜实体名，例如 湿度 / humidity");
+        wrap.addView(search);
+        final List<HaEntity> shown = new ArrayList<HaEntity>();
+        final ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1);
+        android.widget.ListView lv = new android.widget.ListView(this);
+        lv.setAdapter(ad);
+        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("选「" + p.title + "」的来源实体")
+                .setView(wrap)
+                .setNegativeButton("取消", null)
+                .create();
+
+        final Runnable refill = new Runnable() {
+            @Override
+            public void run() {
+                String q = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                ad.clear();
+                shown.clear();
+                for (HaEntity e : candidates) {
+                    if (!q.isEmpty() && e.searchText().indexOf(q) < 0) continue;
+                    ad.add(e.displayName() + "　" + e.id
+                            + (e.attrs.has("unit_of_measurement")
+                            ? "　[" + e.attrs.optString("unit_of_measurement") + "]" : ""));
+                    shown.add(e);
+                    if (shown.size() >= 200) break;
+                }
+                ad.notifyDataSetChanged();
+            }
+        };
+        refill.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s1, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s1, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) { refill.run(); }
+        });
+        lv.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= shown.size()) return;
+            HaEntity picked = shown.get(position);
+            p.entity = picked.id;
+            p.attr = "";
+            p.numService = "";
+            p.numAttr = "";
+            p.readOnly = false;
+            if ("number".equals(picked.domain)) {
+                p.numService = "number.set_value";
+                p.numAttr = "value";
+            } else if ("input_number".equals(picked.domain)) {
+                p.numService = "input_number.set_value";
+                p.numAttr = "value";
+            } else if ("sensor".equals(picked.domain)) {
+                p.readOnly = true;   // 传感器只能读
+            }
+            p.needsEntity = false;
+            src.setText("来源实体：" + picked.id + (p.readOnly ? "（只读）" : ""));
+            cb.setEnabled(true);
+            cb.setChecked(true);
+            dlg.dismiss();
+        });
+        dlg.show();
     }
 
     /** 跟 XML 里 @style/Widget.MijiaSim.Button.Pill 一致的药丸按钮：代码构建不能靠 defStyleAttr 指 style。 */

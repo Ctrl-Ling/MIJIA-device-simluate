@@ -6,7 +6,7 @@
  *
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-07 19:25:36 +08:00
+ * Last Modified At: 2026-12-07 20:12:11 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -127,6 +127,8 @@ public final class HaBridge {
         double numOffset = 0d;
         double numScale = 1d;
         boolean read = true;
+        /** 档位 ↔ 百分比这类连续量：精确值对不上时按数值最近的一档取。*/
+        boolean enumRound;
         boolean modeResetFan = true;
         String modeResetFanValue = "";
     }
@@ -157,8 +159,11 @@ public final class HaBridge {
         return out;
     }
 
-    /** 米家整数枚举 → HA 字符串（如 5 → heat）；无映射或找不到返回 null。*/
-    private static String haEnum(String map, Object value) {
+    /**
+     * 米家整数枚举 → HA 字符串（如 5 → heat）；无映射或找不到返回 null。
+     * round=true 时（档位↔百分比）精确值对不上就取米家数字最近的一档。
+     */
+    private static String haEnum(String map, Object value, boolean round) {
         if (map == null || map.isEmpty() || value == null) return null;
         long n;
         if (value instanceof Number) n = Math.round(((Number) value).doubleValue());
@@ -167,25 +172,50 @@ public final class HaBridge {
             catch (Exception e) { return null; }
         }
         String key = String.valueOf(n);
+        String nearest = null;
+        double best = Double.MAX_VALUE;
         for (String pair : map.split(",")) {
             String[] kv = pair.split(":", 2);
-            if (kv.length == 2 && kv[0].trim().equalsIgnoreCase(key)) return kv[1].trim();
+            if (kv.length != 2) continue;
+            if (kv[0].trim().equalsIgnoreCase(key)) return kv[1].trim();
+            if (!round) continue;
+            try {
+                double k = Double.parseDouble(kv[0].trim());
+                double d = Math.abs(k - n);
+                if (d < best) { best = d; nearest = kv[1].trim(); }
+            } catch (Exception ignored) { }
         }
-        return null;
+        return round ? nearest : null;
     }
 
-    /** HA 字符串枚举 → 米家整数（如 heat → 5）；无映射或找不到返回 null。*/
-    private static Integer miEnum(String map, Object value) {
+    /**
+     * HA 字符串枚举 → 米家整数（如 heat → 5）；无映射或找不到返回 null。
+     * round=true 时（档位↔百分比）数值型 HA 值按最近一档取，例如 57% → 50% 对应的档。
+     */
+    private static Integer miEnum(String map, Object value, boolean round) {
         if (map == null || map.isEmpty() || value == null) return null;
         String s = String.valueOf(value).trim();
+        Integer nearest = null;
+        double best = Double.MAX_VALUE;
         for (String pair : map.split(",")) {
             String[] kv = pair.split(":", 2);
-            if (kv.length == 2 && kv[1].trim().equalsIgnoreCase(s)) {
+            if (kv.length != 2) continue;
+            if (kv[1].trim().equalsIgnoreCase(s)) {
                 try { return Integer.valueOf(kv[0].trim()); }
                 catch (Exception ignored) { }
             }
+            if (!round) continue;
+            try {
+                double ha = Double.parseDouble(kv[1].trim());
+                double num = Double.parseDouble(s);
+                double d = Math.abs(ha - num);
+                if (d < best) {
+                    best = d;
+                    nearest = Integer.valueOf(kv[0].trim());
+                }
+            } catch (Exception ignored) { }
         }
-        return null;
+        return round ? nearest : null;
     }
 
     /** 解析设备的 haMap；没有 haMap 时返回空列表，调用方回退到旧的单映射字段。*/
@@ -217,6 +247,7 @@ public final class HaBridge {
                     r.numScale = (sc > 0d && Double.isFinite(sc)) ? sc : 1d;
                 } catch (Throwable ignored) { }
                 r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
+                r.enumRound = "true".equalsIgnoreCase(o.optString("enumRound", "false").trim());
                 r.modeResetFan = !"false".equalsIgnoreCase(o.optString("modeResetFan", "true").trim());
                 r.modeResetFanValue = o.optString("modeResetFanValue", "").trim();
                 if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
@@ -694,7 +725,7 @@ public final class HaBridge {
                         }
                         // 枚举规则：HA 返回的是字符串（如 heat），反查成米家整数（如 5）再写状态机
                         if (!r.enumMap.isEmpty()) {
-                            Integer mi = miEnum(r.enumMap, value);
+                            Integer mi = miEnum(r.enumMap, value, r.enumRound);
                             if (mi == null) continue;
                             value = mi;
                         } else if ((r.numOffset != 0d || r.numScale != 1d) && value instanceof Number) {
@@ -854,6 +885,7 @@ public final class HaBridge {
         final String caseMap;
         final double numOffset;
         final double numScale;
+        final boolean enumRound;
         if (rule != null) {
             eid = rule.entity;
             attr = rule.attr;
@@ -866,6 +898,7 @@ public final class HaBridge {
             caseMap = rule.caseMap;
             numOffset = rule.numOffset;
             numScale = rule.numScale;
+            enumRound = rule.enumRound;
         } else {
             eid = dev.extra.get(K_ENTITY);
             if (eid == null || eid.trim().isEmpty()) return;
@@ -879,6 +912,7 @@ public final class HaBridge {
             caseMap = "";
             numOffset = 0d;
             numScale = 1d;
+            enumRound = false;
         }
 
         // v420/P0：确认有映射且实体 ID 有效，才在这里真正立牌——
@@ -950,7 +984,7 @@ public final class HaBridge {
 
         if (isEnum && value instanceof Number) {
             // 枚举：米家整数 → HA 字符串（如 5 → heat），用 set_hvac_mode 下发字符串
-            String haVal = haEnum(enumMap, value);
+            String haVal = haEnum(enumMap, value, enumRound);
             if (haVal == null) {
                 Log.v(TAG + " 枚举值未在 enumMap 中，跳过 " + did + " " + key + " value=" + value);
                 clearLocalWrite(did, key);
@@ -1020,7 +1054,7 @@ public final class HaBridge {
                 || svc.endsWith("/set_hvac_mode");
         if (!isHvacMode) return;
         // 带 off 映射的是电源规则（2:1），开关机不算模式切换
-        if (miEnum(modeRule.enumMap, "off") != null) return;
+        if (miEnum(modeRule.enumMap, "off", false) != null) return;
 
         String slot = dev.did + "|" + modeRule.prop;
         Object last = sLastModeValue.get(slot);
@@ -1043,7 +1077,7 @@ public final class HaBridge {
         if (!fanRule.modeResetFanValue.isEmpty()) {
             try { autoMi = Integer.valueOf(fanRule.modeResetFanValue); } catch (Exception ignored) { }
         }
-        if (autoMi == null) autoMi = miEnum(fanRule.enumMap, "auto");
+        if (autoMi == null) autoMi = miEnum(fanRule.enumMap, "auto", false);
         if (autoMi == null) {
             Log.v(TAG + " 模式联动跳过：风速规则无 auto 枚举 " + dev.did);
             return;
