@@ -25,7 +25,7 @@ public class FanLevelPlanTest {
 
     @Test
     public void eightGearsThreeLevels_matchHandwrittenMap() {
-        int[] want = {0, 0, 1, 1, 1, 2, 2, 2};   // 1-2 low, 3-5 medium, 6-8 high
+        int[] want = {0, 0, 1, 1, 1, 1, 2, 2};   // 首尾对齐 + 中间均分：2 low / 4 medium / 2 high
         for (int i = 0; i < 8; i++) {
             assertEquals("gear " + (i + 1), want[i], FanLevelPlan.bucket(i, 8, 3));
         }
@@ -54,6 +54,7 @@ public class FanLevelPlanTest {
 
     @Test
     public void fiveGearsThreeLevels_lowOneMidTwoHighTwo() {
+        // 5 档 3 档：i*2/4 → 0, 0.5→1, 1, 1.5→2, 2
         assertEquals(0, FanLevelPlan.bucket(0, 5, 3));
         assertEquals(1, FanLevelPlan.bucket(1, 5, 3));
         assertEquals(1, FanLevelPlan.bucket(2, 5, 3));
@@ -92,10 +93,9 @@ public class FanLevelPlanTest {
         assertFalse(FanLevelPlan.isAutoSlot(1, "低速"));
     }
     @Test
-    public void sevenGearsThreeLevels_lowTwoMidTwoHighThree() {
-        // 7 档 3 档：边界 floor(7/3)=2、floor(14/3)=4 → 2/2/3。
-        // 与 8 档的 2/3/3 同一套边界算法（8 档时命中手写配置：1-2 low / 3-5 medium / 6-8 high）
-        int[] want = {0, 0, 1, 1, 2, 2, 2};
+    public void sevenGearsThreeLevels_lowTwoMidThreeHighTwo() {
+        // 7 档 3 档：i*2/6 四舍五入 → 0,0,1,1,1,2,2
+        int[] want = {0, 0, 1, 1, 1, 2, 2};
         for (int i = 0; i < 7; i++) {
             assertEquals("gear " + (i + 1), want[i], FanLevelPlan.bucket(i, 7, 3));
         }

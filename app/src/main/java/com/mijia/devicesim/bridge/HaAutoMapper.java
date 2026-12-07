@@ -7,6 +7,7 @@ package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.logic.FanLevelPlan;
+import com.mijia.devicesim.logic.GearMap;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -652,14 +653,15 @@ public final class HaAutoMapper {
     }
 
     /**
-     * 米家固定挡位 ↔ HA 0-100 无极百分比。
+     * 收集一个「有序标量」属性的档位：优先 value-list，只有零星几项时按 value-range 补。
      *
-     * <p>第 i 挡按 {@code i*100/N} 折算（3 挡 → 33/66/100，7 挡 → 14/28/…/100），
-     * 自动/关这类非挡位不参与折算；折算值全部标 inferred、整条规则默认不勾选，
-     * 由用户核对后再写进 haMap；写 enumRound=true，运行时双向取最近挡位。
+     * <p>米家同一台设备的 fan-level 可能写成 {@code value-list 1..7}，也可能只写
+     * {@code value-range [1,7,1]}，只看其中一种都会漏挡。补出来的档位标签记作「N档」，
+     * 后面按名次均分/按比例折算都靠名次，标签只作显示。
      */
-    private static void fillLevelPercentSlots(Proposal p, MiotSpec.Prop prop, String haAttr) {
-        List<Slot> gears = new ArrayList<Slot>();
+    private static List<Slot> collectGears(MiotSpec.Prop prop, List<String> options) {
+        List<Slot> all = new ArrayList<Slot>();
+        Set<Integer> listed = new HashSet<Integer>();
         for (MiotSpec.ValueUnit v : prop.valueList) {
             int mi;
             try {
@@ -667,12 +669,44 @@ public final class HaAutoMapper {
             } catch (Exception ex) {
                 continue;
             }
+            listed.add(mi);
             Slot s = new Slot(mi, labelOf(v));
+            s.options.addAll(options);
+            all.add(s);
+        }
+        if (all.size() < 2 && prop.range != null && prop.range.length >= 2) {
+            double min = prop.range[0];
+            double max = prop.range[1];
+            double step = prop.range.length > 2 && prop.range[2] > 0 ? prop.range[2] : 1d;
+            if (max > min && max - min <= 10) {
+                int guard = 0;
+                for (double v = min; v <= max + 1e-6 && guard < 16; v += step, guard++) {
+                    int mi = (int) Math.round(v);
+                    if (listed.contains(mi)) continue;
+                    Slot s = new Slot(mi, mi + "档");
+                    s.options.addAll(options);
+                    all.add(s);
+                }
+            }
+        }
+        return all;
+    }
+
+    /**
+     * 米家固定挡位 ↔ HA 0-100 无极百分比。
+     *
+     * <p>第 i 挡按 {@code i*100/N} 折算（3 挡 → 33/67/100，7 挡 → 14/29/43/57/71/86/100），
+     * 自动/关这类非挡位不参与折算；折算值全部标 inferred、整条规则默认不勾选，
+     * 由用户核对后再写进 haMap；写 enumRound=true，运行时双向取最近挡位。
+     */
+    private static void fillLevelPercentSlots(Proposal p, MiotSpec.Prop prop, String haAttr) {
+        List<Slot> gears = new ArrayList<Slot>();
+        for (Slot s : collectGears(prop, new ArrayList<String>())) {
             String label = canonical(s.miLabel);
             if (label.contains("自动") || label.equals("auto")
                     || label.contains("关") || label.equals("off")
                     || label.contains("空") || label.contains("停")
-                    || (mi == 0 && label.isEmpty())) {
+                    || (s.mi == 0 && label.isEmpty())) {
                 // 注意：不能因为 mi==0 就一律当自动档 —— 中央空调的 0 档常是最低风，
                 // 硬丢掉会让 8 档只剩 7 个点。只有标签明说是自动/关才跳过。
                 // 自动/关不是挡位，不占百分比，留给电源或预设模式
@@ -691,7 +725,7 @@ public final class HaAutoMapper {
             return;
         }
         List<String> options = new ArrayList<String>();
-        for (int i = 1; i <= n; i++) options.add(String.valueOf(i * 100 / n));
+        for (int i = 0; i < n; i++) options.add(String.valueOf(GearMap.toPercent(i, n, true)));
         for (int i = 0; i < n; i++) {
             Slot s = gears.get(i);
             s.options.addAll(options);
@@ -738,7 +772,8 @@ public final class HaAutoMapper {
         }
         List<String> miVals = new ArrayList<String>();
         for (int i = 1; i <= n; i++) {
-            double v = min + (max - min) * i / n;
+            // 0 是「关」，不占档位：第 i 个 HA 档位落在 min + (max-min)*i/n
+            double v = GearMap.toRange(i - 1, n, min, max, true);
             miVals.add(String.valueOf((long) Math.floor(v + 1e-6)));
         }
         // 0 档单独处理：比例段从 1/n 处起算，0 本来不在表里，开了 enumRound 之后
@@ -803,7 +838,7 @@ public final class HaAutoMapper {
      * 米家固定挡位 ↔ HA 百分比档（0-100）的折算。
      *
      * <p>场景就是中央空调：米家 3:2 是 1..7 共 7 个挡，HA 侧风扇速度是 0-100。
-     * 第 i 挡落到 {@code i*100/N}（7 挡 → 14/28/43/57/71/86/100），双向取最近档。
+     * 第 i 挡落到 {@code round(i*100/N)}（7 挡 → 14/29/43/57/71/86/100），双向取最近档。
      *
      * <p>和 {@link #fillLevelPercentSlots} 的区别：那边是「HA 只要百分比服务、任意值都收」，
      * 可以直接写自造的 33/66/100；这里 HA 的 fan_modes 是枚举列表，
@@ -827,14 +862,7 @@ public final class HaAutoMapper {
         java.util.Collections.sort(cand);
 
         List<Slot> gears = new ArrayList<Slot>();
-        for (MiotSpec.ValueUnit v : prop.valueList) {
-            int mi;
-            try {
-                mi = Integer.parseInt(String.valueOf(v.value).trim());
-            } catch (Exception ex) {
-                continue;
-            }
-            Slot s = new Slot(mi, labelOf(v));
+        for (Slot s : collectGears(prop, candRaw)) {
             String label = canonical(s.miLabel);
             if (label.contains("自动") || label.equals("auto")
                     || label.contains("关") || label.equals("off")
@@ -843,7 +871,6 @@ public final class HaAutoMapper {
             } else {
                 gears.add(s);
             }
-            s.options.addAll(candRaw);
             p.slots.add(s);
         }
         int n = gears.size();
@@ -855,7 +882,7 @@ public final class HaAutoMapper {
         }
         StringBuilder pairs = new StringBuilder();
         for (int i = 1; i <= n; i++) {
-            double ideal = i * 100d / n;
+            double ideal = GearMap.toPercent(i - 1, n, true);
             Slot s = gears.get(i - 1);
             String ha;
             if (cand.isEmpty()) {

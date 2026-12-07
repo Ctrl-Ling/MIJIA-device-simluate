@@ -66,17 +66,9 @@ public final class FanLevelPlan {
      */
     public static int bucket(int index, int count, int levelCount) {
         if (count <= 0 || levelCount <= 0) return -1;
-        int i = index;
-        if (i < 0) i = 0;
-        if (i >= count) i = count - 1;
-        int picked = 0;
-        for (int b = 1; b < levelCount; b++) {
-            int boundary = (int) Math.floor(count * (double) b / levelCount);
-            // 挡位比 HA 档位少时（例如 2 挡对 3 档），某些段的边界算出来是 0，
-            // 不能让 index=0 就直接跳过第一档
-            if (boundary <= 0) continue;
-            if (i >= boundary) picked = b;
-        }
-        return Math.min(picked, levelCount - 1);
+        // 统一交给 GearMap：最低档对最低档、最高档对最高档，中间按数量均分。
+        // 这里不再自己按区间切段 —— 同样 8 档对 3 档，切段法是 2/3/3，
+        // 端对齐+均分是 2/4/2，后者才是「首尾对齐、中间平均」的直译。
+        return GearMap.toDiscrete(index, count, levelCount);
     }
 }
