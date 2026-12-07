@@ -63,7 +63,7 @@ public final class DeviceCatalog {
     private static final String MIJIA_PKG = "com.xiaomi.smarthome";
     private static final String MIJIA_ASSET = "device_config/plugin_config_cn-zh_cn";
     /** 点「同步米家目录」后，从手机上重新解析出来的快照存这里，下次启动优先用它。*/
-    private static final String CACHE_FILE = "catalog-synced.bin";
+    static final String CACHE_FILE = "catalog-synced.bin";
     /** 全字段快照（JSONL，一行一个型号）；详情页按型号查，不参与列表加载。*/
     private static final String DETAILS_ASSET = "catalog/details.bin";
     private static final String DETAILS_CACHE = "details-synced.bin";
@@ -405,6 +405,36 @@ public final class DeviceCatalog {
         }
         Collections.sort(cats, (a, b) -> b.count - a.count);
         return new DeviceCatalog(ts, cats);
+    }
+
+    /** 远端目录安装结果：新目录 + 型号数 + 数据时间戳。 */
+    public static final class InstallResult {
+        public final DeviceCatalog catalog;
+        public final int models;
+        public final long ts;
+
+        InstallResult(DeviceCatalog catalog, long ts) {
+            this.catalog = catalog;
+            this.models = catalog.size();
+            this.ts = ts;
+        }
+    }
+
+    /**
+     * 安装一份远端下发的 catalog（gzip JSON，格式与内置 catalog.bin 相同）。
+     * 解析失败直接抛异常，不落盘——半截数据落盘会把型号库弄坏，不如继续用旧的。
+     */
+    public static InstallResult installFromGz(Context ctx, InputStream raw) throws Exception {
+        DeviceCatalog fresh;
+        try (InputStream gz = new GZIPInputStream(raw)) {
+            fresh = parseStream(gz);
+        }
+        long ts = fresh.stamp();
+        writeCache(ctx, ts, fresh.cats());
+        synchronized (DeviceCatalog.class) {
+            sCached = fresh;
+        }
+        return new InstallResult(fresh, ts);
     }
 
     /* ---------- 同步：直接读手机上米家 APK 自带的目录 ---------- */

@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -49,7 +51,9 @@ import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.DeviceHistory;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
@@ -71,6 +75,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -93,6 +98,32 @@ public class MainActivity extends AppCompatActivity {
     private SimConfig cfg;
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
     private String pendingBlankDid;
+    /** 批量操作模式：行改成勾选态，点行不再进编辑。*/
+    private boolean selectionMode = false;
+    private final Set<String> selected = new HashSet<String>();
+    /** 房间视图：列表按 roomName 分组，组标题不可拖。*/
+    private boolean roomView = false;
+    /**
+     * 上一步批量/整组操作的逆操作。批量改房间、批量启停、整组改名都只记"改之前是什么"，
+     * 点一下撤销就原样写回；只保留最近一次，够用且不会让人以为能无限回退。
+     */
+    private BatchUndo lastUndo;
+    /** 一次拖拽开始前的设备顺序；松手时和当前顺序比对，变了就给一条撤销。*/
+    private List<SimDevice> dragStartOrder;
+    /** 搜索输入防抖：连续敲字只重建一次列表（设备多时逐字 notifyDataSetChanged 会掉帧）。*/
+    private final android.os.Handler searchUi =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable searchApply = new Runnable() {
+        @Override
+        public void run() {
+            adapter.reload();
+            updateSearchHit();
+        }
+    };
+    /** 设备库静默检查只在本进程跑一次，回到首页不重复发请求。*/
+    private static boolean catalogChecked;
+    /** 首页搜索词：只在 reload 时过滤，空串表示不过滤。*/
+    private String filter = "";
     /** 顶部三块（状态 / 设备库 / 总开关）是否还摆着；往下翻列表就收起，往上翻再放回来。*/
     private boolean topExpanded = true;
     /** 顶部三块的收/放过渡；正在跑时再触发会先取消旧的，别让两次动画互相抢高度。*/
@@ -193,8 +224,54 @@ public class MainActivity extends AppCompatActivity {
         b.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
         b.btnOpenLibrary.setOnClickListener(v ->
                 startActivity(new Intent(MainActivity.this, ModelLibraryActivity.class)));
+        checkCatalogQuietly();
         b.btnSortName.setOnClickListener(v -> toggleSort(1));
         b.btnSortTime.setOnClickListener(v -> toggleSort(2));
+        b.btnSearch.setOnClickListener(v -> {
+            boolean open = b.searchBox.getVisibility() != View.VISIBLE;
+            b.searchBox.setVisibility(open ? View.VISIBLE : View.GONE);
+            b.btnSearch.setTextColor(ContextCompat.getColor(this, open ? R.color.accent : R.color.ink));
+            if (open) {
+                b.searchBox.requestFocus();
+            } else {
+                b.searchBox.setText("");
+                updateSearchHit();
+            }
+        });
+        b.searchBox.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s1, int a, int b2, int c) { }
+            @Override public void onTextChanged(CharSequence s1, int a, int b2, int c) { }
+            @Override public void afterTextChanged(android.text.Editable e) {
+                filter = e == null ? "" : e.toString().trim();
+                // 150ms 内的连续输入合成一次重建；长度短时体感无差别，设备多时不掉帧
+                searchUi.removeCallbacks(searchApply);
+                searchUi.postDelayed(searchApply, 150L);
+            }
+        });
+        b.btnRoom.setOnClickListener(v -> {
+            roomView = !roomView;
+            b.btnRoom.setTextColor(ContextCompat.getColor(this, roomView ? R.color.accent : R.color.ink));
+            adapter.reload();
+        });
+        b.batchExit.setOnClickListener(v -> exitSelection());
+        b.batchAll.setOnClickListener(v -> {
+            if (cfg == null) return;
+            if (selected.size() == cfg.devices.size()) selected.clear();
+            else for (SimDevice d : cfg.devices) selected.add(d.did);
+            if (selected.isEmpty()) selectionMode = false;
+            refreshBatchBar();
+            adapter.notifyDataSetChanged();
+        });
+        b.batchRoom.setOnClickListener(v -> batchChangeRoom());
+        b.batchOn.setOnClickListener(v -> batchEnable(true));
+        b.batchOff.setOnClickListener(v -> batchEnable(false));
+        b.batchExport.setOnClickListener(v -> batchExport());
+        b.batchDelete.setOnClickListener(v -> batchDelete());
+        b.undoDo.setOnClickListener(v -> doUndo());
+        b.undoClose.setOnClickListener(v -> {
+            lastUndo = null;
+            b.undoBar.setVisibility(View.GONE);
+        });
         updateSortButtons();   // 开局不排序：两颗都是空闲态，列表就是配置里存的原顺序
 
         // 状态块固定展开、不可折叠（v371 起去掉折叠头与顶部留白），无需读展开偏好。
@@ -422,6 +499,7 @@ public class MainActivity extends AppCompatActivity {
         b.deviceCount.setText("注入 " + valid + "/" + cfg.size());
         b.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
         b.emptyHint.setText(getString(R.string.hint_no_device) + (active ? "" : "\n" + getString(R.string.msg_module_inactive)));
+        refreshBatchBar();
     }
 
     /* ---------- 全局开关 ---------- */
@@ -433,10 +511,12 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.label_scan_injection),
                 getString(R.string.label_persist_state),
                 getString(R.string.label_verbose),
+                "诊断探针（排障用，默认开）",
                 "安全密码绕过（账号级，默认关）",
         };
+        final boolean oldProbes = cfg.probesEnabled;
         boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
-                cfg.persistState, cfg.verboseLog, cfg.passwordBypass};
+                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass};
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_more_switches)
                 .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
@@ -446,10 +526,15 @@ public class MainActivity extends AppCompatActivity {
                     cfg.scanInjection = state[2];
                     cfg.persistState = state[3];
                     cfg.verboseLog = state[4];
-                    cfg.passwordBypass = state[5];
+                    cfg.probesEnabled = state[5];
+                    cfg.passwordBypass = state[6];
                     Log.setVerbose(state[4]);
                     // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
                     persist();
+                    // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
+                    if (cfg.probesEnabled != oldProbes) {
+                        toast("诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭") + "，重启米家后生效");
+                    }
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -470,23 +555,16 @@ public class MainActivity extends AppCompatActivity {
         if (com.mijia.devicesim.core.ConfigRepository.requestHaSync(this)) {
             toast("已通知米家进程同步 HA 设备状态");
             refreshStatus();
-            // 结果回读在后台做，回来了用 Toast 补一句
-            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-            final int[] tries = {0};
-            final long issuedAt = System.currentTimeMillis();
-            h.postDelayed(new Runnable() {
+            // 结果回读共用等待函数；菜单入口只补一句 Toast，超时静默（理由见等待函数注释）
+            awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
                 @Override
-                public void run() {
-                    tries[0]++;
-                    String hit = findRefreshEntry(issuedAt);
+                public void onDone(String hit) {
                     if (hit != null) {
                         toast("同步完成：" + hit);
                         refreshStatus();
-                    } else if (tries[0] < 8) {
-                        h.postDelayed(this, 800L);
                     }
                 }
-            }, 800L);
+            });
         } else {
             toast("投递失败：模块 Provider 不可达");
         }
@@ -648,25 +726,48 @@ public class MainActivity extends AppCompatActivity {
      * 等它下次起来由 HaSyncWatchdog 消费（那时这句提示就过期了，所以超时文案要中性）。
      */
     private void awaitHaSyncResult(final TextView out) {
+        awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
+            @Override
+            public void onDone(String hit) {
+                if (hit != null) {
+                    out.setText("同步完成：" + hit);
+                    out.setTextColor(0xFF2E7D32);
+                    refreshStatus();
+                } else {
+                    out.setText("已投递请求，但没等到米家进程的回应。"
+                            + "确认米家正在运行（可点首页「打开米家」），"
+                            + "它会在这之后自动完成这次同步。");
+                    out.setTextColor(0xFFB26A00);
+                }
+            }
+        });
+    }
+
+    /** 手动同步结果回调：hit 为结果文案，null 表示超时未等到回应。 */
+    private interface HaSyncResultCallback {
+        void onDone(String hit);
+    }
+
+    /**
+     * v410 / T5：两处手动同步（菜单 Toast 入口 + 对话框 TextView 入口）共用的等待函数。
+     * 每 800ms 读一次流水，最多 8 次（约 6 秒），找到结果或超时都只回调一次。
+     * 轮询与回调都在主线程 Handler 上（findRefreshEntry 是轻量的 Provider 读），
+     * UI 回写留在主线程；两个入口超时行为不同——菜单静默、对话框显示提示——由回调各自决定。
+     */
+    private void awaitHaSync(final long issuedAt, final HaSyncResultCallback cb) {
         final int[] tries = {0};
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        final long issuedAt = System.currentTimeMillis();
         h.postDelayed(new Runnable() {
             @Override
             public void run() {
                 tries[0]++;
                 String hit = findRefreshEntry(issuedAt);
                 if (hit != null) {
-                    out.setText("同步完成：" + hit);
-                    out.setTextColor(0xFF2E7D32);
-                    refreshStatus();
+                    cb.onDone(hit);
                     return;
                 }
                 if (tries[0] >= 8) {
-                    out.setText("已投递请求，但没等到米家进程的回应。"
-                            + "确认米家正在运行（可点首页「打开米家」），"
-                            + "它会在这之后自动完成这次同步。");
-                    out.setTextColor(0xFFB26A00);
+                    cb.onDone(null);
                     return;
                 }
                 h.postDelayed(this, 800L);
@@ -712,14 +813,14 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
         if (launch == null) {
-            Toast.makeText(this, "未找到米家 App", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "未找到米家 App");
             return;
         }
         try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(launch);
         } catch (Exception e) {
-            Toast.makeText(this, "打开米家失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "打开米家失败：" + e.getMessage());
         }
     }
 
@@ -801,13 +902,15 @@ public class MainActivity extends AppCompatActivity {
 
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
-        // v376：本地定时功能整体下线，长按只留查看/复制/删除/重置/历史。
+        // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
                 getString(R.string.action_delete),
                 getString(R.string.action_reset_state),
                 "属性历史",
+                "导出此设备配置",
+                "多选（批量操作）",
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
@@ -819,9 +922,34 @@ public class MainActivity extends AppCompatActivity {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
                     } else if (which == 4) {
                         showHistory(d);
+                    } else if (which == 5) {
+                        exportDevice(d);
+                    } else if (which == 6) {
+                        enterSelection(d.did);
                     }
                 })
                 .show();
+    }
+
+    /** 单设备配置导出：复制到剪贴板，粘回来即按 DID 判定新增/覆盖/跳过。 */
+    private void exportDevice(final SimDevice d) {
+        askRedaction(redact -> {
+            try {
+                JSONObject o = d.toJson();
+                if (redact) o.put("token", "***REDACTED***");
+                String json = o.toString(2);
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) {
+                    toast("复制失败：拿不到剪贴板");
+                    return;
+                }
+                cm.setPrimaryClip(ClipData.newPlainText("米家单设备配置", json));
+                toast("已复制「" + (d.name.isEmpty() ? d.model : d.name)
+                        + "」配置到剪贴板" + (redact ? "（令牌已脱敏）" : "（完整）"));
+            } catch (Throwable t) {
+                toast("复制失败：" + t.getMessage());
+            }
+        });
     }
 
     /* ---------- 属性历史（本地 SDS） ---------- */
@@ -977,13 +1105,88 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 界面自己收尾的清理（比如删掉没填完的半成品）：写进去就行，别再弹「已保存」打扰。*/
-    private void persistQuiet() {
+    private boolean persistQuiet() {
         resequence();
-        UiBackend.save(this, cfg);
+        return UiBackend.save(this, cfg);
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, s);
+    }
+
+    /**
+     * 启动后静默看一眼设备库有没有新版：只拉头部比时间戳，不下载不安装。
+     * 有新版就在设备库入口挂一行提示，让人知道该点进去了；没网就什么也不做。
+     */
+    private void checkCatalogQuietly() {
+        if (catalogChecked) {
+            showCatalogBadge();
+            return;
+        }
+        if (!CatalogUpdater.checkOnStart(this)) return;
+        // 延后几秒再动：别和首屏加载、钩子装配抢 IO
+        searchUi.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                new Thread(() -> {
+                    try {
+                        DeviceCatalog.load(MainActivity.this); // 顺带把本地目录装起来，才能比 ts
+                        CatalogUpdater.quietCheck(MainActivity.this);
+                    } catch (Throwable ignored) {
+                    }
+                    catalogChecked = true;
+                    runOnUiThread(MainActivity.this::showCatalogBadge);
+                }, "catalog-quiet-check").start();
+            }
+        }, 4000L);
+        showCatalogBadge();
+    }
+
+    /** 有新版才显示；已经是最新就把提示收掉，不留一个假的「有新版」。*/
+    private void showCatalogBadge() {
+        if (b == null || isFinishing()) return;
+        long remote = CatalogUpdater.knownRemoteTs(this);
+        DeviceCatalog cur = DeviceCatalog.cached();
+        long local = cur == null ? 0L : cur.stamp();
+        if (remote <= 0 || local <= 0 || remote <= local) {
+            b.libraryBadge.setVisibility(View.GONE);
+            return;
+        }
+        long days = (remote - local) / 86400L;
+        b.libraryBadge.setText(days <= 0 ? "有新版" : "新 " + days + " 天");
+        b.libraryBadge.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * 恢复上一版配置：每次保存前都会在私有目录留一份旧内容，
+     * 这里把那份写回去。做的是整表回滚，所以要先把设备数报清楚再确认。
+     */
+    private void restorePreviousConfig() {
+        if (!com.mijia.devicesim.core.ConfigRepository.hasBackup(this)) {
+            toast("还没有上一版：改过设备并保存一次之后就会留一份");
+            return;
+        }
+        long when = com.mijia.devicesim.core.ConfigRepository.backupTime(this);
+        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
+                .format(new java.util.Date(when));
+        int now = cfg == null ? 0 : cfg.devices.size();
+        new AlertDialog.Builder(this)
+                .setTitle("恢复上一版配置")
+                .setMessage("上一版备份于 " + time + "。\n\n"
+                        + "恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
+                        + "当前这版会先被存成新的上一版，需要时还能再恢复回来。")
+                .setPositiveButton("恢复", (d, w) -> {
+                    int n = com.mijia.devicesim.core.ConfigRepository.restoreBackup(this);
+                    if (n < 0) {
+                        toast("恢复失败：读不到备份或配置通道不可用");
+                        return;
+                    }
+                    loadAndRefresh();
+                    toast("已恢复上一版（" + n + " 台），重启米家后生效");
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
     }
 
     /* ---------- 菜单 ---------- */
@@ -1024,6 +1227,10 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.menu_import_config) {
             importLauncher.launch("application/json");
+            return true;
+        }
+        if (id == R.id.menu_restore_previous) {
+            restorePreviousConfig();
             return true;
         }
         if (id == R.id.menu_export_config) {
@@ -1157,39 +1364,6 @@ public class MainActivity extends AppCompatActivity {
         dlg.show();
     }
 
-    /**
-     * 关于：白卡弹窗。第一行是名字/版本，中间是最近一次更新日志，底部 GitHub 整行可点。
-     * 更新日志读 assets/changelog.json 的第一条，文件坏了只降级成「暂无」，不影响主界面。
-     */
-    private void showAbout() {
-        View view = LayoutInflater.from(this).inflate(R.layout.dialog_about, null, false);
-        TextView version = view.findViewById(R.id.about_version);
-        version.setText(getString(R.string.about_version_short, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
-        fillChangelog(view.findViewById(R.id.about_log_title), view.findViewById(R.id.about_log_body));
-        TextView url = view.findViewById(R.id.about_repo_url);
-        url.setText(Consts.REPO_URL.replaceFirst("^https?://", ""));
-        TextView upstreamUrl = view.findViewById(R.id.about_upstream_url);
-        upstreamUrl.setText(Consts.UPSTREAM_REPO_URL.replaceFirst("^https?://", ""));
-
-        AlertDialog dlg = new AlertDialog.Builder(this).setView(view).create();
-        view.findViewById(R.id.about_repo_row).setOnClickListener(
-                v -> openUrl(Consts.REPO_URL, R.string.msg_repo_copied));
-        view.findViewById(R.id.about_upstream_row).setOnClickListener(
-                v -> openUrl(Consts.UPSTREAM_REPO_URL, R.string.msg_upstream_copied));
-        view.findViewById(R.id.about_close).setOnClickListener(v -> dlg.dismiss());
-        dlg.setOnShowListener(d -> {
-            Window w = dlg.getWindow();
-            if (w == null) return;
-            // 自定义白卡自带 28dp 圆角，系统那层方角底板必须去掉，宽度交给内容去定
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-            w.setAttributes(lp);
-        });
-        dlg.show();
-    }
-
     private void fillChangelog(TextView title, TextView body) {
         InputStream in = null;
         try {
@@ -1248,29 +1422,32 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 导入：整份配置替换，导入前确认数量，坏 JSON 直接拒。*/
+    /**
+     * 文件导入：v397 起与剪贴板共用识别逻辑。
+     * 整份配置、单台设备 JSON、haMap 数组都能直接读，后续统一按 DID 增量合并。
+     */
     private void doImport(Uri uri) {
         if (uri == null) return;
         String text = UiBackend.readText(this, uri);
-        SimConfig parsed = text == null ? null : SimConfig.parse(text);
-        if (parsed == null || parsed.size() == 0) {
+        ClipCandidate c = text == null ? null : recognizeClipboard(text);
+        if (c == null || c.kind == ClipCandidate.NONE) {
             toast(getString(R.string.msg_import_failed));
             return;
         }
-        confirmImport(parsed, HealthCheck.isRedacted(text));
+        actOnCandidate(c);
     }
 
     /** 导入脱敏配置时先打招呼：令牌要自己补回去，否则 HA 会 401。*/
     private void confirmImport(SimConfig parsed, boolean redacted) {
         if (!redacted) {
-            confirmImport(parsed);
+            applyMerge(planMerge(parsed, false), false);
             return;
         }
         new AlertDialog.Builder(this)
                 .setTitle("这份配置是脱敏版")
                 .setMessage("HA 令牌和设备 token 被打码成 ***REDACTED***，导入后需要到「HA 连接设置」重新填令牌，"
                         + "否则小爱发 HA 会 401。设备清单、别名、转发规则都正常导入。继续？")
-                .setPositiveButton("继续导入", (d, w) -> confirmImport(parsed))
+                .setPositiveButton("继续导入", (d, w) -> applyMerge(planMerge(parsed, true), true))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
@@ -1308,6 +1485,7 @@ public class MainActivity extends AppCompatActivity {
         SimDevice device;
         String mapJson;
         String configRaw;
+        String raw;
     }
 
     private String readClipboardText() {
@@ -1339,6 +1517,7 @@ public class MainActivity extends AppCompatActivity {
     private ClipCandidate recognizeClipboard(String raw) {
         ClipCandidate c = new ClipCandidate();
         String text = stripFences(raw);
+        c.raw = text;
         if (text == null || text.isEmpty()) return c;
         int brace = text.indexOf('{'), brack = text.indexOf('[');
         int start;
@@ -1425,22 +1604,46 @@ public class MainActivity extends AppCompatActivity {
             confirmImport(c.config, HealthCheck.isRedacted(c.configRaw == null ? "" : c.configRaw));
         } else if (c.kind == ClipCandidate.DEVICE) {
             final SimDevice d = c.device;
-            java.util.Set<String> taken = new HashSet<>();
-            for (SimDevice x : cfg.devices) taken.add(x.did);
-            d.did = SimDevice.newDid(taken);
-            d.token = SimDevice.newToken();
-            d.mac = SimDevice.newMac();
-            d.name = SimDevice.taggedName(d.name, d.model);
-            d.sort = cfg.size() + 1;
-            d.addedAt = System.currentTimeMillis();
+            final SimDevice dup = SimDevice.fromJson(d.toJsonSafe());
+            final boolean redacted = HealthCheck.isRedacted(c.raw == null ? "" : c.raw);
+            SimDevice existing = null;
+            for (SimDevice x : cfg.devices) {
+                if (x != null && x.did != null && x.did.equals(d.did)) {
+                    existing = x;
+                    break;
+                }
+            }
+            String verdict;
+            if (existing == null) {
+                verdict = "新增设备";
+            } else if (!existing.configFingerprint().isEmpty()
+                    && existing.configFingerprint().equals(d.configFingerprint())) {
+                verdict = "跳过（配置未变动）";
+            } else {
+                verdict = "覆盖同 DID 设备";
+            }
+            SimConfig one = new SimConfig();
+            one.devices.add(d);
+            final MergeResult mr = planMerge(one, redacted);
             new AlertDialog.Builder(this)
                     .setTitle("导入单台设备")
-                    .setMessage("将新增「" + d.name + "」到当前清单（did/token 已重新生成避免冲突）。继续？")
-                    .setPositiveButton(R.string.action_import, (dd, ww) -> {
-                        cfg.devices.add(d);
+                    .setMessage("设备：" + label(d) + "\n按 DID 判定：" + verdict
+                            + "\n\n新增 " + mr.added + " / 覆盖 " + mr.replaced
+                            + " / 跳过 " + mr.unchanged + "。\n全局设置保持当前值不变。")
+                    .setPositiveButton("按 DID 合并", (dd, ww) -> applyMerge(mr, redacted))
+                    .setNeutralButton("作为新设备追加", (dd, ww) -> {
+                        java.util.Set<String> taken = new HashSet<>();
+                        for (SimDevice x : cfg.devices) taken.add(x.did);
+                        dup.did = SimDevice.newDid(taken);
+                        dup.token = SimDevice.newToken();
+                        dup.mac = SimDevice.newMac();
+                        dup.name = SimDevice.taggedName(dup.name, dup.model);
+                        dup.sort = cfg.size() + 1;
+                        dup.addedAt = System.currentTimeMillis();
+                        cfg.devices.add(dup);
                         persist();
                         adapter.reload();
-                        toast("已新增：" + d.name);
+                        toast("已新增副本：" + dup.name);
                     })
                     .setNegativeButton(R.string.action_cancel, null)
                     .show();
@@ -1482,16 +1685,125 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 文件导入和剪贴板导入共用的确认框。 */
-    private void confirmImport(final SimConfig parsed) {
+    /* ---------- v397：增量导入（新增 / 覆盖 / 跳过） ---------- */
+
+    private static final class MergeResult {
+        SimConfig config;
+        int added, replaced, unchanged;
+        final java.util.List<String> changes = new ArrayList<>();
+    }
+
+    /**
+     * 按设备 DID 合并导入配置，不再整包覆盖：
+     * 同 DID 且配置指纹一致 → 跳过；同 DID 但配置变了 → 覆盖；新 DID → 追加。
+     * 全局设置（HA 令牌/各类开关）一律以本机当前值为准，避免导入把已填好的令牌冲掉。
+     */
+    private MergeResult planMerge(SimConfig incoming, boolean redacted) {
+        MergeResult r = new MergeResult();
+        SimConfig base = SimConfig.parse(UiBackend.config().toJsonString());
+        if (base == null) base = new SimConfig();
+        if (!redacted) {
+            if ((base.haToken == null || base.haToken.isEmpty())
+                    && incoming.haToken != null && !incoming.haToken.isEmpty()) {
+                base.haToken = incoming.haToken;
+            }
+            if ((base.haBaseUrl == null || base.haBaseUrl.isEmpty())
+                    && incoming.haBaseUrl != null && !incoming.haBaseUrl.isEmpty()) {
+                base.haBaseUrl = incoming.haBaseUrl;
+            }
+        }
+        base.updatedAt = System.currentTimeMillis();
+
+        java.util.Map<String, SimDevice> byDid = new java.util.LinkedHashMap<>();
+        for (SimDevice d : base.devices) if (d != null && d.did != null) byDid.put(d.did, d);
+        java.util.Set<String> taken = new java.util.HashSet<>(byDid.keySet());
+
+        for (SimDevice in : incoming.devices) {
+            if (in == null) continue;
+            String did = in.did == null ? "" : in.did.trim();
+            if (did.isEmpty()) {
+                did = SimDevice.newDid(taken);
+                in.did = did;
+                in.token = SimDevice.newToken();
+                in.mac = SimDevice.newMac();
+            }
+            SimDevice old = byDid.get(did);
+            if (old == null) {
+                if (in.token == null || in.token.isEmpty()
+                        || "***REDACTED***".equals(in.token)) in.token = SimDevice.newToken();
+                in.sort = base.devices.size() + 1;
+                in.addedAt = System.currentTimeMillis();
+                base.devices.add(in);
+                byDid.put(did, in);
+                taken.add(did);
+                r.added++;
+                r.changes.add("+ " + label(in));
+                continue;
+            }
+            String oldFp = old.configFingerprint();
+            if (!oldFp.isEmpty() && oldFp.equals(in.configFingerprint())) {
+                r.unchanged++;
+                continue;
+            }
+            // 覆盖：脱敏配置没有 token，沿用本机原 token，否则设备直接失效
+            if (in.token == null || in.token.isEmpty() || "***REDACTED***".equals(in.token)) {
+                in.token = old.token == null ? SimDevice.newToken() : old.token;
+            }
+            in.sort = old.sort;
+            in.addedAt = old.addedAt;
+            int idx = base.devices.indexOf(old);
+            if (idx >= 0) base.devices.set(idx, in);
+            else base.devices.add(in);
+            byDid.put(did, in);
+            r.replaced++;
+            r.changes.add("~ " + label(in));
+        }
+        r.config = base;
+        return r;
+    }
+
+    private static String label(SimDevice d) {
+        String n = (d.name == null || d.name.isEmpty()) ? d.model : d.name;
+        return n + " / " + d.did;
+    }
+
+    /** 增量导入确认框：把新增/覆盖/跳过数量摆出来，用户确认后才落库。 */
+    private void applyMerge(final MergeResult r, boolean redacted) {
+        if (r == null || r.config == null) {
+            toast(getString(R.string.msg_import_failed));
+            return;
+        }
+        if (r.added == 0 && r.replaced == 0 && r.unchanged == 0) {
+            toast("导入内容与当前配置一致，没有变化");
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append("新增 ").append(r.added).append(" 台，覆盖 ").append(r.replaced)
+                .append(" 台，跳过 ").append(r.unchanged).append(" 台（未变动）\n");
+        if (!r.changes.isEmpty()) {
+            msg.append('\n');
+            int n = Math.min(6, r.changes.size());
+            for (int i = 0; i < n; i++) msg.append(r.changes.get(i)).append('\n');
+            if (r.changes.size() > n) msg.append("… 等 ").append(r.changes.size()).append(" 项\n");
+        }
+        final boolean changed = r.added > 0 || r.replaced > 0;
+        msg.append("\n全局设置（HA 令牌、开关）保持当前值不变。");
+        if (changed) {
+            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启米家和小爱让配置立即生效"
+                    + "（下次打开米家即可，不会自动弹窗）；无权限则只导入，需你手动重启米家。");
+        }
         new AlertDialog.Builder(this)
-                .setTitle(R.string.title_import)
-                .setMessage(getString(R.string.confirm_import_body, parsed.size()))
+                .setTitle("增量导入配置")
+                .setMessage(msg.toString())
                 .setPositiveButton(R.string.action_import, (d, w) -> {
-                    scrubRedactedTokens(parsed);
-                    if (UiBackend.save(this, parsed)) {
+                    scrubRedactedTokens(r.config);
+                    if (UiBackend.save(this, r.config)) {
                         loadAndRefresh();
-                        toast(getString(R.string.msg_imported) + " " + parsed.size());
+                        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced
+                                + " / 跳过 " + r.unchanged);
+                        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
+                        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
+                        if (changed) restartAfterImport();
                     } else {
                         toast(getString(R.string.msg_save_failed));
                     }
@@ -1500,16 +1812,466 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    /**
+     * v400：配置导入成功后处理重启。先在后台探测 root：
+     * 有权限→直接重启；没权限→明确提示需要手动重启（不再提供「仅导入」按钮）。
+     * 失败只提示、不回滚（配置已落库）。
+     */
+    private void restartAfterImport() {
+        toast("配置已保存，正在检测 root 权限…");
+        new Thread(() -> {
+            final ProcessRestarter.Result root = ProcessRestarter.hasRoot();
+            if (!root.ok) {
+                runOnUiThread(() -> toast("配置已导入，但当前没有 root 权限，无法自动重启。"
+                        + "请手动重启米家（彻底杀掉米家进程后重开）让新配置生效。"
+                        + "原因：" + root.message));
+                return;
+            }
+            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启米家和小爱…"));
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> toast(r.ok
+                    ? "已重启，下次打开米家即加载新配置"
+                    : "配置已保存，但自动重启未完成：" + r.message
+                            + " 请手动重启米家"));
+        }, "restart-after-import").start();
+    }
+
+    /** 兼容旧调用点：非脱敏整份配置走增量合并。 */
+    private void confirmImport(final SimConfig parsed) {
+        applyMerge(planMerge(parsed, false), false);
+    }
+
+    /* ---------- 批量操作 ---------- */
+
+    /** 房间组头：整组进批量态，7 台客厅不用手点 7 下。 */
+    private void selectRoom(String room) {
+        if (cfg == null || room == null) return;
+        selectionMode = true;
+        selected.clear();
+        for (SimDevice d : cfg.devices) {
+            String r = d.roomName == null ? "" : d.roomName.trim();
+            if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
+            if (room.equals(r)) selected.add(d.did);
+        }
+        refreshBatchBar();
+        adapter.notifyDataSetChanged();
+        toast("已选中「" + room + "」" + selected.size() + " 台");
+    }
+
+    /** 组头长按：整组改名，也用来把「卧室」并到「主卧」这种同义房间。 */
+    private void renameRoom(final String room) {
+        if (cfg == null || room == null) return;
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(room);
+        input.setSelection(input.getText().length());
+        int n = 0;
+        for (SimDevice d : cfg.devices) {
+            String r = d.roomName == null ? "" : d.roomName.trim();
+            if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
+            if (room.equals(r)) n++;
+        }
+        final int cnt = n;
+        final String from = room;
+        new AlertDialog.Builder(this)
+                .setTitle("重命名房间（" + cnt + " 台）")
+                .setMessage("改成已有房间名即可合并两组，例如把「卧室」改成「主卧」。")
+                .setView(input)
+                .setPositiveButton("确定", (dlg, w) -> {
+                    String to = input.getText().toString().trim();
+                    if (to.isEmpty()) {
+                        toast("房间名不能为空");
+                        return;
+                    }
+                    if (to.equals(from)) return;
+                    BatchUndo undo = new BatchUndo("整组改名「" + from + "」→「" + to + "」");
+                    for (SimDevice d : cfg.devices) {
+                        String r = d.roomName == null ? "" : d.roomName.trim();
+                        if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
+                        if (from.equals(r)) {
+                            undo.renamed = true;
+                            undo.rooms.put(d.did, from);
+                            d.roomName = to;
+                        }
+                    }
+                    boolean ok = persistQuiet();
+                    refreshStatus();
+                    adapter.reload();
+                    if (ok && !undo.isEmpty()) {
+                        lastUndo = undo;
+                        showUndoBar();
+                    }
+                    toast(ok ? "「" + from + "」的 " + cnt + " 台已改到「" + to + "」，重启米家后生效"
+                            : "保存失败，房间名没有改");
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void enterSelection(String did) {
+        selectionMode = true;
+        selected.clear();
+        if (did != null) selected.add(did);
+        refreshBatchBar();
+        adapter.notifyDataSetChanged();
+    }
+
+    private void exitSelection() {
+        selectionMode = false;
+        selected.clear();
+        refreshBatchBar();
+        adapter.notifyDataSetChanged();
+    }
+
+    private void toggleSelect(String did) {
+        if (did == null) return;
+        if (!selected.remove(did)) selected.add(did);
+        if (selected.isEmpty()) selectionMode = false;
+        refreshBatchBar();
+        adapter.notifyDataSetChanged();
+    }
+
+    private void refreshBatchBar() {
+        if (b == null) return;
+        b.batchBar.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+        if (!selectionMode) return;
+        b.batchCount.setText("已选 " + selected.size() + " 台");
+        boolean all = cfg != null && !cfg.devices.isEmpty() && selected.size() == cfg.devices.size();
+        b.batchAll.setText(all ? "全不选" : "全选");
+    }
+
+    private List<SimDevice> selectedDevices() {
+        List<SimDevice> out = new ArrayList<SimDevice>();
+        if (cfg == null) return out;
+        for (SimDevice d : cfg.devices) if (selected.contains(d.did)) out.add(d);
+        return out;
+    }
+
+    /** 批量改房间：房间是米家侧分组依据，改完要重启米家才重排。 */
+    private void batchChangeRoom() {
+        final List<SimDevice> list = selectedDevices();
+        if (list.isEmpty()) {
+            toast("先勾选设备");
+            return;
+        }
+        final EditText input = new EditText(this);
+        input.setHint("房间名，例如 主卧");
+        input.setText(list.get(0).roomName == null ? "" : list.get(0).roomName);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle("批量改房间（" + list.size() + " 台）")
+                .setView(input)
+                .setPositiveButton("确定", (dlg, w) -> {
+                    String room = input.getText().toString().trim();
+                    if (room.isEmpty()) {
+                        toast("房间名不能为空");
+                        return;
+                    }
+                    BatchUndo undo = new BatchUndo("批量改房间到「" + room + "」");
+                    for (SimDevice dev : list) {
+                        if (dev.did != null) undo.rooms.put(dev.did, dev.roomName);
+                    }
+                    for (SimDevice dev : list) dev.roomName = room;
+                    boolean ok = persistQuiet();
+                    refreshStatus();
+                    if (ok) {
+                        lastUndo = undo;
+                        showUndoBar();
+                    }
+                    toast(ok ? "已把 " + list.size() + " 台改到「" + room + "」，重启米家后生效"
+                            : "保存失败，房间没有改（检查存储权限）");
+                    exitSelection();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void batchEnable(boolean on) {
+        final List<SimDevice> list = selectedDevices();
+        if (list.isEmpty()) {
+            toast("先勾选设备");
+            return;
+        }
+        BatchUndo undo = new BatchUndo("批量" + (on ? "启用" : "停用"));
+        for (SimDevice dev : list) {
+            if (dev.did != null) undo.enabled.put(dev.did, dev.enabled);
+        }
+        for (SimDevice dev : list) dev.enabled = on;
+        boolean ok = persistQuiet();
+        refreshStatus();
+        if (ok) {
+            lastUndo = undo;
+            showUndoBar();
+        }
+        toast(ok ? "已" + (on ? "启用" : "停用") + " " + list.size() + " 台，重启米家后生效"
+                : "保存失败，启用状态没有改");
+        exitSelection();
+    }
+
+    /** 批量导出：只导选中的设备，粘回「导入配置」即按 DID 增量合并。 */
+    private void batchExport() {
+        final List<SimDevice> list = selectedDevices();
+        if (list.isEmpty()) {
+            toast("先勾选设备");
+            return;
+        }
+        try {
+            JSONArray arr = new JSONArray();
+            for (SimDevice d : list) arr.put(d.toJson());
+            JSONObject root = new JSONObject();
+            root.put("devices", arr);
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                toast("导出失败：拿不到剪贴板");
+                return;
+            }
+            cm.setPrimaryClip(ClipData.newPlainText("米家设备配置", root.toString(2)));
+            toast("已复制 " + list.size() + " 台配置到剪贴板（含令牌）");
+        } catch (Throwable t) {
+            toast("导出失败：" + t.getMessage());
+        }
+    }
+
+    /** 搜索命中台数：有词时显示，没有就收起，避免"列表怎么空了"没个交代。*/
+    private void updateSearchHit() {
+        if (b == null) return;
+        if (filter == null || filter.isEmpty()) {
+            b.searchHit.setVisibility(View.GONE);
+            return;
+        }
+        int n = adapter == null ? 0 : adapter.countShown();
+        b.searchHit.setText(n == 0 ? "没搜到「" + filter + "」相关的设备"
+                : "搜到 " + n + " 台（按名称 / 房间 / 型号 / DID 匹配）");
+        b.searchHit.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * 批量删除：从配置里删掉，并记下原位置，撤销时按原位插回。
+     * 这是唯一会减少设备数的批量操作，所以先把要删的名字亮出来再确认。
+     */
+    private void batchDelete() {
+        final List<SimDevice> list = selectedDevices();
+        if (list.isEmpty()) {
+            toast("先勾选设备");
+            return;
+        }
+        StringBuilder names = new StringBuilder();
+        int show = Math.min(5, list.size());
+        for (int i = 0; i < show; i++) {
+            if (i > 0) names.append("、");
+            names.append(list.get(i).name);
+        }
+        if (list.size() > show) names.append(" 等 ").append(list.size()).append(" 台");
+        final BatchUndo undo = new BatchUndo("批量删除 " + list.size() + " 台");
+        new AlertDialog.Builder(this)
+                .setTitle("删除 " + list.size() + " 台设备")
+                .setMessage("将删除：" + names + "\n\n"
+                        + "删掉的只是模块里的模拟设备配置，米家那边重启后会跟着消失。"
+                        + "删错了可以点「撤销」，也可以到菜单「恢复上一版配置」。")
+                .setPositiveButton("删除", (d, w) -> {
+                    for (SimDevice dev : list) {
+                        int idx = cfg.devices.indexOf(dev);
+                        if (idx < 0) continue;
+                        undo.removed.add(dev);
+                        undo.removedAt.add(idx);
+                        cfg.devices.remove(idx);
+                        // 和单台删除保持一致：状态机复位 + 语音口令/别名一并清掉，
+                        // 否则批量删完会留下一堆指向已不存在设备的死口令
+                        StateBridge.resetDevice(this, dev.did);
+                        VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
+                    }
+                    boolean ok = persistQuiet();
+                    refreshStatus();
+                    adapter.reload();
+                    if (ok) {
+                        lastUndo = undo;
+                        showUndoBar();
+                    }
+                    toast(ok ? "已删除 " + undo.removed.size() + " 台，重启米家后生效"
+                            : "保存失败，设备没有删（配置通道不可用）");
+                    exitSelection();
+                })
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    /** 弹出撤销条。只保留最近一步，所以文案直接写清楚改了什么。*/
+    private void showUndoBar() {
+        if (b == null || lastUndo == null) return;
+        b.undoText.setText("刚改了：" + lastUndo.label + "　点右边可还原");
+        b.undoBar.setVisibility(View.VISIBLE);
+    }
+
+    /** 还原上一步：按 did 把房间名、启用状态写回操作之前，然后落盘。*/
+    private void doUndo() {
+        if (cfg == null || lastUndo == null) {
+            toast("没有可撤销的操作");
+            return;
+        }
+        BatchUndo u = lastUndo;
+        lastUndo = null;
+        b.undoBar.setVisibility(View.GONE);
+        int n = 0;
+        // 先按原位置把删掉的设备插回去（从后往前插，前面的索引才不会漂）
+        for (int i = u.removed.size() - 1; i >= 0; i--) {
+            SimDevice dev = u.removed.get(i);
+            int at = u.removedAt.get(i);
+            if (at < 0 || at > cfg.devices.size()) at = cfg.devices.size();
+            cfg.devices.add(at, dev);
+            n++;
+        }
+        // 拖拽改过顺序的，整体还原成拖动前的排列
+        if (u.order != null && u.order.size() == cfg.devices.size()) {
+            cfg.devices.clear();
+            cfg.devices.addAll(u.order);
+            n++;
+        }
+        for (SimDevice d : cfg.devices) {
+            if (d.did == null) continue;
+            if (u.rooms.containsKey(d.did)) {
+                d.roomName = u.rooms.get(d.did);
+                n++;
+            }
+            if (u.enabled.containsKey(d.did)) {
+                d.enabled = u.enabled.get(d.did);
+                n++;
+            }
+        }
+        boolean ok = persistQuiet();
+        refreshStatus();
+        adapter.reload();
+        if (ok && !u.removed.isEmpty()) {
+            toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
+                    + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「补齐缺失口令」重生成一次。");
+        } else {
+            toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启米家后生效"
+                    : "撤销没写进配置：存储读不到，改动会在重启后丢失");
+        }
+    }
+
     /* ---------- 列表 ---------- */
 
-    private class DeviceAdapter extends RecyclerView.Adapter<RowHolder> {
+    /** 一步可撤销操作：按 did 记下改动前的房间名与启用状态。*/
+    private static final class BatchUndo {
+        final String label;
+        final Map<String, String> rooms = new HashMap<String, String>();
+        final Map<String, Boolean> enabled = new HashMap<String, Boolean>();
+        /** 批量删除的设备：撤销时按原位置插回去（越界就放末尾）。*/
+        final List<SimDevice> removed = new ArrayList<SimDevice>();
+        final List<Integer> removedAt = new ArrayList<Integer>();
+        /** 拖拽改变了设备顺序时的原顺序快照。*/
+        List<SimDevice> order;
+        boolean renamed;
 
-        private final List<SimDevice> rows = new ArrayList<>();
+        BatchUndo(String label) {
+            this.label = label;
+        }
+
+        boolean isEmpty() {
+            return rooms.isEmpty() && enabled.isEmpty();
+        }
+    }
+
+    /** 列表行：房间分组标题（device == null）或一台设备。 */
+    private static class Row {
+        final String header;
+        final String room;
+        final SimDevice device;
+
+        Row(String header, String room, SimDevice device) {
+            this.header = header;
+            this.room = room;
+            this.device = device;
+        }
+    }
+
+    private class DeviceAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+        private static final int TYPE_HEADER = 1;
+        private final List<Row> rows = new ArrayList<Row>();
 
         void reload() {
             rows.clear();
-            rows.addAll(cfg.devices);
+            if (cfg != null) {
+                if (roomView) {
+                    // 房间视图：按 roomName 首次出现的顺序分组，组内沿用配置里的先后。
+                    // 同一房间的设备挨在一起，上百台也不会看花；组标题带台数。
+                    LinkedHashMap<String, List<SimDevice>> groups = new LinkedHashMap<String, List<SimDevice>>();
+                    for (SimDevice d : cfg.devices) {
+                        if (!matches(d)) continue;
+                        String room = d.roomName == null ? "" : d.roomName.trim();
+                        if (room.isEmpty()) room = Consts.DEFAULT_ROOM;
+                        List<SimDevice> list = groups.get(room);
+                        if (list == null) {
+                            list = new ArrayList<SimDevice>();
+                            groups.put(room, list);
+                        }
+                        list.add(d);
+                    }
+                    // 房间视图里拖拽是关掉的，组内顺序没法手动调，所以按名称排 —— 至少是可预期、
+                    // 找设备时能二分定位的；房间本身按台数降序，设备多的房间浮到前面。
+                    java.text.Collator coll = java.text.Collator.getInstance(java.util.Locale.CHINA);
+                    coll.setStrength(java.text.Collator.PRIMARY);
+                    List<Map.Entry<String, List<SimDevice>>> order =
+                            new ArrayList<Map.Entry<String, List<SimDevice>>>(groups.entrySet());
+                    Collections.sort(order, (a, c) -> {
+                        int byCount = c.getValue().size() - a.getValue().size();
+                        return byCount != 0 ? byCount : coll.compare(a.getKey(), c.getKey());
+                    });
+                    for (Map.Entry<String, List<SimDevice>> e : order) {
+                        final List<SimDevice> list = e.getValue();
+                        Collections.sort(list, (x, y) -> {
+                            int byName = coll.compare(nz(x.name), nz(y.name));
+                            if (byName != 0) return byName;
+                            return coll.compare(nz(x.model), nz(y.model));
+                        });
+                        rows.add(new Row(e.getKey() + "　" + list.size() + " 台", e.getKey(), null));
+                        for (SimDevice d : list) rows.add(new Row(null, null, d));
+                    }
+                } else {
+                    for (SimDevice d : cfg.devices) {
+                        if (!matches(d)) continue;
+                        rows.add(new Row(null, null, d));
+                    }
+                }
+            }
             notifyDataSetChanged();
+        }
+
+        /** 当前列表里实际显示了几台（搜索命中数用，组头不算）。*/
+        int countShown() {
+            int n = 0;
+            for (Row r : rows) if (r.device != null) n++;
+            return n;
+        }
+
+        /**
+         * 拖拽后同步内部行序。原来只 notifyItemMoved，rows 还是旧顺序，
+         * 一旦滚动触发重新 bind 就会把设备绑到别的行上（房间视图/批量态不拖，走不到这里）。
+         */
+        void swapRows(int a, int c) {
+            if (a < 0 || c < 0 || a >= rows.size() || c >= rows.size()) return;
+            Collections.swap(rows, a, c);
+        }
+
+        private String nz(String v) {
+            return v == null ? "" : v;
+        }
+
+        /** 搜索过滤：名称 / 房间 / 型号 / did 任一包含即算命中。 */
+        private boolean matches(SimDevice d) {
+            if (filter == null || filter.isEmpty()) return true;
+            String q = filter.toLowerCase(java.util.Locale.ROOT);
+            String[] fields = {d.name, d.roomName, d.model, d.did};
+            for (String f : fields) {
+                if (f != null && f.toLowerCase(java.util.Locale.ROOT).indexOf(q) >= 0) return true;
+            }
+            return false;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position).device == null ? TYPE_HEADER : 0;
         }
 
         @Override
@@ -1519,13 +2281,43 @@ public class MainActivity extends AppCompatActivity {
 
         @NonNull
         @Override
-        public RowHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            if (viewType == TYPE_HEADER) {
+                TextView t = new TextView(parent.getContext());
+                t.setTextSize(13f);
+                t.setTextColor(ContextCompat.getColor(MainActivity.this, R.color.ink_muted));
+                t.setPadding(dp(18), dp(12), dp(8), dp(4));
+                return new HeaderHolder(t);
+            }
             return new RowHolder(ItemDeviceBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
         }
 
         @Override
-        public void onBindViewHolder(@NonNull RowHolder h, int position) {
-            h.bind(rows.get(position));
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int position) {
+            Row r = rows.get(position);
+            if (h instanceof RowHolder) {
+                ((RowHolder) h).bind(r.device);
+            } else {
+                HeaderHolder hh = (HeaderHolder) h;
+                hh.room = r.room;
+                hh.text.setText(r.header);
+            }
+        }
+    }
+
+    /** 房间组头：点一下整组进批量，长按改名（可借此把多种写法合并成一个房间）。 */
+    private class HeaderHolder extends RecyclerView.ViewHolder {
+        final TextView text;
+        String room;
+
+        HeaderHolder(TextView t) {
+            super(t);
+            text = t;
+            t.setOnClickListener(v -> selectRoom(room));
+            t.setOnLongClickListener(v -> {
+                renameRoom(room);
+                return true;
+            });
         }
     }
 
@@ -1538,14 +2330,24 @@ public class MainActivity extends AppCompatActivity {
             super(binding.getRoot());
             i = binding;
             i.dragHandle.setOnTouchListener((v, event) -> {
+                // 房间视图里行的位置由房间决定，批量模式下这一行是勾选框，两种情况都不许拖
+                if (roomView || selectionMode) return false;
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchHelper.startDrag(this);
                 return false;
             });
             i.getRoot().setOnClickListener(v -> {
+                if (selectionMode) {
+                    if (device != null) toggleSelect(device.did);
+                    return;
+                }
                 if (device != null) openEditor(device.did);
             });
             i.getRoot().setOnLongClickListener(v -> {
-                if (device != null) showRowMenu(device);
+                if (selectionMode) {
+                    if (device != null) toggleSelect(device.did);
+                } else if (device != null) {
+                    showRowMenu(device);
+                }
                 return true;
             });
             i.deviceMore.setOnClickListener(v -> {
@@ -1555,6 +2357,7 @@ public class MainActivity extends AppCompatActivity {
 
         void bind(SimDevice d) {
             device = d;
+            boolean picked = selectionMode && selected.contains(d.did);
             i.deviceName.setText(d.name.isEmpty() ? "(未命名)" : d.name);
             i.deviceName.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
             i.deviceMeta.setText(Labels.meta(MainActivity.this, d));
@@ -1564,6 +2367,17 @@ public class MainActivity extends AppCompatActivity {
                     ? getString(R.string.lbl_online_word) : getString(R.string.lbl_offline_word));
             i.onlineBadge.setTextColor(ContextCompat.getColor(MainActivity.this,
                     d.online ? R.color.accent : R.color.offline));
+
+            // 批量态：拖拽条让位给勾选框，三点与开关收起，避免误触改到单台
+            i.check.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+            i.check.setText(picked ? "✓" : "○");
+            i.check.setTextColor(ContextCompat.getColor(MainActivity.this,
+                    picked ? R.color.accent : R.color.ink_muted));
+            i.dragHandle.setVisibility(selectionMode || roomView ? View.GONE : View.VISIBLE);
+            i.deviceMore.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
+            i.deviceSwitch.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
+            i.getRoot().setBackgroundResource(picked ? R.drawable.bg_glass_pill_panel : R.drawable.bg_row_input);
+
             i.deviceSwitch.setOnCheckedChangeListener(null);
             i.deviceSwitch.setChecked(d.enabled);
             i.deviceSwitch.setOnCheckedChangeListener((v, checked) -> {
@@ -1590,19 +2404,39 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
                               @NonNull RecyclerView.ViewHolder to) {
+            // 房间视图/批量模式下行与 cfg.devices 不是一一对应，拖拽一律不接
+            if (roomView || selectionMode) return false;
             // recyclerview 1.1.0 里还没有 getBindingAdapterPosition，用当时的等价 API
             int a = from.getAdapterPosition();
             int c = to.getAdapterPosition();
             if (a < 0 || c < 0 || a >= cfg.devices.size() || c >= cfg.devices.size()) return false;
             Collections.swap(cfg.devices, a, c);
+            adapter.swapRows(a, c);
             adapter.notifyItemMoved(a, c);
             return true;
+        }
+
+        @Override
+        public void onSelectedChanged(RecyclerView.ViewHolder vh, int actionState) {
+            super.onSelectedChanged(vh, actionState);
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+                // 拖之前把顺序拍个快照：松手才发现挪错位置时，还能一键回到拖之前
+                dragStartOrder = cfg == null ? null : new ArrayList<SimDevice>(cfg.devices);
+            }
         }
 
         @Override
         public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
             super.clearView(rv, vh);
             persist();
+            List<SimDevice> before = dragStartOrder;
+            dragStartOrder = null;
+            if (before != null && cfg != null && !before.equals(cfg.devices)) {
+                BatchUndo undo = new BatchUndo("拖拽调整顺序");
+                undo.order = before;
+                lastUndo = undo;
+                showUndoBar();
+            }
             // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人
             if (sortField != 0) {
                 sortField = 0;

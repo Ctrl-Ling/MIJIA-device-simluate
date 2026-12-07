@@ -348,6 +348,50 @@ public class MiotSpec {
                     || t.contains(":dry-battery");
         }
 
+        /**
+         * 蓝牙/连接状态属性：麦克风、蓝牙音箱、门锁这类设备 spec 里普遍带一个
+         * {@code connect-state}（小米私有 {@code urn:xiaomi-spec:property:connect-state:...}），
+         * 枚举 {@code 1=NotConnected / 2=Connected}。虚拟设备没有真实链路，若按 spec 默认值
+         * （第一个枚举 = 未连接）回给米家，页面会顶「蓝牙未连接」并让所有控件灰掉、无法操控。
+         * 用语义识别而不是写死 oh3s 的 10:1，任何带这类属性的型号都能统一受益。
+         */
+        public boolean isConnectState() {
+            if (type == null) return false;
+            String t = type.toLowerCase(Locale.ROOT);
+            return t.contains(":connect-state")
+                    || t.contains(":connect_state")
+                    || t.contains(":bluetooth-connected")
+                    || t.contains(":ble-connected");
+        }
+
+        /**
+         * 连接状态属性里代表「已连接」的枚举值。
+         * 优先取 description/comment 含 connected / 已连接 的那一项（oh3s 是 2）；
+         * 官方 spec 没给枚举名时退回最大值（连接态通常排在未连接之后）。找不到返回 null。
+         */
+        public Object connectedValue() {
+            if (!hasValueList()) return null;
+            ValueUnit fallback = null;
+            for (ValueUnit v : valueList) {
+                String label = ((v.description == null ? "" : v.description) + " "
+                        + (v.comment == null ? "" : v.comment)).toLowerCase(Locale.ROOT);
+                // v394：先排掉否定态。oh3s 的第一项是 NotConnected，字符串里也含 "connected"，
+                // v392/v393 用 contains("connected") 会把它当成「已连接」回填 1，
+                // 页面自然还是显示未连接——诊断里 out=1 就是这么来的。
+                if (label.contains("notconnected") || label.contains("not connected")
+                        || label.contains("unconnected") || label.contains("disconnected")
+                        || label.contains("未连接") || label.contains("断开")) {
+                    continue;
+                }
+                if (label.contains("connected") || label.contains("已连接")) return v.value;
+                if (fallback == null || (v.value instanceof Number && fallback.value instanceof Number
+                        && ((Number) v.value).doubleValue() > ((Number) fallback.value).doubleValue())) {
+                    fallback = v;
+                }
+            }
+            return fallback == null ? null : fallback.value;
+        }
+
         public String name() {
             String seg = typeSegment(type);
             if (!seg.isEmpty()) return seg;

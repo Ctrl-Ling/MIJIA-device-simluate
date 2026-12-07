@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -69,7 +70,9 @@ public final class CloudSyncGuard {
                 int stripped = 0;
                 for (int i = in.size() - 1; i >= 0; i--) {
                     Object o = in.get(i);
-                    if (o instanceof String && Consts.isSimulatedDid((String) o)) {
+                    // v409：只摘本模块自己的 did。语法判定（10 位首位 9）会撞上真实设备号段，
+                    // 误摘会让真设备从家庭/房间名单消失、首页不再渲染。
+                    if (o instanceof String && Devices.isOwnDid((String) o)) {
                         in.remove(i);
                         stripped++;
                     }

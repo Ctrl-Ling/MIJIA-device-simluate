@@ -46,11 +46,8 @@ public final class SpecPanelHook {
     private static final String GROUP = "control";
     private static final String CL_CONTROLLER =
             "com.xiaomi.smarthome.device.api.spec.operation.controller.DeviceController";
-    private static final String CL_CALLBACK = "com.xiaomi.smarthome.device.api.Callback";
     private static final String CL_PROPERTY_PARAM =
             "com.xiaomi.smarthome.device.api.spec.operation.PropertyParam";
-    private static final String CL_ACTION_PARAM =
-            "com.xiaomi.smarthome.device.api.spec.operation.ActionParam";
     private static final String CL_DEVICE_STAT = "com.xiaomi.smarthome.device.api.DeviceStat";
 
     private static volatile ClassLoader sLoader;

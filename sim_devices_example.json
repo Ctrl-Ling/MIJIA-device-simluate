@@ -18,12 +18,8 @@
         "2:2": 60
       },
       "extra": {
-        "haEntityId": "light.living_room",
-        "haProp": "2:1",
-        "haOn": "light.turn_on",
-        "haOff": "light.turn_off",
-        "haNumService": "light.turn_on",
-        "haNumAttr": "brightness"
+        "haEnabled": true,
+        "haMap": "[{\"prop\":\"2:1\",\"entity\":\"light.living_room\",\"attr\":\"state\",\"on\":\"light.turn_on\",\"off\":\"light.turn_off\"},{\"prop\":\"2:2\",\"entity\":\"light.living_room\",\"attr\":\"brightness\",\"numService\":\"light.turn_on\",\"numAttr\":\"brightness\"}]"
       }
     },
     {
@@ -37,10 +33,8 @@
         "2:1": false
       },
       "extra": {
-        "haEntityId": "switch.tv_plug",
-        "haProp": "2:1",
-        "haActionService": "switch.turn_on",
-        "haActionPayload": "{}"
+        "haEnabled": true,
+        "haMap": "[{\"prop\":\"2:1\",\"entity\":\"switch.tv_plug\",\"attr\":\"state\",\"on\":\"switch.turn_on\",\"off\":\"switch.turn_off\",\"actionService\":\"switch.turn_on\",\"actionPayload\":\"{}\"}]"
       }
     }
   ]

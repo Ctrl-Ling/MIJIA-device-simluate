@@ -18,6 +18,7 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.core.SwitchPerfProbe;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -53,14 +54,11 @@ public final class DeviceListHook {
     }
 
     private static final String GROUP = "device-list";
-    private static final String GROUP_REGISTRY = "device-registry";
     private static final String GROUP_HOME = "home-dids";
     private static final String GROUP_PLUGIN = "plugin-api";
 
     private static final Set<String> COLLECTION_GETTERS = new HashSet<>(java.util.Arrays.asList(
             "getDeviceList", "getAllDevices", "getDevices", "getDeviceListV2", "getSmartHomeDevices"));
-    private static final Set<String> DID_GETTERS = new HashSet<>(java.util.Arrays.asList(
-            "getDeviceByDid", "getDeviceWithDid", "getDevice"));
     private static final Set<String> HOME_DID_GETTERS = new HashSet<>(java.util.Arrays.asList(
             "getDids", "getAllDids", "getDidsExcludeStatus", "getDefDids"));
 
@@ -77,13 +75,63 @@ public final class DeviceListHook {
         // （那时 Context/配置都还没就绪），两者一并移到 reseedAndRefresh() 里在配置就绪后做。
         hookHomeDidLists(lpparam);
         hookPluginApi(lpparam);
-        // v351：用刚恢复的 did→家庭映射，当场纠正从磁盘恢复出来的旧 shared/homeId 标记，
-        // 不必等用户手动切家庭（这是"更新后直接打开仍误判、切一遍家庭才正常"的根因修复）。
-        refreshRealDevsFamily();
-        // v351：重启后主动重采一遍真设备清单（Host 刚被 force-stop 又拉起时）。
-        // v352：install 早于 bootstrap，此时配置还没加载，种子补全会读空；真正的种子
-        // 补全由 XposedEntry.bootstrap() 在配置就绪后调用 reseedAndRefresh() 完成。
-        maybeRescanAfterRestart();
+        // v424：真设备的「恢复 / 归属纠正 / 重采」全部推迟到米家自己冷启动完成之后。
+        // 起因：诊断包里切家庭 getDids 累计 3418ms、逐台归属判定 21555 次，其中大头就是
+        // 每次 did 名单变化都同步重算并回写 106 台真设备清单。现在改为：首帧后 3 秒再跑，
+        // 且只在后台线程跑一次；米家开屏期间这条链路根本不参与。
+        scheduleStartupRealDevsWork();
+    }
+
+    /* ---------- v424：真设备链路的延迟/防抖执行 ---------- */
+
+    /** 单线程后台执行器：真设备链路的恢复、重算、回写都在这条线程上串行。*/
+    private static final java.util.concurrent.ScheduledExecutorService sRealDevWorker =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "mijia-realdev");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+    private static volatile java.util.concurrent.ScheduledFuture<?> sRefreshFuture;
+    /** 切家庭时的重算防抖：米家一次切换会连发几十次 did 名单变化。*/
+    private static final long REALDEV_REFRESH_DEBOUNCE_MS = 1500L;
+    /** 冷启动推迟：等米家首页出首帧、自己的加载高峰过去。*/
+    private static final long REALDEV_STARTUP_DELAY_MS = 3000L;
+
+    /**
+     * v424：把 install 期同步跑的三件事（恢复清单 / 纠正归属 / 重启重采标记）挪到首帧之后。
+     * 这三件事都要跨进程读写 106 台真设备，压在米家冷启动的主线程上必然掉帧。
+     */
+    private static void scheduleStartupRealDevsWork() {
+        sRealDevWorker.schedule(() -> {
+            try {
+                if (!bindingEnabled()) return;
+                restoreRealDevsFromDisk();
+                seedForwardDidFromConfig();
+                refreshRealDevsFamily();
+                maybeRescanAfterRestart();
+            } catch (Throwable t) {
+                Log.v("启动期真设备恢复跳过: " + HookUtil.shortMsg(t));
+            }
+        }, REALDEV_STARTUP_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * v424：归属纠正改成「防抖 + 后台」。原来每次 did 名单变化都同步 refreshRealDevsFamily()，
+     * 一次切家庭能触发几十次整表重算与 Provider 回写。
+     */
+    private static void refreshRealDevsFamilyDebounced() {
+        synchronized (DeviceListHook.class) {
+            if (sRefreshFuture != null) sRefreshFuture.cancel(false);
+            sRefreshFuture = sRealDevWorker.schedule(() -> {
+                try {
+                    if (!bindingEnabled()) return;
+                    refreshRealDevsFamily();
+                } catch (Throwable t) {
+                    Log.v("归属纠正跳过: " + HookUtil.shortMsg(t));
+                }
+            }, REALDEV_REFRESH_DEBOUNCE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
     }
 
     /**
@@ -93,14 +141,8 @@ public final class DeviceListHook {
     public static void reseedAndRefresh() {
         // v353：绑定开关关闭时真设备整条链路不跑（含 config listener / 重采触发）。
         if (!bindingEnabled()) return;
-        try {
-            // 先恢复磁盘/Provider 上次的清单，再用配置补转发种子，最后统一纠正归属。
-            restoreRealDevsFromDisk();
-            seedForwardDidFromConfig();
-            refreshRealDevsFamily();
-        } catch (Throwable t) {
-            Log.v("配置就绪后种子/纠正跳过: " + HookUtil.shortMsg(t));
-        }
+        // v424：配置就绪通常在米家冷启动过程中，这里也走后台 + 防抖，别和开屏抢主线程。
+        refreshRealDevsFamilyDebounced();
     }
 
     /**
@@ -737,7 +779,7 @@ public final class DeviceListHook {
                         if (dids instanceof Collection) {
                             boolean updateLast = !HomeAutoScanHook.isScanning();
                             HomeScope.rememberDeviceHomes(brief[0], (Collection<?>) dids, updateLast);
-                            if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamily();
+                            if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamilyDebounced();   // v424：防抖+后台
                         }
                     }
                     return;
@@ -754,7 +796,7 @@ public final class DeviceListHook {
                     if (dids instanceof Collection) {
                         boolean updateLast = !HomeAutoScanHook.isScanning();
                         HomeScope.rememberDeviceHomes(id, (Collection<?>) dids, updateLast);
-                        if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamily();
+                        if (HomeScope.consumeDeviceHomesChanged()) refreshRealDevsFamilyDebounced();   // v424：防抖+后台
                     }
                 }
 
@@ -858,22 +900,84 @@ public final class DeviceListHook {
                 if (!cfg.injectEnabled) return;
                 String method = methodName(param);
                 boolean all = "getAllDids".equals(method);
-                Set<String> rooms = all ? null : homeRoomNames(param.thisObject);
-                List<String> want = new ArrayList<>();
-                for (SimDevice d : cfg.enabledDevices()) {
-                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    if (!all && rooms != null && rooms.contains(normalizeRoom(Consts.effectiveRoom(d.roomName)))) {
-                        // 有对应房间的设备由 Room#getDids 负责，不再进「未分配」
-                        continue;
-                    }
-                    want.add(d.did);
-                }
+                Set<String> rooms = all ? null : homeRoomNamesCached(param.thisObject, cfg);
+                // v424：这里原来每次都反射 getRoomList + 遍历全部模拟设备逐台判定，
+                // 而米家切家庭期间 getDids 会被连调上千次（诊断包 matches=21555）。
+                // 现在整份结果按 (cfg, homeId, method, 房间集合) 缓存，配置没换就直接复用。
+                List<String> want = cachedHomeDids(cfg, homeId, method, all, rooms);
                 appendStrings(param, want, "home:" + method);
             } catch (Throwable t) {
                 Log.v("家庭 did 名单注入跳过: " + HookUtil.shortMsg(t));
             }
         }
     };
+
+    /* ---------- v424：家庭 did 名单的短期缓存 ---------- */
+
+    /** 一份「这个家庭要补哪些假 did」的计算结果；cfg 换了引用即视为失效。*/
+    private static final class HomeWant {
+        /** v425：按 stagger 指纹比较，不按对象引用——每次配置 reload 都会新建 SimConfig，
+         * 用引用比较等于缓存永远失效（诊断包里 matches 仍有 1 万+ 就是这个原因）。*/
+        final int stamp;
+        final Set<String> rooms;
+        final List<String> dids;
+
+        HomeWant(int stamp, Set<String> rooms, List<String> dids) {
+            this.stamp = stamp;
+            this.rooms = rooms;
+            this.dids = dids;
+        }
+    }
+
+    private static final java.util.Map<String, HomeWant> sHomeWant =
+            new java.util.LinkedHashMap<String, HomeWant>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, HomeWant> eldest) {
+                    return size() > 8;
+                }
+            };
+
+    private static List<String> cachedHomeDids(SimConfig cfg, String homeId, String method,
+                                               boolean all, Set<String> rooms) {
+        String key = (homeId == null ? "" : homeId) + "|" + method + "|"
+                + (rooms == null ? "-" : Integer.toHexString(rooms.hashCode()));
+        int stamp = stamp(cfg);
+        synchronized (sHomeWant) {
+            HomeWant hit = sHomeWant.get(key);
+            if (hit != null && hit.stamp == stamp && (rooms == null || rooms.equals(hit.rooms))) return hit.dids;
+        }
+        List<String> want = new ArrayList<>();
+        for (SimDevice d : cfg.enabledDevices()) {
+            if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
+            if (!all && rooms != null && rooms.contains(normalizeRoom(Consts.effectiveRoom(d.roomName)))) {
+                // 有对应房间的设备由 Room#getDids 负责，不再进「未分配」
+                continue;
+            }
+            want.add(d.did);
+        }
+        synchronized (sHomeWant) {
+            sHomeWant.put(key, new HomeWant(stamp, rooms, want));
+        }
+        return want;
+    }
+
+    /** Home 对象的房间名缓存：[cfg, 时间戳, 房间集合]，2 秒内不重复反射 getRoomList。*/
+    private static final java.util.Map<Object, Object[]> sRoomCache =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<Object, Object[]>());
+    private static final long ROOM_CACHE_MS = 2000L;
+
+    private static Set<String> homeRoomNamesCached(Object home, SimConfig cfg) {
+        long now = System.currentTimeMillis();
+        int stamp = stamp(cfg);
+        Object[] hit = sRoomCache.get(home);
+        if (hit != null && ((Integer) hit[0]) == stamp && now - (Long) hit[1] < ROOM_CACHE_MS) {
+            //noinspection unchecked
+            return (Set<String>) hit[2];
+        }
+        Set<String> rooms = homeRoomNames(home);
+        sRoomCache.put(home, new Object[]{stamp, now, rooms});
+        return rooms;
+    }
 
     /** 当前家庭已有的房间名（归一化后）。读不到返回 null，调用方按「都算未分配」处理。*/
     private static Set<String> homeRoomNames(Object home) {
@@ -933,12 +1037,16 @@ public final class DeviceListHook {
         if (result == null) {
             param.setResult(new ArrayList<Object>(want));
             CallLog.record(context(), CallLog.OP_INJECT, "dids", where, "", 0, want.size(), 0, methodName(param));
+            if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, want.size());
             return;
         }
         Set<Object> present = new HashSet<>(result);
         List<String> missing = new ArrayList<>();
         for (String did : want) if (!present.contains(did)) missing.add(did);
-        if (missing.isEmpty()) return;
+        if (missing.isEmpty()) {
+            if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, result.size());
+            return;
+        }
         int before = result.size();
         // 不直接改 Home 里那份活列表：Home.dids 是会被序列化/上报云端的字段，
         // 往里塞假 did 等于把假设备写进家庭数据，云端一合并就可能被当成真实成员。
@@ -947,6 +1055,7 @@ public final class DeviceListHook {
         merged.addAll(missing);
         param.setResult(merged);
         CallLog.record(context(), CallLog.OP_INJECT, "dids", where, "", before, merged.size(), 0, methodName(param));
+        if (where != null && where.startsWith("home:")) SwitchPerfProbe.onListFilled(where, merged.size());
     }
 
     private static String firstNonEmpty(Object target, String... names) {

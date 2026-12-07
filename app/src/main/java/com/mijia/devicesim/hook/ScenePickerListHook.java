@@ -71,8 +71,6 @@ public final class ScenePickerListHook {
     private static final String CL_ITEM = CL_LIST_VM + "$OooO00o";
     private static final String F_DID = "OooO00o";
     private static final String F_MODEL = "OooO0O0";
-    private static final String F_NAME = "OooO0OO";
-    private static final String F_ICON = "OooO0Oo";
 
     /** {@code batchCheckTCA} 的续体：最终 Set 从这里返回。*/
     private static final String CL_TCA_FLOW =

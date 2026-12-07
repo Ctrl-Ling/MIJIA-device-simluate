@@ -109,11 +109,6 @@ public final class FreqDeviceHook {
                 "[oO0]{6,9}", CARD_PROBE);
     }
 
-    private static Class<?> loadDevice(ClassLoader loader) {
-        Class<?> c = HookUtil.findClassQuiet(DeviceBeanFactory.CL_DEVICE, loader);
-        return c == null ? Object.class : c;
-    }
-
     private static final XC_MethodHook CARD_PROBE = new XC_MethodHook() {
         @Override
         protected void afterHookedMethod(MethodHookParam param) {

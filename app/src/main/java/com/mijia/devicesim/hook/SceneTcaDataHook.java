@@ -88,33 +88,25 @@ public final class SceneTcaDataHook {
     private static final String CL_MODEL_DAO = "com.xiaomi.smarthome.scene.dao.OooOO0";
     private static final String M_MODEL_QUERY = "OooO00o";
     private static final String CL_CIF = "_m_j.cif";
-    private static final String CL_GP4 = "_m_j.gp4";
     private static final String CL_UND = "_m_j.und";
     private static final String CL_OSF = "_m_j.osf";
     private static final String M_BUILD_HIF = "Oooooo";
-    private static final String CL_CONT = "kotlin.coroutines.jvm.internal.ContinuationImpl";
     /** 仓库层：进去看页面到底走的是缓存、远端还是直接空。*/
     private static final String CL_REPO = "com.xiaomi.smarthome.specscene.manager.OooOo00";
     /** 623 动作侧缓存查询可能搬到的宿主；和旧类一起作为候选。*/
     private static final String CL_REPO_623 =
             "com.xiaomi.smarthome.specscene.manager.SpecSceneConfigRepository";
-    private static final String M_CACHE_BY = "OooOoo0";
     private static final String M_REMOTE = "OooOoo";
     /** 执行动作那一侧：缓存查询与远端刷新（SpecSceneConfigRepository#getActionList*）。*/
     private static final String M_ACTION_CACHE_BY = "OooOO0";
-    private static final String CL_AWA = "_m_j.awa";
-    private static final String M_BUILD_ACTION = "Oooo";
-    private static final String CL_A94 = "_m_j.a94";
 
     /* ---- 11.10.623 的构造链（v154 用的 und/gp4/osf/awa/a94 在这一版都已经是别的类） ---- */
     /** 触发详情 {@code _m_j.aps}，工厂是静态字段 {@code OooOoO0} 里的 {@code aps$OooO00o}。*/
-    private static final String CL_APS = "_m_j.aps";
     private static final String CL_APS_FACTORY = "_m_j.aps$OooO00o";
     private static final String M_APS_BUILD = "OooO0OO";
     /** 触发项包装 {@code _m_j.x38}：{@code new x38(did)}，详情塞 {@code yn6.OooO0O0}。*/
     private static final String CL_X38 = "_m_j.x38";
     /** 动作详情 {@code _m_j.u2}，工厂是静态字段 {@code OooOo00} 里的 {@code u2$OooO00o}。*/
-    private static final String CL_U2 = "_m_j.u2";
     private static final String CL_U2_FACTORY = "_m_j.u2$OooO00o";
     private static final String M_U2_BUILD = "OooO0O0";
     /** 动作项包装 {@code _m_j.oa7}：{@code new oa7(did)}，详情塞 {@code yn6.OooO0O0}。*/
@@ -261,19 +253,6 @@ public final class SceneTcaDataHook {
         }
     };
 
-    private static final XC_MethodHook AFTER_REMOTE = new XC_MethodHook() {
-        @Override
-        protected void afterHookedMethod(MethodHookParam param) {
-            try {
-                String model = param.args[0] instanceof String ? (String) param.args[0] : null;
-                String did = param.args[1] instanceof String ? (String) param.args[1] : null;
-                Object res = param.getResult();
-                String kind = res == null ? "null" : res.getClass().getSimpleName();
-                probe(did, model, "remote", kind, kind, "仓库远端查询返回");
-            } catch (Throwable ignored) {
-            }
-        }
-    };
 
     /* ---------- 1. 假 did 的缓存永不过期 ---------- */
 
@@ -1499,36 +1478,6 @@ public final class SceneTcaDataHook {
             Object v = stampValueDid(pj.opt("value"), dev.did);
             if (v != null) pj.put("value", v);
         } catch (Throwable ignored) {
-        }
-    }
-
-    /** 米家自己的动作构造器：{@code _m_j.awa#Oooo(homeId, detailJson)}（静态）。*/
-    private static Object buildAction(JSONObject json) {
-        try {
-            Class<?> awa = HookUtil.findClassQuiet(CL_AWA, loader());
-            if (awa == null) return null;
-            Method m = awa.getDeclaredMethod(M_BUILD_ACTION, String.class, JSONObject.class);
-            m.setAccessible(true);
-            return m.invoke(null, null, json);
-        } catch (Throwable t) {
-            // 这一步失败等于整页空，必须留一份常规日志（Log.v 只在上详情时写）
-            Log.w("构造 action 失败: " + HookUtil.shortMsg(t));
-            return null;
-        }
-    }
-
-    private static Object newA94(String did, Object action) {
-        try {
-            Class<?> a94 = HookUtil.findClassQuiet(CL_A94, loader());
-            if (a94 == null) return null;
-            Constructor<?> c = a94.getDeclaredConstructor(String.class);
-            c.setAccessible(true);
-            Object item = c.newInstance(did);
-            if (!HookUtil.setFieldQuiet(item, "OooO0O0", action)) return null;
-            return item;
-        } catch (Throwable t) {
-            Log.w("构造 a94 失败: " + HookUtil.shortMsg(t));
-            return null;
         }
     }
 

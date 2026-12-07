@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
@@ -62,6 +63,8 @@ public final class BleConnectStub {
 
     /** 同一条「设备+方法」只打一条日志，别把日志刷爆。*/
     private static final Set<String> sLogged = ConcurrentHashMap.newKeySet();
+    /** v395：连接态查询方法每种只记一条，用来在诊断里认出页面到底问了哪个接口。*/
+    private static final Set<String> sStateProbed = ConcurrentHashMap.newKeySet();
 
     private BleConnectStub() {
     }
@@ -100,6 +103,30 @@ public final class BleConnectStub {
                 HookSniper.Shape.of(null, "String", "int", "ReadableMap", "Callback", "String"),
                 "connectByDid", CONNECT_OK);
 
+        // v398：tiny 插件页还有一条独立链路判断
+        //   doIsBleOrMeshGatewayConnected(String, boolean, Callback, DeviceStat)
+        // 它在 11.11.501 上真实存在，但旧版按形状挂（期待 Callback 在末位且无 DeviceStat）
+        // 一直 FAIL，页面就是靠它显示「无法连接、无法控制」。按名字全挂，模拟设备回已连接。
+        n += HookSniper.hook(lpparam.classLoader, GROUP, CL_TINY,
+                new String[]{"doIsBleOrMeshGatewayConnected"},
+                HookSniper.Shape.anyArgs(null),
+                "doIsBleOrMeshGatewayConnected", GATEWAY_CONNECTED_OK);
+
+        // v393：蓝牙音箱插件页未必调 connect/checkBleConnectedFromNative，它可能直接问
+        // isConnected / getConnectState 这类「当前连接态」接口。按名字全挂（不限形状），
+        // 只对启用中的模拟设备回「已连接」，真设备一律放行。
+        String[] stateNames = new String[]{
+                "isConnected", "isBleConnected", "isDeviceConnected", "checkBleConnected",
+                "getConnectState", "getConnectionState", "getBleConnectState",
+                "getBluetoothConnectState", "getConnectStatus", "connectionState", "bleState",
+                "isBleConnectedByDid", "checkConnect", "getDeviceConnectState",
+                "isDeviceOnline", "getDeviceState", "getConnected", "connected"
+        };
+        for (String cls : new String[]{CL_CORE, CL_TINY}) {
+            n += HookSniper.hook(lpparam.classLoader, GROUP, cls, stateNames,
+                    HookSniper.Shape.anyArgs(null), "force-connected", FORCE_CONNECTED);
+        }
+
         Log.d("蓝牙直连应答安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关"));
         HookReport.ok(GROUP, CL_CORE, "connect / checkBleConnectedFromNative 挂载 " + n + " 处，开关=" + enabled());
     }
@@ -117,6 +144,7 @@ public final class BleConnectStub {
                 String did = boundDid(param.thisObject);
                 logOnce("probe:isBluetoothOpen", did == null ? "module" : did,
                         "蓝牙探针 isBluetoothOpen 调用, 绑定 did=" + did + ", 模拟=" + isSimDid(did));
+                probe("probe:isBluetoothOpen", did, "sim=" + isSimDid(did));
             } catch (Throwable t) {
                 Log.w("蓝牙探针异常(btOpen): " + HookUtil.shortMsg(t));
             }
@@ -132,6 +160,7 @@ public final class BleConnectStub {
                 Object timeout = param.args != null && param.args.length > 0 ? param.args[0] : null;
                 logOnce("probe:startScan", did == null ? "module" : did,
                         "蓝牙探针 startScan 调用, timeout=" + timeout + ", 绑定 did=" + did);
+                probe("probe:startScan", did, "timeout=" + timeout);
             } catch (Throwable t) {
                 Log.w("蓝牙探针异常(startScan): " + HookUtil.shortMsg(t));
             }
@@ -151,6 +180,12 @@ public final class BleConnectStub {
                 logOnce("probe:connect", String.valueOf(param.args[0]),
                         "蓝牙探针 connect 调用, mac=" + param.args[0]
                                 + ", 绑定 did=" + boundDid(param.thisObject));
+                probe("probe:connect", String.valueOf(param.args[0]),
+                        "sim=" + isSimCall(param.args, param.thisObject));
+                // v401：把 connect 的完整参数 dump 出来，尤其 ReadableMap options 里
+                // 插件要求的 service/characteristic UUID——音响插件不认门锁那组 UUID，
+                // 只有看清它要什么才能「按请求回广播」把连接状态机推到已连接。
+                probe("connect-args", param.method.getName(), dumpConnectArgs(param.args));
                 if (!isSimCall(param.args, param.thisObject)) return;
 
                 Object cb = lastArg(param.args);
@@ -162,6 +197,7 @@ public final class BleConnectStub {
                     LockBleSimStub.onSimConnected(param.thisObject, param.args);
                     logOnce(param.method.getName(), simKey(param.args, param.thisObject),
                             "蓝牙直连应答 " + param.method.getName() + " → 已连接");
+                    probe("ble-state", param.method.getName(), "connect-callback=TRUE");
                 } else {
                     Log.w("蓝牙直连应答: 回调 invoke 失败，放行原方法");
                 }
@@ -186,6 +222,7 @@ public final class BleConnectStub {
                     param.setResult(null);
                     logOnce(param.method.getName(), simKey(param.args, param.thisObject),
                             "蓝牙直连应答 checkBleConnectedFromNative → 1（已连接）");
+                    probe("ble-state", param.method.getName(), "forced-connected=1");
                 } else {
                     Log.w("蓝牙直连应答: 回调 invoke 失败，放行原方法");
                 }
@@ -194,6 +231,149 @@ public final class BleConnectStub {
             }
         }
     };
+
+    /**
+     * v398：{@code doIsBleOrMeshGatewayConnected(deviceId, forceCheck, cb, DeviceStat)}。
+     * 这是 tiny 插件页判断「BLE / 网关链路是否可用」的独立入口，和 connect 回调无关；
+     * 旧版按形状挂不上，页面因此一直显示「无法连接、无法控制」。
+     * 回调参数位置不固定（有的版本 Callback 不在末位），逐个找 RN Callback。
+     */
+    private static final XC_MethodHook GATEWAY_CONNECTED_OK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args == null ? new Object[0] : param.args;
+                String name = param.method.getName();
+                if (sStateProbed.add(name)) {
+                    probe("ble-state-probe", name,
+                            "args=" + args.length + ", sim=" + isSimCall(args, param.thisObject));
+                }
+                if (!isSimCall(args, param.thisObject)) return;
+                Object cb = null;
+                for (Object a : args) {
+                    if (looksCallback(a)) {
+                        cb = a;
+                        break;
+                    }
+                }
+                if (cb == null) return;
+                // 这个方法语义是「是否已连接」，JS 侧通常按 truthy 判断；回 TRUE 也兼容 int 1。
+                if (invoke(cb, Boolean.TRUE)) {
+                    param.setResult(null);
+                    logOnce(name, simKey(args, param.thisObject),
+                            "蓝牙网关连接态应答 " + name + " → 已连接");
+                    probe("ble-state", name, "gateway-callback=TRUE");
+                } else {
+                    Log.w("网关连接态应答: 回调 invoke 失败，放行原方法");
+                }
+            } catch (Throwable t) {
+                Log.w("网关连接态应答异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /**
+     * v393：连接态查询的通用兜底。按方法返回类型回 true / 2；带 RN Callback 的走回调。
+     * 只对模拟设备生效，真设备放行原方法。
+     */
+    private static final XC_MethodHook FORCE_CONNECTED = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (!enabled()) return;
+                Object[] args = param.args == null ? new Object[0] : param.args;
+                String name = param.method.getName();
+                // 每种接口只记一条（含真设备），下次诊断能看出页面问了什么
+                if (sStateProbed.add(name)) {
+                    probe("ble-state-probe", name, "args=" + args.length + ", sim="
+                            + isSimCall(args, param.thisObject));
+                }
+                if (!isSimCall(args, param.thisObject)) return;
+                Class<?> ret = param.method instanceof Method
+                        ? ((Method) param.method).getReturnType() : Object.class;
+                boolean boolRet = ret == boolean.class || ret == Boolean.class;
+                Object cbValue = boolRet ? Boolean.TRUE : Integer.valueOf(2);
+                Object cb = args.length > 0 ? args[args.length - 1] : null;
+                if (looksCallback(cb) && invoke(cb, cbValue)) {
+                    param.setResult(null);
+                } else if (ret != void.class) {
+                    param.setResult(boolRet ? Boolean.TRUE : Integer.valueOf(2));
+                } else {
+                    return;
+                }
+                logOnce("force:" + name, simKey(args, param.thisObject),
+                        "蓝牙连接态应答 " + name + " → 已连接");
+                probe("ble-state", name, "forced-connected=" + cbValue);
+            } catch (Throwable t) {
+                Log.w("蓝牙连接态应答异常: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** RN 的 Callback 接口：invoke(Object[])。*/
+    private static boolean looksCallback(Object o) {
+        if (o == null) return false;
+        try {
+            o.getClass().getMethod("invoke", Object[].class);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 把关键蓝牙调用写进 CallLog，诊断导出里能直接看到页面到底有没有发起连接。*/
+    /**
+     * v401：把 connect 的入参 dump 成可读串（诊断用）。
+     * ReadableMap / ReadableArray 走 toHashMap / toArrayList，其余按 toString。
+     * 目的是看清插件请求里带了哪些 service/characteristic UUID，好按请求回广播。
+     */
+    private static String dumpConnectArgs(Object[] args) {
+        if (args == null) return "[]";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < args.length; i++) {
+            Object a = args[i];
+            if (i > 0) sb.append(' ');
+            sb.append('[').append(i).append("]=");
+            if (a == null) {
+                sb.append("null");
+                continue;
+            }
+            String val = readable(a);
+            if (val.length() > 900) val = val.substring(0, 900) + "…";
+            sb.append(val);
+        }
+        return sb.toString();
+    }
+
+    /** RN ReadableMap/ReadableArray → java Map/List，其余 toString。 */
+    private static String readable(Object a) {
+        if (a instanceof java.util.Map || a instanceof java.util.List
+                || a instanceof String || a instanceof Number || a instanceof Boolean) {
+            return String.valueOf(a);
+        }
+        try {
+            Method m = a.getClass().getMethod("toHashMap");
+            m.setAccessible(true);
+            return String.valueOf(m.invoke(a));
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method m = a.getClass().getMethod("toArrayList");
+            m.setAccessible(true);
+            return String.valueOf(m.invoke(a));
+        } catch (Throwable ignored) {
+        }
+        return a.getClass().getSimpleName();
+    }
+
+    private static void probe(String key, String input, String output) {
+        try {
+            CallLog.record(DeviceListHook.context(), CallLog.OP_EVENT, "", "ble", key,
+                    input, output, 0L, "ble-connect probe");
+        } catch (Throwable ignored) {
+        }
+    }
 
     /* ---------- 假设备识别 ---------- */
 

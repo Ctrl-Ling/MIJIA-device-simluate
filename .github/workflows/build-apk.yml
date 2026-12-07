@@ -5,6 +5,7 @@ name: Build Debug APK
 on:
   push:
     branches: [ main ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -39,8 +40,25 @@ jobs:
         with:
           gradle-version: '8.2'
 
+      # v422：判定逻辑自检先于出包；失败即中止，避免把带回归的 APK 挂到 Artifacts
+      - name: Verify logic self-test
+        run: gradle verifyLogic --no-daemon --stacktrace
+
+      # 语音归一化/同音/中文数字这些纯函数用 JVM 单测兜住，不用真机就能查回归
+      - name: Unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Locate APK
         run: find . -name '*.apk' -type f -print

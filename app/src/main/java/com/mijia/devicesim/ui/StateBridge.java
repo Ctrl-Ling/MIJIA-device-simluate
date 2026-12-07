@@ -90,10 +90,9 @@ final class StateBridge {
         }
     }
 
-    /** 兜底目录里有没有同名文件：有的话 Hook 侧优先读它，界面写的东西会被盖住。*/
-    static boolean rootStateShadowed() {
-        return ConfigChannel.rootFile("state.json") != null;
-    }
+    /* v413：移除 rootStateShadowed()。state 读取已不走根兜底（ConfigChannel 方案 A），
+     * 根目录残留 state.json 不再影响界面写入，这个提示已失真。
+     * config 的根兜底仍是早期 adb 播种的合法流程，rootConfigShadowed() 保留。*/
 
     static boolean rootConfigShadowed() {
         return ConfigChannel.rootFile("config.json") != null;

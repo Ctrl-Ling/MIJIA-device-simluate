@@ -94,12 +94,89 @@ public final class ConfigRepository {
         notifyListeners();
     }
 
+    /** 上一版配置的影子文件：每次成功保存前把旧内容留在私有目录，供「恢复上一版」用。*/
+    public static final String BACKUP_FILE = "devices.bak.json";
+
+    private static java.io.File backupFile(Context ctx) {
+        return new java.io.File(ctx.getFilesDir(), BACKUP_FILE);
+    }
+
+    /**
+     * 保存前留一份上一版。以前写盘是直接覆盖的：拖错顺序、批量改错房间之后
+     * 没有任何退路（语音表有备份，设备配置却没有）。这里只在内容确实变化时刷，
+     * 免得同一条配置反复保存把真正有价值的上一版冲掉。
+     */
+    static void backupPrevious(Context ctx, String next) {
+        try {
+            ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(ctx);
+            if (!p.loaded() || p.json == null || p.json.trim().isEmpty()) return;
+            if (p.json.trim().equals(next.trim())) return;
+            java.io.File f = backupFile(ctx);
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+            try {
+                fo.write(p.json.getBytes("UTF-8"));
+            } finally {
+                fo.close();
+            }
+        } catch (Throwable t) {
+            Log.w("备份上一版配置失败: " + t);
+        }
+    }
+
+    /** 有没有可恢复的上一版（界面用来置灰菜单）。*/
+    public static boolean hasBackup(Context ctx) {
+        if (ctx == null) return false;
+        java.io.File f = backupFile(ctx);
+        return f.isFile() && f.length() > 0;
+    }
+
+    public static long backupTime(Context ctx) {
+        if (ctx == null) return 0L;
+        return backupFile(ctx).lastModified();
+    }
+
+    /** 恢复上一版：把影子文件写回配置通道，并让本进程立刻读到。返回设备数，-1 表示失败。*/
+    public static int restoreBackup(Context ctx) {
+        if (ctx == null) return -1;
+        try {
+            java.io.File f = backupFile(ctx);
+            if (!f.isFile() || f.length() == 0) return -1;
+            byte[] buf = new byte[(int) f.length()];
+            java.io.FileInputStream in = new java.io.FileInputStream(f);
+            try {
+                int off = 0;
+                while (off < buf.length) {
+                    int n = in.read(buf, off, buf.length - off);
+                    if (n <= 0) break;
+                    off += n;
+                }
+            } finally {
+                in.close();
+            }
+            String json = new String(buf, "UTF-8");
+            SimConfig parsed = SimConfig.parse(json);
+            if (parsed == null) return -1;
+            if (!ConfigChannel.writeConfig(ctx, parsed.toJsonString())) return -1;
+            synchronized (LOCK) {
+                sConfig = parsed;
+                sSource = Consts.SOURCE_PROVIDER;
+                sLoaded = true;
+            }
+            Log.w("已恢复上一版配置，设备数=" + parsed.size());
+            return parsed.size();
+        } catch (Throwable t) {
+            Log.w("恢复上一版配置失败: " + t);
+            return -1;
+        }
+    }
+
     /** 界面保存入口：写盘 + 让本进程立刻看到。*/
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
         config.version = SimConfig.CURRENT_VERSION;
         config.updatedAt = System.currentTimeMillis();
         String json = config.toJsonString();
+        backupPrevious(ctx, json);
         boolean ok = ConfigChannel.writeConfig(ctx, json);
         if (ok) {
             synchronized (LOCK) {
@@ -197,6 +274,7 @@ public final class ConfigRepository {
 
     private static void reloadLocked() {
         ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(sAppContext);
+        SwitchPerfProbe.onConfigReload(p.source);   // v421：切家庭窗口内的真实配置重载次数
         sSource = p.source;
         sLoaded = p.loaded();
         SimConfig parsed = SimConfig.parse(p.json);

@@ -60,6 +60,8 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String FILE_VOICECMD = "voicecmd.json";
+    /** v407：小爱语音延时任务队列。*/
+    private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
     private static final String FILE_HISTORY = "history.json";
     private static final String DIR_SPECS = "specs";
@@ -222,6 +224,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_VOICECMD, payload));
                     notify(Consts.PATH_VOICECMD);
                     break;
+                case Consts.CALL_GET_DELAYTASKS:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_DELAYTASKS));
+                    break;
+                case Consts.CALL_PUT_DELAYTASKS:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_DELAYTASKS, payload));
+                    notify(Consts.PATH_DELAYTASKS);
+                    break;
                 case Consts.CALL_GET_REMOVED:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REMOVED));
                     break;
@@ -282,6 +291,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_HOMES.equals(path)) return FILE_HOMES;
         if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
         if (Consts.PATH_VOICECMD.equals(path)) return FILE_VOICECMD;
+        if (Consts.PATH_DELAYTASKS.equals(path)) return FILE_DELAYTASKS;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
@@ -299,14 +309,19 @@ public class ConfigProvider extends ContentProvider {
     private static final long HISTORY_RETENTION_MS = 185L * 24L * 3600L * 1000L;
     private static final Object HISTORY_LOCK = new Object();
 
+    /** v421：历史改为环形缓冲——撞到预算就覆盖最旧采样，不再停写。留 64KB 余量给 write() 的 2MB 硬上限。*/
+    private static final int HISTORY_BUDGET_BYTES = MAX_BYTES - 64 * 1024;
+
     /** 读某台设备的属性历史数组；did 为空时返回整份。*/
     private String readHistoryFor(String did) {
         String all = read(FILE_HISTORY);
         if (all == null) return null;
         if (did == null || did.isEmpty()) return all;
+        // v421：历史已改环形缓冲，撞到预算只覆盖最旧采样、不再停写，故不再注入"暂停记录"提示。
         try {
             JSONArray arr = new JSONObject(all).optJSONArray(did);
-            return arr == null ? null : arr.toString();
+            if (arr == null) arr = new JSONArray();
+            return arr.toString();
         } catch (Throwable t) {
             Log.w("历史读取失败 did=" + did + ": " + t);
             return null;
@@ -349,11 +364,66 @@ public class ConfigProvider extends ContentProvider {
                 }
                 while (kept.length() > HISTORY_MAX_PER_DEVICE) kept.remove(0);
                 root.put(did, kept);
+                trimHistoryToBudget(root);
                 return write(FILE_HISTORY, root.toString());
             } catch (Throwable t) {
                 Log.e("历史追加失败 did=" + did, t);
                 return false;
             }
+        }
+    }
+
+    /**
+     * v421：历史环形缓冲。总大小撞到预算时，按采样时间全局升序淘汰最旧条目，
+     * 直到回到预算内——2MB 从「停止写入条件」变成「容量参数」。淘汰跨设备生效：
+     * 某台设备长期不活跃时，它的旧采样会先被活跃设备的新采样覆盖，总大小恒定。
+     * 单设备 1000 条 / 185 天两级裁剪仍在 appendHistory 之前执行，环只兜总容量。
+     */
+    private static void trimHistoryToBudget(JSONObject root) {
+        try {
+            long total = root.toString().getBytes(UTF8).length;
+            if (total <= HISTORY_BUDGET_BYTES) return;
+            final List<Object[]> items = new ArrayList<>();   // {t, did, 条目对象}
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String did = keys.next();
+                JSONArray arr = root.optJSONArray(did);
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject one = arr.optJSONObject(i);
+                    if (one != null) items.add(new Object[]{one.optLong("t", 0L), did, one});
+                }
+            }
+            java.util.Collections.sort(items, new java.util.Comparator<Object[]>() {
+                @Override public int compare(Object[] a, Object[] b) {
+                    long x = (Long) a[0], y = (Long) b[0];
+                    return x < y ? -1 : (x > y ? 1 : 0);
+                }
+            });
+            for (Object[] item : items) {
+                JSONArray arr = root.optJSONArray((String) item[1]);
+                if (arr == null) continue;
+                for (int i = 0; i < arr.length(); i++) {
+                    if (arr.opt(i) == item[2]) {
+                        JSONObject one = (JSONObject) item[2];
+                        total -= one.toString().getBytes(UTF8).length + 1; // +1 为数组分隔符
+                        arr.remove(i);
+                        break;
+                    }
+                }
+                if (total <= HISTORY_BUDGET_BYTES) break;
+            }
+            // 清掉被淘汰空的设备桶，避免残留空数组
+            List<String> empty = new ArrayList<>();
+            keys = root.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONArray arr = root.optJSONArray(k);
+                if (arr == null || arr.length() == 0) empty.add(k);
+            }
+            for (String k : empty) root.remove(k);
+        } catch (Throwable t) {
+            Log.w("历史环形裁剪失败（保留未裁剪内容）: " + t);
         }
     }
 

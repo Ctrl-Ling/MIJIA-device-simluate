@@ -97,6 +97,9 @@ public final class VoiceAutoGen {
         HVAC_CN.put("fan_only", "送风");
         HVAC_CN.put("heat", "制热");
         HVAC_CN.put("auto", "自动");
+        // v428：挂机 enumMap 里有 0:off，以前直接吐英文「主卧空调off」
+        HVAC_CN.put("off", "关机");
+        HVAC_CN.put("on", "开机");
     }
 
     private static final Map<String, String> FAN_SPEED_CN = new LinkedHashMap<String, String>();
@@ -105,6 +108,13 @@ public final class VoiceAutoGen {
         FAN_SPEED_CN.put("normal", "标准");
         FAN_SPEED_CN.put("max", "强力");
         FAN_SPEED_CN.put("max_plus", "强力");
+        // v428：HA 空调风速枚举是 low/medium/high/auto，以前没进表就原样吐英文
+        // （「客厅大空调medium」）。补全后统一成中文。
+        FAN_SPEED_CN.put("low", "低速");
+        FAN_SPEED_CN.put("medium", "中速");
+        FAN_SPEED_CN.put("middle", "中速");
+        FAN_SPEED_CN.put("high", "高速");
+        FAN_SPEED_CN.put("auto", "自动");
     }
 
     /** 动作服务 -> 中文动作名（只保留高价值、无歧义的）。*/
@@ -152,6 +162,14 @@ public final class VoiceAutoGen {
      * （界面进程和米家进程都各自持有一份，来源都是 config.json）。
      */
     public static Result generate(Context ctx) {
+        return generate(ctx, false);
+    }
+
+    /**
+     * @param merge true = 补齐模式：保留当前生效表里的每一条口令，只追加新生成且目标不同的，
+     *              适合「手工调过几条说法，不想被整表覆盖」的场景。
+     */
+    public static Result generate(Context ctx, boolean merge) {
         List<String> notes = new ArrayList<String>();
         List<Rule> all = new ArrayList<Rule>();
         try {
@@ -176,11 +194,13 @@ public final class VoiceAutoGen {
                     notes.add("haMap 解析失败: " + name);
                     continue;
                 }
+                sDeviceName = name;
                 for (int i = 0; i < rules.length(); i++) {
                     JSONObject r = rules.optJSONObject(i);
                     if (r == null) continue;
                     genOne(nick, r, all, notes);
                 }
+                sDeviceName = null;
             }
             // v206：带 localForward 的口令是「语音走本地米家转发」的配置，重新生成口令表
             // 不能把它冲掉（和 aliases 同理，属于用户手工维护的内容）。原样读回来参与去重。
@@ -188,6 +208,20 @@ public final class VoiceAutoGen {
             if (!oldLocal.isEmpty()) {
                 all.addAll(oldLocal);
                 notes.add("保留 " + oldLocal.size() + " 条本地米家转发口令");
+            }
+            if (merge) {
+                int kept = 0;
+                // 旧的规则放前面，去重时「先到先得」，手工改过的说法不会被新生成覆盖
+                List<Rule> old = readOldRules(ctx);
+                for (int i = old.size() - 1; i >= 0; i--) {
+                    Rule r = old.get(i);
+                    if (r.phrase == null || r.phrase.trim().isEmpty()) continue;
+                    all.add(0, r);
+                    kept++;
+                }
+                if (kept > 0) {
+                    notes.add("补齐模式：原有 " + kept + " 条口令全部保留，只追加新生成的");
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG + " 生成异常: " + t);
@@ -206,6 +240,18 @@ public final class VoiceAutoGen {
             uniq.add(r);
         }
 
+        // v428：撞车不再只是警告。先自动区分：能靠设备全名 / 实体功能词分开的就自动改名，
+        // 分不开的才落到下面让用户改昵称。
+        List<String> autoFixed = new ArrayList<String>();
+        disambiguate(uniq, autoFixed);
+        if (!autoFixed.isEmpty()) {
+            int show = Math.min(autoFixed.size(), 6);
+            for (int i = 0; i < show; i++) notes.add("已自动区分口令：" + autoFixed.get(i));
+            if (autoFixed.size() > show) {
+                notes.add("…另有 " + (autoFixed.size() - show) + " 条同类口令已自动区分");
+            }
+        }
+
         // v330：同口令不同目标检测。两台设备简称撞车（如两台「除醛仪」）会生成字面
         // 完全一样的口令，VoiceMatcher 现在会拦下不执行——这里提前告诉用户怎么改。
         Map<String, String> targetOf = new LinkedHashMap<String, String>();
@@ -216,10 +262,43 @@ public final class VoiceAutoGen {
             if (prev == null) targetOf.put(r.phrase, sig);
             else if (!prev.equals(sig)) conflicted.add(r.phrase);
         }
+        // v428：冲突按「哪两台设备撞了」聚合成一条，129 条里撞几十条也只占几行，
+        // 不然弹窗整屏都是同一句话，用户看不出到底该改哪台设备。
+        Map<String, List<String>> byPair = new LinkedHashMap<String, List<String>>();
         for (String phrase : conflicted) {
-            notes.add("⚠ 口令冲突：「" + phrase + "」对应不同动作，已阻止触发；"
-                    + "请给其中一台设备改别名或简称");
+            LinkedHashSet<String> names = new LinkedHashSet<String>();
+            for (Rule r : uniq) {
+                if (r.phrase.equals(phrase) && r.rawName != null && !r.rawName.trim().isEmpty()) {
+                    names.add(r.rawName);
+                }
+            }
+            String key;
+            if (names.size() >= 2) key = join(names, " 与 ");
+            else if (names.size() == 1) key = names.iterator().next() + " 自身多个属性";
+            else key = "历史口令";
+            List<String> l = byPair.get(key);
+            if (l == null) {
+                l = new ArrayList<String>();
+                byPair.put(key, l);
+            }
+            l.add(phrase);
         }
+        for (Map.Entry<String, List<String>> e : byPair.entrySet()) {
+            List<String> ps = e.getValue();
+            StringBuilder sample = new StringBuilder();
+            for (int i = 0; i < Math.min(ps.size(), 3); i++) {
+                if (sample.length() > 0) sample.append(" / ");
+                sample.append('「').append(ps.get(i)).append('」');
+            }
+            if (ps.size() > 3) sample.append(" 等");
+            notes.add("⚠ 口令冲突：" + e.getKey() + " 之间 " + ps.size()
+                    + " 条口令字面相同但动作不同，已拦下：" + sample
+                    + "；请给其中一台设备改别名或简称");
+        }
+
+        // v428：生成完拿每条口令当输入再跑一遍匹配，能提前发现「自己喊自己都命不中」的
+        // 死口令（被更长的口令截胡，或被别条抢先命中），此前只有用户实际喊才暴露。
+        selfCheck(uniq, notes);
 
         // 按 phrase 长度降序：更具体的口令先命中，避免子串截胡
         Collections.sort(uniq, new Comparator<Rule>() {
@@ -282,6 +361,74 @@ public final class VoiceAutoGen {
         return l;
     }
 
+    /**
+     * v428：口令字面撞车时自动区分，不再只提示用户去改设备名。
+     *
+     * 做法：同一个口令的组里，挑「设备名本来就没被简称折叠过」的那条保留原口令
+     * （例如「主卧空调」保留给挂机），其余按下面的顺序补词——
+     * 设备全名比简称多出来的那截（主卧空调 → 主卧中央空调）→ 实体功能词（强效净化）
+     * → 序号兜底。改完写回 notes 里，让用户知道哪条被改名了。
+     */
+    private static void disambiguate(List<Rule> rules, List<String> fixedOut) {
+        // v428：算法本体挪到 PhraseDisambiguator（纯函数、可 JVM 单测），这里只负责
+        // 把 Rule 映射成入参、把改名写回。语义与之前逐条一致。
+        List<PhraseDisambiguator.Item> items = new ArrayList<PhraseDisambiguator.Item>();
+        for (Rule r : rules) {
+            String raw = r.rawName == null ? "" : r.rawName;
+            String nick = raw.isEmpty() ? "" : nickOf(raw);
+            items.add(new PhraseDisambiguator.Item(r.phrase, raw, nick,
+                    r.entity == null ? "" : haNameOf(r.entity)));
+        }
+        fixedOut.addAll(PhraseDisambiguator.disambiguate(items));
+        for (int i = 0; i < rules.size(); i++) rules.get(i).phrase = items.get(i).phrase;
+    }
+
+    /**
+     * 生成后自检：把每条口令当作一句话喂给 VoiceMatcher，看能不能命中它自己。
+     * 命不中或命中了别的条，说明这条口令在实际喊话时是「死口令」。
+     * 冲突（同口令不同目标）已在上面单独提示，这里不重复报。
+     */
+    private static void selfCheck(List<Rule> uniq, List<String> notes) {
+        if (uniq == null || uniq.isEmpty()) return;
+        List<VoiceRuleStore.Rule> rs = new ArrayList<VoiceRuleStore.Rule>();
+        for (Rule r : uniq) {
+            rs.add(new VoiceRuleStore.Rule(r.phrase, r.service, r.entity, r.payload, r.localForward));
+        }
+        int miss = 0;
+        int shadowed = 0;
+        List<String> samples = new ArrayList<String>();
+        for (int i = 0; i < rs.size(); i++) {
+            VoiceRuleStore.Rule r = rs.get(i);
+            VoiceMatcher.Probe p = VoiceMatcher.probe(r.phrase, rs, null);
+            if (p.kind == VoiceMatcher.Probe.Kind.CONFLICT) continue;
+            if (p.kind == VoiceMatcher.Probe.Kind.HIT && p.match != null && p.match.rule == r) continue;
+            if (p.kind == VoiceMatcher.Probe.Kind.HIT) shadowed++;
+            else miss++;
+            if (samples.size() < 5) samples.add("「" + r.phrase + "」");
+        }
+        if (miss + shadowed == 0) return;
+        String why;
+        if (shadowed > 0 && miss > 0) {
+            why = "（被更长口令截胡 " + shadowed + " 条，完全喊不中 " + miss + " 条）";
+        } else if (shadowed > 0) {
+            why = "（都被更长的口令截胡）";
+        } else {
+            why = "（完全喊不中）";
+        }
+        notes.add("⚠ 自检：" + (miss + shadowed) + " 条口令自己喊自己命不中" + why
+                + "，例：" + join(samples, "、"));
+    }
+
+    private static String join(Iterable<String> items, String sep) {
+        StringBuilder b = new StringBuilder();
+        for (String s : items) {
+            if (s == null) continue;
+            if (b.length() > 0) b.append(sep);
+            b.append(s);
+        }
+        return b.toString();
+    }
+
     /** 读取当前 voice.json 的 aliases 字段，供重新生成时原样保留。 */
     private static JSONObject readOldAliases(Context ctx) {
         String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
@@ -306,6 +453,34 @@ public final class VoiceAutoGen {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** 读取旧 voice.json 的全部口令（补齐模式用；不区分是否本地转发）。 */
+    private static List<Rule> readOldRules(Context ctx) {
+        List<Rule> out = new ArrayList<Rule>();
+        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        if (json == null) return out;
+        try {
+            JSONArray arr = new JSONObject(json).optJSONArray("rules");
+            if (arr == null) return out;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject payload = r.optJSONObject("payload");
+                JSONObject lf = r.optJSONObject("localForward");
+                out.add(new Rule(
+                        r.optString("phrase", ""),
+                        r.optString("service", ""),
+                        r.optString("entityId", ""),
+                        payload == null ? new JSONObject() : payload,
+                        lf));
+            }
+        } catch (Throwable t) {
+            Log.v(TAG + " 读旧口令表失败: " + t);
+        }
+        return out;
     }
 
     /** 读取旧 voice.json 里带 localForward 的口令，供重新生成时原样保留。 */
@@ -338,11 +513,14 @@ public final class VoiceAutoGen {
     }
 
     private static final class Rule {
-        final String phrase;
+        /** v428：口令撞车时会被自动改写，所以不再是 final。*/
+        String phrase;
         final String service;
         final String entity;
         final JSONObject payload;
         final JSONObject localForward;
+        /** 生成这条口令的设备原名（区分「主卧中央空调」和「主卧空调」用）；旧规则读回来时为 null。*/
+        String rawName;
 
         Rule(String phrase, String service, String entity, JSONObject payload, JSONObject localForward) {
             this.phrase = phrase;
@@ -365,9 +543,14 @@ public final class VoiceAutoGen {
                 && entity != null && !entity.trim().isEmpty();
         boolean local = localForward != null && localForward.optString("did", "").trim().length() > 0;
         if (!ha && !local) return;
-        out.add(new Rule(phrase, service == null ? "" : service, entity == null ? "" : entity,
-                payload == null ? new JSONObject() : payload, localForward));
+        Rule rule = new Rule(phrase, service == null ? "" : service, entity == null ? "" : entity,
+                payload == null ? new JSONObject() : payload, localForward);
+        rule.rawName = sDeviceName;
+        out.add(rule);
     }
+
+    /** add() 时带上的当前设备原名（生成循环里设置，省得每个调用点都多传一个参数）。*/
+    private static String sDeviceName = null;
 
     private static void genOne(String nick, JSONObject r, List<Rule> out, List<String> notes) {
         String entity = r.optString("entity", "");
@@ -415,6 +598,7 @@ public final class VoiceAutoGen {
         String em = r.optString("enumMap", "");
         String svc = r.optString("numService", "");
         String attr = r.optString("numAttr", "");
+        boolean fanAttr = attr.toLowerCase().contains("fan");
         if (!em.isEmpty() && !svc.isEmpty()) {
             String[] items = em.split(",");
             for (String item : items) {
@@ -422,11 +606,16 @@ public final class VoiceAutoGen {
                 if (c <= 0 || c >= item.length() - 1) continue;
                 String label = item.substring(c + 1).trim();
                 if (label.isEmpty() || label.equalsIgnoreCase("true") || label.equalsIgnoreCase("false")) continue;
-                String cn = HVAC_CN.containsKey(label) ? HVAC_CN.get(label)
-                        : (FAN_SPEED_CN.containsKey(label) ? FAN_SPEED_CN.get(label) : label);
+                // v428：按属性选词表。风速和模式的 auto 都是「自动」，
+                // 不区分就会生成两条字面一样的「客厅空调自动」。
+                String cn = fanAttr
+                        ? (FAN_SPEED_CN.containsKey(label) ? FAN_SPEED_CN.get(label)
+                        : (HVAC_CN.containsKey(label) ? HVAC_CN.get(label) : label))
+                        : (HVAC_CN.containsKey(label) ? HVAC_CN.get(label)
+                        : (FAN_SPEED_CN.containsKey(label) ? FAN_SPEED_CN.get(label) : label));
                 JSONObject p = new JSONObject();
                 try { p.put(attr, label); } catch (Throwable ignored) { }
-                add(out, nick + cn, svc, entity, p);
+                add(out, fanAttr ? (nick + "风速" + cn) : (nick + cn), svc, entity, p);
             }
         }
 
@@ -448,9 +637,23 @@ public final class VoiceAutoGen {
         }
     }
 
+    /** 实体 object_id 里的功能关键词 -> 中文（HA original_name 拿不到时的兜底）。*/
+    private static final String[][] ENTITY_WORDS = {
+            {"qiang_xiao_jing_hua", "强效净化"},
+            {"jia_quan", "甲醛"},
+            {"shui_mian", "睡眠"},
+            {"tong_suo", "童锁"},
+            {"qing_jie", "清洁"},
+    };
+
     /** caseMap 里的实体名可读版本；优先内置表，避免依赖 HA 实时查询。*/
     private static String haNameOf(String entity) {
         if (MODE_CN.containsKey(entity)) return MODE_CN.get(entity);
+        if (entity == null) return "";
+        String e = entity.toLowerCase();
+        for (String[] w : ENTITY_WORDS) {
+            if (e.contains(w[0])) return w[1];
+        }
         return "";
     }
 
@@ -494,7 +697,12 @@ public final class VoiceAutoGen {
 
     /** notesOut 非 null 时带回生成备注（含 v330 口令冲突提示），供界面弹窗展示。 */
     public static int generateAndInstall(Context ctx, List<String> notesOut) {
-        Result r = generate(ctx);
+        return generateAndInstall(ctx, notesOut, false);
+    }
+
+    /** @param merge 见 {@link #generate(Context, boolean)} */
+    public static int generateAndInstall(Context ctx, List<String> notesOut, boolean merge) {
+        Result r = generate(ctx, merge);
         if (notesOut != null && r.notes != null) notesOut.addAll(r.notes);
         if (!r.ok()) {
             Log.w(TAG + " 生成失败，未写入: " + (r.notes.isEmpty() ? "" : r.notes.get(0)));

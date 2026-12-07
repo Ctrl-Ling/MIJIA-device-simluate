@@ -11,16 +11,21 @@
 package com.mijia.devicesim.bridge;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.logic.EchoGate;
+import com.mijia.devicesim.logic.HaTimestamp;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -98,6 +103,14 @@ public final class HaBridge {
      *                用于"米家一个模式枚举 ↔ HA 多个独立开关"的场景。
      *   numOffset    可选，数值偏移（默认 0）。米家→HA 下发 value+offset，
      *                HA→米家回写 value-offset。用于米家档位 0/1/2 ↔ HA 2/3/4。
+     *   numScale     可选，数值缩放（默认 1）。米家→HA 下发 value*scale，
+     *                HA→米家回写 value/scale。用于米家 0-100 音量 ↔ HA 0-1，
+     *                或米家 -6~6 EQ ↔ HA -12~12。scale 必须 > 0，否则按 1 处理。
+     *                与 numOffset 同时存在时，先缩放后偏移：HA=mi*scale+offset。
+     *   modeResetFan 可选，默认 true。hvac_mode 规则切换模式时，把同设备 fan_mode
+     *                规则重置为 enumMap 里的 auto（米家自动风）。填 "false" 关闭。
+     *   modeResetFanValue 可选，指定重置用的米家风速整数；默认从 fan 规则 enumMap
+     *                反查 auto（现有配置是 0:auto，不用改配置也能生效）。
      */
     private static final class Rule {
         String prop = "";
@@ -112,7 +125,10 @@ public final class HaBridge {
         String enumMap = "";
         String caseMap = "";
         double numOffset = 0d;
+        double numScale = 1d;
         boolean read = true;
+        boolean modeResetFan = true;
+        String modeResetFanValue = "";
     }
 
     /** caseMap 里的一项：米家值 → 目标实体与开关服务。*/
@@ -196,7 +212,13 @@ public final class HaBridge {
                 r.enumMap = o.optString("enumMap", "").trim();
                 r.caseMap = o.optString("caseMap", "").trim();
                 try { r.numOffset = o.optDouble("numOffset", 0d); } catch (Throwable ignored) { }
+                try {
+                    double sc = o.optDouble("numScale", 1d);
+                    r.numScale = (sc > 0d && Double.isFinite(sc)) ? sc : 1d;
+                } catch (Throwable ignored) { }
                 r.read = !"false".equalsIgnoreCase(o.optString("read", "true").trim());
+                r.modeResetFan = !"false".equalsIgnoreCase(o.optString("modeResetFan", "true").trim());
+                r.modeResetFanValue = o.optString("modeResetFanValue", "").trim();
                 if (!r.prop.isEmpty() && !r.entity.isEmpty()) out.add(r);
             }
         } catch (Throwable t) {
@@ -278,6 +300,10 @@ public final class HaBridge {
     /** 配置指纹：app 配置优先，没配时才看 ha.json；变了才重载。*/
     private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
+    /** v414：HA 连续失败次数，用于指数退避（3/10/30/60s）；成功或配置变更即清零。*/
+    private static volatile int sFailStreak;
+    /** v414：上次失败摘要；相同失败不重复记流水，避免 200 条诊断窗口被同一失败刷满。*/
+    private static volatile String sLastFailOutcome;
     private static volatile boolean sInited;
     private static volatile boolean sPollLogged;
     /** v361：同一个 HA 拉取只允许一个在飞，避免前台+返回首页两个触发点并发打 HA。*/
@@ -295,14 +321,20 @@ public final class HaBridge {
      */
     private static final class EchoGuard {
         final Object value;
-        final long expireAt;
-        EchoGuard(Object value, long expireAt) {
+        final long createdAt;
+        EchoGuard(Object value, long createdAt) {
             this.value = value;
-            this.expireAt = expireAt;
+            this.createdAt = createdAt;
         }
     }
     private static final Map<String, EchoGuard> sLocalWrites = new ConcurrentHashMap<>();
-    private static final long ECHO_GUARD_MS = 4000L;
+    /**
+     * 本地写入的回写保护硬上限。v417 及上游固定 4 秒后撤牌——实测「列表点开 →
+     * 回前台全量 HA 回写」间隔可达 5.6s（见 13:42 诊断），牌早过期导致旧值刷回。
+     * v418 改为「HA 值追上才撤牌」，30s 兜底；v420/P0 进一步收紧到 15s，并让
+     * 时间戳分支也受它约束——HA 永久不确认（无映射 / 下发失败）时牌到点必撤。
+     */
+    private static final long ECHO_GUARD_MAX_MS = 15_000L;
 
     /** Called once from XposedEntry.bootstrap(). */
     public static void init(Context ctx) {
@@ -361,6 +393,7 @@ public final class HaBridge {
                     "base=" + sBaseUrl + " fromApp=" + fromApp + " ready=" + (sEnabled && sBaseUrl != null && sBaseUrl.length() > 0),
                     0L, "ha-config-reload");
             sLastPoll = 0L;
+            markHaOk(); // v414：配置重载（含 HA 地址变更）后清零旧退避，避免带着旧失败状态空等
         } catch (Throwable t) {
             sEnabled = false;
             Log.e(TAG + " HA 配置载入失败，同步关闭", t);
@@ -380,12 +413,44 @@ public final class HaBridge {
      * MIUI killing the module process.
      */
     public static void pollThrottled(final Context ctx) {
+        // v414/6.6：节流判断前移到 reload 之前 —— 设备列表 getter 每次都会调这里，
+        // 原来的顺序等于每次 getter 都先做一次配置指纹重载判定，1.5s 节流形同虚设。
+        long now = System.currentTimeMillis();
+        if (now - sLastPoll < effectivePollGap()) return;
         reloadConfigIfChanged();
         if (!ready()) return;
-        long now = System.currentTimeMillis();
-        if (now - sLastPoll < sPollMs) return;
         sLastPoll = now;
         doPoll(ctx, "poll", false);
+    }
+
+    /**
+     * v414/3.2：HA 离线指数退避。连续失败时把轮询间隔从 1.5s 拉到 3/10/30/60s，
+     * 避免 HA 挂掉期间每 1.5s 空打一次、并把诊断流水刷满同一条失败。
+     * 成功一次即清零恢复常速；manual 入口（refreshNow）不查这个，仍可立即同步。
+     */
+    private static long effectivePollGap() {
+        if (sFailStreak <= 0) return sPollMs;
+        long[] steps = {3000L, 10000L, 30000L, 60000L};
+        int i = sFailStreak - 1;
+        if (i >= steps.length) i = steps.length - 1;
+        return Math.max(sPollMs, steps[i]);
+    }
+
+    /** 失败计数 +1；返回 true = 失败摘要变化（调用方此时才记一条流水，同错不刷屏）。*/
+    private static boolean markHaFail(String outcome) {
+        sFailStreak++;
+        if (!outcome.equals(sLastFailOutcome)) {
+            sLastFailOutcome = outcome;
+            Log.w(TAG + " HA 连续失败 " + sFailStreak + " 次: " + outcome);
+            return true;
+        }
+        return false;
+    }
+
+    /** 拉取成功：清零退避与失败摘要，恢复常速。*/
+    private static void markHaOk() {
+        sFailStreak = 0;
+        sLastFailOutcome = null;
     }
 
     /**
@@ -451,50 +516,110 @@ public final class HaBridge {
 
     private static void markLocalWrite(String did, String key, Object value) {
         if (did == null || key == null || value == null) return;
+        // v422：立牌条件抽到 logic.EchoGate.shouldGuard（纯函数、有单测）
+        if (!EchoGate.shouldGuard(hasHaMapping(did, key), ready())) return;
         try {
             sLocalWrites.put(did + "|" + key,
-                    new EchoGuard(value, System.currentTimeMillis() + ECHO_GUARD_MS));
+                    new EchoGuard(value, System.currentTimeMillis()));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v420/P0：早退路径显式撤牌，避免无 HA 规则 / 下发失败时留下永不失效的牌。*/
+    private static void clearLocalWrite(String did, String key) {
+        if (did == null || key == null) return;
+        try {
+            sLocalWrites.remove(did + "|" + key);
         } catch (Throwable ignored) {
         }
     }
 
     /**
-     * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
-     * HA 一旦追上了（值相同）就立刻撤掉保护，后续真实变化照常回写。
+     * HA state 的时间戳 → 毫秒。解析不出来返回 0（调用方退回值比较兜底）。
+     * v420/P3：HA 输出格式不固定（微秒恰好为 0 时不带小数），按三种格式依次尝试：
+     *   带毫秒 .SSSXXX / 不带小数 XXX / 纯秒 XXX（Z 或 +08:00 由 XXX 统一处理）。
+     * 解析失败计数每 30s 打一条诊断，便于以后发现 HA 时间格式变化。
      */
-    private static boolean staleEcho(String did, String key, Object haValue) {
+    private static long haStampMs(JSONObject state, String field) {
+        if (state == null) return 0L;
+        String s = state.optString(field, "");
+        if (s == null || s.isEmpty()) return 0L;
+        // v422：三格式解析抽到 logic.HaTimestamp（纯函数、有单测），行为不变
+        long parsed = HaTimestamp.parse(s);
+        if (parsed != 0L) return parsed;
+        // 三种格式都失败：记一条限流诊断，返回值比较兜底
+        long now = System.currentTimeMillis();
+        if (now - sLastHaStampWarnMs >= 30_000L) {
+            sLastHaStampWarnMs = now;
+            sHaStampParseFails++;
+            Log.w(TAG + " HA 时间戳解析失败 " + field + "=" + s
+                    + "（累计 " + sHaStampParseFails + " 次，退回值比较）");
+        }
+        return 0L;
+    }
+
+    /** v419 旧入口保留：state 规则取 last_changed。*/
+    private static long haChangedMs(JSONObject state) {
+        return haStampMs(state, "last_changed");
+    }
+
+    /** v420/P1：attribute 规则（亮度/温度/风速等读 attributes 的映射）取 last_updated。
+     *  last_changed 只在 state 字符串变化时更新，只改属性时它不动，会永久早于本地写入。*/
+    private static long haUpdatedMs(JSONObject state) {
+        return haStampMs(state, "last_updated");
+    }
+
+    private static volatile long sLastHaStampWarnMs;
+    private static volatile long sHaStampParseFails;
+
+    /**
+     * true = 这次 HA 值先别写回本地：本地刚改过，HA 显然还没追上。
+     *
+     * v420/P0：15s 硬上限提到最前面，两种时间戳分支都兜底——
+     * 只要 HA 一直不确认（无映射 / 下发失败 / 实体不更新），牌到点必撤，
+     * 杜绝「牌永挂 → 用户第二次点开关被 4.4 当对账拦掉」。
+     */
+    private static boolean staleEcho(String did, String key, Object haValue, long haChanged) {
         if (did == null || key == null) return false;
         String slot = did + "|" + key;
         EchoGuard g = sLocalWrites.get(slot);
         if (g == null) return false;
-        long now = System.currentTimeMillis();
-        if (now > g.expireAt) {
-            sLocalWrites.remove(slot, g);
-            return false;
-        }
-        if (sameValue(g.value, haValue)) {
+        // v422：判定抽到 logic.EchoGate（纯函数、有单测）；RELEASE 时这里负责撤牌
+        EchoGate.Decision d = EchoGate.decide(g.value, g.createdAt, haValue, haChanged,
+                System.currentTimeMillis(), ECHO_GUARD_MAX_MS);
+        if (d == EchoGate.Decision.RELEASE) {
             sLocalWrites.remove(slot, g);
             return false;
         }
         return true;
     }
 
+    /** v420/P0：只有配置了 HA 映射的设备才立牌/参与对账拦截；纯模拟设备永不拦。*/
+    private static boolean hasHaMapping(String did, String key) {
+        if (did == null) return false;
+        SimDevice dev = device(did);
+        if (dev == null || dev.extra == null) return false;
+        if (ruleFor(dev, key) != null) return true;
+        String eid = dev.extra.get(K_ENTITY);
+        return eid != null && !eid.trim().isEmpty();
+    }
+
+    /** v419/4.4：当前是否有一个「用户刚写、HA 尚未确认」的意图值；没有牌返回 null。*/
+    public static Object pendingLocalValue(String did, String key) {
+        if (did == null || key == null) return null;
+        if (!hasHaMapping(did, key)) return null;
+        EchoGuard g = sLocalWrites.get(did + "|" + key);
+        return g == null ? null : g.value;
+    }
+
+    /** v422：值相等判定委托给 logic.EchoGate，供非防抖场景（模式切换去重）复用。*/
     private static boolean sameValue(Object a, Object b) {
-        if (a == null || b == null) return false;
-        if (a.equals(b)) return true;
-        Boolean ba = asBoolean(a);
-        Boolean bb = asBoolean(b);
-        if (ba != null && bb != null) return ba.equals(bb);
-        try {
-            return Math.abs(((Number) a).doubleValue() - ((Number) b).doubleValue()) < 0.0001d;
-        } catch (Throwable ignored) {
-            return String.valueOf(a).equalsIgnoreCase(String.valueOf(b));
-        }
+        return EchoGate.sameValue(a, b);
     }
 
     /** 回写前过一道防抖闸：本地刚改过而 HA 还是旧值就跳过，避免把用户操作吞掉。 */
-    private static boolean applyRemoteSafe(Context ctx, SimDevice dev, String key, Object value) {
-        if (staleEcho(dev.did, key, value)) return false;
+    private static boolean applyRemoteSafe(Context ctx, SimDevice dev, String key, Object value, long haChanged) {
+        if (staleEcho(dev.did, key, value, haChanged)) return false;
         DeviceStateStore.applyRemote(ctx, dev.did, key, value);
         return true;
     }
@@ -508,11 +633,13 @@ public final class HaBridge {
             int code = conn.getResponseCode();
             if (code != 200) {
                 Log.w(TAG + " GET /api/states -> " + code);
-                recordHa(ctx, null, "", "GET /api/states", "HTTP " + code, 0L);
+                String outcome = "HTTP " + code;
+                if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
                 return -1;
             }
             String body = readAll(conn.getInputStream());
             JSONArray states = new JSONArray(body);
+            markHaOk(); // v414：成功一次即清零退避，HA 恢复后立刻回到常速
             if (!sPollLogged) {
                 sPollLogged = true;
                 recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
@@ -534,7 +661,10 @@ public final class HaBridge {
                 if (!rules.isEmpty()) {
                     // 多实体映射：一台设备的不同属性分别从不同 HA 实体回写
                     for (Rule r : rules) {
-                        if (!r.read) continue;
+                        // 纯动作规则（配了 actionService）不是数据源，禁止参与状态回写。
+                        // 否则 media_player 的主状态字符串（如 "paused"）会被灌进 4:aiidN
+                        // 这类动作属性，插件读取后认为状态异常，播放卡片直接灰掉。
+                        if (!r.read || !r.actionService.isEmpty()) continue;
                         JSONObject state = byId.get(r.entity);
                         if (state == null) continue;
                         Object value = valueFromState(state, r.attr);
@@ -544,6 +674,7 @@ public final class HaBridge {
                         if (!r.caseMap.isEmpty()) {
                             java.util.List<Case> cases = casesOf(r.caseMap);
                             Object miVal = null;
+                            JSONObject hitState = null;
                             for (Case c : cases) {
                                 JSONObject cs = byId.get(c.entity);
                                 if (cs == null) continue;
@@ -551,11 +682,12 @@ public final class HaBridge {
                                 Boolean b = asBoolean(cv);
                                 if (b != null && b) {
                                     try { miVal = Integer.valueOf(c.miValue); } catch (Exception ignored) { }
+                                    hitState = cs;   // v420/P2：时间戳取命中的 case 实体，不是规则主实体
                                     break;
                                 }
                             }
                             if (miVal == null) continue;
-                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal)) continue;
+                            if (!applyRemoteSafe(ctx, dev, r.prop, miVal, haChangedMs(hitState))) continue;
                             changed++;
                             changedDids.add(dev.did);
                             continue;
@@ -565,12 +697,17 @@ public final class HaBridge {
                             Integer mi = miEnum(r.enumMap, value);
                             if (mi == null) continue;
                             value = mi;
-                        } else if (r.numOffset != 0d && value instanceof Number) {
-                            // 数值偏移：HA 档位减回 offset 得到米家值（如 HA 2/3/4 → 米家 0/1/2）
-                            double n = ((Number) value).doubleValue() - r.numOffset;
+                        } else if ((r.numOffset != 0d || r.numScale != 1d) && value instanceof Number) {
+                            // 数值换算：HA 值先除 scale 再减 offset 还原成米家值。
+                            // 音量 HA 0.31 /0.01 → 米家 31；EQ HA 6 /2 → 米家 3。
+                            double n = ((Number) value).doubleValue() / r.numScale - r.numOffset;
                             value = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
                         }
-                        if (!applyRemoteSafe(ctx, dev, r.prop, value)) continue;
+                        // v420/P1：读 attributes 的规则看 last_updated，读 state 的看 last_changed
+                        long stamp = (!r.attr.isEmpty()) ? haUpdatedMs(state) : haChangedMs(state);
+                        if (!applyRemoteSafe(ctx, dev, r.prop, value, stamp)) continue;
+                        // v405：HA 侧切模式也重置风速；电源规则（带 off）在方法内部跳过
+                        if (!r.enumMap.isEmpty()) resetFanOnModeChange(ctx, dev, r, value);
                         changed++;
                         changedDids.add(dev.did);
                     }
@@ -584,7 +721,11 @@ public final class HaBridge {
                     if (value == null) continue;
                     String key = dev.extra.get(K_PROP);
                     if (key == null || key.trim().isEmpty()) key = "2:1";
-                    if (!applyRemoteSafe(ctx, dev, key.trim(), value)) continue;
+                    String oldAttr = dev.extra.get(K_ATTR);
+                    // v422：字段选择抽到 logic.HaTimestamp.fieldFor（纯函数、有单测）
+                    long oldStamp = haStampMs(state,
+                            HaTimestamp.fieldFor(oldAttr != null && !oldAttr.trim().isEmpty()));
+                    if (!applyRemoteSafe(ctx, dev, key.trim(), value, oldStamp)) continue;
                     changed++;
                     changedDids.add(dev.did);
                 }
@@ -600,20 +741,29 @@ public final class HaBridge {
             return changed;
         } catch (Throwable t) {
             Log.e(TAG + " 拉取 HA 状态失败", t);
-            recordHa(ctx, null, "", "GET /api/states", "异常 " + brief(t), 0L);
+            String outcome = "异常 " + brief(t);
+            if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
             return -1;
         } finally {
             close(conn);
         }
     }
 
-    /** HA state → Mi Home prop value. Attribute override first, then state. */
+    /**
+     * HA state → Mi Home prop value.
+     *
+     * v396 修正：规则明确指定了 attr 时，**只**认这个属性；取不到就返回 null 让调用方
+     * 跳过回写、保留米家本地值。旧版会继续回退到实体主 state，于是 media_player 暂停时
+     * media_duration / media_position 被写成字符串 "paused"，插件解析媒体信息失败、
+     * 播放卡片整片灰掉。只有没配 attr 的规则才读主 state（枚举/开关映射靠这条）。
+     */
     private static Object valueFromState(JSONObject state, String attr) {
         try {
             if (attr != null && !attr.trim().isEmpty()) {
                 JSONObject attrs = state.optJSONObject("attributes");
                 Object v = attrs == null ? null : attrs.opt(attr.trim());
-                if (v != null && v != JSONObject.NULL) return coerceScalar(v);
+                if (v == null || v == JSONObject.NULL) return null;
+                return coerceScalar(v);
             }
             String raw = state.optString("state", "");
             if ("on".equalsIgnoreCase(raw) || "true".equalsIgnoreCase(raw)) return Boolean.TRUE;
@@ -653,8 +803,8 @@ public final class HaBridge {
      */
     public static void onPropertyWritten(final Context ctx, final String did, final int siid, final int piid, final Object value) {
         final String slot = did + "|" + siid + ":" + piid;
-        // v362：本地值先立牌，接下来几秒 HA 回传的旧值不许覆盖它。
-        markLocalWrite(did, siid + ":" + piid, value);
+        // v420/P0：立牌从这里移到 onPropertyWrittenNow 的真正下发处——
+        // 无 HA 规则 / 下发失败 / 设备开关关的早退路径不再留下永不失效的牌。
         Integer prev = sWriteGen.get(slot);
         final int gen = prev == null ? 1 : prev + 1;
         sWriteGen.put(slot, gen);
@@ -663,7 +813,13 @@ public final class HaBridge {
             public void run() {
                 Integer now = sWriteGen.get(slot);
                 if (now == null || now != gen) return; // 已经有更新的值排队，这次丢掉
-                onPropertyWrittenNow(ctx, did, siid, piid, value);
+                // v409：这是甩回宿主主线程的回调，必须第一层兜底——配置被改坏或某条映射
+                // 规则字段类型异常时，未捕获异常会直接终止米家进程（全库其余主线程回调同样约定）。
+                try {
+                    onPropertyWrittenNow(ctx, did, siid, piid, value);
+                } catch (Throwable t) {
+                    Log.e("HA 写回失败 " + did + " " + siid + ":" + piid, t);
+                }
             }
         }, 180L);
     }
@@ -674,13 +830,15 @@ public final class HaBridge {
 
     /** 真正的下发实现（合并窗口结束后调用）。*/
     private static void onPropertyWrittenNow(Context ctx, String did, int siid, int piid, Object value) {
+        final String key = siid + ":" + piid;
+        // v420/P0：进来先撤旧牌（上次写入可能残留），下面只有真正下发时才重新立牌。
+        clearLocalWrite(did, key);
         reloadConfigIfChanged();
         if (!ready()) return;
         SimDevice dev = device(did);
         if (dev == null || dev.extra == null) return;
         // v382：HA 开关关掉 = 这台设备不再往 HA 写
         if (!isDeviceSwitchOn(dev)) return;
-        final String key = siid + ":" + piid;
         final String model = dev.model;
 
         // 优先用 haMap 里匹配该属性的规则；没配 haMap 才回退到旧的单映射字段
@@ -695,6 +853,7 @@ public final class HaBridge {
         final String enumMap;
         final String caseMap;
         final double numOffset;
+        final double numScale;
         if (rule != null) {
             eid = rule.entity;
             attr = rule.attr;
@@ -706,6 +865,7 @@ public final class HaBridge {
             enumMap = rule.enumMap;
             caseMap = rule.caseMap;
             numOffset = rule.numOffset;
+            numScale = rule.numScale;
         } else {
             eid = dev.extra.get(K_ENTITY);
             if (eid == null || eid.trim().isEmpty()) return;
@@ -718,13 +878,22 @@ public final class HaBridge {
             enumMap = "";
             caseMap = "";
             numOffset = 0d;
+            numScale = 1d;
         }
+
+        // v420/P0：确认有映射且实体 ID 有效，才在这里真正立牌——
+        // 早退路径（ready 失败 / 无映射 / 设备开关关 / eid 空）都不会留下牌。
+        markLocalWrite(did, key, value);
 
         // 按值分发：米家模式整数 → 打开对应 HA 实体、关闭组内其余实体（互斥）。
         // 必须放在 bool 判断之前，否则米家值 0（自动）会被误判成「关」。
         if (!caseMap.isEmpty() && value instanceof Number) {
             String miVal = String.valueOf(Math.round(((Number) value).doubleValue()));
             java.util.List<Case> cases = casesOf(caseMap);
+            if (cases.isEmpty()) {
+                clearLocalWrite(did, key);
+                return;
+            }
             Case hit = null;
             for (Case c : cases) if (c.miValue.equals(miVal)) { hit = c; break; }
             if (hit != null) {
@@ -743,9 +912,15 @@ public final class HaBridge {
         // 老版本只认 Boolean，导致米家本地开了、HA 一点反应都没有。
         // 只对映射为开关的那个属性（或 on/off 域实体）做 1/0 转换，
         // 温度等数值属性（如 2:4=26）绝不能误判成开关。
-        // 配了 enumMap 的规则是枚举（模式/风速），绝不能走布尔或纯数值分支，交给下面的枚举转换
+        // 配了 enumMap 的规则是枚举（模式/风速），数字交给下面的枚举转换。
+        // v404：Boolean 是明确的开关语义（米家点电源写 true/false），必须无条件走 bool 分支。
+        // 电源 2:1 为了「HA→米家读电源状态」配了 enumMap（hvac_mode→1/0），
+        // 若在 isEnum 时把 Boolean 挡掉，米家点电源就会在枚举分支（只认 Number）被丢弃，
+        // HA 收不到任何命令——正是 Haier 空调电源开关无反应的根因。
+        // enumMap 的输入语义是「米家整数」，布尔值本就不可能是合法枚举输入，不冲突。
         boolean isEnum = !enumMap.isEmpty();
-        Boolean bool = (!isEnum && (value instanceof Boolean || value instanceof String)) ? asBoolean(value) : null;
+        Boolean bool = (value instanceof Boolean) ? asBoolean(value) : null;
+        if (bool == null && !isEnum && value instanceof String) bool = asBoolean(value);
         if (bool == null && !isEnum && value instanceof Number) {
             double n = ((Number) value).doubleValue();
             boolean isMappedProp = mappedProp != null && key.equals(mappedProp.trim());
@@ -766,6 +941,7 @@ public final class HaBridge {
             try {
                 payload.put("entity_id", eid.trim());
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(service.trim(), payload, ctx, did, model, key);
@@ -777,10 +953,12 @@ public final class HaBridge {
             String haVal = haEnum(enumMap, value);
             if (haVal == null) {
                 Log.v(TAG + " 枚举值未在 enumMap 中，跳过 " + did + " " + key + " value=" + value);
+                clearLocalWrite(did, key);
                 return;
             }
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
                 Log.v(TAG + " 枚举属性未配置 numService/numAttr，跳过 " + did + " " + key);
+                clearLocalWrite(did, key);
                 return;
             }
             JSONObject payload = new JSONObject();
@@ -788,27 +966,99 @@ public final class HaBridge {
                 payload.put("entity_id", eid.trim());
                 payload.put(numAttr.trim(), haVal);
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
+            // v405：模式真的变了才联动重置风速，避免每次状态同步都把风速打回自动
+            resetFanOnModeChange(ctx, dev, rule, value);
             return;
         }
 
         if (value instanceof Number) {
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
                 Log.v(TAG + " 数值属性未配置 numService/numAttr，跳过 " + did + " " + key);
+                clearLocalWrite(did, key);
                 return;
             }
-            double n = ((Number) value).doubleValue() + numOffset;
+            // 数值换算：米家值先乘 scale 再加 offset（音量 31*0.01=0.31；EQ 3*2=6）
+            double n = ((Number) value).doubleValue() * numScale + numOffset;
             Object out = (n == Math.rint(n)) ? (Object) (long) Math.rint(n) : (Object) n;
             JSONObject payload = new JSONObject();
             try {
                 payload.put("entity_id", eid.trim());
                 payload.put(numAttr.trim(), out);
             } catch (Throwable ignored) {
+                clearLocalWrite(did, key);
                 return;
             }
             postService(numService.trim(), payload, ctx, did, model, key);
+        }
+    }
+
+    /* ---------- v405：模式切换 → 风速默认自动风 ---------- */
+
+    /** 每台设备每个模式属性记住上一次的值，只有真正切换才联动。*/
+    private static final java.util.Map<String, Object> sLastModeValue = new ConcurrentHashMap<>();
+
+    /**
+     * hvac_mode 规则切换模式后，把同一台设备的 fan_mode 规则重置成自动风。
+     *
+     * <p>只在模式值变化时触发一次；靠 DeviceStateStore.write 走标准写链路，
+     * 米家状态、HA set_fan_mode 与首页卡片会一起对齐。风速目标值默认从
+     * fan 规则的 enumMap 反查 "auto"（现有 Haier 配置是 0:auto），
+     * 也可以在该规则上写 modeResetFanValue 指定。
+     *
+     * <p>配置上写 modeResetFan=false 可单独关闭；非 hvac_mode 的规则一律不碰。
+     */
+    private static void resetFanOnModeChange(Context ctx, SimDevice dev, Rule modeRule, Object newModeValue) {
+        if (ctx == null || dev == null || modeRule == null || !modeRule.modeResetFan) return;
+        String attr = modeRule.numAttr == null ? "" : modeRule.numAttr.trim();
+        String svc = modeRule.numService == null ? "" : modeRule.numService.trim();
+        boolean isHvacMode = "hvac_mode".equalsIgnoreCase(attr)
+                || "climate.set_hvac_mode".equalsIgnoreCase(svc)
+                || svc.endsWith("/set_hvac_mode");
+        if (!isHvacMode) return;
+        // 带 off 映射的是电源规则（2:1），开关机不算模式切换
+        if (miEnum(modeRule.enumMap, "off") != null) return;
+
+        String slot = dev.did + "|" + modeRule.prop;
+        Object last = sLastModeValue.get(slot);
+        if (last != null && sameValue(last, newModeValue)) return;
+        sLastModeValue.put(slot, newModeValue == null ? "" : newModeValue);
+
+        Rule fanRule = null;
+        for (Rule r : rulesOf(dev)) {
+            String fa = r.numAttr == null ? "" : r.numAttr.trim();
+            String fs = r.numService == null ? "" : r.numService.trim();
+            String at = r.attr == null ? "" : r.attr.trim();
+            if ("fan_mode".equalsIgnoreCase(fa) || "fan_mode".equalsIgnoreCase(at)
+                    || "climate.set_fan_mode".equalsIgnoreCase(fs) || fs.endsWith("/set_fan_mode")) {
+                fanRule = r;
+                break;
+            }
+        }
+        if (fanRule == null || fanRule.enumMap.isEmpty()) return;
+        Integer autoMi = null;
+        if (!fanRule.modeResetFanValue.isEmpty()) {
+            try { autoMi = Integer.valueOf(fanRule.modeResetFanValue); } catch (Exception ignored) { }
+        }
+        if (autoMi == null) autoMi = miEnum(fanRule.enumMap, "auto");
+        if (autoMi == null) {
+            Log.v(TAG + " 模式联动跳过：风速规则无 auto 枚举 " + dev.did);
+            return;
+        }
+        String[] parts = fanRule.prop.split(":", 2);
+        if (parts.length != 2) return;
+        try {
+            int siid = Integer.parseInt(parts[0].trim());
+            int piid = Integer.parseInt(parts[1].trim());
+            Object applied = DeviceStateStore.write(ctx, dev,
+                    SpecRepository.forModelOnline(ctx, dev.model), siid, piid, autoMi);
+            Log.d(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
+                    + " -> " + fanRule.prop + "=" + applied);
+        } catch (Throwable t) {
+            Log.v(TAG + " 模式联动失败: " + brief(t));
         }
     }
 
@@ -1001,14 +1251,8 @@ public final class HaBridge {
         while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(url + "/api/").openConnection();
-            c.setRequestMethod("GET");
-            c.setConnectTimeout(3500);
-            c.setReadTimeout(3500);
-            c.setDoInput(true);
-            c.setUseCaches(false);
-            c.setRequestProperty("Authorization", "Bearer " + token.trim());
-            c.setRequestProperty("Accept", "application/json");
+            c = HaHttp.open(url, token.trim(), "GET", "/api/", null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
             int code = c.getResponseCode();
             if (code >= 200 && code < 300) {
                 return new TestResult(true, code, "连接成功 · 令牌有效（HTTP " + code + "）");
@@ -1030,29 +1274,66 @@ public final class HaBridge {
         }
     }
 
+    /** 实体选择器回调：list 每项 {entity_id, friendly_name, state}。 */
+    public interface EntityCb {
+        void done(java.util.List<String[]> list, String error);
+    }
+
+    /**
+     * 给「HA 映射 → 实体选择」用：后台拉一次 /api/states，回主线程给实体清单。
+     * 与轮询共用 sBaseUrl / sToken，调用前先 init(ctx) 保证配置已载入。
+     */
+    public static void fetchEntities(final Context ctx, final EntityCb cb) {
+        init(ctx);
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.List<String[]> out = new java.util.ArrayList<String[]>();
+                String err = null;
+                HttpURLConnection conn = null;
+                try {
+                    if (!ready()) {
+                        err = "HA 未配置或未启用：先在首页打开 HA 映射并填地址、令牌";
+                    } else {
+                        conn = open("GET", "/api/states", null);
+                        int code = conn.getResponseCode();
+                        if (code != 200) {
+                            err = "HA 返回 HTTP " + code;
+                        } else {
+                            JSONArray arr = new JSONArray(readAll(conn.getInputStream()));
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject o = arr.optJSONObject(i);
+                                if (o == null) continue;
+                                String id = o.optString("entity_id", "");
+                                if (id.isEmpty()) continue;
+                                JSONObject at = o.optJSONObject("attributes");
+                                String name = at == null ? "" : at.optString("friendly_name", "");
+                                out.add(new String[]{id, name, o.optString("state", "")});
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    err = String.valueOf(t);
+                } finally {
+                    close(conn);
+                }
+                final String e = err;
+                if (cb == null) return;
+                Handler main = new Handler(Looper.getMainLooper());
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        cb.done(out, e);
+                    }
+                });
+            }
+        });
+    }
+
     /* ---------- tiny HTTP helper ---------- */
 
     private static HttpURLConnection open(String method, String path, String body) throws Exception {
-        URL url = new URL(sBaseUrl + path);
-        HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(2000);
-        c.setReadTimeout(2500);
-        c.setUseCaches(false);
-        c.setDoInput(true);
-        c.setRequestProperty("Authorization", "Bearer " + sToken);
-        c.setRequestProperty("Accept", "application/json");
-        if (body != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            OutputStream os = c.getOutputStream();
-            try {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
-            } finally {
-                os.close();
-            }
-        }
-        return c;
+        return HaHttp.open(sBaseUrl, sToken, method, path, body);
     }
 
     private static String readAll(InputStream in) throws Exception {

@@ -127,6 +127,8 @@ public final class HomeScope {
         long[] prev = sHomeDidSig.get(homeId);
         if (prev != null && prev[0] == sig[0] && prev[1] == sig[1] && prev[2] == sig[2]) return;
         sHomeDidSig.put(homeId, sig);
+        // v421：家庭名单变化 = 切家庭测量窗口起点（只开计数，不碰原有归属逻辑）
+        SwitchPerfProbe.onHomeChanged(homeId, (int) count);
 
         if (updateLast) sLastHomeId = homeId;   // 最近访问的家庭，供空归属（共享）设备补位
         boolean added = false;
@@ -250,6 +252,7 @@ public final class HomeScope {
      */
     public static boolean deviceMatchesHome(SimDevice d, String currentHomeId) {
         if (d == null) return false;
+        SwitchPerfProbe.onDeviceMatch();   // v421：逐台归属判定计数（切家庭线性开销）
         String want = d.homeId == null ? "" : d.homeId.trim();
         if (want.isEmpty()) return true;
         if (currentHomeId == null || currentHomeId.trim().isEmpty()) return true;
