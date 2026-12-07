@@ -55,6 +55,7 @@ import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.DeviceHistory;
+import com.mijia.devicesim.core.DeviceOrder;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
@@ -101,8 +102,12 @@ public class MainActivity extends AppCompatActivity {
     /** 批量操作模式：行改成勾选态，点行不再进编辑。*/
     private boolean selectionMode = false;
     private final Set<String> selected = new HashSet<String>();
-    /** 房间视图：列表按 roomName 分组，组标题不可拖。*/
+    /** 房间视图：列表按「家庭 → 房间」两级分组，组标题不可拖。*/
     private boolean roomView = false;
+    /** 底层顺序依据：homes.json 里的家庭顺序、房间顺序、家庭名。*/
+    private DeviceOrder.Layout orderLayout = new DeviceOrder.Layout();
+    /** 上次看到的「did → 家庭+房间」快照：只有归属变了才重排，拖动/名称排序不会被回滚。*/
+    private Map<String, String> orderMembership;
     /**
      * 上一步批量/整组操作的逆操作。批量改房间、批量启停、整组改名都只记"改之前是什么"，
      * 点一下撤销就原样写回；只保留最近一次，够用且不会让人以为能无限回退。
@@ -349,8 +354,31 @@ public class MainActivity extends AppCompatActivity {
         UiBackend.ensure(this);
         cfg = UiBackend.config();
         b.switchInject.setChecked(cfg.injectEnabled);
+        applyHomeRoomOrder();
         adapter.reload();
         refreshStatus();
+    }
+
+    /**
+     * 底层顺序：先按家庭分，再按房间分（详见 {@link DeviceOrder}）。
+     *
+     * <p>什么时候动：只有「设备归属被改过」才重排——新增、删掉、改了所属家庭/房间、
+     * 批量改房间、导入。单纯拖动 / 按名称时间排序不算改归属，绝不被回滚，
+     * 否则用户手动摆好的顺序下次进来就散了。
+     */
+    private void applyHomeRoomOrder() {
+        if (cfg == null) return;
+        orderLayout = DeviceOrder.readLayout(this);
+        Map<String, String> now = DeviceOrder.membershipOf(cfg.devices);
+        if (orderMembership == null) {          // 首次进界面：只记基线，不做写入
+            orderMembership = now;
+            return;
+        }
+        if (orderMembership.equals(now)) return;
+        orderMembership = now;
+        if (!DeviceOrder.regroup(cfg.devices, orderLayout)) return;
+        persistQuiet();
+        orderMembership = DeviceOrder.membershipOf(cfg.devices);
     }
 
     /** 状态块固定展开：始终显示四行诊断 + 面板底。折叠头已随布局一起移除。*/
@@ -1110,6 +1138,16 @@ public class MainActivity extends AppCompatActivity {
         return UiBackend.save(this, cfg);
     }
 
+    /**
+     * 归属会变的落库（改房间/删设备/撤销）：存完顺手把「家庭 → 房间」顺序理一遍，
+     * 不然改完房间那台设备还赖在原来的位置，用户得重启界面才看得到挪动。
+     */
+    private boolean persistQuietOrdered() {
+        boolean ok = persistQuiet();
+        if (ok) applyHomeRoomOrder();
+        return ok;
+    }
+
     private void toast(String s) {
         Toasts.show(this, s);
     }
@@ -1843,23 +1881,42 @@ public class MainActivity extends AppCompatActivity {
 
     /* ---------- 批量操作 ---------- */
 
-    /** 房间组头：整组进批量态，7 台客厅不用手点 7 下。 */
-    private void selectRoom(String room) {
+    /** 房间组头：整组进批量态，7 台客厅不用手点 7 下。家庭也要一起比。 */
+    private void selectRoom(String homeId, String room) {
         if (cfg == null || room == null) return;
         selectionMode = true;
         selected.clear();
         for (SimDevice d : cfg.devices) {
-            String r = d.roomName == null ? "" : d.roomName.trim();
-            if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
-            if (room.equals(r)) selected.add(d.did);
+            if (!sameRoom(d, homeId, room)) continue;
+            selected.add(d.did);
         }
         refreshBatchBar();
         adapter.notifyDataSetChanged();
-        toast("已选中「" + room + "」" + selected.size() + " 台");
+        toast("已选中「" + roomLabel(homeId, room) + "」" + selected.size() + " 台");
+    }
+
+    /**
+     * 这台设备是否属于「该家庭的该房间」。
+     * 家庭留空 = 所有家庭（老配置语义），所以空家庭只匹配家庭为空的设备，
+     * 不把别的家庭的同名房间一起卷进来。
+     */
+    private boolean sameRoom(SimDevice d, String homeId, String room) {
+        if (d == null) return false;
+        String wantHome = homeId == null ? "" : homeId.trim();
+        String haveHome = d.homeId == null ? "" : d.homeId.trim();
+        if (!wantHome.equals(haveHome)) return false;
+        return Consts.effectiveRoom(room).equals(Consts.effectiveRoom(d.roomName));
+    }
+
+    /** 组头的可读名：多家庭时才带家庭名，和列表组头保持同一套写法。*/
+    private String roomLabel(String homeId, String room) {
+        String r = Consts.effectiveRoom(room);
+        String h = homeId == null ? "" : homeId.trim();
+        return h.isEmpty() ? r : (orderLayout.homeName(h) + " · " + r);
     }
 
     /** 组头长按：整组改名，也用来把「卧室」并到「主卧」这种同义房间。 */
-    private void renameRoom(final String room) {
+    private void renameRoom(final String homeId, final String room) {
         if (cfg == null || room == null) return;
         final EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -1867,14 +1924,12 @@ public class MainActivity extends AppCompatActivity {
         input.setSelection(input.getText().length());
         int n = 0;
         for (SimDevice d : cfg.devices) {
-            String r = d.roomName == null ? "" : d.roomName.trim();
-            if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
-            if (room.equals(r)) n++;
+            if (sameRoom(d, homeId, room)) n++;
         }
         final int cnt = n;
         final String from = room;
         new AlertDialog.Builder(this)
-                .setTitle("重命名房间（" + cnt + " 台）")
+                .setTitle("重命名「" + roomLabel(homeId, room) + "」（" + cnt + " 台）")
                 .setMessage("改成已有房间名即可合并两组，例如把「卧室」改成「主卧」。")
                 .setView(input)
                 .setPositiveButton("确定", (dlg, w) -> {
@@ -1886,15 +1941,13 @@ public class MainActivity extends AppCompatActivity {
                     if (to.equals(from)) return;
                     BatchUndo undo = new BatchUndo("整组改名「" + from + "」→「" + to + "」");
                     for (SimDevice d : cfg.devices) {
-                        String r = d.roomName == null ? "" : d.roomName.trim();
-                        if (r.isEmpty()) r = Consts.DEFAULT_ROOM;
-                        if (from.equals(r)) {
+                        if (sameRoom(d, homeId, from)) {
                             undo.renamed = true;
                             undo.rooms.put(d.did, from);
                             d.roomName = to;
                         }
                     }
-                    boolean ok = persistQuiet();
+                    boolean ok = persistQuietOrdered();
                     refreshStatus();
                     adapter.reload();
                     if (ok && !undo.isEmpty()) {
@@ -1972,7 +2025,7 @@ public class MainActivity extends AppCompatActivity {
                         if (dev.did != null) undo.rooms.put(dev.did, dev.roomName);
                     }
                     for (SimDevice dev : list) dev.roomName = room;
-                    boolean ok = persistQuiet();
+                    boolean ok = persistQuietOrdered();
                     refreshStatus();
                     if (ok) {
                         lastUndo = undo;
@@ -2080,7 +2133,7 @@ public class MainActivity extends AppCompatActivity {
                         StateBridge.resetDevice(this, dev.did);
                         VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
                     }
-                    boolean ok = persistQuiet();
+                    boolean ok = persistQuietOrdered();
                     refreshStatus();
                     adapter.reload();
                     if (ok) {
@@ -2137,7 +2190,7 @@ public class MainActivity extends AppCompatActivity {
                 n++;
             }
         }
-        boolean ok = persistQuiet();
+        boolean ok = persistQuietOrdered();
         refreshStatus();
         adapter.reload();
         if (ok && !u.removed.isEmpty()) {
@@ -2176,11 +2229,14 @@ public class MainActivity extends AppCompatActivity {
     private static class Row {
         final String header;
         final String room;
+        /** 组头所属家庭；设备行留空。整组选中/改名要带上它，否则会跨家庭误伤。*/
+        final String homeId;
         final SimDevice device;
 
-        Row(String header, String room, SimDevice device) {
+        Row(String header, String room, String homeId, SimDevice device) {
             this.header = header;
             this.room = room;
+            this.homeId = homeId;
             this.device = device;
         }
     }
@@ -2194,44 +2250,51 @@ public class MainActivity extends AppCompatActivity {
             rows.clear();
             if (cfg != null) {
                 if (roomView) {
-                    // 房间视图：按 roomName 首次出现的顺序分组，组内沿用配置里的先后。
-                    // 同一房间的设备挨在一起，上百台也不会看花；组标题带台数。
+                    // 房间视图：先按家庭分组、再按房间分组，和底层顺序用同一套依据
+                    // （homes.json 里米家自己的家庭/房间顺序）。两个家庭的同名房间不会被
+                    // 并成一组——并了以后「整组选中 / 整组改名」就会跨家庭误伤。
+                    List<SimDevice> visible = new ArrayList<SimDevice>();
+                    for (SimDevice d : cfg.devices) if (matches(d)) visible.add(d);
+                    Collections.sort(visible, DeviceOrder.comparator(orderLayout));
+
+                    // 只看得见一个家庭时组头不写家庭名，免得每行都拖一句「我的家 · 」
+                    Set<String> homesSeen = new HashSet<String>();
+                    for (SimDevice d : visible) homesSeen.add(d.homeId == null ? "" : d.homeId.trim());
+                    final boolean withHome = homesSeen.size() > 1;
+
                     LinkedHashMap<String, List<SimDevice>> groups = new LinkedHashMap<String, List<SimDevice>>();
-                    for (SimDevice d : cfg.devices) {
-                        if (!matches(d)) continue;
-                        String room = d.roomName == null ? "" : d.roomName.trim();
-                        if (room.isEmpty()) room = Consts.DEFAULT_ROOM;
-                        List<SimDevice> list = groups.get(room);
+                    Map<String, String[]> groupMeta = new HashMap<String, String[]>();
+                    for (SimDevice d : visible) {
+                        String key = DeviceOrder.groupKey(d);
+                        List<SimDevice> list = groups.get(key);
                         if (list == null) {
                             list = new ArrayList<SimDevice>();
-                            groups.put(room, list);
+                            groups.put(key, list);
+                            groupMeta.put(key, new String[]{d.homeId, Consts.effectiveRoom(d.roomName)});
                         }
                         list.add(d);
                     }
-                    // 房间视图里拖拽是关掉的，组内顺序没法手动调，所以按名称排 —— 至少是可预期、
-                    // 找设备时能二分定位的；房间本身按台数降序，设备多的房间浮到前面。
+                    // 组内拖拽关着，没法手动调，所以按名称排 —— 至少可预期、找设备时能定位。
                     java.text.Collator coll = java.text.Collator.getInstance(java.util.Locale.CHINA);
                     coll.setStrength(java.text.Collator.PRIMARY);
-                    List<Map.Entry<String, List<SimDevice>>> order =
-                            new ArrayList<Map.Entry<String, List<SimDevice>>>(groups.entrySet());
-                    Collections.sort(order, (a, c) -> {
-                        int byCount = c.getValue().size() - a.getValue().size();
-                        return byCount != 0 ? byCount : coll.compare(a.getKey(), c.getKey());
-                    });
-                    for (Map.Entry<String, List<SimDevice>> e : order) {
+                    for (Map.Entry<String, List<SimDevice>> e : groups.entrySet()) {
                         final List<SimDevice> list = e.getValue();
                         Collections.sort(list, (x, y) -> {
                             int byName = coll.compare(nz(x.name), nz(y.name));
                             if (byName != 0) return byName;
                             return coll.compare(nz(x.model), nz(y.model));
                         });
-                        rows.add(new Row(e.getKey() + "　" + list.size() + " 台", e.getKey(), null));
-                        for (SimDevice d : list) rows.add(new Row(null, null, d));
+                        String[] meta = groupMeta.get(e.getKey());
+                        String home = meta == null ? "" : meta[0];
+                        String room = meta == null ? Consts.DEFAULT_ROOM : meta[1];
+                        rows.add(new Row(DeviceOrder.groupTitle(orderLayout, home, room, withHome)
+                                + "　" + list.size() + " 台", room, home, null));
+                        for (SimDevice d : list) rows.add(new Row(null, null, null, d));
                     }
                 } else {
                     for (SimDevice d : cfg.devices) {
                         if (!matches(d)) continue;
-                        rows.add(new Row(null, null, d));
+                        rows.add(new Row(null, null, null, d));
                     }
                 }
             }
@@ -2300,6 +2363,7 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 HeaderHolder hh = (HeaderHolder) h;
                 hh.room = r.room;
+                hh.homeId = r.homeId;
                 hh.text.setText(r.header);
             }
         }
@@ -2309,13 +2373,14 @@ public class MainActivity extends AppCompatActivity {
     private class HeaderHolder extends RecyclerView.ViewHolder {
         final TextView text;
         String room;
+        String homeId;
 
         HeaderHolder(TextView t) {
             super(t);
             text = t;
-            t.setOnClickListener(v -> selectRoom(room));
+            t.setOnClickListener(v -> selectRoom(homeId, room));
             t.setOnLongClickListener(v -> {
-                renameRoom(room);
+                renameRoom(homeId, room);
                 return true;
             });
         }
