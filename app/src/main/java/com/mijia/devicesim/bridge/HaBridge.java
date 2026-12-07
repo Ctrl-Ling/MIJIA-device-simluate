@@ -6,7 +6,7 @@
  *
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 23:05:10 +08:00
+ * Last Modified At: 2026-12-07 19:25:36 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -1274,9 +1274,9 @@ public final class HaBridge {
         }
     }
 
-    /** 实体选择器回调：list 每项 {entity_id, friendly_name, state}。 */
+    /** 实体选择器回调：完整实体（带 attributes），error 非空表示拉取失败。 */
     public interface EntityCb {
-        void done(java.util.List<String[]> list, String error);
+        void done(java.util.List<HaEntity> list, String error);
     }
 
     /**
@@ -1288,46 +1288,96 @@ public final class HaBridge {
         POOL.execute(new Runnable() {
             @Override
             public void run() {
-                final java.util.List<String[]> out = new java.util.ArrayList<String[]>();
-                String err = null;
-                HttpURLConnection conn = null;
-                try {
-                    if (!ready()) {
-                        err = "HA 未配置或未启用：先在首页打开 HA 映射并填地址、令牌";
-                    } else {
-                        conn = open("GET", "/api/states", null);
-                        int code = conn.getResponseCode();
-                        if (code != 200) {
-                            err = "HA 返回 HTTP " + code;
-                        } else {
-                            JSONArray arr = new JSONArray(readAll(conn.getInputStream()));
-                            for (int i = 0; i < arr.length(); i++) {
-                                JSONObject o = arr.optJSONObject(i);
-                                if (o == null) continue;
-                                String id = o.optString("entity_id", "");
-                                if (id.isEmpty()) continue;
-                                JSONObject at = o.optJSONObject("attributes");
-                                String name = at == null ? "" : at.optString("friendly_name", "");
-                                out.add(new String[]{id, name, o.optString("state", "")});
-                            }
-                        }
-                    }
-                } catch (Throwable t) {
-                    err = String.valueOf(t);
-                } finally {
-                    close(conn);
-                }
-                final String e = err;
-                if (cb == null) return;
-                Handler main = new Handler(Looper.getMainLooper());
-                main.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        cb.done(out, e);
-                    }
-                });
+                deliver(loadEntities(sBaseUrl, sToken), cb);
             }
         });
+    }
+
+    /**
+     * 用界面上「HA 连接设置」里当前输入的地址/令牌直接拉实体 —— 不看 sEnabled，
+     * 也不依赖进程里是否 init 过。用户点「从 HA 选实体」时配置还没保存也能用，
+     * 拉失败时错误信息能指到具体原因（令牌错 / 端口错 / 连不上）。
+     */
+    public static void fetchEntities(final String baseUrl, final String token, final EntityCb cb) {
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                deliver(loadEntities(normalizeBase(baseUrl), token == null ? null : token.trim()), cb);
+            }
+        });
+    }
+
+    private static final class EntityResult {
+        final java.util.List<HaEntity> list = new java.util.ArrayList<HaEntity>();
+        String error;
+    }
+
+    private static EntityResult loadEntities(String baseUrl, String token) {
+        EntityResult r = new EntityResult();
+        if (baseUrl == null || baseUrl.trim().isEmpty()) {
+            r.error = "还没有填 HA 地址";
+            return r;
+        }
+        if (token == null || token.trim().isEmpty()) {
+            r.error = "还没有填长期访问令牌";
+            return r;
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = HaHttp.open(normalizeBase(baseUrl), token.trim(), "GET", "/api/states", null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
+            int code = conn.getResponseCode();
+            if (code == 401 || code == 403) {
+                r.error = "令牌无效（HTTP " + code + "），请到 HA「长期访问令牌」重新生成";
+                return r;
+            }
+            if (code == 404) {
+                r.error = "地址不是 Home Assistant（HTTP 404），检查端口是否为 8123";
+                return r;
+            }
+            if (code != 200) {
+                r.error = "HA 返回 HTTP " + code;
+                return r;
+            }
+            JSONArray arr = new JSONArray(readAll(conn.getInputStream()));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("entity_id", "");
+                if (id.isEmpty()) continue;
+                r.list.add(new HaEntity(id,
+                        o.optString("state", ""),
+                        o.optJSONObject("attributes")));
+            }
+        } catch (Throwable t) {
+            String m = t.getMessage();
+            if (m == null || m.trim().isEmpty()) m = String.valueOf(t);
+            r.error = "连不上：" + (m.length() > 120 ? m.substring(0, 120) : m);
+        } finally {
+            close(conn);
+        }
+        return r;
+    }
+
+    private static void deliver(final EntityResult r, final EntityCb cb) {
+        if (cb == null) return;
+        Handler main = new Handler(Looper.getMainLooper());
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                cb.done(r.list, r.error);
+            }
+        });
+    }
+
+    /** 补 http:// 前缀、去掉结尾斜杠，和 testConnection 的规整保持一致。*/
+    public static String normalizeBase(String baseUrl) {
+        if (baseUrl == null) return null;
+        String url = baseUrl.trim();
+        if (url.isEmpty()) return url;
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        return url;
     }
 
     /* ---------- tiny HTTP helper ---------- */
