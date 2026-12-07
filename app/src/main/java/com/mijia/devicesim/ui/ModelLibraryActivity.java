@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -41,6 +43,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
@@ -238,6 +241,9 @@ public class ModelLibraryActivity extends AppCompatActivity {
     public boolean onPrepareOptionsMenu(Menu menu) {
         setMenuEnabled(menu, R.id.action_sync_mijia, !syncing);
         setMenuEnabled(menu, R.id.action_restore_builtin, !syncing);
+        setMenuEnabled(menu, R.id.action_update_catalog, !syncing);
+        MenuItem onStart = menu.findItem(R.id.action_check_on_start);
+        if (onStart != null) onStart.setChecked(CatalogUpdater.checkOnStart(this));
         return super.onPrepareOptionsMenu(menu);
     }
 
@@ -251,6 +257,21 @@ public class ModelLibraryActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == R.id.action_sync_mijia) {
             syncCatalog();
+            return true;
+        }
+        if (id == R.id.action_update_catalog) {
+            updateCatalogFromRepo();
+            return true;
+        }
+        if (id == R.id.action_check_on_start) {
+            boolean on = !CatalogUpdater.checkOnStart(this);
+            CatalogUpdater.setCheckOnStart(this, on);
+            item.setChecked(on);
+            Toasts.show(this, on ? "已开启：启动时只比时间戳，不自动下载" : "已关闭启动时检查");
+            return true;
+        }
+        if (id == R.id.action_catalog_source) {
+            showSourceDialog();
             return true;
         }
         if (id == R.id.action_restore_builtin) {
@@ -339,18 +360,134 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 selCats.clear();
                 selSubs.clear();
                 selBrands.clear();
+                CatalogUpdater.setLastOrigin(this, "米家同步");
                 onCatalogReady(ok.catalog);
-                Toast.makeText(this, getString(R.string.msg_catalog_synced, ok.models, ok.mijiaVersion),
-                        Toast.LENGTH_LONG).show();
+                Toasts.show(this, getString(R.string.msg_catalog_synced, ok.models, ok.mijiaVersion));
             });
         }, "catalog-sync").start();
+    }
+
+    /**
+     * 更新源不是人人都用我这个 fork：换成自己的镜像、或内网缓存地址时不该要求重编 APK。
+     * 这里弹一个输入框，地址存 SharedPreferences，清空即回默认。
+     */
+    private void showSourceDialog() {
+        String cur = CatalogUpdater.sourceUrl(this);
+        final EditText et = new EditText(this);
+        et.setText(CatalogUpdater.isDefaultSource(this) ? "" : cur);
+        et.setHint(CatalogUpdater.DEFAULT_URL);
+        et.setSingleLine(false);
+        et.setMinLines(2);
+        et.setTextSize(13);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(et, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView tip = new TextView(this);
+        tip.setTextSize(12);
+        tip.setText("留空 = 用默认源。\n默认：" + CatalogUpdater.DEFAULT_URL
+                + "\n要能直接下到 gzip 压缩的 catalog.bin（raw 链接可用）。");
+        tip.setPadding(0, pad / 2, 0, 0);
+        box.addView(tip);
+
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("设备库更新源")
+                .setView(box)
+                .setPositiveButton("检查并更新", (d, w) -> {
+                    final String url = et.getText().toString().trim();
+                    final boolean toDefault = url.isEmpty();
+                    try {
+                        // 先只验格式，地址不合法就别白跑一次网络
+                        if (!toDefault) CatalogUpdater.setSourceUrl(this, url);
+                    } catch (Throwable t) {
+                        Toasts.show(this, "地址不对：" + t.getMessage());
+                        return;
+                    }
+                    final String target = toDefault
+                            ? CatalogUpdater.DEFAULT_URL : CatalogUpdater.sourceUrl(this);
+                    Toasts.show(this, "正在检查这个地址…");
+                    new Thread(() -> {
+                        CatalogUpdater.Result pr = CatalogUpdater.probe(ModelLibraryActivity.this, target);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (pr.ok) {
+                                Toasts.show(this, pr.message);
+                                updateCatalogFromRepo();
+                            } else {
+                                // 不通也给个选择：源可能是内网、要走代理，或临时挂了
+                                new androidx.appcompat.app.AlertDialog.Builder(this)
+                                        .setTitle("这个地址取不到设备库")
+                                        .setMessage(pr.message + "\n\n可以稍后再更新；"
+                                                + "要继续用这个源，点「仍然保存」。")
+                                        .setPositiveButton("仍然保存", (d2, w2) -> {
+                                            try {
+                                                CatalogUpdater.setSourceUrl(ModelLibraryActivity.this,
+                                                        toDefault ? "" : url);
+                                                Toasts.show(this, "已保存，稍后再点「从仓库更新设备库」");
+                                            } catch (Throwable ignored) {
+                                            }
+                                        })
+                                        .setNegativeButton("换回原设置", (d2, w2) -> {
+                                            // 上面已写入，这里回滚成原来的地址
+                                            try {
+                                                CatalogUpdater.setSourceUrl(ModelLibraryActivity.this,
+                                                        cur);
+                                            } catch (Throwable ignored) {
+                                            }
+                                        })
+                                        .show();
+                            }
+                        });
+                    }, "catalog-probe").start();
+                })
+                .setNeutralButton("只用默认源", (d, w) -> {
+                    try {
+                        CatalogUpdater.setSourceUrl(this, "");
+                    } catch (Throwable ignored) {
+                    }
+                    Toasts.show(this, "已恢复默认更新源");
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 从仓库拉最新目录。机内始终保留 APK 内置那份兜底，所以离线、下载失败、
+     * 远端文件损坏都只是这次更新失败，型号库照旧可用。
+     */
+    private void updateCatalogFromRepo() {
+        if (syncing) return;
+        syncing = true;
+        invalidateOptionsMenu();
+        b.libraryHint.setText("正在从仓库检查设备库…");
+        new Thread(() -> {
+            CatalogUpdater.Result r = CatalogUpdater.update(ModelLibraryActivity.this);
+            if (r.ok) CatalogUpdater.setLastOrigin(ModelLibraryActivity.this, "仓库");
+            runOnUiThread(() -> {
+                syncing = false;
+                if (isFinishing() || isDestroyed()) return;
+                invalidateOptionsMenu();
+                b.libraryHint.setText(r.message);
+                if (!r.ok || r.catalog == null) {
+                    Toasts.show(this, r.message);
+                    return;
+                }
+                selCats.clear();
+                selSubs.clear();
+                selBrands.clear();
+                onCatalogReady(r.catalog);
+                Toasts.show(this, r.message);
+            });
+        }, "catalog-update").start();
     }
 
     /** 删掉同步快照，回到 APK 里打包的那份（发版时由 tools/gen_catalog.mjs 生成）。*/
     private void restoreCatalog() {
         if (syncing) return;
         if (!DeviceCatalog.hasSyncedCache(this)) {
-            Toast.makeText(this, R.string.msg_catalog_builtin_already, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_catalog_builtin_already);
             return;
         }
         syncing = true;
@@ -377,8 +514,9 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 selCats.clear();
                 selSubs.clear();
                 selBrands.clear();
+                CatalogUpdater.setLastOrigin(this, "内置");
                 onCatalogReady(ok);
-                Toast.makeText(this, R.string.msg_catalog_restored, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_catalog_restored);
             });
         }, "catalog-restore").start();
     }
@@ -515,7 +653,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
             return;
         }
         String date = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(catalog.stamp() * 1000L));
-        b.libraryHint.setText(getString(R.string.msg_catalog_ready, catalog.size(), date));
+        b.libraryHint.setText(getString(R.string.msg_catalog_ready, catalog.size(), date,
+                CatalogUpdater.lastOrigin(this)));
     }
 
     /* ---------- 分类 / 品牌筛选 ---------- */
@@ -934,7 +1073,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
     private void searchOnline() {
         final String model = b.inputModelQuery.getText().toString().trim();
         if (model.isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         setOnlineResult("正在查 miot-spec.org 的 " + model + " …（型号要对得上，例如 xiaomi.plug.mcn003）");
@@ -943,7 +1082,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
             if (ok) {
                 setOnlineResult("已导入：" + name + "\n" + SpecRepository.describe(this, name));
                 refresh();
-                Toast.makeText(this, R.string.msg_imported, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_imported);
             } else {
                 setOnlineResult(payload);
             }
@@ -985,7 +1124,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
         if (uri == null) return;
         String text = UiBackend.readText(this, uri);
         if (text == null) {
-            Toast.makeText(this, R.string.msg_import_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_import_failed);
             return;
         }
         int imported = 0;
@@ -1011,10 +1150,10 @@ public class ModelLibraryActivity extends AppCompatActivity {
                 }
             }
         } catch (Throwable t) {
-            Toast.makeText(this, R.string.msg_import_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_import_failed);
             return;
         }
-        Toast.makeText(this, getString(R.string.msg_imported) + " " + imported + " 个型号", Toast.LENGTH_SHORT).show();
+        Toasts.show(this, getString(R.string.msg_imported) + " " + imported + " 个型号");
         refresh();
     }
 
@@ -1044,8 +1183,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
             text = out.toString();   // 缩进失败不影响内容，退化成单行
         }
         boolean ok = UiBackend.writeText(this, uri, text);
-        Toast.makeText(this, ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
-                : getString(R.string.msg_export_failed), Toast.LENGTH_SHORT).show();
+        Toasts.show(this, ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
+                : getString(R.string.msg_export_failed));
     }
 
     /* ---------- 行操作 ---------- */
@@ -1116,10 +1255,10 @@ public class ModelLibraryActivity extends AppCompatActivity {
 
     private void deleteImportedSpec(String model) {
         if (SpecRepository.deleteSpec(this, model)) {
-            Toast.makeText(this, R.string.msg_deleted, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_deleted);
             refresh();
         } else {
-            Toast.makeText(this, R.string.msg_spec_not_imported, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_spec_not_imported);
         }
     }
 
@@ -1149,7 +1288,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
             i.putExtra(DeviceEditActivity.EXTRA_AUTO_SPEC, true);
             startActivity(i);
         } else {
-            Toast.makeText(this, R.string.msg_save_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_save_failed);
         }
     }
 

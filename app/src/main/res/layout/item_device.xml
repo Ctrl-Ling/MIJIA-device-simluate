@@ -23,6 +23,17 @@
 
     <!-- 按住这里才会进入拖拽排序：整行长按留给「复制 / 删除 / 重置状态」菜单 -->
     <!-- 行尾那一排（拖拽条 / 三点 / 开关）尽量收窄，宽度全让给设备名与型号 -->
+    <!-- 批量模式下顶替拖拽条：○ 未选 / ✓ 已选 -->
+    <TextView
+        android:id="@+id/check"
+        android:layout_width="28dp"
+        android:layout_height="48dp"
+        android:gravity="center"
+        android:text="○"
+        android:textColor="@color/ink_muted"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/drag_handle"
         android:layout_width="28dp"

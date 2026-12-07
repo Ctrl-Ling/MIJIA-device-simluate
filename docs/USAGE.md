@@ -174,7 +174,22 @@ adb shell content call --uri content://com.mijia.devicesim.provider/config --met
 
 `props` 的键是 `siid:piid`，取自该型号 spec；界面上的属性编辑器就是在写这一段。
 
-## 九、不做什么
+## 九、fork 新增能力入口
+
+本 fork 在原版之上新增的能力，配置入口与细节文档如下：
+
+- **HA 双向桥接**：App 右上角菜单「HA 连接设置」填地址与令牌；设备长按 →「HA 映射」编辑 `extra.haMap` 数组。字段表见仓库根目录 [`HA_BRIDGE.md`](../HA_BRIDGE.md)，协议与映射细节见 [`skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md`](../skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md)。
+- **真设备转发**：把模拟设备的读写转发到同账号真实设备，配置见 [`skill/mijia-sim-ha-bridge/references/real-device-forward.md`](../skill/mijia-sim-ha-bridge/references/real-device-forward.md)。
+- **门锁 BLE 模拟**：虚拟 BLE 外设应答层与密码/指纹帧处理，代码在 `hook/` 下 `Lock*` / `Ble*` 类。
+- **小爱语音口令表**：App「更多开关 → 生成语音指令表」，口令匹配规则见 `voice/` 与 `docs/VOICE_NLU_RESEARCH.md`。
+- **语音指令表维护**：「补齐缺失口令」只追加新口令、不动现有条目；「导出可读表」输出 CSV（Excel/WPS 可开），别人改完用「导入可读表」导回，导入前会先列出新增/修改/删除让你确认；导入后不满意可点「撤销上次导入」回到导入前；「导出指令表」输出可再导入的 `voice.json`。
+- **首页房间视图 / 搜索 / 批量操作**：计数行「房间」分组（房间按台数降序、组内按名称排）、点组头整组选中、长按组头改名合并；「搜索」按名称/房间/型号/DID 过滤；长按设备 →「多选（批量操作）」；批量改房间/启停或整组改名后出现撤销条，点一下还原。
+- **HA 实体选择器**：编辑页「HA 映射设置 → 从 HA 选实体」，选米家属性 + 搜 HA 实体自动生成映射，不用手写 JSON。
+- **设备库更新**：设备库右上角「从仓库更新设备库」，按数据时间戳判断是否有新版；离线时继续用 APK 内置目录；「设备库更新源」可换成自己的镜像（保存前会先验一次地址），「恢复内置目录」随时退回；状态行会标注当前目录来自内置/米家同步/仓库。启动后还会静默比一次时间戳，有新版本会在首页入口提示「新 N 天」（菜单里可关）。
+- **配置回滚**：首页菜单「恢复上一版配置」可回到上次保存之前的样子（每次保存都会留一份上一版）。
+- **小爱延时语音任务**：如「半小时后关闭主卧空调」，走 Provider + ContentObserver 队列，代码在 `bridge/DelayedVoiceRunner.java` 与 `voice/DelayedVoiceTasks.java`。
+
+## 十、不做什么
 
 - 不联网伪造云端绑定、不改账号、不碰 token 校验逻辑：全部靠米家本地的列表读取和控制入口；
 - 假 did 一律走保留段并打 `mijiaSimulated` 标记，写侧还会从 `Home/Room#setDids` 里摘掉，

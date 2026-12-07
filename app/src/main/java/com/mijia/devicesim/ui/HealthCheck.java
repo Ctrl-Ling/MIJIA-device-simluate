@@ -12,10 +12,12 @@ import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -224,6 +226,65 @@ public final class HealthCheck {
             }
             r.checks.add(new Check(fails == 0 ? OK : WARN, "钩子命中",
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
+        }
+
+        // ⑨ 语音口令指向：批量删除会级联清理，但导入别人的表能把旧设备的口令带回来，
+        //    这种口令喊了不出声也不报错，只能靠体检主动翻出来。
+        try {
+            java.util.Set<String> dids = new java.util.HashSet<String>();
+            for (SimDevice d : cfg.devices) {
+                if (d.did != null) dids.add(d.did);
+            }
+            int dead = 0;
+            int dangling = 0;
+            int total = 0;
+            for (com.mijia.devicesim.voice.VoiceRuleStore.Rule rule
+                    : com.mijia.devicesim.voice.VoiceRuleStore.read(ctx).rules) {
+                total++;
+                if (rule.hasLocalForward()) {
+                    String did = rule.localForward.optString("did", "").trim();
+                    if (!did.isEmpty() && !dids.contains(did)) dead++;
+                }
+                boolean ha = rule.service != null && !rule.service.trim().isEmpty()
+                        && rule.entityId != null && !rule.entityId.trim().isEmpty();
+                if (!ha && !rule.hasLocalForward()) dangling++;
+            }
+            if (dead + dangling > 0) {
+                StringBuilder vb = new StringBuilder();
+                if (dead > 0) vb.append(dead).append(" 条指向已删除的设备");
+                if (dangling > 0) {
+                    if (vb.length() > 0) vb.append("；");
+                    vb.append(dangling).append(" 条既没有 HA 目标也没有本地转发");
+                }
+                r.checks.add(new Check(WARN, "语音口令 " + (dead + dangling) + " 条失效",
+                        vb + "，这些口令喊了不会有动作；到语音页「补齐缺失口令」或逐条删掉。", "voice"));
+            } else if (total > 0) {
+                r.checks.add(new Check(OK, "语音口令", total + " 条口令都指向现有设备。", "voice"));
+            }
+        } catch (Throwable t) {
+            Log.w("语音口令体检失败: " + t);
+        }
+
+        // ⑩ 设备库是不是落后：读启动时静默检查记下的时间戳，体检本身不联网。
+        try {
+            long remote = com.mijia.devicesim.core.CatalogUpdater.knownRemoteTs(ctx);
+            com.mijia.devicesim.core.DeviceCatalog cur
+                    = com.mijia.devicesim.core.DeviceCatalog.cached();
+            long local = cur == null ? 0L : cur.stamp();
+            int models = cur == null ? 0 : cur.size();
+            if (remote > 0 && local > 0 && remote > local) {
+                long days = (remote - local) / 86400L;
+                if (days <= 0) days = 1;
+                r.checks.add(new Check(WARN, "设备库落后 " + days + " 天",
+                        "本机 " + models + " 个型号，仓库里有更新的目录；到设备库页「从仓库更新设备库」即可。",
+                        null));
+            } else if (remote > 0) {
+                r.checks.add(new Check(OK, "设备库", models + " 个型号，已经是仓库最新。", null));
+            } else if (local > 0) {
+                r.checks.add(new Check(OK, "设备库", models + " 个型号（还没查过仓库，离线也能用）。", null));
+            }
+        } catch (Throwable t) {
+            Log.w("设备库体检失败: " + t);
         }
 
         return r;
@@ -498,10 +559,15 @@ public final class HealthCheck {
             String stateJson = ConfigChannel.readState(ctx);
             o.put("state", new JSONObject(stateJson == null || stateJson.trim().isEmpty()
                     ? "{}" : stateJson));
-            o.put("hookReport", new JSONObject(UiBackend.readReport(ctx)));
-            // 调试包里这份叫 report，保留同名字段，兼容以前按 report 取数的人/脚本。
-            o.put("report", new JSONObject(UiBackend.readReport(ctx)));
-            o.put("callLog", new JSONArray(UiBackend.readCallLog(ctx)));
+            // v422 / 6.3：两份报告键指向同一份内容，只读一次再复用；保留 report 键名，
+            // 兼容以前按 report 取数的外部脚本（不减字段）。
+            String reportJson = UiBackend.readReport(ctx);
+            JSONObject reportObj = new JSONObject(reportJson == null ? "{}" : reportJson);
+            o.put("hookReport", reportObj);
+            o.put("report", reportObj);
+            // v422：把本进程内存流水（含超时的 PROVIDER_TIMEOUT / FALLBACK_UNAVAILABLE，
+            // 它们走 recordQuiet 不跨进程 flush）合并进来，诊断包里能看到是哪次读超时。
+            o.put("callLog", mergeCallLogs(UiBackend.readCallLog(ctx), CallLog.snapshotJson()));
             String voice = null;
             try {
                 voice = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
@@ -510,8 +576,9 @@ public final class HealthCheck {
             if (voice == null) voice = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
             if (voice == null) voice = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
             o.put("voiceRules", voice == null ? new JSONObject() : new JSONObject(voice));
-            o.put("realDevices", new JSONArray(ConfigChannel.readRealDevs(ctx) == null
-                    ? "[]" : ConfigChannel.readRealDevs(ctx)));
+            // v422 / 6.3：真机清单只读一次，避免重复的跨进程 call。
+            String reals = ConfigChannel.readRealDevs(ctx);
+            o.put("realDevices", new JSONArray(reals == null ? "[]" : reals));
         } catch (Throwable t) {
             try {
                 o.put("error", String.valueOf(t));
@@ -519,9 +586,49 @@ public final class HealthCheck {
             }
         }
         try {
-            return o.toString(2);
-        } catch (Throwable t) {
+            // v422 / 6.3：整体只序列化一次、不再 toString(2) 二次缩进。诊断包是给程序
+            // 读的，缩进的几十毫秒成本换不来可读性；键集合与 v421 完全一致。
             return o.toString();
+        } catch (Throwable t) {
+            return "{}";
+        }
+    }
+
+    /**
+     * v422：合并「Provider 里的跨进程流水」与「本进程内存流水」。
+     * 内存流水里有 recordQuiet 记的 PROVIDER_TIMEOUT / FALLBACK_UNAVAILABLE，
+     * 它们不触发跨进程 flush，只能在这里主动并入诊断包。按 ts+op+did+key+in 去重，
+     * 与 CallLog.mergeWithStored 的口径一致，避免两份重复计数。
+     */
+    private static JSONArray mergeCallLogs(String providerJson, String localJson) {
+        java.util.LinkedHashMap<String, JSONObject> byKey = new java.util.LinkedHashMap<>();
+        collectEntries(byKey, providerJson);
+        collectEntries(byKey, localJson);
+        List<JSONObject> list = new ArrayList<JSONObject>(byKey.values());
+        java.util.Collections.sort(list, new java.util.Comparator<JSONObject>() {
+            @Override public int compare(JSONObject a, JSONObject b) {
+                long ta = a.optLong("ts", 0), tb = b.optLong("ts", 0);
+                return tb > ta ? 1 : (tb < ta ? -1 : 0);
+            }
+        });
+        JSONArray out = new JSONArray();
+        for (JSONObject e : list) out.put(e);
+        return out;
+    }
+
+    private static void collectEntries(java.util.LinkedHashMap<String, JSONObject> byKey, String json) {
+        if (json == null || json.trim().isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String k = o.optLong("ts", 0) + "|" + o.optString("op", "")
+                        + "|" + o.optString("did", "") + "|" + o.optString("key", "")
+                        + "|" + o.optString("in", "");
+                if (!byKey.containsKey(k)) byKey.put(k, o);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -546,7 +653,18 @@ public final class HealthCheck {
             }
             return o.toString(2);
         } catch (Throwable t) {
-            return json;
+            // v415/5.2：脱敏失败绝不能静默降级成"原文导出"——那样用户选了脱敏、
+            // 界面也提示已脱敏，导出的却是含 haToken / device token 的原文。
+            // 返回带 _redacted 标记的占位 JSON：即使内容为空，也不会泄露令牌；
+            // 调用方按 isRedacted() 识别后照常提示补 token（正常配置不会走到这里）。
+            try {
+                JSONObject err = new JSONObject();
+                err.put("_redacted", true);
+                err.put("_redactError", "脱敏失败，已阻止导出以保障令牌安全：" + t);
+                return err.toString(2);
+            } catch (Throwable ignored) {
+                return "{\"_redacted\":true,\"_redactError\":\"脱敏失败，已阻止导出\"}";
+            }
         }
     }
 

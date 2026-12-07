@@ -3,70 +3,20 @@
 .gradle/
 build/
 app/build/
-stubs/build/
 captures/
-.externalNativeBuild/
-.cxx/
 local.properties
 
-# 逆向素材（240MB 安装包与解出的 dex 不入库，用 docs/RECON.md 的命令重新生成）
+# 逆向素材与取证产物（整体不入库，需要放行时写 !recon/xxx 例外）
+recon/
 hookapk/
-recon/dex/
 *.apk
 *.aab
 
-# 分析中间产物
+# 临时文件
 *.log
-# 图标参考图与预览页（本地比对用，随时可从网上重找）
-recon/icon_ref/
 *.tmp
-recon/_scratch/
-# jadx 全量反编译产物（上百 MB，随时可重新生成；按需保留在本地）
-recon/_full/
-recon/_dec/
-recon/_res.txt
-recon/_ayn.txt
-recon/_res_all.txt
-recon/_one/
-recon/mc.db
-recon/ui_now.xml
-# miot-spec.org 全量型号清单缓存（6.9MB，随时可 curl 重新下载）
-recon/instances.json
-# 真机取证产物：截图、从设备拉回的 report/config 副本、临时灌进去的测试配置
-recon/*.png
-recon/report.json
-recon/config.json
-recon/cfg.test.json
+.tmp_*.json
 
 # IDE
 .idea/
 .DS_Store
-
-# v7 真机取证目录（含 token/did，不入库；本地保留即可）
-recon/evidence*/
-# 从米家 APK 里单独解出来的 assets（19MB，验证目录结构用，随时可重解）
-recon/_apk/
-# jadx 按类反编译的单类产物（每次排查临时生成，随时可重跑）
-recon/_one2/
-recon/_u33/
-recon/_wp7/
-recon/_dev_*/
-recon/_plugin/
-# 场景/自动化页面的单类反编译（jadx --single-class 随时可重跑）
-recon/_ctl*/
-recon/_editctl*/
-recon/_dxe/
-recon/_vmo*/
-recon/_vmo2/
-recon/_tca2/
-recon/_std*/
-recon/_home/
-recon/_vm3/
-recon/_trig/
-recon/_tcapage/
-recon/_res_*.txt
-# 从真机拉回的 TCA 配置库副本（含真实 did，不入库）
-recon/tca.db
-# 从设备拉回的临时取证 JSON（report/calllog/config 副本）
-.tmp_*.json
-recon/

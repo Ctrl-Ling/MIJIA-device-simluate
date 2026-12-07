@@ -123,16 +123,21 @@ public final class HomeAutoScanHook {
         synchronized (LOCK) {
             added = sHomeObjects.add(home);
         }
-        // v353：绑定关闭时只缓存 Home 引用（极轻），不调度重扫；等用户打开开关时
-        // 由配置监听触发一次 requestRescan()，届时这批对象仍在缓存里，能立即采到。
-        if (added && DeviceListHook.bindingEnabled()) postFast();
+        // v404：新家庭一出现就调度一次扫描，把它的 id/名字/房间补进 homes.json。
+        // 家庭名单采集是「设备选择位置」的基础数据，与「转发真设备」开关无关——过去
+        // 受 bindingEnabled 限制，开关默认关闭时只有米家当前打开的那个家庭被登记，
+        // 其余家庭（尤其共享家庭）永远进不了选择列表。扫描本身是一次性、家庭数量级的
+        // 轻量反射，不是米家首页每帧的高频链，不会造成卡顿（卡顿源是那条高频链，已由
+        // CAPTURE_HOME 的 sHomeBrief 短路解决）。
+        if (added) postFast();
     }
 
     /** 遍历所有缓存的 Home，触发已挂好的 CAPTURE_HOME 采集链。*/
     private static void rescanNow() {
-        // v353：绑定真实设备关闭时不做全家庭重扫（这是米家启动后持续卡顿的来源之一）。
-        // 缓存 Home 对象本身很轻，重扫时的反射 + 采集链才是开销。
-        if (!DeviceListHook.bindingEnabled()) return;
+        // v404：即使「转发真设备」开关关闭，也必须扫一遍家庭名单——编辑页「所属家庭/
+        // 所属房间」选择器读的就是 homes.json。只把 did 归属映射和真设备清单重采留给
+        // 开关控制（那才是高频重采链的开销来源）。
+        boolean binding = DeviceListHook.bindingEnabled();
         try {
             int count;
             synchronized (LOCK) {
@@ -146,11 +151,16 @@ public final class HomeAutoScanHook {
                     for (Object home : sHomeObjects) {
                         try {
                             Class<?> c = home.getClass();
-                            // 触发 CAPTURE_HOME：它 hook 了这三类方法，会登记家庭 + did 名单 + 房间
-                            HookUtil.invokeQuiet(home, c, "getAllDids", new Class<?>[0]);
-                            HookUtil.invokeQuiet(home, c, "getDids", new Class<?>[0]);
+                            // 无条件触发：登记家庭 id/名字 + 房间清单（homes.json 的数据源）。
+                            // getId/getRoomList 在 CAPTURE_HOME 里走 captureHome()，不受 binding 限制。
                             HookUtil.invokeQuiet(home, c, "getId", new Class<?>[0]);
                             HookUtil.invokeQuiet(home, c, "getRoomList", new Class<?>[0]);
+                            // did 名单 → homeId 归属映射只在转发开关打开时才需要（真设备清单用）。
+                            // 这两条会触发 rememberDeviceHomes + refreshRealDevsFamily，是重采链开销。
+                            if (binding) {
+                                HookUtil.invokeQuiet(home, c, "getAllDids", new Class<?>[0]);
+                                HookUtil.invokeQuiet(home, c, "getDids", new Class<?>[0]);
+                            }
                             touched++;
                         } catch (Throwable ignored) {
                         }
@@ -163,9 +173,10 @@ public final class HomeAutoScanHook {
             // 之前缺这道闸：重启瞬间映射为空，captureRealDevices 把查不到归属的设备
             // 全标成 shared，用户要手动点一遍家庭才恢复。
             com.mijia.devicesim.core.HomeScope.setAllHomesScanned(true);
-            // 必须用刚刷新的 did→家庭映射纠正归属；摊薄到 DeviceListHook 里统一做。
-            DeviceListHook.reseedAndRefresh();
-            Log.d("自动家庭扫描: 缓存 " + count + " 个家庭，触发 " + touched + " 次");
+            // v404：真设备清单的归属纠正只在转发开关打开时做（那是高频链）。
+            // 家庭名单（homes.json）已在上面无条件刷新，不依赖这条。
+            if (binding) DeviceListHook.reseedAndRefresh();
+            Log.d("自动家庭扫描: 缓存 " + count + " 个家庭，触发 " + touched + " 次（家庭名单无条件登记，绑定=" + binding + "）");
         } catch (Throwable t) {
             Log.v("自动家庭扫描跳过: " + HookUtil.shortMsg(t));
         }

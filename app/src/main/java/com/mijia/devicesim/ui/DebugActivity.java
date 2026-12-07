@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.LayoutInflater;
@@ -64,7 +66,7 @@ public class DebugActivity extends AppCompatActivity {
         b.btnDump.setText("导出诊断包");
         b.btnDump.setOnClickListener(v -> {
             startActivity(new android.content.Intent(DebugActivity.this, HealthActivity.class));
-            Toast.makeText(this, "请在「一键体检」点「导出诊断包」", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "请在「一键体检」点「导出诊断包」");
         });
         b.reportList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         b.callLogList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
@@ -101,7 +103,8 @@ public class DebugActivity extends AppCompatActivity {
                 .append(" 台　参与注入：").append(valid).append(" 台");
         if (!active) sb.append('\n').append(getString(R.string.msg_module_inactive));
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
-        if (StateBridge.rootConfigShadowed() || StateBridge.rootStateShadowed()) {
+        // v413：state 已不走根兜底，只提示 config 的影子（config 根兜底仍是合法播种流程）
+        if (StateBridge.rootConfigShadowed()) {
             sb.append('\n').append(getString(R.string.lbl_root_hint));
         }
         // 两侧各报一次：界面进程读到什么、米家进程读到什么，差在哪一眼就看出来
@@ -232,8 +235,7 @@ public class DebugActivity extends AppCompatActivity {
                     Object value = picked[0];
                     if (freeInput != null) value = parseLoose(freeInput.getText().toString().trim());
                     boolean ok = StateBridge.writeProp(this, d.did, key, value);
-                    Toast.makeText(this, ok ? "已写入：" + value : getString(R.string.msg_save_failed),
-                            Toast.LENGTH_SHORT).show();
+                    Toasts.show(this, ok ? "已写入：" + value : getString(R.string.msg_save_failed));
                     refresh();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -292,7 +294,7 @@ public class DebugActivity extends AppCompatActivity {
 
     private void clearCalls() {
         boolean ok = ConfigChannel.writeCallLog(this, "[]");
-        Toast.makeText(this, ok ? R.string.msg_calls_cleared : R.string.msg_save_failed, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, ok ? R.string.msg_calls_cleared : R.string.msg_save_failed);
         renderCalls();
     }
 

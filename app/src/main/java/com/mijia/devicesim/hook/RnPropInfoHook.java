@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.HookReport;
@@ -130,7 +131,129 @@ public final class RnPropInfoHook {
         if (spec == null) return;
         JSONObject info = DeviceStateStore.propInfo(ctx, dev, spec);
         XposedHelpers.setObjectField(stat, "propInfo", info);
+        // v400：像门锁一样把「已连接」写死。门锁详情页能操作，除了完整 GATT 模拟，
+        // 还因为 DeviceBeanFactory 造的 Bean 上 isOnline/isConnected=true；而 RN 插件
+        // 详情页用的这份 DeviceStat 是另一份（RNRuntime/getDevice 拿到的），此前只改了
+        // propInfo，连接字段仍是云端缓存的 false → 插件 JS 判定未连接、卡「连接中…」。
+        // 这里对模拟设备把所有常见的连接/在线字段按类型强制写 true/已连接值，真设备放行。
+        int n = forceConnected(stat);
+        String connSummary = "did=" + did + " fields=" + n;
+        if (sConnLogged.add(did)) {
+            try {
+                CallLog.record(ctx, CallLog.OP_GET, did, dev.model, "devstat-online",
+                        "patch", connSummary, 0L, "rn-devicestat-online");
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.d("RN DeviceStat 连接字段写死: " + connSummary);
         Log.d("RN DeviceStat.propInfo 注入: " + did + " " + info.optJSONObject("2:1"));
+    }
+
+    /**
+     * v400：把 DeviceStat 上所有能找到的连接/在线字段写成「已连接」。
+     * 兼容 boolean / int / String / Boolean 多种形态，字段不存在就跳过（不同米家版本字段名不一）。
+     * 返回实际写入的字段个数，便于诊断埋点确认是否命中。
+     */
+    private static int forceConnected(Object stat) {
+        // boolean / Boolean 字段：直接 true
+        String[] boolFields = {
+                "isOnline", "online", "isConnected", "connected", "isConnect", "onLine",
+                "isOnlineAdvance", "onlineAdvance", "bleConnected", "isBleConnected"
+        };
+        // int / long 字段：常见的连接态枚举，1 通常表示已连接
+        String[] intFields = {
+                "connectState", "connectionState", "connect_status", "onlineStatus",
+                "deviceState", "state"
+        };
+        int written = 0;
+        for (String f : boolFields) {
+            try {
+                java.lang.reflect.Field fld = findFieldAnywhere(stat.getClass(), f);
+                if (fld == null) continue;
+                fld.setAccessible(true);
+                Class<?> t = fld.getType();
+                if (t == boolean.class || t == Boolean.class) fld.set(stat, Boolean.TRUE);
+                else if (t == int.class || t == Integer.class) fld.set(stat, Integer.valueOf(1));
+                else if (t == String.class) fld.set(stat, "true");
+                else continue;
+                written++;
+            } catch (Throwable ignored) {
+            }
+        }
+        for (String f : intFields) {
+            try {
+                java.lang.reflect.Field fld = findFieldAnywhere(stat.getClass(), f);
+                if (fld == null) continue;
+                Class<?> t = fld.getType();
+                if (t != int.class && t != Integer.class && t != long.class && t != Long.class) continue;
+                fld.setAccessible(true);
+                fld.set(stat, t == long.class || t == Long.class ? Long.valueOf(2) : Integer.valueOf(2));
+                written++;
+            } catch (Throwable ignored) {
+            }
+        }
+        return written;
+    }
+
+    /**
+     * v400：在 RN WritableMap（currentDevice 容器）里把连接相关 key 写成已连接。
+     * 同时支持 Java Map 和 com.facebook.react.bridge.WritableMap。
+     */
+    private static int forceConnectedInMap(Object container) {
+        if (container == null) return 0;
+        int n = 0;
+        String[] boolKeys = {"isOnline", "online", "isConnected", "connected", "isConnect", "onLine"};
+        String[] intKeys = {"connectState", "connectionState", "onlineStatus", "deviceState", "pid"};
+        for (String k : boolKeys) {
+            if (putBool(container, k, true)) n++;
+        }
+        for (String k : intKeys) {
+            // pid 特殊：设备类型标识，不能乱改成 2，跳过
+            if ("pid".equals(k)) continue;
+            if (putInt(container, k, 2)) n++;
+        }
+        return n;
+    }
+
+    private static boolean putBool(Object container, String key, boolean value) {
+        try {
+            if (container instanceof Map) {
+                ((Map<Object, Object>) container).put(key, value);
+                return true;
+            }
+            Method m = container.getClass().getMethod("putBoolean", String.class, boolean.class);
+            m.setAccessible(true);
+            m.invoke(container, key, value);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean putInt(Object container, String key, int value) {
+        try {
+            if (container instanceof Map) {
+                ((Map<Object, Object>) container).put(key, value);
+                return true;
+            }
+            Method m = container.getClass().getMethod("putInt", String.class, int.class);
+            m.setAccessible(true);
+            m.invoke(container, key, value);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 沿类继承链找字段（DeviceStat 的字段可能定义在父类）。 */
+    private static java.lang.reflect.Field findFieldAnywhere(Class<?> cls, String name) {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                return c.getDeclaredField(name);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     private static final XC_MethodHook PATCH = new XC_MethodHook() {
@@ -167,11 +290,16 @@ public final class RnPropInfoHook {
                 Context ctx = DeviceListHook.context();
                 MiotSpec spec = DeviceListHook.specOf(dev);
                 JSONObject raw = DeviceStateStore.propInfo(ctx, dev, spec);
-                String json = stringify(raw).toString();
+                String json = stringify(raw, spec).toString();
+                logPropInfo(ctx, did, dev, raw);
 
                 Object rebuilt = rebuild(container, json);
                 if (rebuilt != null) {
+                    // v400：RN 初始常量里的 isOnline/connected 也写死成已连接，
+                    // 和 DeviceStat 对象那一份双保险——插件 JS 不管从哪条拿都是「已连接」。
+                    int cf = forceConnectedInMap(rebuilt);
                     ((Map<Object, Object>) root).put(containerKey, rebuilt);
+                    Log.d("RN 常量连接字段写死: " + did + " fields=" + cf);
                     Log.d("RN 常量改写: " + did + " 2:1=" + value(raw, "2:1")
                             + " 2:2=" + value(raw, "2:2")
                             + " 新容器=" + rebuilt.getClass().getSimpleName()
@@ -299,7 +427,30 @@ public final class RnPropInfoHook {
     }
 
     /** 每台模拟设备只打一条：RN 侧到底把这个设备当成什么 pid（{@code _miot.Device.type} 读的就是它）。*/
+    /** v397：每台设备只记一次插件实际收到的属性值，用来定位「页面读不到 HA 回写」这类问题。*/
+    private static final java.util.Set<String> sPropLogged =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    private static void logPropInfo(Context ctx, String did, SimDevice dev, JSONObject raw) {
+        if (did == null || !sPropLogged.add(did)) return;
+        try {
+            StringBuilder sb = new StringBuilder();
+            String[] keys = {"4:1", "4:2", "4:4", "4:5", "5:1", "10:1", "3:1", "2:1"};
+            for (String k : keys) {
+                JSONObject one = raw.optJSONObject(k);
+                sb.append(k).append('=').append(one == null ? "-" : one.opt("value")).append(' ');
+            }
+            CallLog.record(ctx, CallLog.OP_GET, did, dev.model, "propInfo",
+                    "injected", sb.toString(), 0L, "rn-propinfo");
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static final java.util.Set<String> sTypeLogged =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** v400：DeviceStat 连接字段写死的一次性埋点去重。 */
+    private static final java.util.Set<String> sConnLogged =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static void logDeviceType(String did, Object container) {
@@ -403,8 +554,15 @@ public final class RnPropInfoHook {
         return s.length() > n ? s.substring(0, n) + "…" : s;
     }
 
-    /** 把 {"k":{"value":x,"type":"prop"}} 里的 x 全转成字符串，保持云端缓存的形状。*/
-    private static JSONObject stringify(JSONObject raw) {
+    /**
+     * 把 {"k":{"value":x,"type":"prop"}} 里的 x 转成字符串，保持云端缓存的形状。
+     *
+     * <p>v393 例外：连接状态 / 电量必须保留数字。oh3s 插件页读 RN 常量时是拿
+     * {@code currentDevice.propInfo["10:1"].value} 直接和枚举 2 比较的；我们过去按云端缓存
+     * 习惯一律 String.valueOf，得到的是字符串 "2"，严格比较不过 → 页面依旧判断「未连接」。
+     * 这两类属性保持数字，其它属性维持原有字符串形状，避免影响别的设备。
+     */
+    private static JSONObject stringify(JSONObject raw, MiotSpec spec) {
         JSONObject out = new JSONObject();
         try {
             java.util.Iterator<String> it = raw.keys();
@@ -413,7 +571,10 @@ public final class RnPropInfoHook {
                 JSONObject one = raw.optJSONObject(k);
                 Object v = one == null ? null : one.opt("value");
                 JSONObject c = new JSONObject();
-                c.put("value", v == null ? "" : String.valueOf(v));
+                MiotSpec.Prop p = propOf(spec, k);
+                boolean numeric = v instanceof Number
+                        && p != null && (p.isConnectState() || p.isBatteryLevel());
+                c.put("value", numeric ? v : (v == null ? "" : String.valueOf(v)));
                 c.put("type", "prop");
                 out.put(k, c);
             }
@@ -421,6 +582,18 @@ public final class RnPropInfoHook {
             Log.e("propInfo 字符串化失败", t);
         }
         return out;
+    }
+
+    /** "siid:piid" -> spec 属性定义；解析不了返回 null。*/
+    private static MiotSpec.Prop propOf(MiotSpec spec, String key) {
+        if (spec == null || key == null) return null;
+        try {
+            String[] parts = key.split(":");
+            if (parts.length != 2) return null;
+            return spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static Object value(JSONObject propInfo, String key) {

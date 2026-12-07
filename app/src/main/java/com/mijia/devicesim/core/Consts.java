@@ -65,6 +65,12 @@ public final class Consts {
      */
     public static final String PATH_VOICECMD = "/voicecmd";
     /**
+     * v407：小爱语音延时任务队列（小爱进程登记、米家进程到点执行）。
+     * 必须从 root 文件改走 Provider：小爱进程是普通 uid，写不了
+     * /data/local/tmp/mijia_devicesim/，原实现 100% 报「root 目录不可写」。
+     */
+    public static final String PATH_DELAYTASKS = "/delaytasks";
+    /**
      * 米家侧删除/解绑假设备的墓碑清单（米家进程写、模块界面读）。
      * 官方语义：删除 = 云端解绑，关联自动化会失效；模块只负责把本地配置同步掉。
      */
@@ -105,6 +111,9 @@ public final class Consts {
     public static final String CALL_GET_REALDEVS = "getRealDevs";
     public static final String CALL_PUT_VOICECMD = "putVoiceCmd";
     public static final String CALL_GET_VOICECMD = "getVoiceCmd";
+    /** v407：延时任务读写（小爱写、米家读，均经 Provider 落到模块 files 目录）。*/
+    public static final String CALL_PUT_DELAYTASKS = "putDelayTasks";
+    public static final String CALL_GET_DELAYTASKS = "getDelayTasks";
     public static final String CALL_PUT_REMOVED = "putRemoved";
     public static final String CALL_GET_REMOVED = "getRemoved";
     public static final String CALL_GET_HISTORY = "getHistory";

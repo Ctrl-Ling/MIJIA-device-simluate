@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -447,8 +449,7 @@ public final class AddShortCircuit {
     private static void toast(Context ctx, String note) {
         if (ctx == null) return;
         try {
-            Toast.makeText(ctx.getApplicationContext(),
-                    "模拟设备已添加：" + note, Toast.LENGTH_LONG).show();
+            Toasts.show(ctx.getApplicationContext(), "模拟设备已添加：" + note);
         } catch (Throwable t) {
             Log.v("提示条弹不出来（不影响设备已落地）: " + HookUtil.shortMsg(t));
         }

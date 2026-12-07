@@ -7,7 +7,8 @@ package com.mijia.devicesim.core;
 
 import android.content.Context;
 import android.os.Handler;
-import android.os.Looper;
+import android.os.HandlerThread;
+import android.os.Process;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,7 +38,15 @@ public final class CallLog {
 
     private static final int CAP = 200;
     private static final Deque<Entry> sEntries = new ArrayDeque<>();
-    private static volatile Handler sHandler;
+    /* v423：落盘线程独立于调用方。v422 之前 scheduleFlush 取 Looper.myLooper()，
+     * 而 record() 大多发生在米家 UI 线程的读属性 hook 里 —— mergeWithStored 的跨进程
+     * 读 + 排序 + 回写全部落在主线程，打开列表就是一阵一阵的掉帧。*/
+    private static volatile Handler sFlushHandler;
+    private static volatile boolean sFlushPending;
+    /** v423：GET 读流水降采样窗口。同一 did|key 1 秒内只留一条。*/
+    private static final long GET_DEDUP_MS = 1000L;
+    private static final java.util.Map<String, Long> sLastGet = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long FLUSH_DELAY_MS = 800L;
 
     public static class Entry {
         public final long ts = System.currentTimeMillis();
@@ -82,13 +91,47 @@ public final class CallLog {
 
     public static void record(Context ctx, String op, String did, String model, String key,
                               Object input, Object output, long costMs, String note) {
+        if (OP_GET.equals(op) && dedupGet(did, key)) return;
+        add(op, did, model, key, input, output, costMs, note);
+        scheduleFlush(ctx);
+    }
+
+    /**
+     * v423：读流水降采样。面板每读一个属性就记一条，「打开列表 → 满屏 GET → 触发落盘」
+     * 的成本远高于这几十条重复记录的信息量，所以同键 1 秒内只留第一条。
+     */
+    private static boolean dedupGet(String did, String key) {
+        String dk = (did == null ? "" : did) + "|" + (key == null ? "" : key);
+        long now = System.currentTimeMillis();
+        Long last = sLastGet.get(dk);
+        if (last != null && now - last < GET_DEDUP_MS) return true;
+        if (sLastGet.size() > 512) sLastGet.clear();   // 设备多时防止无限增长
+        sLastGet.put(dk, now);
+        return false;
+    }
+
+    /**
+     * v422：只进本进程内存流水、不触发跨进程 flush。
+     *
+     * <p>给「跨进程读取本身超时」这类事件用：{@link #record} 会 scheduleFlush，
+     * 而 flush 里的 mergeWithStored 又要跨进程读 CallLog —— 若那次读也超时并再 record，
+     * 就会形成「超时 → flush → 读超时 → 再 record」的自我循环。此处只记内存，
+     * 诊断包导出时由 HealthCheck 主动合并本地流水，既能被看到又不会自激。
+     */
+    public static void recordQuiet(String op, String did, String model, String key,
+                                   Object input, Object output, long costMs, String note) {
+        add(op, did, model, key, input, output, costMs, note);
+    }
+
+    private static Entry add(String op, String did, String model, String key,
+                             Object input, Object output, long costMs, String note) {
         Entry e = new Entry(op, did, model, key, brief(input), brief(output), costMs, note);
         synchronized (sEntries) {
             sEntries.addFirst(e);
             while (sEntries.size() > CAP) sEntries.removeLast();
         }
         Log.v(op + " " + did + " " + key + " in=" + e.input + " out=" + e.output + " " + costMs + "ms");
-        scheduleFlush(ctx);
+        return e;
     }
 
     /** 最近 n 条，新的在前。*/
@@ -125,27 +168,47 @@ public final class CallLog {
         return s;
     }
 
+    /**
+     * v423：落盘改到专用后台线程，并且只保留一个待执行任务（合并突发）。
+     * 原来用调用方 Looper + removeCallbacksAndMessages(null)，等于每次读属性都把
+     * 「跨进程读 CallLog → 去重排序 → 回写」排到米家主线程上。
+     */
     private static void scheduleFlush(Context ctx) {
         if (ctx == null) return;
-        Looper looper = Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper();
-        Handler h = sHandler;
-        if (h == null || h.getLooper() != looper) {
-            h = new Handler(looper);
-            sHandler = h;
-        }
-        final Handler fh = h;
-        fh.removeCallbacksAndMessages(null);
-        fh.postDelayed(() -> {
-            try {
-                // 多进程合并：米家主进程 / pushservice / 小爱进程各自持有一份内存流水，
-                // 若各自整份覆盖写回，后写的会把别人的记录冲掉（真机日志里只剩 INJECT 就是这个原因）。
-                // 写回前先读 Provider 里现有的记录，按 (ts+op+did+key+in) 去重合并后再写。
-                String merged = mergeWithStored(ctx, snapshotJson());
-                ConfigChannel.writeCallLog(ctx, merged);
-            } catch (Throwable t) {
-                Log.v("调用流水写回失败: " + t);
+        if (sFlushPending) return;          // 已排期：这一条会被下一次 flush 一并写入
+        sFlushPending = true;
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        flushHandler().postDelayed(() -> flushNow(app), FLUSH_DELAY_MS);
+    }
+
+    private static Handler flushHandler() {
+        Handler h = sFlushHandler;
+        if (h != null) return h;
+        synchronized (CallLog.class) {
+            if (sFlushHandler == null) {
+                HandlerThread t = new HandlerThread("mijia-calllog-flush", Process.THREAD_PRIORITY_BACKGROUND);
+                t.start();
+                sFlushHandler = new Handler(t.getLooper());
             }
-        }, 800L);
+            return sFlushHandler;
+        }
+    }
+
+    private static void flushNow(Context ctx) {
+        sFlushPending = false;
+        long t0 = System.currentTimeMillis();
+        try {
+            // 多进程合并：米家主进程 / pushservice / 小爱进程各自持有一份内存流水，
+            // 若各自整份覆盖写回，后写的会把别人的记录冲掉（真机日志里只剩 INJECT 就是这个原因）。
+            // 写回前先读 Provider 里现有的记录，按 (ts+op+did+key+in) 去重合并后再写。
+            String merged = mergeWithStored(ctx, snapshotJson());
+            ConfigChannel.writeCallLog(ctx, merged);
+        } catch (Throwable t) {
+            Log.v("调用流水写回失败: " + t);
+        } finally {
+            long cost = System.currentTimeMillis() - t0;
+            if (cost > 100L) Log.v("PERF calllog-flush " + cost + "ms");   // v423：慢盘留痕
+        }
     }
 
     /** 把本进程流水与 Provider 里已有的流水按唯一键合并，新的在前，最多 CAP 条。 */

@@ -80,6 +80,17 @@
             android:textColor="@color/ink"
             android:textSize="13sp" />
 
+        <!-- 设备库有新版的提示：启动时静默比过时间戳才出现，点进设备库即可更新 -->
+        <TextView
+            android:id="@+id/library_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:maxLines="1"
+            android:textColor="@color/accent_deep"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
         <TextView
             android:layout_width="32dp"
             android:layout_height="32dp"
@@ -190,6 +201,42 @@
             android:textColor="@color/ink"
             android:textSize="14sp" />
 
+        <!-- 房间视图开关：和排序按钮同款文字按钮，点一下列表按房间分组，
+             再点回到平铺。分组时行序由房间决定，拖拽暂时禁用，避免拖了没反应。 -->
+        <TextView
+            android:id="@+id/btn_room"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@null"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center_vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="8dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="8dp"
+            android:text="房间"
+            android:textColor="@color/ink"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/btn_search"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@null"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center_vertical"
+            android:paddingLeft="4dp"
+            android:paddingTop="8dp"
+            android:paddingRight="4dp"
+            android:paddingBottom="8dp"
+            android:text="搜索"
+            android:textColor="@color/ink"
+            android:textSize="14sp" />
+
         <Button
             android:id="@+id/btn_add"
             style="@style/Widget.MijiaSim.Button.Pill"
@@ -213,6 +260,195 @@
       列表块：配色和描边跟编辑页那张表单卡一致（65%→24% 白渐变 + 1dp 高光），
       圆角仍是列表自己的 22dp。大块面压淡后，里面那层半透白行才看得出边界。
     -->
+    <!-- 首页搜索：点计数行「搜索」才展开，只切可见性不重建列表 -->
+    <EditText
+        android:id="@+id/search_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_glass_pill_input"
+        android:hint="搜设备名 / 房间 / 型号 / DID"
+        android:imeOptions="actionSearch"
+        android:inputType="text"
+        android:paddingLeft="14dp"
+        android:paddingTop="8dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="8dp"
+        android:singleLine="true"
+        android:textColor="@color/ink"
+        android:textColorHint="@color/ink_muted"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- 搜索命中数：有搜索词时才出现，避免列表变了却没个交代 -->
+    <TextView
+        android:id="@+id/search_hit"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingLeft="14dp"
+        android:paddingTop="4dp"
+        android:paddingRight="14dp"
+        android:textColor="@color/ink_muted"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <!-- 批量操作栏：长按设备行菜单里进「多选」后才出现，退出即隐藏 -->
+    <LinearLayout
+        android:id="@+id/batch_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_glass_pill_panel"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/batch_count"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="已选 0 台"
+                android:textColor="@color/ink"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/batch_all"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:paddingLeft="10dp"
+                android:paddingTop="6dp"
+                android:paddingRight="10dp"
+                android:paddingBottom="6dp"
+                android:text="全选"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/batch_exit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:paddingLeft="10dp"
+                android:paddingTop="6dp"
+                android:paddingRight="10dp"
+                android:paddingBottom="6dp"
+                android:text="完成"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/batch_room"
+                style="@style/Widget.MijiaSim.Button.Pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="改房间" />
+
+            <Button
+                android:id="@+id/batch_on"
+                style="@style/Widget.MijiaSim.Button.Pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="启用" />
+
+            <Button
+                android:id="@+id/batch_off"
+                style="@style/Widget.MijiaSim.Button.Pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="停用" />
+
+            <Button
+                android:id="@+id/batch_export"
+                style="@style/Widget.MijiaSim.Button.Pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="导出" />
+
+            <Button
+                android:id="@+id/batch_delete"
+                style="@style/Widget.MijiaSim.Button.Pill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="删除" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 撤销条：批量改房间/启停、整组改名后出现，点一下回到操作之前 -->
+    <LinearLayout
+        android:id="@+id/undo_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_glass_pill_panel"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingRight="6dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/undo_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/undo_do"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:paddingLeft="10dp"
+            android:paddingTop="6dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="6dp"
+            android:text="撤销"
+            android:textColor="@color/accent_deep"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/undo_close"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:paddingLeft="10dp"
+            android:paddingTop="6dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="6dp"
+            android:text="×"
+            android:textColor="@color/ink_muted"
+            android:textSize="16sp" />
+    </LinearLayout>
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/device_list"
         android:layout_width="match_parent"
@@ -220,8 +456,7 @@
         android:layout_marginTop="8dp"
         android:layout_weight="1"
         android:background="@drawable/bg_glass_list_faint"
-        android:padding="4dp"
-        android:scrollbars="vertical" />
+        android:padding="4dp" />
 
     <TextView
         android:id="@+id/empty_hint"

@@ -355,8 +355,28 @@ public final class VoiceRuleStore {
         }
     }
 
+    /**
+     * 写口令表。三条读路径（root 文件 / Provider / 镜像）优先级是 root > Provider > 镜像，
+     * 所以只写 Provider 会出现「写新读旧」：小爱进程把旧表固化到 root 之后，
+     * 界面再生成 / 导入 / 改别名，下次读回来还是那张老表。
+     * 这里写完统一同步另外两处，保证界面看到的就是真正生效的那份。
+     */
     public static boolean write(Context ctx, String json) {
-        return ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
+        boolean ok = ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
+        if (!ok || json == null) return ok;
+        try {
+            ConfigChannel.writeRootFile(FILE_VOICE, json);
+        } catch (Throwable t) {
+            Log.v("口令表同步到 root 文件失败（界面进程通常无权限，可忽略）: " + t);
+        }
+        if (ctx != null) {
+            try {
+                ConfigChannel.mirrorWrite(ctx, MIRROR_VOICE, json);
+            } catch (Throwable t) {
+                Log.w("口令表写进程镜像失败: " + t);
+            }
+        }
+        return true;
     }
 
     public static void notifyChanged(Context ctx) {

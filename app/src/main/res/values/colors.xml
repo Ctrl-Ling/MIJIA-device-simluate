@@ -15,12 +15,9 @@
     <color name="type_zigbee">#FF7B3FC1</color>
     <color name="type_gateway">#FFCB6A12</color>
     <color name="offline">#FF9E9E9E</color>
-    <color name="call_get">#FF1565C0</color>
     <color name="call_set">#FFC62828</color>
-    <color name="call_action">#FF6A1B9A</color>
 
     <!-- 界面用：状态横幅底色、拖拽把手颜色 -->
-    <color name="status_bg">#22888888</color>
     <color name="drag_handle">#88000000</color>
 
     <!-- ===== 液态玻璃：底色 =====
@@ -52,8 +49,6 @@
     <color name="row_fill">#1FFFFFFF</color>
     <color name="row_pressed">#59FFFFFF</color>
     <color name="dialog_fill">#F7FFFFFF</color>
-    <color name="bar_top">#F2FFFFFF</color>
-    <color name="bar_bottom">#D9FFFFFF</color>
     <!-- 三点菜单弹出层：完全不透明白，压在列表上也读得清字 -->
     <color name="popup_top">#FFFFFFFF</color>
     <color name="popup_bottom">#FFF6FAFF</color>
@@ -62,12 +57,7 @@
     <color name="ink">#FF1B1F24</color>
     <color name="ink_muted">#FF5C6B7A</color>
     <color name="accent_deep">#FF17794A</color>
-    <color name="primary_from">#FF3ACB8C</color>
-    <color name="primary_to">#FF1E9C68</color>
-    <color name="primary_pressed_from">#FF2FB77C</color>
-    <color name="primary_pressed_to">#FF178557</color>
     <color name="button_text_disabled">#8A5F6B7A</color>
-    <color name="button_text_primary_disabled">#99FFFFFF</color>
     <!-- 详情页字段行之间的发丝线：白底玻璃上要淡墨色才看得见 -->
     <color name="glass_divider">#14000000</color>
 

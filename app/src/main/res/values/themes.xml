@@ -11,10 +11,9 @@
       理由：玻璃卡片靠「透出底下色斑」撑视觉，深色底下这套半透白全糊成灰的；
       先把这个设计做对，再谈深色版。
     -->
-    <style name="Theme.MijiaSim" parent="Theme.Material3.Light">
+    <style name="Theme.MijiaSim" parent="Theme.AppCompat.Light">
         <item name="colorPrimary">@color/accent</item>
-        <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorSecondary">@color/accent_deep</item>
+        <item name="colorPrimaryDark">@color/accent_deep</item>
         <item name="colorControlActivated">@color/accent</item>
         <item name="colorAccent">@color/accent_deep</item>
 

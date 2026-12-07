@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Toasts;
+
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -151,7 +153,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         String did = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_DID);
         dev = did == null ? null : cfg.findByDid(did);
         if (dev == null) {
-            Toast.makeText(this, "配置里没有这台设备（可能已被删除）", Toast.LENGTH_SHORT).show();
+            Toasts.show(this, "配置里没有这台设备（可能已被删除）");
             finish();
             return;
         }
@@ -355,7 +357,7 @@ public class DeviceEditActivity extends AppCompatActivity {
     }
 
     private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        Toasts.show(this, msg);
     }
 
     /**
@@ -625,6 +627,16 @@ public class DeviceEditActivity extends AppCompatActivity {
         help.setTextColor(getColor(R.color.ink_muted));
         help.setPadding(0, 0, 0, dp(6));
         wrap.addView(help);
+
+        // v428：实体选择器。手写 JSON 容易把 entity_id 和 domain 服务名写错，
+        // 这里直接拉 HA 的 /api/states，选米家属性 + 选实体，自动生成一条映射。
+        Button pick = pillButton("从 HA 选实体（自动填 entity 与服务名）");
+        pick.setOnClickListener(v -> startEntityPicker(field));
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        pickLp.bottomMargin = dp(6);
+        wrap.addView(pick, pickLp);
+
         wrap.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -652,6 +664,157 @@ public class DeviceEditActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /* ---------- HA 实体选择器 ---------- */
+
+    /** 第一步：选一个米家可写属性（prop），第二步再挑 HA 实体。 */
+    private void startEntityPicker(final EditText field) {
+        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        if (spec == null) {
+            toast("这台设备还没有规格，先去设备库补全型号规格");
+            return;
+        }
+        final List<MiotSpec.Prop> props = spec.editableProps();
+        if (props.isEmpty()) {
+            toast("规格里没有可写属性，无法生成映射");
+            return;
+        }
+        final String[] labels = new String[props.size()];
+        for (int i = 0; i < props.size(); i++) {
+            MiotSpec.Prop p = props.get(i);
+            String nm = p.comment != null && !p.comment.isEmpty() ? p.comment : p.description;
+            if (nm == null || nm.isEmpty()) nm = "属性";
+            labels[i] = nm + "　" + p.siid + ":" + p.iid + "（" + p.format + "）";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("① 选米家属性")
+                .setItems(labels, (d, which) -> pickHaEntity(field, props.get(which)))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void pickHaEntity(final EditText field, final MiotSpec.Prop prop) {
+        Toasts.show(this, "正在拉取 HA 实体…");
+        HaBridge.fetchEntities(this, (list, error) -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                toast("拉取失败：" + error);
+                return;
+            }
+            if (list.isEmpty()) {
+                toast("HA 里没有实体");
+                return;
+            }
+            showEntityPicker(field, prop, list);
+        });
+    }
+
+    /** ② 选 HA 实体：带搜索框，点一条即写入 haMap。 */
+    private void showEntityPicker(final EditText field, final MiotSpec.Prop prop, final List<String[]> all) {
+        final List<String[]> sorted = new ArrayList<String[]>(all);
+        java.util.Collections.sort(sorted, (a, b) -> a[0].compareToIgnoreCase(b[0]));
+        final List<String[]> shown = new ArrayList<String[]>();
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(16), dp(6), dp(16), 0);
+
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("搜实体 id 或名称，例如 light. / 客厅");
+        wrap.addView(search);
+
+        final ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1);
+        android.widget.ListView lv = new android.widget.ListView(this);
+        lv.setAdapter(ad);
+        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("② 选 HA 实体（" + prop.siid + ":" + prop.iid + "，共 " + sorted.size() + " 个）")
+                .setView(wrap)
+                .setNegativeButton("取消", null)
+                .create();
+
+        fillEntityList(ad, shown, sorted, "");
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s1, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s1, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) {
+                fillEntityList(ad, shown, sorted, e == null ? "" : e.toString());
+            }
+        });
+        lv.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= shown.size()) return;
+            applyEntity(field, prop, shown.get(position)[0]);
+            dlg.dismiss();
+        });
+        dlg.show();
+    }
+
+    /** 过滤 + 填充列表；shown 与 adapter 顺序一一对应，点击时靠它取回 entity_id。 */
+    private void fillEntityList(ArrayAdapter<String> ad, List<String[]> shown,
+                                List<String[]> all, String query) {
+        String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        ad.clear();
+        shown.clear();
+        for (String[] e : all) {
+            String name = e[1] == null ? "" : e[1];
+            String line = (name.isEmpty() ? e[0] : name + "　" + e[0]) + "　[" + e[2] + "]";
+            if (!q.isEmpty() && line.toLowerCase(java.util.Locale.ROOT).indexOf(q) < 0) continue;
+            ad.add(line);
+            shown.add(e);
+            if (shown.size() >= 300) break;   // 实体上千时先给 300 条，用搜索缩范围
+        }
+        ad.notifyDataSetChanged();
+    }
+
+    /** 把「prop → entity」写回 haMap 文本：同 prop 的旧条目替换，其余保留。 */
+    private void applyEntity(EditText field, MiotSpec.Prop prop, String entityId) {
+        try {
+            JSONArray arr = new JSONArray();
+            String cur = field.getText().toString().trim();
+            if (!cur.isEmpty()) {
+                try {
+                    arr = new JSONArray(cur);
+                } catch (Throwable ignored) {
+                    arr = new JSONArray();
+                }
+            }
+            String propKey = prop.siid + ":" + prop.iid;
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (propKey.equals(o.optString("prop", ""))) continue;
+                out.put(o);
+            }
+            JSONObject item = new JSONObject();
+            item.put("prop", propKey);
+            item.put("entity", entityId);
+            String domain = entityId.contains(".")
+                    ? entityId.substring(0, entityId.indexOf('.')) : "";
+            if (MiotSpec.FORMAT_BOOL.equals(prop.format)) {
+                if (!domain.isEmpty()) {
+                    item.put("on", domain + ".turn_on");
+                    item.put("off", domain + ".turn_off");
+                }
+            } else if ("climate".equals(domain)) {
+                item.put("numService", "climate.set_temperature");
+                item.put("numAttr", "temperature");
+            } else if ("light".equals(domain)) {
+                item.put("numService", "light.turn_on");
+                item.put("numAttr", "brightness");
+            } else {
+                item.put("numService", domain + ".set_value");
+                item.put("numAttr", "value");
+            }
+            out.put(item);
+            field.setText(out.toString(2));
+            toast("已写入 " + propKey + " → " + entityId + "，记得点「保存」");
+        } catch (Throwable t) {
+            toast("生成映射失败：" + t.getMessage());
+        }
     }
 
     /** 跟 XML 里 @style/Widget.MijiaSim.Button.Pill 一致的药丸按钮：代码构建不能靠 defStyleAttr 指 style。 */
@@ -1357,7 +1520,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         b.btnFetchSpec.setOnClickListener(v -> fetchSpecOnline());
         b.btnResetState.setOnClickListener(v -> {
             if (StateBridge.resetDevice(this, dev.did)) {
-                Toast.makeText(this, R.string.msg_state_reset, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, R.string.msg_state_reset);
                 rebuildPropRows();
             }
         });
@@ -1418,7 +1581,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         if (names.size() == 1) {
-            Toast.makeText(this, R.string.msg_homes_empty, Toast.LENGTH_LONG).show();
+            Toasts.show(this, R.string.msg_homes_empty);
         }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_pick_home)
@@ -1486,7 +1649,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         if (names.isEmpty()) {
-            Toast.makeText(this, R.string.msg_rooms_empty, Toast.LENGTH_LONG).show();
+            Toasts.show(this, R.string.msg_rooms_empty);
             return;
         }
         new AlertDialog.Builder(this)
@@ -1568,7 +1731,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     private void fetchSpecOnline() {
         if (dev.model.trim().isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         b.specSummary.setText("正在从 miot-spec.org 取 " + dev.model + " …");
@@ -1585,7 +1748,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     private void save() {
         if (dev.model.trim().isEmpty()) {
-            Toast.makeText(this, R.string.msg_need_model, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_need_model);
             return;
         }
         // 别名若有硬冲突（撞别的设备名/别名），先提醒并让用户确认，避免喊错设备
@@ -1651,11 +1814,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (UiBackend.save(this, cfg)) {
             commitAliases(aliasOriginalName);
             commitDefaults(aliasOriginalName);
-            Toast.makeText(this, R.string.msg_saved, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_saved);
             setResult(RESULT_OK);
             finish();
         } else {
-            Toast.makeText(this, R.string.msg_save_failed, Toast.LENGTH_SHORT).show();
+            Toasts.show(this, R.string.msg_save_failed);
         }
     }
 }
