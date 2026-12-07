@@ -892,11 +892,33 @@ public class DeviceEditActivity extends AppCompatActivity {
     /** ② 选 HA 实体：分组胶囊 + 搜索 + 可选辅助实体；控件一律走模块的玻璃皮肤。 */
     private void showEntityPicker(final EditText field, final MiotSpec spec,
                                   final List<HaEntity> all, final String url, final String token) {
+        // 实体一多（2000+），三处开销最贵：排序里反复拼字符串、每次键入全表重算搜索串、
+        // 切分组时全表扫。这里分别用「缓存」「防抖」「预分桶」压掉。
+        final Map<String, Integer> recentIdx = recentIndex();
         final List<HaEntity> sorted = new ArrayList<HaEntity>(all);
         java.util.Collections.sort(sorted, (a, b) -> {
+            int ra = rankOf(recentIdx, a.id);
+            int rb = rankOf(recentIdx, b.id);
+            if (ra != rb) return ra - rb;            // 最近用过的置顶
+            int ua = a.isUnavailable() ? 1 : 0;
+            int ub = b.isUnavailable() ? 1 : 0;
+            if (ua != ub) return ua - ub;            // 掉线的沉底
             int g = a.groupKey().compareTo(b.groupKey());
             return g != 0 ? g : a.displayName().compareToIgnoreCase(b.displayName());
         });
+        final Map<String, List<HaEntity>> byGroup = new java.util.HashMap<String, List<HaEntity>>();
+        int usable = 0;
+        for (HaEntity e : sorted) {
+            if (!e.hiddenByDefault()) usable++;
+            String k = e.groupKey();
+            List<HaEntity> bucket = byGroup.get(k);
+            if (bucket == null) {
+                bucket = new ArrayList<HaEntity>();
+                byGroup.put(k, bucket);
+            }
+            bucket.add(e);
+        }
+        final int usableCount = usable;
         final List<HaEntity> shown = new ArrayList<HaEntity>();
 
         LinearLayout wrap = new LinearLayout(this);
@@ -917,8 +939,9 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         // 分组：横向可滑的胶囊条。原来是系统 Spinner，展开是一大片湖蓝方块，
         // 压在浅色玻璃弹窗上像块补丁；胶囊条跟首页筛选、语音页同一套皮肤。
-        final String[] groups = {"全部", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
-        final int[] selGroup = {0};
+        final String[] groups = {"全部", "最近", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
+        // 有历史就默认落在「最近」—— 一台假设备通常要连着选好几个实体，几乎都在同一批里
+        final int[] selGroup = {recentIdx.isEmpty() ? 0 : 1};
         final boolean[] aux = {false};
         final List<TextView> chips = new ArrayList<TextView>();
         final Runnable[] refillRef = new Runnable[1];
@@ -950,7 +973,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             styleChip(auxChip, aux[0]);
             if (refillRef[0] != null) refillRef[0].run();
         });
-        syncChips(chips, 0);
+        syncChips(chips, selGroup[0]);
 
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -989,21 +1012,31 @@ public class DeviceEditActivity extends AppCompatActivity {
             @Override
             public void run() {
                 String q = search.getText().toString().trim();
-                fillEntityList(ad, shown, sorted, q, groups[Math.max(0, selGroup[0])], aux[0]);
-                count.setText("当前 " + shown.size() + " 条；点一条进入属性映射确认");
+                fillEntityList(ad, shown, sorted, byGroup, recentIdx, q,
+                        groups[Math.max(0, selGroup[0])], aux[0]);
+                String more = shown.size() >= usableCount ? "" : "（已按分组/搜索收窄）";
+                count.setText("当前 " + shown.size() + " 条 / 可选 " + usableCount + " 条" + more
+                        + "；点一条进入属性映射确认");
             }
         };
         refillRef[0] = refill;
         refill.run();
 
+        // 2000+ 实体时每敲一个字就全表过滤一次会卡输入框；停手 180ms 再算
+        final Handler debounce = new Handler(Looper.getMainLooper());
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s1, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s1, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable e) { refill.run(); }
+            @Override public void afterTextChanged(Editable e) {
+                debounce.removeCallbacks(refill);
+                debounce.postDelayed(refill, 180);
+            }
         });
         lv.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= shown.size()) return;
-            showProposalDialog(field, spec, shown.get(position), all);
+            HaEntity hit = shown.get(position);
+            rememberRecent(hit.id);
+            showProposalDialog(field, spec, hit, all);
             dlg.dismiss();
         });
         dlg.setOnShowListener(x -> {
@@ -1012,24 +1045,90 @@ public class DeviceEditActivity extends AppCompatActivity {
                         android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             }
         });
+        dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
         dlg.show();
     }
 
-    /** 过滤 + 填充列表；shown 与 adapter.items 顺序一一对应。*/
+    /**
+     * 过滤 + 填充列表；shown 与 adapter.items 顺序一一对应。
+     *
+     * <p>v444：不再硬截 300 条 —— 那会让「搜客厅」只搜到前 300 条里的客厅，用户以为没有。
+     * ListView 本身只画可见行，2000 个引用放进来不占什么内存，反而搜索更准。
+     */
     private void fillEntityList(EntityRowAdapter ad, List<HaEntity> shown,
-                                List<HaEntity> all, String query, String group, boolean showAux) {
+                                List<HaEntity> all, Map<String, List<HaEntity>> byGroup,
+                                Map<String, Integer> recentIdx, String query, String group,
+                                boolean showAux) {
         String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
         ad.items.clear();
         shown.clear();
-        for (HaEntity e : all) {
+        List<HaEntity> pool;
+        if ("最近".equals(group)) {
+            pool = new ArrayList<HaEntity>();
+            for (HaEntity e : all) {
+                if (rankOf(recentIdx, e.id) != Integer.MAX_VALUE) pool.add(e);
+            }
+        } else if ("全部".equals(group)) {
+            pool = all;
+        } else {
+            List<HaEntity> bucket = byGroup.get(group);
+            pool = bucket == null ? new ArrayList<HaEntity>() : bucket;
+        }
+        for (HaEntity e : pool) {
             if (e.hiddenByDefault() && !showAux) continue;
-            if (!"全部".equals(group) && !group.equals(e.groupKey())) continue;
             if (!q.isEmpty() && e.searchText().indexOf(q) < 0) continue;
             ad.items.add(e);
             shown.add(e);
-            if (shown.size() >= 300) break;   // 实体上千时先给 300 条，用搜索缩范围
         }
         ad.notifyDataSetChanged();
+    }
+
+    private static final String PREF_PICKER = "ha_picker";
+    private static final String PREF_HA_RECENT = "ha_recent_entities";
+    private static final int RECENT_MAX = 12;
+
+    private static int rankOf(Map<String, Integer> recentIdx, String id) {
+        Integer r = recentIdx == null ? null : recentIdx.get(id);
+        return r == null ? Integer.MAX_VALUE : r;
+    }
+
+    /** 最近确认过的实体（最多 12 条），用来置顶和「最近」分组。*/
+    private Map<String, Integer> recentIndex() {
+        Map<String, Integer> m = new java.util.HashMap<String, Integer>();
+        String[] ids = recentList();
+        for (int i = 0; i < ids.length; i++) {
+            if (!m.containsKey(ids[i])) m.put(ids[i], i);
+        }
+        return m;
+    }
+
+    private String[] recentList() {
+        String raw = getSharedPreferences(PREF_PICKER, MODE_PRIVATE).getString(PREF_HA_RECENT, "");
+        if (raw == null || raw.trim().isEmpty()) return new String[0];
+        String[] parts = raw.split("\n");
+        List<String> out = new ArrayList<String>();
+        for (String p : parts) {
+            String t = p == null ? "" : p.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private void rememberRecent(String id) {
+        if (id == null || id.trim().isEmpty()) return;
+        String key = id.trim();
+        List<String> ids = new ArrayList<String>();
+        for (String s : recentList()) ids.add(s);
+        ids.remove(key);
+        ids.add(0, key);
+        while (ids.size() > RECENT_MAX) ids.remove(ids.size() - 1);
+        StringBuilder sb = new StringBuilder();
+        for (String s : ids) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(s);
+        }
+        getSharedPreferences(PREF_PICKER, MODE_PRIVATE).edit()
+                .putString(PREF_HA_RECENT, sb.toString()).apply();
     }
 
     /** ③ 按实体能力生成候选映射；对不上的枚举在弹窗里逐值确认后写回 haMap。*/

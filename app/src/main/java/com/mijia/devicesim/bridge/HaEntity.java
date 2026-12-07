@@ -40,12 +40,25 @@ public final class HaEntity {
         this(id, attrs == null ? "" : attrs.optString("friendly_name", ""), state, attrs);
     }
 
+    /** 列表滚动时每行都会回调，名称/摘要/分组/搜索串一律算一次存下来。*/
+    private String cName;
+    private String cCap;
+    private String cGroup;
+    private String cSearch;
+
     public String displayName() {
-        return name.trim().isEmpty() ? id : name.trim();
+        if (cName == null) cName = name.trim().isEmpty() ? id : name.trim();
+        return cName;
+    }
+
+    /** HA 里暂时掉线的实体（路由器重启、集成没起来），选择时排到最后。*/
+    public boolean isUnavailable() {
+        return "unavailable".equalsIgnoreCase(state) || "unknown".equalsIgnoreCase(state);
     }
 
     /** 列表里的一行能力摘要；字段缺失就少写几段，不让界面出现 null。*/
     public String capabilitySummary() {
+        if (cCap != null) return cCap;
         StringBuilder sb = new StringBuilder();
         JSONArray modes = attrs.optJSONArray("supported_color_modes");
         switch (domain) {
@@ -87,11 +100,18 @@ public final class HaEntity {
                 break;
         }
         if (sb.length() == 0 && !state.isEmpty()) sb.append("状态 ").append(state);
-        return sb.toString();
+        cCap = sb.toString();
+        return cCap;
     }
 
     /** 选择器分组：自动化/脚本/场景这类不是设备属性，默认折叠掉。*/
     public String groupKey() {
+        if (cGroup != null) return cGroup;
+        cGroup = groupKey0();
+        return cGroup;
+    }
+
+    private String groupKey0() {
         switch (domain) {
             case "light": return "灯";
             case "climate": return "空调";
@@ -137,10 +157,13 @@ public final class HaEntity {
         }
     }
 
-    /** 搜索用：名称 + id + 能力摘要，全部小写。*/
+    /** 搜索用：名称 + id + 能力摘要，全部小写。每次键入都会查一遍，必须缓存。*/
     public String searchText() {
-        return (displayName() + " " + id + " " + state + " " + capabilitySummary())
-                .toLowerCase(Locale.ROOT);
+        if (cSearch == null) {
+            cSearch = (displayName() + " " + id + " " + state + " " + capabilitySummary())
+                    .toLowerCase(Locale.ROOT);
+        }
+        return cSearch;
     }
 
     private static void append(StringBuilder sb, String part) {
