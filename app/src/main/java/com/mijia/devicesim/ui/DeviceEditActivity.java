@@ -1006,6 +1006,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout.LayoutParams areaLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         areaLp.topMargin = dp(2);
+
+        // 区域这块必须能自己说话：读不回来时不能静默消失，否则看起来就是「没做这个功能」
+        final TextView areaNote = new TextView(this);
+        areaNote.setTextSize(11f);
+        areaNote.setTextColor(getColor(R.color.ink_muted));
+        areaNote.setText("正在读取 HA 区域…");
+        areaNote.setPadding(dp(4), dp(6), 0, 0);
+        wrap.addView(areaNote);
         wrap.addView(areaHs, areaLp);
 
         final EntityRowAdapter ad = new EntityRowAdapter();
@@ -1036,8 +1044,13 @@ public class DeviceEditActivity extends AppCompatActivity {
         batchClear.setText("取消多选");
         batchClear.setTextSize(12f);
         batchClear.setTextColor(getColor(R.color.ink_muted));
-        batchClear.setPadding(dp(8), dp(6), dp(8), dp(6));
-        batchBar.addView(batchClear);
+        batchClear.setGravity(Gravity.CENTER);
+        batchClear.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        batchClear.setPadding(dp(12), dp(7), dp(12), dp(7));
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clearLp.leftMargin = dp(6);
+        batchBar.addView(batchClear, clearLp);
         TextView batchGo = new TextView(this);
         batchGo.setText("批量映射");
         batchGo.setTextSize(12f);
@@ -1057,7 +1070,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         final Runnable batchUpd = () -> {
             int n = ad.selected.size();
             batchBar.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
-            if (n > 0) batchText.setText("已选 " + n + " 条 · 长按可继续加，点「批量映射」一次写入");
+            if (n > 0) batchText.setText("已选 " + n + " 条");
         };
         batchClear.setOnClickListener(v -> {
             ad.selected.clear();
@@ -1137,10 +1150,23 @@ public class DeviceEditActivity extends AppCompatActivity {
         });
         dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
 
-        // 区域对照表晚到：异步拉，回来后再建胶囊条、再刷一次列表
-        HaBridge.fetchAreaMap(url, token, (map, error) -> {
+        // 区域对照表晚到：异步拉，回来后再建胶囊条、再刷一次列表；失败就把原因摊在 note 上
+        final Runnable[] areaReload = new Runnable[1];
+        areaReload[0] = () -> {
+            areaNote.setText("正在读取 HA 区域…");
+            areaNote.setTextColor(getColor(R.color.ink_muted));
+            areaNote.setOnClickListener(null);
+            areaHs.setVisibility(View.GONE);
+            HaBridge.fetchAreaMap(url, token, (map, error) -> {
             if (isFinishing() || !dlg.isShowing()) return;
-            if (map == null || map.isEmpty()) return;
+            if (error != null || map == null || map.isEmpty()) {
+                String why = error != null ? error
+                        : "HA 里还没有配置任何区域（区域在「设置 → 区域」里建）";
+                areaNote.setText("区域筛选不可用：" + why + "　点这里重试");
+                areaNote.setTextColor(0xFFB26A00);
+                areaNote.setOnClickListener(v -> areaReload[0].run());
+                return;
+            }
             areaOf.putAll(map);
             Map<String, Integer> freq = new java.util.HashMap<String, Integer>();
             for (String a : map.values()) {
@@ -1177,9 +1203,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                 });
             }
             syncChips(areaChips, 0);
+            areaNote.setVisibility(View.GONE);
             areaHs.setVisibility(View.VISIBLE);
             if (refillRef[0] != null) refillRef[0].run();
-        });
+            });
+        };
+        areaReload[0].run();
         dlg.show();
     }
 

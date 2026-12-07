@@ -1420,18 +1420,34 @@ public final class HaBridge {
                     if (base == null || base.isEmpty() || tok.isEmpty()) {
                         error = "还没有配置 HA 连接";
                     } else {
-                        String tpl = "{%- set m = {} -%}"
+                        // 坑：Jinja 的 {% set %} 在 for 循环体内不跨作用域 —— 循环里重新赋值
+                        // 一个外层变量，循环一结束就回退，`set m = dict(m, **{...})` 那种写法
+                        // 渲染结果恒为 {}（语法合法、也不报错，最难查）。
+                        // 只能原地改同一个 dict：out.update({...}) 改的是对象本身，不受作用域影响。
+                        String tpl = "{%- set out = {} -%}"
                                 + "{%- for s in states() -%}"
-                                + "{%- set m = dict(m, **{s.entity_id: (area_name(s.entity_id) or '')}) -%}"
-                                + "{%- endfor -%}{{ m | tojson }}";
+                                + "{%- set a = area_name(s.entity_id) -%}"
+                                + "{%- if a -%}{%- set _ = out.update({s.entity_id: a}) -%}{%- endif -%}"
+                                + "{%- endfor -%}{{ out | tojson }}";
                         JSONObject body = new JSONObject();
                         body.put("template", tpl);
+                        // 2000+ 实体逐个查区域表，HA 端要渲染几秒到十几秒，读超时给宽一点
                         conn = HaHttp.open(base, tok, "POST", "/api/template",
-                                body.toString(), 5000, 15000);
+                                body.toString(), 5000, 30000);
                         int code = conn.getResponseCode();
                         if (code == 401 || code == 403) error = "令牌无效（HTTP " + code + "）";
-                        else if (code != 200) error = "读取区域失败（HTTP " + code + "）";
-                        else {
+                        else if (code != 200) {
+                            String detail = "";
+                            try {
+                                java.io.InputStream es = conn.getErrorStream();
+                                if (es != null) {
+                                    detail = readAll(es).trim();
+                                    if (detail.length() > 240) detail = detail.substring(0, 240);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            error = "HTTP " + code + (detail.isEmpty() ? "" : "：" + detail);
+                        } else {
                             JSONObject o = new JSONObject(readAll(conn.getInputStream()).trim());
                             java.util.Iterator<String> it = o.keys();
                             while (it.hasNext()) {
