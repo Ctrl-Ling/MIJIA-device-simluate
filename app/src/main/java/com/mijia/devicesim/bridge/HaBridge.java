@@ -1393,6 +1393,75 @@ public final class HaBridge {
         return r;
     }
 
+    /** 实体所属区域（HA 的 area/房间）对照表的回调。*/
+    public interface AreaCb {
+        void done(java.util.Map<String, String> areaOf, String error);
+    }
+
+    /**
+     * 拉「实体 → 区域」对照表，给实体选择器做房间筛选。
+     *
+     * <p>/api/states 的 attributes 里没有 area，区域只存在实体注册表；REST 没有公开的
+     * 注册表端点，所以让 HA 自己在服务端算一遍：遍历 states()，用 area_name(entity_id)
+     * 取区域名，整体 tojson 一次回来。2000+ 实体渲染要几秒，超时给 15s。
+     *
+     * <p>失败不阻断选实体：调用方拿到空表就只是不显示区域条。
+     */
+    public static void fetchAreaMap(final String baseUrl, final String token, final AreaCb cb) {
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.Map<String, String> map = new java.util.HashMap<String, String>();
+                String error = null;
+                HttpURLConnection conn = null;
+                try {
+                    String base = normalizeBase(baseUrl);
+                    String tok = token == null ? "" : token.trim();
+                    if (base == null || base.isEmpty() || tok.isEmpty()) {
+                        error = "还没有配置 HA 连接";
+                    } else {
+                        String tpl = "{%- set m = {} -%}"
+                                + "{%- for s in states() -%}"
+                                + "{%- set m = dict(m, **{s.entity_id: (area_name(s.entity_id) or '')}) -%}"
+                                + "{%- endfor -%}{{ m | tojson }}";
+                        JSONObject body = new JSONObject();
+                        body.put("template", tpl);
+                        conn = HaHttp.open(base, tok, "POST", "/api/template",
+                                body.toString(), 5000, 15000);
+                        int code = conn.getResponseCode();
+                        if (code == 401 || code == 403) error = "令牌无效（HTTP " + code + "）";
+                        else if (code != 200) error = "读取区域失败（HTTP " + code + "）";
+                        else {
+                            JSONObject o = new JSONObject(readAll(conn.getInputStream()).trim());
+                            java.util.Iterator<String> it = o.keys();
+                            while (it.hasNext()) {
+                                String id = it.next();
+                                String a = o.optString(id, "").trim();
+                                if (!a.isEmpty()) map.put(id, a);
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    error = "读取区域失败：" + ex.getMessage();
+                } finally {
+                    HaHttp.close(conn);
+                }
+                deliverAreas(map, error, cb);
+            }
+        });
+    }
+
+    private static void deliverAreas(final java.util.Map<String, String> map, final String error,
+                                     final AreaCb cb) {
+        if (cb == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                cb.done(map, error);
+            }
+        });
+    }
+
     private static void deliver(final EntityResult r, final EntityCb cb) {
         if (cb == null) return;
         Handler main = new Handler(Looper.getMainLooper());

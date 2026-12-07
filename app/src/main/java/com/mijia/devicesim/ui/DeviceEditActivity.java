@@ -983,6 +983,24 @@ public class DeviceEditActivity extends AppCompatActivity {
         hsLp.topMargin = dp(8);
         wrap.addView(hs, hsLp);
 
+        // 区域条：HA 的 area（房间）。实体上千时「先挑房间、再挑类型」比只按类型翻有效得多。
+        // 区域不在 /api/states 的 attributes 里，要额外让 HA 算一遍，晚到几秒；
+        // 拿到之前整条隐藏，拿到后再插入胶囊并重刷一次列表。
+        final Map<String, String> areaOf = new java.util.HashMap<String, String>();
+        final String[] selArea = {"全部"};
+        final List<TextView> areaChips = new ArrayList<TextView>();
+        final LinearLayout areaStrip = new LinearLayout(this);
+        areaStrip.setOrientation(LinearLayout.HORIZONTAL);
+        final android.widget.HorizontalScrollView areaHs =
+                new android.widget.HorizontalScrollView(this);
+        areaHs.setHorizontalScrollBarEnabled(false);
+        areaHs.addView(areaStrip);
+        areaHs.setVisibility(View.GONE);
+        LinearLayout.LayoutParams areaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        areaLp.topMargin = dp(2);
+        wrap.addView(areaHs, areaLp);
+
         final EntityRowAdapter ad = new EntityRowAdapter();
         android.widget.ListView lv = new android.widget.ListView(this);
         lv.setAdapter(ad);
@@ -1012,9 +1030,9 @@ public class DeviceEditActivity extends AppCompatActivity {
             @Override
             public void run() {
                 String q = search.getText().toString().trim();
-                fillEntityList(ad, shown, sorted, byGroup, recentIdx, q,
+                fillEntityList(ad, shown, sorted, byGroup, recentIdx, areaOf, selArea[0], q,
                         groups[Math.max(0, selGroup[0])], aux[0]);
-                String more = shown.size() >= usableCount ? "" : "（已按分组/搜索收窄）";
+                String more = shown.size() >= usableCount ? "" : "（已按区域/分组/搜索收窄）";
                 count.setText("当前 " + shown.size() + " 条 / 可选 " + usableCount + " 条" + more
                         + "；点一条进入属性映射确认");
             }
@@ -1046,6 +1064,50 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         });
         dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
+
+        // 区域对照表晚到：异步拉，回来后再建胶囊条、再刷一次列表
+        HaBridge.fetchAreaMap(url, token, (map, error) -> {
+            if (isFinishing() || !dlg.isShowing()) return;
+            if (map == null || map.isEmpty()) return;
+            areaOf.putAll(map);
+            Map<String, Integer> freq = new java.util.HashMap<String, Integer>();
+            for (String a : map.values()) {
+                Integer c = freq.get(a);
+                freq.put(a, c == null ? 1 : c + 1);
+            }
+            final List<String> names = new ArrayList<String>(freq.keySet());
+            java.util.Collections.sort(names, (x, y) -> {
+                Integer cx = freq.get(x);
+                Integer cy = freq.get(y);
+                int nx = cx == null ? 0 : cx;
+                int ny = cy == null ? 0 : cy;
+                return nx != ny ? ny - nx : x.compareTo(y);   // 实体多的房间排前面
+            });
+            areaStrip.removeAllViews();
+            areaChips.clear();
+            final List<String> opts = new ArrayList<String>();
+            opts.add("全部");
+            opts.addAll(names);
+            if (opts.size() <= 1) return;                      // 一个区域都没配，条也不显示
+            for (int i = 0; i < opts.size(); i++) {
+                final int idx = i;
+                final String name = opts.get(i);
+                TextView c = chipView(name);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+                lp.rightMargin = dp(6);
+                areaStrip.addView(c, lp);
+                areaChips.add(c);
+                c.setOnClickListener(v -> {
+                    selArea[0] = name;
+                    syncChips(areaChips, idx);
+                    if (refillRef[0] != null) refillRef[0].run();
+                });
+            }
+            syncChips(areaChips, 0);
+            areaHs.setVisibility(View.VISIBLE);
+            if (refillRef[0] != null) refillRef[0].run();
+        });
         dlg.show();
     }
 
@@ -1057,7 +1119,8 @@ public class DeviceEditActivity extends AppCompatActivity {
      */
     private void fillEntityList(EntityRowAdapter ad, List<HaEntity> shown,
                                 List<HaEntity> all, Map<String, List<HaEntity>> byGroup,
-                                Map<String, Integer> recentIdx, String query, String group,
+                                Map<String, Integer> recentIdx, Map<String, String> areaOf,
+                                String area, String query, String group,
                                 boolean showAux) {
         String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
         ad.items.clear();
@@ -1076,6 +1139,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         }
         for (HaEntity e : pool) {
             if (e.hiddenByDefault() && !showAux) continue;
+            // 区域与类型是「与」关系：先房后型，两个都收窄
+            if (!"全部".equals(area) && !area.equals(areaOf.get(e.id))) continue;
             if (!q.isEmpty() && e.searchText().indexOf(q) < 0) continue;
             ad.items.add(e);
             shown.add(e);
