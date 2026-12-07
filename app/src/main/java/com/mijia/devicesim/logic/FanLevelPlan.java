@@ -66,9 +66,8 @@ public final class FanLevelPlan {
      */
     public static int bucket(int index, int count, int levelCount) {
         if (count <= 0 || levelCount <= 0) return -1;
-        // 统一交给 GearMap：最低档对最低档、最高档对最高档，中间按数量均分。
-        // 这里不再自己按区间切段 —— 同样 8 档对 3 档，切段法是 2/3/3，
-        // 端对齐+均分是 2/4/2，后者才是「首尾对齐、中间平均」的直译。
+        // 统一交给 GearMap：最低档对最低档、最高档对最高档，中间按比例切段均分。
+        // 8 档对 3 档 → 2/3/3，7 档对 3 档 → 2/2/3，与手写配置一致。
         return GearMap.toDiscrete(index, count, levelCount);
     }
 }

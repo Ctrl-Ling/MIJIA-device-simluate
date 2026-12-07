@@ -26,17 +26,40 @@ public final class GearMap {
     /**
      * 米家 n 档里的第 i 个（0-based）→ HA m 档里的第几个（0-based）。
      *
-     * <p>端点对齐：i=0 必落到 0，i=n-1 必落到 m-1，中间按
-     * {@code i*(m-1)/(n-1)} 四舍五入。8 档 ↔ 3 档 → 2/4/2；3 档 ↔ 3 档 → 一一对应。
+     * <p>两种情形分别处理，都保证「最低对最低、最高对最高」：
+     * <ul>
+     *   <li>米家档数 ≥ HA 档数：按比例切段，每个 HA 档至少分 1 个米家档，零头落靠后<br>
+     *       8 档 ↔ 3 档 → 2/3/3；7 档 ↔ 3 档 → 2/2/3；5 档 ↔ 3 档 → 1/2/2</li>
+     *   <li>米家档数 &lt; HA 档数：在 HA 槽位上等间距取点，步长恒定<br>
+     *       3 档 ↔ 5 档 → 0/2/4；4 档 ↔ 5 档 → 0/1/3/4；2 档 ↔ 5 档 → 0/4</li>
+     * </ul>
+     *
+     * <p>不用「i*(m-1)/(n-1) 四舍五入」那种写法：它会把 8 档 ↔ 3 档算成 2/4/2，
+     * 中间档吃得太胖。切段法反过来保证「最少的那一档不会被压没」，
+     * 也让 8 档 3 档落在 1-2 low / 3-5 medium / 6-8 high，跟手写配置一致。
      */
     public static int toDiscrete(int i, int n, int m) {
+        if (n <= 0 || m <= 0) return 0;
         if (n <= 1 || m <= 1) return 0;
         int idx = i;
-        if (idx <= 0) return 0;
-        if (idx >= n - 1) return m - 1;
-        int out = (int) Math.round((double) idx * (m - 1) / (n - 1));
-        if (out < 0) out = 0;
-        return Math.min(out, m - 1);
+        if (idx < 0) idx = 0;
+        if (idx >= n) idx = n - 1;
+        if (n >= m) {
+            // 米家档数不比 HA 少：按比例切段，保证每个 HA 档至少分到 1 个米家档，
+            // 零头落在靠后的档位上（8 档对 3 档 → 2/3/3，7 档对 3 档 → 2/2/3）
+            int picked = 0;
+            for (int b = 1; b < m; b++) {
+                int boundary = (int) Math.floor(n * (double) b / m);
+                // 挡位比 HA 档位少时（例如 2 挡对 3 档），前面的边界算出来是 0，
+                // 不能让 index=0 直接跳过第一档
+                if (boundary <= 0) continue;
+                if (idx >= boundary) picked = b;
+            }
+            return Math.min(picked, m - 1);
+        }
+        // 米家档数比 HA 少：切段会退化（3 档对 5 档会切出 0/3/4，中间两档白占），
+        // 改成在 HA 的 m 个槽上等间距取点（3 档对 5 档 → 0/2/4，步长恒定为 2）
+        return Math.max(0, Math.min(m - 1, (int) Math.round((double) idx * (m - 1) / (n - 1))));
     }
 
     /**

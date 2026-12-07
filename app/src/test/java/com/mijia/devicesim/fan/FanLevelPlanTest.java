@@ -25,7 +25,7 @@ public class FanLevelPlanTest {
 
     @Test
     public void eightGearsThreeLevels_matchHandwrittenMap() {
-        int[] want = {0, 0, 1, 1, 1, 1, 2, 2};   // 首尾对齐 + 中间均分：2 low / 4 medium / 2 high
+        int[] want = {0, 0, 1, 1, 1, 2, 2, 2};   // 首尾对齐 + 比例切段：1-2 low / 3-5 medium / 6-8 high
         for (int i = 0; i < 8; i++) {
             assertEquals("gear " + (i + 1), want[i], FanLevelPlan.bucket(i, 8, 3));
         }
@@ -93,9 +93,9 @@ public class FanLevelPlanTest {
         assertFalse(FanLevelPlan.isAutoSlot(1, "低速"));
     }
     @Test
-    public void sevenGearsThreeLevels_lowTwoMidThreeHighTwo() {
-        // 7 档 3 档：i*2/6 四舍五入 → 0,0,1,1,1,2,2
-        int[] want = {0, 0, 1, 1, 1, 2, 2};
+    public void sevenGearsThreeLevels_lowTwoMidTwoHighThree() {
+        // 7 档 3 档：切段边界 floor(7/3)=2、floor(14/3)=4 → 0,0,1,1,2,2,2
+        int[] want = {0, 0, 1, 1, 2, 2, 2};
         for (int i = 0; i < 7; i++) {
             assertEquals("gear " + (i + 1), want[i], FanLevelPlan.bucket(i, 7, 3));
         }
