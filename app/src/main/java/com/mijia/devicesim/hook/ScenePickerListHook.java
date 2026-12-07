@@ -155,8 +155,7 @@ public final class ScenePickerListHook {
     /** 设备图标地址（拿不到就给 null，行里显示默认图标）。*/
     private static String iconOf(Context ctx, SimDevice d, SimConfig cfg) {
         try {
-            Object bean = DeviceBeanFactory.deviceFor(ctx, d,
-                    DeviceListHook.specOf(d), DeviceListHook.stamp(cfg));
+            Object bean = DeviceBeanFactory.deviceFor(ctx, d, DeviceListHook.stamp(cfg));
             if (bean == null) return null;
             Method m = bean.getClass().getMethod("getIcon");
             Object v = m.invoke(bean);

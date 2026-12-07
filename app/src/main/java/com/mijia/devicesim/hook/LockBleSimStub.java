@@ -633,8 +633,14 @@ public final class LockBleSimStub {
                 } catch (Throwable t) {
                     Log.w("假外设应答 全局广播异常: " + HookUtil.shortMsg(t));
                 }
-                Log.d("假外设应答 " + mac + " frame=" + replyHex + " service=" + pair[0]
-                        + " 广播=" + ok + " 全局=" + okSys);
+                if (ok || okSys) {
+                    // 每条应答都拼一次字符串 + 写一次 LSPosed 日志（带锁写文件）太贵；
+                    // 同一台锁同一服务族只留首条，链路断了（两条广播都没发出去）照常每次都报。
+                    logOnce("reply:" + pair[0], mac, "假外设应答 " + mac + " frame=" + replyHex
+                            + " service=" + pair[0] + " 广播=" + ok + " 全局=" + okSys);
+                } else {
+                    Log.w("假外设应答全丢 " + mac + " frame=" + replyHex + " service=" + pair[0]);
+                }
             }
         });
     }
@@ -1100,15 +1106,27 @@ public final class LockBleSimStub {
      * {@code OooO0Oo(Intent)} 发事件。只作 {@link #sendLocal} 失败时的兜底——
      * RNEventReceiver 的 filter 是注册在 mm8 上的，这条线上没有它的接收者。
      */
+    private static volatile ClassLoader sRcfLoader;
+    private static volatile Class<?> sRcfCls;
+    private static volatile Method sRcfGet;
+    private static volatile Method sRcfSend;
+
     private static boolean sendRcf(Context ctx, ClassLoader loader, Intent intent) {
         try {
-            Class<?> cls = Class.forName("_m_j.rcf", false, loader);
-            Method get = cls.getDeclaredMethod("OooO0O0", Context.class);
-            get.setAccessible(true);
-            Object mgr = get.invoke(null, ctx);
-            Method send = cls.getDeclaredMethod("OooO0Oo", Intent.class);
-            send.setAccessible(true);
-            send.invoke(mgr, intent);
+            // 混淆名每帧都在用：Class.forName + getDeclaredMethod 只该做一次，别每条应答都扫一遍。
+            if (sRcfCls == null || sRcfLoader != loader) {
+                Class<?> cls = Class.forName("_m_j.rcf", false, loader);
+                Method get = cls.getDeclaredMethod("OooO0O0", Context.class);
+                Method send = cls.getDeclaredMethod("OooO0Oo", Intent.class);
+                get.setAccessible(true);
+                send.setAccessible(true);
+                sRcfGet = get;
+                sRcfSend = send;
+                sRcfCls = cls;
+                sRcfLoader = loader;
+            }
+            Object mgr = sRcfGet.invoke(null, ctx);
+            sRcfSend.invoke(mgr, intent);
             return true;
         } catch (Throwable t) {
             Log.w("假外设 rcf 广播失败: " + HookUtil.shortMsg(t));
@@ -1120,26 +1138,57 @@ public final class LockBleSimStub {
      * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
      * 只走 mm8，不兜底（发现事件必须精确落在这条总线上，LBM 兜底等于扔进黑洞）。
      */
+    private static volatile ClassLoader sMm8Loader;
+    private static volatile boolean sMm8Checked;
+    private static volatile Method sMm8Get;
+    private static volatile Method sMm8Send;
+
+    /**
+     * 解析一次 {@code _m_j.mm8} 的入口。以前每条广播都 Class.forName + 扫两遍 getDeclaredMethods，
+     * 而 sendLocal 是每条假外设应答的必经之路。
+     */
+    private static boolean resolveMm8(ClassLoader loader) {
+        if (sMm8Checked && sMm8Loader == loader) return sMm8Get != null && sMm8Send != null;
+        synchronized (LockBleSimStub.class) {
+            if (sMm8Checked && sMm8Loader == loader) return sMm8Get != null && sMm8Send != null;
+            try {
+                Class<?> cls = Class.forName("_m_j.mm8", false, loader);
+                // 混淆名在个别版本/不同 dex 里撞名，getDeclaredMethod 会直接 NoSuchMethod。
+                // 改成按「方法名 + 参数个数 + static」扫，签名有一点出入也能接上。
+                Method get = findMethod(cls, "OooO0O0", 1);
+                Method send = findMethod(cls, "OooO0Oo", 1);
+                if (get != null && send != null) {
+                    get.setAccessible(true);
+                    send.setAccessible(true);
+                }
+                sMm8Get = get;
+                sMm8Send = send;
+            } catch (Throwable t) {
+                sMm8Get = null;
+                sMm8Send = null;
+                logOnce("mm8-resolve:" + HookUtil.shortMsg(t), "x", "mm8 解析失败 " + HookUtil.shortMsg(t));
+            }
+            sMm8Loader = loader;
+            sMm8Checked = true;   // 失败也记住：别每帧重扫一遍方法表
+            return sMm8Get != null && sMm8Send != null;
+        }
+    }
+
     private static boolean tryMm8(Context ctx, ClassLoader loader, Intent intent) {
         try {
-            Class<?> cls = Class.forName("_m_j.mm8", false, loader);
-            // 混淆名在个别版本/不同 dex 里撞名，getDeclaredMethod 会直接 NoSuchMethod。
-            // 改成按「方法名 + 参数个数 + static」扫，签名有一点出入也能接上。
-            Method get = findMethod(cls, "OooO0O0", 1);
-            Method send = findMethod(cls, "OooO0Oo", 1);
-            if (get != null && send != null) {
-                get.setAccessible(true);
-                Object mgr = get.invoke(null, ctx);
-                send.setAccessible(true);
-                send.invoke(mgr, intent);
-                logOnce("sendLocal:mm8:" + intent.getAction(), "x",
-                        "sendLocal 走 _m_j.mm8 mgr@" + System.identityHashCode(mgr)
-                                + " ctx=" + shortCtx(ctx) + " action=" + intent.getAction());
-                return true;
+            if (!resolveMm8(loader)) {
+                logOnce("sendLocal:mm8-nomethod:" + intent.getAction(), "x",
+                        "sendLocal mm8 无 OooO0O0/OooO0Oo ctx=" + shortCtx(ctx));
+                return false;
             }
-            logOnce("sendLocal:mm8-nomethod:" + intent.getAction(), "x",
-                    "sendLocal mm8 无 OooO0O0/OooO0Oo："
-                            + describeMethods(cls) + " ctx=" + shortCtx(ctx));
+            Method get = sMm8Get;
+            Method send = sMm8Send;
+            Object mgr = get.invoke(null, ctx);
+            send.invoke(mgr, intent);
+            logOnce("sendLocal:mm8:" + intent.getAction(), "x",
+                    "sendLocal 走 _m_j.mm8 mgr@" + System.identityHashCode(mgr)
+                            + " ctx=" + shortCtx(ctx) + " action=" + intent.getAction());
+            return true;
         } catch (Throwable t) {
             // 混淆名变了就退到标准 LocalBroadcastManager；把原因打出来，别再无声降级
             logOnce("sendLocal:mm8-fail:" + intent.getAction(), "x",
@@ -1262,26 +1311,6 @@ public final class LockBleSimStub {
         return hit;
     }
 
-    /** 打点诊断：把类的公有方法名+签名拼成一串（只用于日志）。*/
-    private static String describeMethods(Class<?> cls) {
-        StringBuilder sb = new StringBuilder();
-        int n = 0;
-        try {
-            for (Method m : cls.getDeclaredMethods()) {
-                if (n++ > 12) break;
-                if (sb.length() > 0) sb.append(" | ");
-                sb.append(m.getName()).append('(');
-                Class<?>[] ps = m.getParameterTypes();
-                for (int i = 0; i < ps.length; i++) {
-                    if (i > 0) sb.append(',');
-                    sb.append(ps[i].getSimpleName());
-                }
-                sb.append(')');
-            }
-        } catch (Throwable ignored) {
-        }
-        return sb.toString();
-    }
 
     /** 服务发现广播：{@code emit_mac + emit_uuid=[service]}。*/
     private static Intent serviceIntent(String mac, String service) {
