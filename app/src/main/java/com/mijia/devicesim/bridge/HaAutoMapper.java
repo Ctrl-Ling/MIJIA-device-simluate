@@ -63,6 +63,8 @@ public final class HaAutoMapper {
         public boolean ignored;
         /** 这个 HA 值是推断出来的，不是从 spec 文本直接匹配到的。*/
         public boolean inferred;
+        /** 这条是「比例折算」出来的档位（无极值反投到 HA 离散档），不是 spec 里原生的枚举项。*/
+        public boolean tier;
 
         Slot(int mi, String miLabel) {
             this.mi = mi;
@@ -721,11 +723,27 @@ public final class HaAutoMapper {
             double v = min + (max - min) * i / n;
             miVals.add(String.valueOf((long) Math.floor(v + 1e-6)));
         }
+        // 0 档单独处理：比例段从 1/n 处起算，0 本来不在表里，开了 enumRound 之后
+        // 米家拖到 0 会被吸附到最低档（0-100 三档 → 0 当成 33 发 low）。
+        // 风速 0 通常是「关」或「自动」，优先按 HA 的 auto 记，没有 auto 再记 off。
+        String zeroHa = null;
+        if (min <= 1e-6) {
+            zeroHa = findOption(ha, "auto");
+            if (zeroHa == null) zeroHa = findOption(ha, "off");
+            if (zeroHa != null) {
+                Slot z = new Slot(0, "0（" + zeroHa + "）");
+                z.options.addAll(ha);
+                z.ha = zeroHa;
+                z.tier = true;
+                p.slots.add(z);
+            }
+        }
         for (int i = 0; i < n; i++) {
             Slot s = new Slot(Integer.parseInt(miVals.get(i)), miVals.get(i));
             s.options.addAll(ha);
             s.ha = ha.get(i);
             s.inferred = true;
+            s.tier = true;
             p.slots.add(s);
         }
         p.attr = haAttr;
@@ -734,7 +752,9 @@ public final class HaAutoMapper {
         p.detail = "HA→米家读 attributes." + haAttr + "；米家→HA 下发 "
                 + p.numService + "(" + p.numAttr + ")，双向按最近值取整";
         p.warning = "米家是无极数值（" + trimNum(min) + "-" + trimNum(max) + "），HA 是 "
-                + n + " 个固定挡位；推断为 " + joinPairs(miVals, ha) + "，勾选前请核对";
+                + n + " 个固定挡位；按比例推断为 " + joinPairs(miVals, ha)
+                + (zeroHa != null ? "，0 档记为 " + zeroHa : "")
+                + "，勾选前请核对";
     }
 
     /** 米家风速是宽量程（0-100 这类无极值），按挡位补槽没有意义，要走区间折算。*/
