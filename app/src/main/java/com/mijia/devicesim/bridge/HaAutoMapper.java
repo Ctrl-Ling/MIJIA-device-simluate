@@ -6,6 +6,7 @@
 package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.logic.FanLevelPlan;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -310,7 +311,13 @@ public final class HaAutoMapper {
                 p.numService = "climate.set_fan_mode";
                 p.numAttr = "fan_mode";
                 p.detail = "读 attributes.fan_mode，下发 climate.set_fan_mode(fan_mode)";
-                fillSlots(p, fan, fanModes, Kind.FAN);
+                if (isWideRange(fan)) {
+                    // 米家风速是无极数值（0-100 这种），HA 只有 auto/low/medium/high 几档：
+                    // 按区间折算成 33/66/100，双向取最近档（enumRound）
+                    fillRangeEnumSlots(p, fan, fanModes, "fan_mode");
+                } else {
+                    fillSlots(p, fan, fanModes, Kind.FAN);
+                }
             } else {
                 p.supported = false;
                 p.status = Status.UNSUPPORTED;
@@ -355,15 +362,25 @@ public final class HaAutoMapper {
             out.add(p);
         }
 
-        // 设定湿度：HA 的 climate 实体一般只有 current_humidity，没有“目标湿度”能力。
-        // 这里不能拿当前湿度顶替，必须让用户另选一个 number/sensor 实体。
+        // 设定湿度：HA 的 climate 实体分两种 —— 带 humidity 属性的（HA 用 climate.set_humidity
+        // 下发目标湿度）可以直接对；只有 current_humidity 的绝不能拿当前湿度顶替，
+        // 否则会把「设定 60%」写成「读到湿度 60%」，设定值永远跟着实测跑。
         MiotSpec.Prop targetHum = take(spec, Kind.TARGET_HUMIDITY, true, used);
         if (targetHum != null) {
             Proposal p = new Proposal(targetHum.key(), e.id, nameOf(targetHum));
             p.title = "设定湿度";
-            p.status = Status.NEEDS_CHOICE;
-            p.needsEntity = true;
-            p.detail = "HA 空调实体没有设定湿度能力，点「选择实体」挑一个 number/sensor 实体作为目标湿度来源";
+            if (a.has("humidity")) {
+                p.attr = "humidity";
+                p.numService = "climate.set_humidity";
+                p.numAttr = "humidity";
+                p.detail = "读 attributes.humidity（目标湿度），下发 climate.set_humidity(humidity)";
+            } else {
+                p.status = Status.NEEDS_CHOICE;
+                p.needsEntity = true;
+                p.detail = "HA 空调实体没有 humidity（目标湿度）属性，点「选择实体」"
+                        + "挑一个 number / input_number / sensor 实体作为目标湿度来源";
+                p.warning = "注意别选 current_humidity 这类实测值当设定值，否则目标湿度会跟着实测跑";
+            }
             out.add(p);
         }
 
@@ -555,6 +572,7 @@ public final class HaAutoMapper {
         }
         Set<String> usedHa = new HashSet<String>();
         List<Slot> missing = new ArrayList<Slot>();
+        Set<Integer> listed = new HashSet<Integer>();
         for (MiotSpec.ValueUnit v : prop.valueList) {
             int mi;
             try {
@@ -562,6 +580,7 @@ public final class HaAutoMapper {
             } catch (Exception ex) {
                 continue;
             }
+            listed.add(mi);
             Slot s = new Slot(mi, labelOf(v));
             s.options.addAll(ha);
             String hit = matchHa(s, v, ha);
@@ -573,6 +592,9 @@ public final class HaAutoMapper {
             }
             p.slots.add(s);
         }
+        // 风速是重灾区：米家 spec 常把 0:auto 写在 value-list，1..8 挡丢进 value-range，
+        // 只按 value-list 生成会得到「只有自动风」的规则，其余挡位下发时直接被丢弃。
+        if (kind == Kind.FAN) fillFanRangeSlots(p, prop, ha, listed, missing);
 
         boolean anyInferred = false;
         for (Slot s : missing) {
@@ -715,6 +737,43 @@ public final class HaAutoMapper {
                 + n + " 个固定挡位；推断为 " + joinPairs(miVals, ha) + "，勾选前请核对";
     }
 
+    /** 米家风速是宽量程（0-100 这类无极值），按挡位补槽没有意义，要走区间折算。*/
+    private static boolean isWideRange(MiotSpec.Prop p) {
+        if (p == null || p.range == null || p.range.length < 2) return false;
+        double span = p.range[1] - p.range[0];
+        // 跨度 > 10 且步进为 1 => 无极或几十档；0-8 这种八挡空调仍按离散挡位处理
+        return span > 10;
+    }
+
+    /**
+     * 按 value-range 补齐风速挡位。
+     *
+     * <p>很多米家空调的 fan-level 是「value-list 只给 {0:Auto} + value-range [0,8,1]」，
+     * 只遍历 value-list 会得到 {@code enumMap: 0:auto} 这种假规则：看着生成成功，
+     * 实际上 1-8 挡一条都没有，米家切到中风/高风时下发直接被
+     * {@code haEnum} 丢掉（日志里只有「枚举值未在 enumMap 中，跳过」）。
+     *
+     * <p>这里把 range 里 value-list 没覆盖的值补成槽位，交给后面的名次推断
+     * （{@link #guessFanLevel}）按 low/medium/high 均分，标 inferred 等用户确认。
+     */
+    private static void fillFanRangeSlots(Proposal p, MiotSpec.Prop prop, List<String> ha,
+                                          Set<Integer> listed, List<Slot> missing) {
+        if (prop.range == null || prop.range.length < 2) return;
+        double min = prop.range[0];
+        double max = prop.range[1];
+        double step = prop.range.length > 2 && prop.range[2] > 0 ? prop.range[2] : 1d;
+        if (max <= min || max - min > 10) return;   // 超过 10 档的交给区间折算
+        int guard = 0;
+        for (double v = min; v <= max + 1e-6 && guard < 16; v += step, guard++) {
+            int mi = (int) Math.round(v);
+            if (listed.contains(mi)) continue;
+            Slot s = new Slot(mi, mi + "档");
+            s.options.addAll(ha);
+            p.slots.add(s);
+            missing.add(s);
+        }
+    }
+
     private static String trimNum(double d) {
         return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(d);
     }
@@ -777,12 +836,19 @@ public final class HaAutoMapper {
         return null;
     }
 
-    /** 档位均分：按 spec 顺序（排除自动档）把 1..N 档分到 HA 的 low/medium/high。*/
+    /**
+     * 档位均分：按 spec 顺序（排除自动档）把 1..N 挡分到 HA 的档位序列上。
+     *
+     * <p>以前只认 low/medium/high 三档齐全的情况，HA 只给 low/high 两档、
+     * 或给 quiet/low/medium/high 四档时整条推断直接放弃，槽位全留空。
+     * 现在按 HA 实际档位的名次四舍五入均分：8 挡 + 3 档 →
+     * 1-2 low / 3-5 medium / 6-8 high（和人工手写的老配置一致）。
+     */
     private static String guessFanLevel(Proposal p, Slot s, List<String> ha) {
-        String low = findOption(ha, "low");
-        String medium = findOption(ha, "medium");
-        String high = findOption(ha, "high");
-        if (low == null || medium == null || high == null) return null;
+        // 分桶规则抽到 logic.FanLevelPlan（纯函数、CI 有单测）：
+        // 8 挡 + low/medium/high → 1-2 low、3-5 medium、6-8 high
+        String[] levels = FanLevelPlan.levels(ha.toArray(new String[0]));
+        if (levels.length == 0) return null;
         int index = -1;
         int count = 0;
         for (Slot each : p.slots) {
@@ -791,13 +857,12 @@ public final class HaAutoMapper {
             count++;
         }
         if (index < 0 || count == 0) return null;
-        int bucket = Math.min(2, index * 3 / count);
-        return bucket == 0 ? low : bucket == 1 ? medium : high;
+        int bucket = FanLevelPlan.bucket(index, count, levels.length);
+        return bucket < 0 ? null : levels[bucket];
     }
 
     private static boolean isAutoSlot(Slot s) {
-        String label = canonical(s.miLabel);
-        return s.mi == 0 || label.contains("自动") || label.equals("auto");
+        return FanLevelPlan.isAutoSlot(s.mi, s.miLabel);
     }
 
     private static String findOption(List<String> ha, String token) {
@@ -972,9 +1037,20 @@ public final class HaAutoMapper {
      * 解析失败时直接以新规则重建，并把原文本丢掉（调用方已经提示保存）。
      */
     public static String merge(String existing, List<Proposal> chosen) throws Exception {
+        return merge(existing, chosen, null);
+    }
+
+    /**
+     * @param dropProps 本次勾选但没能生成规则的属性（比如设定湿度还没选来源实体）。
+     *                  这些 prop 的旧条目也必须一起删掉，否则旧的错误规则会原地留着
+     *                  ——用户看到的就是「重新生成了还是一条老的错误映射」。
+     */
+    public static String merge(String existing, List<Proposal> chosen, Set<String> dropProps)
+            throws Exception {
         JSONArray out = new JSONArray();
         Set<String> props = new HashSet<>();
         for (Proposal p : chosen) props.add(p.prop);
+        if (dropProps != null) props.addAll(dropProps);
         String raw = existing == null ? "" : existing.trim();
         if (!raw.isEmpty()) {
             try {

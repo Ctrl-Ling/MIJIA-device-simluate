@@ -1166,12 +1166,16 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .setView(sv)
                 .setPositiveButton("写入 haMap", (d, w) -> {
                     List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
+                    // 勾了但生成不出来的（没选来源实体 / 枚举全忽略）：旧规则要一起删，
+                    // 不然旧的错映射原地留着，用户以为没生效
+                    java.util.Set<String> superseded = new java.util.HashSet<String>();
                     int skipped = 0;
                     for (int i = 0; i < boxes.size(); i++) {
                         if (!boxes.get(i).isChecked()) continue;
                         HaAutoMapper.Proposal p = boxed.get(i);
                         if (p.needsEntity) {   // 还没选来源实体，不能写
                             skipped++;
+                            superseded.add(p.prop);
                             continue;
                         }
                         List<android.widget.Spinner> sps = slotSpinners.get(p);
@@ -1193,6 +1197,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                             if (p.enumMapOfSlots().isEmpty()
                                     && (!p.numService.isEmpty() || !p.on.isEmpty())) {
                                 skipped++;
+                                superseded.add(p.prop);
                                 continue;
                             }
                         }
@@ -1203,7 +1208,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                         return;
                     }
                     try {
-                        String merged = HaAutoMapper.merge(field.getText().toString(), chosen);
+                        String merged = HaAutoMapper.merge(field.getText().toString(), chosen, superseded);
                         field.setText(merged);
                         // 生成完直接落到这台设备上，并关掉映射弹窗回编辑页：
                         // v437 之前只改了弹窗里的文本框，人还得再点弹窗「保存」、

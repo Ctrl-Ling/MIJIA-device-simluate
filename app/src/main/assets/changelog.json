@@ -1,5 +1,16 @@
 [
   {
+    "label": "v439",
+    "date": "2026-12-07",
+    "items": [
+      "【修复】空调风速只生成「自动风」一条规则的问题：很多米家空调的 fan-level 是「value-list 只写 0:Auto，1-8 挡藏在 value-range」，以前只按 value-list 生成，于是 enumMap 里只有 0:auto —— 看着生成成功，实际米家切到中/高风时下发直接被丢掉。现在按 value-range 补齐挡位，并按名次边界均分：8 挡 + HA 三档 → 1-2 low、3-5 medium、6-8 high，跟手写老配置一致。米家风速是 0-100 无极值时改按区间折算成 33/66/100 并开 enumRound。",
+      "【修复】设定湿度不再被当前湿度顶替：HA 空调实体带 humidity（目标湿度）属性时直接生成 climate.set_humidity 双向映射；只有 current_humidity 时才让另选 number/input_number/sensor，并在界面上警示「别拿实测湿度当设定值」。以前会把「设定 60%」写成「读到湿度 60%」，设定值永远跟着实测跑。",
+      "【修复】勾了但没能生成规则的属性（设定湿度没选来源实体、枚举全被忽略），合并时会把它在旧 haMap 里的同名规则一起删掉；以前旧条目原地留着，重新生成完还是那条错映射，看上去像没生效。",
+      "【优化】风速推断不再要求 HA 正好给 low/medium/high 三档：只有 low/high 两档、或 quiet/low/medium/high 四档时也能按名次均分，不再整条放弃、留一堆空档位。",
+      "【自检】挡位分桶抽成纯函数 logic/FanLevelPlan，配 7 例 JVM 单测（8 挡 3 档、2 挡 3 档、5 挡 3 档、越界、自动/关过滤），CI 可跑。"
+    ]
+  },
+{
     "label": "v438",
     "date": "2026-12-07",
     "items": [
