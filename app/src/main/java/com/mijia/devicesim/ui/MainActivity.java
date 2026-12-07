@@ -2195,7 +2195,7 @@ public class MainActivity extends AppCompatActivity {
         adapter.reload();
         if (ok && !u.removed.isEmpty()) {
             toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
-                    + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「补齐缺失口令」重生成一次。");
+                    + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「生成语音指令表 → 只补齐缺失口令」重生成一次。");
         } else {
             toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启米家后生效"
                     : "撤销没写进配置：存储读不到，改动会在重启后丢失");

@@ -257,7 +257,7 @@ public final class HealthCheck {
                     vb.append(dangling).append(" 条既没有 HA 目标也没有本地转发");
                 }
                 r.checks.add(new Check(WARN, "语音口令 " + (dead + dangling) + " 条失效",
-                        vb + "，这些口令喊了不会有动作；到语音页「补齐缺失口令」或逐条删掉。", "voice"));
+                        vb + "，这些口令喊了不会有动作；到语音页「生成语音指令表 → 只补齐缺失口令」或逐条删掉。", "voice"));
             } else if (total > 0) {
                 r.checks.add(new Check(OK, "语音口令", total + " 条口令都指向现有设备。", "voice"));
             }

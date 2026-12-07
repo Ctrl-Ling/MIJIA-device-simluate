@@ -166,7 +166,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
             Toasts.show(this, "已刷新");
         });
         Button btnGen = button("生成语音指令表");
-        btnGen.setOnClickListener(v -> regenerate());
+        btnGen.setOnClickListener(v -> pickGenerateMode());
         bar.addView(btnRefresh, weight(1f));
         bar.addView(btnGen, weight(1f));
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
@@ -175,45 +175,27 @@ public class VoiceRulesActivity extends AppCompatActivity {
         bar.setLayoutParams(barLp);
         mList.addView(bar);
 
-        // v428：口令表导出/导入。导出的就是 voice.json 原文，别人改完再导入回来。
+        // v448：按钮从 9 颗压到 5 颗。
+        //  - 补齐缺失口令并进「生成」：同一件事的两种模式，点开再选；
+        //  - 四种导出/导入收成「导出」「导入」两颗，点开选格式；
+        //  - 恢复上一版 / 撤销上次导入 收成「回退到备份」：两者来源不同但动作一样，
+        //    合并后按「生成前 / 导入前 + 时间 + 条数」列出来让用户挑，不用自己记哪个是哪个。
         LinearLayout ioBar = new LinearLayout(this);
         ioBar.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnExport = button("导出指令表");
-        btnExport.setOnClickListener(v -> startExportVoice());
-        Button btnImport = button("导入指令表");
-        btnImport.setOnClickListener(v -> startImportVoice());
-        Button btnCsv = button("导出可读表");
-        btnCsv.setOnClickListener(v -> startExportCsv());
-        Button btnCsvIn = button("导入可读表");
-        btnCsvIn.setOnClickListener(v -> startImportCsv());
+        Button btnExport = button("导出");
+        btnExport.setOnClickListener(v -> pickExportFormat());
+        Button btnImport = button("导入");
+        btnImport.setOnClickListener(v -> pickImportFormat());
+        Button btnRollback = button("回退到备份");
+        btnRollback.setOnClickListener(v -> pickRollback());
         ioBar.addView(btnExport, weight(1f));
         ioBar.addView(btnImport, weight(1f));
-        ioBar.addView(btnCsv, weight(1f));
-        ioBar.addView(btnCsvIn, weight(1f));
+        ioBar.addView(btnRollback, weight(1f));
         LinearLayout.LayoutParams ioLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ioLp.bottomMargin = dp(10);
         ioBar.setLayoutParams(ioLp);
         mList.addView(ioBar);
-
-        // v428：重新生成会整表覆盖，用户手工调过的口令容易一下全没。
-        // 生成前本来就会备份一份，这里把「恢复」也做成一个按钮，别只躺在 files/ 里没人知道。
-        LinearLayout restoreBar = new LinearLayout(this);
-        restoreBar.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnMerge = button("补齐缺失口令");
-        btnMerge.setOnClickListener(v -> regenerate(true));
-        Button btnRestore = button("恢复上一版");
-        btnRestore.setOnClickListener(v -> confirmRestoreBackup());
-        Button btnUnImport = button("撤销上次导入");
-        btnUnImport.setOnClickListener(v -> confirmRestoreImportBackup());
-        restoreBar.addView(btnMerge, weight(1f));
-        restoreBar.addView(btnRestore, weight(1f));
-        restoreBar.addView(btnUnImport, weight(1f));
-        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rsLp.bottomMargin = dp(10);
-        restoreBar.setLayoutParams(rsLp);
-        mList.addView(restoreBar);
 
         VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);
 
@@ -1848,84 +1830,6 @@ public class VoiceRulesActivity extends AppCompatActivity {
     }
 
     /** 从生成前留下的备份恢复口令表（files/voice.backup.json）。*/
-    private void confirmRestoreBackup() {
-        java.io.File f = new java.io.File(getFilesDir(), "voice.backup.json");
-        if (!f.isFile() || f.length() == 0) {
-            Toasts.show(this, "没有备份：每次「生成语音指令表」前会自动存一份");
-            return;
-        }
-        final String json;
-        try {
-            json = readFileUtf8(f);
-        } catch (Throwable t) {
-            Toasts.show(this, "读备份失败：" + t.getMessage());
-            return;
-        }
-        int n;
-        try {
-            JSONArray arr = new JSONObject(json).optJSONArray("rules");
-            n = arr == null ? 0 : arr.length();
-        } catch (Throwable t) {
-            Toasts.show(this, "备份文件坏了，没法恢复");
-            return;
-        }
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("恢复上一版指令表")
-                .setMessage("备份里有 " + n + " 条口令，会整表覆盖当前 "
-                        + VoiceRuleStore.read(this).rules.size() + " 条。\n\n"
-                        + "这份是上次「生成语音指令表」之前的样子，"
-                        + "包含当时手工加过的口令和别名。")
-                .setPositiveButton("恢复", (d, w) -> {
-                    boolean ok = VoiceRuleStore.write(this, json);
-                    Toasts.show(this, ok ? "已恢复到上一版" : "恢复失败：配置未就绪");
-                    if (ok) {
-                        VoiceRuleStore.notifyChanged(this);
-                        render();
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
-    /**
-     * 导入（JSON 或 CSV）之前都会留一份 voice.import-backup.json，
-     * 但之前只写不读 —— 导错了只能连 ADB 去捞。这里把那份读回来。
-     */
-    private void confirmRestoreImportBackup() {
-        java.io.File f = new java.io.File(getFilesDir(), "voice.import-backup.json");
-        if (!f.isFile() || f.length() == 0) {
-            Toasts.show(this, "没有导入前的备份：导过一次之后才会有");
-            return;
-        }
-        final String json;
-        int n;
-        try {
-            json = readFileUtf8(f);
-            JSONArray arr = new JSONObject(json).optJSONArray("rules");
-            n = arr == null ? 0 : arr.length();
-        } catch (Throwable t) {
-            Toasts.show(this, "读备份失败：" + t.getMessage());
-            return;
-        }
-        long when = f.lastModified();
-        String time = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(when));
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("撤销上次导入")
-                .setMessage("导入前的备份（" + time + "）有 " + n + " 条口令，"
-                        + "会整表覆盖当前 " + VoiceRuleStore.read(this).rules.size() + " 条。\n\n"
-                        + "这份是导入之前的样子；导入之后你手工改的内容会丢。")
-                .setPositiveButton("恢复", (d, w) -> {
-                    boolean ok = VoiceRuleStore.write(this, json);
-                    Toasts.show(this, ok ? "已回到导入前" : "恢复失败：配置未就绪");
-                    if (ok) {
-                        VoiceRuleStore.notifyChanged(this);
-                        render();
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-    }
-
     private String readFileUtf8(java.io.File f) throws java.io.IOException {
         java.io.FileInputStream in = new java.io.FileInputStream(f);
         try {
@@ -1937,6 +1841,118 @@ public class VoiceRulesActivity extends AppCompatActivity {
         } finally {
             in.close();
         }
+    }
+
+    /** 生成按钮现在承载两种模式：整表重生成 / 只补缺失。*/
+    private void pickGenerateMode() {
+        int cur = VoiceRuleStore.read(this).rules.size();
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("生成语音指令表（当前 " + cur + " 条）")
+                .setItems(new String[]{
+                        "重新生成（整表覆盖，生成前自动备份）",
+                        "只补齐缺失口令（保留现有，只追加新设备的）"
+                }, (d, w) -> regenerate(w == 1))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickExportFormat() {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("导出")
+                .setItems(new String[]{
+                        "指令表（voice.json，可再导入回来）",
+                        "可读表（CSV，Excel 直接打开）"
+                }, (d, w) -> {
+                    if (w == 0) startExportVoice();
+                    else startExportCsv();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void pickImportFormat() {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("导入")
+                .setItems(new String[]{
+                        "指令表（voice.json / JSON）",
+                        "可读表（CSV）"
+                }, (d, w) -> {
+                    if (w == 0) startImportVoice();
+                    else startImportCsv();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 回退到备份：「生成前」和「导入前」两份备份来源不同，但动作都是整表覆盖，
+     * 所以合成一个入口按时间/条数列出来，用户按时间点挑就行。
+     */
+    private void pickRollback() {
+        java.io.File gen = new java.io.File(getFilesDir(), "voice.backup.json");
+        java.io.File imp = new java.io.File(getFilesDir(), "voice.import-backup.json");
+        java.io.File[] cands = {gen, imp};
+        String[] kinds = {"生成前", "导入前"};
+        List<java.io.File> files = new ArrayList<java.io.File>();
+        List<String> labels = new ArrayList<String>();
+        for (int i = 0; i < cands.length; i++) {
+            java.io.File f = cands[i];
+            if (!f.isFile() || f.length() == 0) continue;
+            int n = countRules(f);
+            String time = fmtTime(f.lastModified());
+            files.add(f);
+            labels.add(kinds[i] + " · " + time + " · " + (n < 0 ? "?" : n) + " 条");
+        }
+        if (files.isEmpty()) {
+            Toasts.show(this, "还没有备份：生成或导入时会自动留一份");
+            return;
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）")
+                .setItems(labels.toArray(new String[0]), (d, w) -> confirmRestoreFile(files.get(w), labels.get(w)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private int countRules(java.io.File f) {
+        try {
+            JSONArray arr = new JSONObject(readFileUtf8(f)).optJSONArray("rules");
+            return arr == null ? 0 : arr.length();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private String fmtTime(long ms) {
+        return new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(ms));
+    }
+
+    private void confirmRestoreFile(final java.io.File f, final String label) {
+        final String json;
+        int n;
+        try {
+            json = readFileUtf8(f);
+            JSONArray arr = new JSONObject(json).optJSONArray("rules");
+            n = arr == null ? 0 : arr.length();
+        } catch (Throwable t) {
+            Toasts.show(this, "备份文件坏了，没法恢复");
+            return;
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("回退到：" + label)
+                .setMessage("会把当前 " + VoiceRuleStore.read(this).rules.size()
+                        + " 条整表覆盖成这份备份的 " + n + " 条。\n\n"
+                        + "这份之后手工改过的口令会丢，但当前内容会先被备份一次。")
+                .setPositiveButton("回退", (d, w) -> {
+                    boolean ok = VoiceRuleStore.write(this, json);
+                    Toasts.show(this, ok ? "已回退：" + label : "回退失败：配置未就绪");
+                    if (ok) {
+                        VoiceRuleStore.notifyChanged(this);
+                        render();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void regenerate() {

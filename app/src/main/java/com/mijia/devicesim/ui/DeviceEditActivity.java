@@ -1040,13 +1040,15 @@ public class DeviceEditActivity extends AppCompatActivity {
         batchText.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         batchBar.addView(batchText);
+        // 和「批量映射」同款：同样的绿色实心胶囊、同样的高度与内边距，
+        // 只靠文字区分动作，不再一个裸字一个实心（看着像漏画了底）
         TextView batchClear = new TextView(this);
         batchClear.setText("取消多选");
         batchClear.setTextSize(12f);
-        batchClear.setTextColor(getColor(R.color.ink_muted));
+        batchClear.setTextColor(0xFFFFFFFF);
         batchClear.setGravity(Gravity.CENTER);
-        batchClear.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        batchClear.setPadding(dp(12), dp(7), dp(12), dp(7));
+        batchClear.setBackgroundResource(R.drawable.bg_search_action_green);
+        batchClear.setPadding(dp(14), dp(7), dp(14), dp(7));
         LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clearLp.leftMargin = dp(6);

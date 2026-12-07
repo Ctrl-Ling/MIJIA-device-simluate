@@ -1402,7 +1402,7 @@ public final class HaBridge {
      * 拉「实体 → 区域」对照表，给实体选择器做房间筛选。
      *
      * <p>/api/states 的 attributes 里没有 area，区域只存在实体注册表；REST 没有公开的
-     * 注册表端点，所以让 HA 自己在服务端算一遍：遍历 states()，用 area_name(entity_id)
+     * 注册表端点，所以让 HA 自己在服务端算一遍：遍历 states()，用 area_name(state 对象)
      * 取区域名，整体 tojson 一次回来。2000+ 实体渲染要几秒，超时给 15s。
      *
      * <p>失败不阻断选实体：调用方拿到空表就只是不显示区域条。
@@ -1425,9 +1425,8 @@ public final class HaBridge {
                         // 渲染结果恒为 {}（语法合法、也不报错，最难查）。
                         // 只能原地改同一个 dict：out.update({...}) 改的是对象本身，不受作用域影响。
                         String tpl = "{%- set out = {} -%}"
-                                + "{%- for s in states() -%}"
-                                + "{%- set a = area_name(s.entity_id) -%}"
-                                + "{%- if a -%}{%- set _ = out.update({s.entity_id: a}) -%}{%- endif -%}"
+                                + "{%- for a in areas() -%}"
+                                + "{%- set _ = out.update({a: area_entities(a)}) -%}"
                                 + "{%- endfor -%}{{ out | tojson }}";
                         JSONObject body = new JSONObject();
                         body.put("template", tpl);
@@ -1448,12 +1447,18 @@ public final class HaBridge {
                             }
                             error = "HTTP " + code + (detail.isEmpty() ? "" : "：" + detail);
                         } else {
+                            // 返回的是 {区域名: [entity_id...]}：按区域->实体展开成 entity_id->区域
                             JSONObject o = new JSONObject(readAll(conn.getInputStream()).trim());
                             java.util.Iterator<String> it = o.keys();
                             while (it.hasNext()) {
-                                String id = it.next();
-                                String a = o.optString(id, "").trim();
-                                if (!a.isEmpty()) map.put(id, a);
+                                String area = it.next().trim();
+                                JSONArray arr = o.optJSONArray(area);
+                                if (area.isEmpty() || arr == null) continue;
+                                for (int i = 0; i < arr.length(); i++) {
+                                    String id = arr.optString(i, "").trim();
+                                    // 一个实体只归一个区域，先到先得
+                                    if (!id.isEmpty() && !map.containsKey(id)) map.put(id, area);
+                                }
                             }
                         }
                     }
