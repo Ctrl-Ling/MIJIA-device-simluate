@@ -162,6 +162,45 @@ public final class HaAutoMapper {
     }
 
     /** 米家属性的语义分类。*/
+    /**
+     * 从 spec 反推「这台米家设备可能用得上哪些 HA domain」，给实体选择器做默认预筛。
+     *
+     * <p>只是粗筛：目的是把 2000 多条压到几十条，能不能真对上仍由 {@link #propose}
+     * 逐条算。宁可多放几个 domain，也别把该有的筛掉。
+     */
+    public static Set<String> candidateDomains(MiotSpec spec) {
+        Set<String> out = new HashSet<String>();
+        if (spec == null) return out;
+        Set<Kind> kinds = new HashSet<Kind>();
+        for (MiotSpec.Prop p : spec.allProps()) kinds.add(kindOf(p));
+        if (kinds.contains(Kind.BRIGHTNESS) || kinds.contains(Kind.COLOR_TEMP)) out.add("light");
+        if (kinds.contains(Kind.MODE) || kinds.contains(Kind.TARGET_TEMP)
+                || kinds.contains(Kind.SWING) || kinds.contains(Kind.TARGET_HUMIDITY)) {
+            out.add("climate");
+        }
+        if (kinds.contains(Kind.FAN)) {
+            out.add("climate");     // 空调的风速
+            out.add("fan");         // 风扇/净化器/油烟机的风量
+        }
+        if (kinds.contains(Kind.POSITION)) out.add("cover");
+        if (kinds.contains(Kind.VOLUME)) out.add("media_player");
+        if (kinds.contains(Kind.TEMPERATURE) || kinds.contains(Kind.HUMIDITY)
+                || kinds.contains(Kind.BATTERY) || kinds.contains(Kind.PM25)
+                || kinds.contains(Kind.CO2)) {
+            out.add("sensor");
+            out.add("climate");
+        }
+        if (kinds.contains(Kind.POWER)) {
+            out.add("switch");
+            out.add("light");
+            out.add("climate");
+            out.add("fan");
+            out.add("cover");
+            out.add("media_player");
+        }
+        return out;
+    }
+
     private enum Kind {
         POWER, BRIGHTNESS, COLOR_TEMP, MODE, TARGET_TEMP, FAN, SWING,
         POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, OTHER

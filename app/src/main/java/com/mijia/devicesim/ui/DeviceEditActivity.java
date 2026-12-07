@@ -427,6 +427,8 @@ public class DeviceEditActivity extends AppCompatActivity {
     /** 实体列表的一行：名称一行、[分组] entity_id + 能力摘要一行，跟模块设备行同一套排版。*/
     private class EntityRowAdapter extends android.widget.BaseAdapter {
         final List<HaEntity> items = new ArrayList<HaEntity>();
+        /** 多选批量映射时勾中的实体 id。*/
+        final java.util.Set<String> selected = new java.util.HashSet<String>();
 
         @Override public int getCount() { return items.size(); }
         @Override public Object getItem(int i) { return i >= 0 && i < items.size() ? items.get(i) : null; }
@@ -456,7 +458,10 @@ public class DeviceEditActivity extends AppCompatActivity {
                 row.addView(sub);
             }
             HaEntity e = items.get(position);
-            ((TextView) row.findViewById(android.R.id.text1)).setText(e.displayName());
+            boolean picked = selected.contains(e.id);
+            TextView title = row.findViewById(android.R.id.text1);
+            title.setText(picked ? "✓ " + e.displayName() : e.displayName());
+            title.setTextColor(getColor(picked ? R.color.accent_deep : R.color.ink));
             String cap = e.capabilitySummary();
             ((TextView) row.findViewById(android.R.id.text2)).setText(
                     "[" + e.groupKey() + "] " + e.id + (cap.isEmpty() ? "" : "\u3000" + cap));
@@ -939,9 +944,11 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         // 分组：横向可滑的胶囊条。原来是系统 Spinner，展开是一大片湖蓝方块，
         // 压在浅色玻璃弹窗上像块补丁；胶囊条跟首页筛选、语音页同一套皮肤。
-        final String[] groups = {"全部", "最近", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
-        // 有历史就默认落在「最近」—— 一台假设备通常要连着选好几个实体，几乎都在同一批里
-        final int[] selGroup = {recentIdx.isEmpty() ? 0 : 1};
+        // 「推荐」排第一并默认选中：从 spec 反推这台米家设备能用上的 domain，
+        // 2000+ 条先压成几十条，找不到再切到「全部」。
+        final java.util.Set<String> recDomains = HaAutoMapper.candidateDomains(spec);
+        final String[] groups = {"推荐", "全部", "最近", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
+        final int[] selGroup = {0};
         final boolean[] aux = {false};
         final List<TextView> chips = new ArrayList<TextView>();
         final Runnable[] refillRef = new Runnable[1];
@@ -1014,6 +1021,50 @@ public class DeviceEditActivity extends AppCompatActivity {
         lvLp.topMargin = dp(6);
         wrap.addView(lv, lvLp);
 
+        // 多选批量映射：长按勾一条进入多选态，底部出操作条；一次把多个实体写成一份 haMap
+        final LinearLayout batchBar = new LinearLayout(this);
+        batchBar.setOrientation(LinearLayout.HORIZONTAL);
+        batchBar.setGravity(Gravity.CENTER_VERTICAL);
+        batchBar.setVisibility(View.GONE);
+        final TextView batchText = new TextView(this);
+        batchText.setTextSize(12f);
+        batchText.setTextColor(getColor(R.color.ink));
+        batchText.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        batchBar.addView(batchText);
+        TextView batchClear = new TextView(this);
+        batchClear.setText("取消多选");
+        batchClear.setTextSize(12f);
+        batchClear.setTextColor(getColor(R.color.ink_muted));
+        batchClear.setPadding(dp(8), dp(6), dp(8), dp(6));
+        batchBar.addView(batchClear);
+        TextView batchGo = new TextView(this);
+        batchGo.setText("批量映射");
+        batchGo.setTextSize(12f);
+        batchGo.setTextColor(0xFFFFFFFF);
+        batchGo.setGravity(Gravity.CENTER);
+        batchGo.setBackgroundResource(R.drawable.bg_search_action_green);
+        batchGo.setPadding(dp(14), dp(7), dp(14), dp(7));
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        goLp.leftMargin = dp(6);
+        batchBar.addView(batchGo, goLp);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.topMargin = dp(2);
+        wrap.addView(batchBar, barLp);
+
+        final Runnable batchUpd = () -> {
+            int n = ad.selected.size();
+            batchBar.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
+            if (n > 0) batchText.setText("已选 " + n + " 条 · 长按可继续加，点「批量映射」一次写入");
+        };
+        batchClear.setOnClickListener(v -> {
+            ad.selected.clear();
+            ad.notifyDataSetChanged();
+            batchUpd.run();
+        });
+
         final TextView count = new TextView(this);
         count.setTextSize(11f);
         count.setTextColor(getColor(R.color.ink_muted));
@@ -1030,11 +1081,12 @@ public class DeviceEditActivity extends AppCompatActivity {
             @Override
             public void run() {
                 String q = search.getText().toString().trim();
-                fillEntityList(ad, shown, sorted, byGroup, recentIdx, areaOf, selArea[0], q,
-                        groups[Math.max(0, selGroup[0])], aux[0]);
+                fillEntityList(ad, shown, sorted, byGroup, recentIdx, areaOf, recDomains,
+                        selArea[0], q, groups[Math.max(0, selGroup[0])], aux[0]);
                 String more = shown.size() >= usableCount ? "" : "（已按区域/分组/搜索收窄）";
                 count.setText("当前 " + shown.size() + " 条 / 可选 " + usableCount + " 条" + more
                         + "；点一条进入属性映射确认");
+                batchUpd.run();
             }
         };
         refillRef[0] = refill;
@@ -1053,9 +1105,29 @@ public class DeviceEditActivity extends AppCompatActivity {
         lv.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= shown.size()) return;
             HaEntity hit = shown.get(position);
+            if (!ad.selected.isEmpty()) {         // 已在多选态：单击即勾选
+                togglePick(ad, hit, batchUpd);
+                return;
+            }
             rememberRecent(hit.id);
             showProposalDialog(field, spec, hit, all);
             dlg.dismiss();
+        });
+        lv.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= shown.size()) return true;
+            togglePick(ad, shown.get(position), batchUpd);
+            return true;
+        });
+        batchGo.setOnClickListener(v -> {
+            List<HaEntity> picked = new ArrayList<HaEntity>();
+            for (HaEntity e : shown) {
+                if (ad.selected.contains(e.id)) picked.add(e);
+            }
+            if (picked.isEmpty()) {
+                toast("先长按勾选要映射的实体");
+                return;
+            }
+            applyBatchMap(field, spec, picked, dlg);
         });
         dlg.setOnShowListener(x -> {
             if (dlg.getWindow() != null) {
@@ -1120,13 +1192,23 @@ public class DeviceEditActivity extends AppCompatActivity {
     private void fillEntityList(EntityRowAdapter ad, List<HaEntity> shown,
                                 List<HaEntity> all, Map<String, List<HaEntity>> byGroup,
                                 Map<String, Integer> recentIdx, Map<String, String> areaOf,
+                                java.util.Set<String> recDomains,
                                 String area, String query, String group,
                                 boolean showAux) {
         String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
         ad.items.clear();
         shown.clear();
         List<HaEntity> pool;
-        if ("最近".equals(group)) {
+        if ("推荐".equals(group)) {
+            if (recDomains == null || recDomains.isEmpty()) {
+                pool = all;      // spec 里推不出能力就别收窄，等于「全部」
+            } else {
+                pool = new ArrayList<HaEntity>();
+                for (HaEntity e : all) {
+                    if (recDomains.contains(e.domain)) pool.add(e);
+                }
+            }
+        } else if ("最近".equals(group)) {
             pool = new ArrayList<HaEntity>();
             for (HaEntity e : all) {
                 if (rankOf(recentIdx, e.id) != Integer.MAX_VALUE) pool.add(e);
@@ -1194,6 +1276,72 @@ public class DeviceEditActivity extends AppCompatActivity {
         }
         getSharedPreferences(PREF_PICKER, MODE_PRIVATE).edit()
                 .putString(PREF_HA_RECENT, sb.toString()).apply();
+    }
+
+    private void togglePick(EntityRowAdapter ad, HaEntity e, Runnable updater) {
+        if (!ad.selected.remove(e.id)) ad.selected.add(e.id);
+        ad.notifyDataSetChanged();
+        if (updater != null) updater.run();
+    }
+
+    /**
+     * 多选批量写入：只写「唯一确定」的映射（status=OK、且不需要另选来源实体），
+     * 需要逐值确认 / 换实体的仍留给单条弹窗 —— 批量替用户拍板会写进错规则。
+     *
+     * <p>同一属性被多个实体都能覆盖时只取第一个，后面的计重复，避免后写的把前面的冲掉。
+     */
+    private void applyBatchMap(final EditText field, final MiotSpec spec,
+                               final List<HaEntity> picked, final AlertDialog dlg) {
+        List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
+        java.util.Set<String> props = new java.util.HashSet<String>();
+        int needChoice = 0;
+        int unsupported = 0;
+        int noMap = 0;
+        int dup = 0;
+        for (HaEntity e : picked) {
+            List<HaAutoMapper.Proposal> ps = HaAutoMapper.propose(spec, e);
+            if (ps.isEmpty()) {
+                noMap++;
+                continue;
+            }
+            for (HaAutoMapper.Proposal p : ps) {
+                if (p.status == HaAutoMapper.Status.OK && !p.needsEntity) {
+                    if (!props.add(p.prop)) {
+                        dup++;
+                        continue;
+                    }
+                    chosen.add(p);
+                } else if (p.status == HaAutoMapper.Status.NEEDS_CHOICE || p.needsEntity) {
+                    needChoice++;
+                } else {
+                    unsupported++;
+                }
+            }
+        }
+        if (chosen.isEmpty()) {
+            toast("这 " + picked.size() + " 条实体里没有可直接写入的映射"
+                    + (needChoice > 0 ? "（" + needChoice + " 条待确认，请点单条处理）" : "")
+                    + (noMap > 0 ? "（" + noMap + " 条对不上米家属性）" : ""));
+            return;
+        }
+        try {
+            String merged = HaAutoMapper.merge(field.getText().toString(), chosen, props);
+            field.setText(merged);
+            HaBridge.setHaMap(dev, merged);
+            refreshMappingSections();
+            for (HaEntity e : picked) rememberRecent(e.id);
+            toast("已批量写入 " + chosen.size() + " 条映射（来自 " + picked.size() + " 个实体）"
+                    + (needChoice > 0 ? "，跳过 " + needChoice + " 条待确认" : "")
+                    + (dup > 0 ? "，" + dup + " 条被前面的实体覆盖" : "")
+                    + (noMap > 0 ? "，" + noMap + " 条对不上" : "")
+                    + "；点右上「保存」生效");
+            dlg.dismiss();
+            Runnable after = haMapAfterWrite;
+            haMapAfterWrite = null;
+            if (after != null) after.run();
+        } catch (Throwable t) {
+            toast("批量生成 haMap 失败：" + t.getMessage());
+        }
     }
 
     /** ③ 按实体能力生成候选映射；对不上的枚举在弹窗里逐值确认后写回 haMap。*/
