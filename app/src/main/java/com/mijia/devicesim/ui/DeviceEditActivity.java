@@ -111,6 +111,11 @@ public class DeviceEditActivity extends AppCompatActivity {
     /* v382：HA 映射卡片（从长按菜单搬来的） */
     private androidx.appcompat.widget.SwitchCompat haSwitch;
     private LinearLayout haBody;
+
+    /** 当前打开的「HA 映射设置」弹窗；映射生成成功后用它就地收起、回编辑页。*/
+    private AlertDialog haMapDialog;
+    /** 生成映射成功后的收尾动作（关弹窗 + 回编辑页）。由 HA 映射弹窗建立，用完即清。*/
+    private Runnable haMapAfterWrite;
     private TextView haMapSummary;
 
     /* 语音别名卡片 */
@@ -769,6 +774,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .setNeutralButton("清空映射", null)
                 .setNegativeButton("取消", null)
                 .create();
+        haMapDialog = dlg;
+        haMapAfterWrite = () -> {
+            if (haMapDialog != null && haMapDialog.isShowing()) haMapDialog.dismiss();
+            haMapDialog = null;
+            haMapAfterWrite = null;
+        };
+        dlg.setOnDismissListener(x -> haMapDialog = null);
         dlg.setOnShowListener(x -> {
             // 焦点留给容器 + 软键盘初始隐藏：JSON 一打开就能整段看见
             field.clearFocus();
@@ -1191,10 +1203,19 @@ public class DeviceEditActivity extends AppCompatActivity {
                         return;
                     }
                     try {
-                        field.setText(HaAutoMapper.merge(field.getText().toString(), chosen));
-                        toast("已写入 " + chosen.size() + " 条映射"
-                                + (skipped > 0 ? "，跳过 " + skipped + " 条未确认" : "")
-                                + "，记得点「保存」");
+                        String merged = HaAutoMapper.merge(field.getText().toString(), chosen);
+                        field.setText(merged);
+                        // 生成完直接落到这台设备上，并关掉映射弹窗回编辑页：
+                        // v437 之前只改了弹窗里的文本框，人还得再点弹窗「保存」、
+                        // 再点页面「保存」，看上去既不结束也不回退。
+                        HaBridge.setHaMap(dev, merged);
+                        refreshMappingSections();
+                        toast("已生成 " + chosen.size() + " 条映射并写入设备"
+                                + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
+                                + "，点右上「保存」生效");
+                        Runnable after = haMapAfterWrite;
+                        haMapAfterWrite = null;   // 只收尾一次
+                        if (after != null) after.run();
                     } catch (Throwable t) {
                         toast("生成 haMap 失败：" + t.getMessage());
                     }
