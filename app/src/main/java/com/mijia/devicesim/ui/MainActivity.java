@@ -152,6 +152,18 @@ public class MainActivity extends AppCompatActivity {
         b = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
 
+        bindListAndGestures();
+        bindActions();
+
+        loadAndRefresh();
+        autoRestartOnUpgrade();
+    }
+
+    /**
+     * 列表与顶部三块的两个手势：往下翻收起、贴顶后再往下拽拉回来。
+     * 两个监听都不拦截事件（返回 false），点击 / 长按 / 拖拽排序照常。
+     */
+    private void bindListAndGestures() {
         adapter = new DeviceAdapter();
         b.deviceList.setLayoutManager(new LinearLayoutManager(this));
         b.deviceList.setAdapter(adapter);
@@ -224,7 +236,10 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
 
+    /** 功能栏、批量栏、搜索框、顶部开关的点击与文本监听。*/
+    private void bindActions() {
         b.btnAdd.setOnClickListener(v -> addBlank());
         b.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
         b.btnOpenLibrary.setOnClickListener(v ->
@@ -289,9 +304,6 @@ public class MainActivity extends AppCompatActivity {
             cfg.injectEnabled = checked;
             persist();
         });
-
-        loadAndRefresh();
-        autoRestartOnUpgrade();
     }
 
     @Override

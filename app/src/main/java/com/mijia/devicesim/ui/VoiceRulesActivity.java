@@ -166,6 +166,18 @@ public class VoiceRulesActivity extends AppCompatActivity {
         mFilterViews.clear();
         mFilterTexts.clear();
 
+        buildActionBar();
+        VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);
+        buildStatusCard(cfg);
+        mList.addView(aliasCard(cfg));
+        mList.addView(defaultsCard(cfg));
+        mList.addView(probeCard(cfg));
+        buildDiagnosisCard();
+        buildEffectSection(cfg);
+    }
+
+    /** 顶部操作栏：刷新 / 生成，以及导出 / 导入 / 回退到备份（v448 从 9 颗压到 5 颗）。*/
+    private void buildActionBar() {
         // ---- 顶部：操作栏 ----
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -205,9 +217,10 @@ public class VoiceRulesActivity extends AppCompatActivity {
         ioLp.bottomMargin = dp(10);
         ioBar.setLayoutParams(ioLp);
         mList.addView(ioBar);
+    }
 
-        VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);
-
+    /** 状态卡：默认折叠，三角在卡片最右侧（v332）。*/
+    private void buildStatusCard(VoiceRuleStore.Config cfg) {
         // ---- 状态卡：v332 默认折叠，三角挪到卡片最右侧（不再贴在「状态」二字后面）----
         LinearLayout card = card();
         LinearLayout head = new LinearLayout(this);
@@ -240,16 +253,10 @@ public class VoiceRulesActivity extends AppCompatActivity {
         statusBody.addView(kv("文件", Consts.ROOT_DIR + "/voice.json", 12));
         card.addView(statusBody);
         mList.addView(card);
+    }
 
-        // ---- 设备别名（v201）----
-        mList.addView(aliasCard(cfg));
-
-        // ---- v331：默认指令（喊泛化口令时执行指定的具体口令）----
-        mList.addView(defaultsCard(cfg));
-
-        // ---- v330：试一句自测（纯本地匹配，不会下发）----
-        mList.addView(probeCard(cfg));
-
+    /** 实测诊断：明细默认折叠，展开也只列最近 5 条（v331）。*/
+    private void buildDiagnosisCard() {
         // ---- 实测诊断：v331 明细默认折叠，展开也只列最近 5 条 ----
         mList.addView(section("实测诊断（喊话后看这里）"));
         LinearLayout diag = card();
@@ -266,7 +273,10 @@ public class VoiceRulesActivity extends AppCompatActivity {
         diag.addView(mDiagText);
         mList.addView(diag);
         fillDiagnosis(mDiagText);
+    }
 
+    /** 口令 → 效果对照：聚合卡片、搜索框与空态。整段自成一节，只用 cfg 和列表字段。*/
+    private void buildEffectSection(VoiceRuleStore.Config cfg) {
         // ---- 口令→效果对照 ----
         // v199：不再按 entityId 一条一条列，改成「设备族 + 操作类型」聚合。
         // 例如 4 房间 × 4 温度 + 5 模式 + 开关 = 37 条空调口令，收敛为 3 张卡；

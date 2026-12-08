@@ -243,6 +243,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v455 | 结构整理：语音页 render 218 行拆成 14 行骨架 + 4 个构建方法；首页 onCreate 146 行拆成 11 行骨架 + 两个绑定方法（纯搬移，无行为改动） |
 | v454 | 映射器其余分支补 8 例单测（灯/风扇/窗帘/媒体/传感器）；能力预筛 candidateDomains 补 4 例；README 版本表顺序修正 |
 | v453 | haMap 映射器补 5 个单测；生成失败不再误报「没有设备配置」；lint error 归零并进 CI 门禁 |
 | v452 | 离线设备库评估保留；ScanResult 低版本反射兜底；prefs 写入失败留痕；首页状态卡去重；Locale/死资源/线程名清理 |
