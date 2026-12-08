@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
- * Last Modified By: WorkBuddy
- * Last Modified At: 2026-11-29 12:12:00 +08:00
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-08 19:45:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -63,9 +63,35 @@ public final class ProcessRestarter {
     private static final String DONE = "__DS_RESTART_DONE__";
 
     /**
-     * 重启作用域。调用方应放到后台线程，本方法会阻塞几秒。
+     * 重启整个作用域（小爱 + 米家 + 万能遥控）。调用方应放到后台线程，本方法会阻塞几秒。
      */
     public static Result restartAll() {
+        return restart(allPackages(), true);
+    }
+
+    /**
+     * 只重启小爱那一路：语音接管相关配置改完后单独用它，
+     * 不连带停米家（米家一停，正在摆弄的界面就得重开）。
+     */
+    public static Result restartVoice() {
+        return restart(Consts.VOICE_PACKAGES, false);
+    }
+
+    /**
+     * 只重启米家：设备清单 / 注入相关配置改完后用它。
+     * 顺手写「待重采」标记，米家下次起来会重扫真设备清单。
+     */
+    public static Result restartMijia() {
+        return restart(new String[]{Consts.TARGET_PACKAGE}, true);
+    }
+
+    /**
+     * 公共实现：探 root → （可选）写待重采标记 → 逐个 force-stop。
+     *
+     * @param packages 要停的包名
+     * @param rescan   是否写 FLAG_RESCAN_REALDEVS（只有米家启动时才读它）
+     */
+    private static Result restart(String[] packages, boolean rescan) {
         String su = findSu();
         if (su == null) {
             return Result.fail(MSG_NO_SU_AUTH);
@@ -81,10 +107,12 @@ public final class ProcessRestarter {
         // 标记路径是 root 可写的 /data/local/tmp 目录，和 realdevs.json 同源。
         StringBuilder cmd = new StringBuilder();
         cmd.append("mkdir -p ").append(Consts.ROOT_DIR).append(";");
-        cmd.append("date +%s%3N > ").append(Consts.ROOT_DIR).append('/')
-                .append(Consts.FLAG_RESCAN_REALDEVS).append(";");
+        if (rescan) {
+            cmd.append("date +%s%3N > ").append(Consts.ROOT_DIR).append('/')
+                    .append(Consts.FLAG_RESCAN_REALDEVS).append(";");
+        }
         cmd.append("for p in");
-        for (String pkg : allPackages()) cmd.append(' ').append(pkg);
+        for (String pkg : packages) cmd.append(' ').append(pkg);
         cmd.append("; do am force-stop $p; done;");
         cmd.append(" echo ").append(DONE);
 

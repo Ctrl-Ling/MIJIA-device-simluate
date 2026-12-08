@@ -9,11 +9,11 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.Toasts;
 
 /**
- * 原来挂在首页 ⋮ 的「更多开关」：8 个全局开关，一年改不了两次。
+ * 「更多开关」：8 个全局开关，一年改不了两次。
  *
- * <p>v474 从首页菜单挪到「体检与调试」页尾部——这一组本来就是排障/实验用的，
- * 和诊断探针、详细日志、导出诊断包是同一批人同一时刻才会动的东西。
- * 逻辑只留这一份，主界面和体检页都从这里进。
+ * <p>v475 起入口固定在底部「更多」tab 的逐行菜单里（体检与调试页也留了一份），
+ * 这一组本来就是排障/实验用的，和诊断探针、详细日志、导出诊断包是同一批人同一时刻才会动的东西。
+ * 逻辑只留这一份，各页面都从这里进。
  */
 public final class GlobalSwitches {
 
@@ -62,7 +62,7 @@ public final class GlobalSwitches {
                     // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
                     if (cfg.probesEnabled != oldProbes) {
                         Toasts.show(act, "诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭")
-                                + "，重启作用域后生效");
+                                + "，去底部「更多」重启小爱 / 米家后生效");
                     }
                     if (ok && onSaved != null) onSaved.run();
                 })

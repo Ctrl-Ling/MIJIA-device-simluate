@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:17:10 +08:00
+ * Last Modified At: 2026-12-08 19:45:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -94,6 +94,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
     private final List<String> fallbackModels = new ArrayList<>();
     private Adapter adapter;
     private boolean pickMode;
+    /** 底部浮条；挑型号的模态流程里为 null。*/
+    private BottomTabs tabs;
 
     /** 分类 / 子类 / 品牌都是多选：空集合 = 不限，集合内部是「或」。*/
     private final java.util.LinkedHashSet<String> selCats = new java.util.LinkedHashSet<>();
@@ -123,13 +125,42 @@ public class ModelLibraryActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), this::doExportSpecs);
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         UiBackend.ensure(this);
         pickMode = getIntent() != null && getIntent().getBooleanExtra(EXTRA_PICK_MODE, false);
 
         b = ActivityModelLibraryBinding.inflate(getLayoutInflater());
-        setContentView(b.getRoot());
+        if (pickMode) {
+            // 从编辑器进来挑型号是模态流程，不挂浮条，选完就回
+            setContentView(b.getRoot());
+        } else {
+            // v475：设备库也带底部四 tab 浮条；内容整块塞进 FrameLayout，浮条压在最上面
+            android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
+            wrap.addView(b.getRoot(), new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            View dock = LayoutInflater.from(this).inflate(R.layout.view_bottom_tabs, wrap, false);
+            float density = getResources().getDisplayMetrics().density;
+            android.widget.FrameLayout.LayoutParams dlp = new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(60 * density), Gravity.BOTTOM);
+            dlp.leftMargin = dlp.rightMargin = Math.round(14 * density);
+            dlp.bottomMargin = Math.round(8 * density);
+            wrap.addView(dock, dlp);
+            setContentView(wrap);
+            // 最后几行能滚到浮条上方；浮条下滑隐藏时也不会把内容截在半空
+            b.modelList.setClipToPadding(false);
+            b.modelList.setPadding(b.modelList.getPaddingLeft(), b.modelList.getPaddingTop(),
+                    b.modelList.getPaddingRight(), Math.round(80 * density));
+            BottomTabs tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_LIBRARY);
+            this.tabs = tabs;
+            tabs.bindHideOnScroll(b.modelList);
+        }
         adapter = new Adapter();
         b.modelList.setLayoutManager(new LinearLayoutManager(this));
         b.modelList.setAdapter(adapter);

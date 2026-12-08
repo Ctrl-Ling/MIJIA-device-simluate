@@ -1,6 +1,7 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-11-30 09:45:00 +08:00
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-08 19:45:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -19,6 +20,7 @@ import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -95,6 +97,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private static final String[] ALLOWED_SUFFIX = {"模式", "档位", "档", "级"};
 
     private LinearLayout mList;
+    /** 底部浮条；从别的 tab 回来时确保它是露出来的。*/
+    private BottomTabs tabs;
     private TextView mDiagText;
     /** v331：状态卡 / 诊断明细 / 别名与默认指令输入框，默认都收起。 */
     private boolean mStatusExpanded = false;
@@ -118,6 +122,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
         render(); // 回到页面就重画，喊话后切回来能看到最新记录
         mUi.postDelayed(mDiagPoll, 1500L); // 停留在本页时每 1.5s 刷新诊断区
     }
@@ -144,11 +149,26 @@ public class VoiceRulesActivity extends AppCompatActivity {
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(14);
-        mList.setPadding(pad, pad, pad, pad);
+        // 底部多留一截：最后几张卡能滚到浮条上方，不被浮条压住
+        mList.setPadding(pad, pad, pad, dp(88));
         mList.setLayoutParams(new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sv.addView(mList);
-        setContentView(sv);
+
+        // v475：语音指令表也带同一条底部浮条，点其它 tab 按 REORDER_TO_FRONT 回去
+        android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
+        wrap.addView(sv, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View dock = LayoutInflater.from(this).inflate(R.layout.view_bottom_tabs, wrap, false);
+        android.widget.FrameLayout.LayoutParams dlp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60), Gravity.BOTTOM);
+        dlp.leftMargin = dlp.rightMargin = dp(14);
+        dlp.bottomMargin = dp(8);
+        wrap.addView(dock, dlp);
+        setContentView(wrap);
+        BottomTabs tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_VOICE);
+        this.tabs = tabs;
+        tabs.bindHideOnScroll(sv);
 
         ArrayList<String> leftQ = savedInstanceState == null ? null
                 : savedInstanceState.getStringArrayList("import_queue");
@@ -1080,7 +1100,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         } else if (noHa > 0 && ok == 0) {
             verdict = "✗ 口令命中了，但小爱进程读不到 HA 配置（" + noHa + " 次「未配置 HA」）。"
                     + "本版已修复：VoiceBridge 改为走 Provider 读取 HA 地址。请覆盖安装后，"
-                    + "点一次「重启作用域」再测。";
+                    + "去底部「更多」点一次「重启小爱」再测。";
             color = C_WARN;
         } else if (ok > 0) {
             verdict = "✓ 已成功下发 HA " + ok + " 次。若设备没反应，去 HA 看实体状态和 HA 连接设置。";

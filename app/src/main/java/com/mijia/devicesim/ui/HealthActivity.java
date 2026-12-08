@@ -307,7 +307,7 @@ public class HealthActivity extends AppCompatActivity {
         if ("ha".equals(action)) {
             AlertDialog.Builder d = new AlertDialog.Builder(this)
                     .setTitle("HA 连接设置")
-                    .setMessage("回到主界面 → 右上角「⋯」→ HA 连接设置，可测试连接。")
+                    .setMessage("回到主界面 → 底部「更多」→ HA 连接设置，可测试连接。")
                     .setPositiveButton("回主界面", (dd, w) -> finish())
                     .setNegativeButton(android.R.string.cancel, null);
             d.show();
@@ -315,7 +315,9 @@ public class HealthActivity extends AppCompatActivity {
         }
         if ("voice".equals(action)) intent = new Intent(this, VoiceRulesActivity.class);
         else if ("debug".equals(action)) intent = new Intent(this, DebugActivity.class);
-        else if ("restart".equals(action) || action.startsWith("forward:")) intent = new Intent(this, MainActivity.class);
+        else if ("restart".equals(action)) intent = new Intent(this, MainActivity.class)
+                .putExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_MORE);
+        else if (action.startsWith("forward:")) intent = new Intent(this, MainActivity.class);
         if (intent != null) {
             intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
