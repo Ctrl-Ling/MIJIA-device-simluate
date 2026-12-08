@@ -1,5 +1,14 @@
 [
   {
+    "label": "v461",
+    "date": "2026-12-08",
+    "items": [
+      "haMap 的 caseMap 支持第 4 段「参数」：写成 `值=实体|服务||k=v`，一个枚举档位可以直接落到 select 的某个选项（select.select_option(option=智能)），不必再为每个模式造 switch",
+      "带参数段的项在别的档位命中时不发「关」——对 select 发不存在的 turn_off 会被 HA 拒绝，整条规则都会被跳过；读回改成拿实体状态与参数值整串比对，布尔状态不参与判定",
+      "除醛仪 Pro Max 的模式换成混合写法：智能、母婴走 select 选项，睡眠走独立 switch，睡眠不再被绑到集成的「强效」；参数段抽成 logic/CaseParams 补 5 例单测（总 101 例）"
+    ]
+  },
+  {
     "label": "v460",
     "date": "2026-12-08",
     "items": [

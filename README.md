@@ -243,6 +243,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v461 | `caseMap` 支持参数段（`值=实体|服务||k=v`）：枚举档位可直接落到 select 选项，带参数的项不发关、读回按状态整串比对。除醛仪模式改为「智能/母婴走 select + 睡眠走 switch」；`logic/CaseParams` + 5 例单测 |
 | v460 | HA 映射支持 `select`/`input_select`（新版集成的「工作模式」下拉）：生成 `enumMap + select.select_option`，选项带后缀也能认、但落 HA 原串；对不上的按顺序推断并标「需确认」，数量不一致的（如「设备位置」）不生成。除醛仪 Pro Max 按新实体重写（电源/童锁带区域前缀、模式改 select） |
 | v459 | 首页状态卡改成活的：前台 3 秒对账 + 窗口聚焦即刷；重启小爱/米家后立刻改口「已重启，打开即生效」，米家重新上报后自动恢复；状态文本抽 `composeStatusText()`，只变才贴 |
 | v458 | 场景「当…」条件项：按设备自身 spec 生成属性/事件条件项进条件页（结构同触发项），sc_id 另起 100 万号段；号段分配抽成 `logic/TcaSeq`，自检 19 → 24 项；依据 11.11.501 原版 APK 取证（`OooOOoo` 白名单 = {101,103,104,108}，只作用于仓库自组列表） |

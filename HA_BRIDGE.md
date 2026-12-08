@@ -87,16 +87,28 @@ HA 的锁服务 `lock.lock` / `lock.unlock` **不带参数**，状态又只有 `
 - 编辑页「从 HA 选实体」选到 `select.*` 时能自动生成：选项名与米家枚举名对得上就直接用 HA 原串；一个都对不上但数量一致时按顺序推断并标「需确认」；数量也不一致的（如「设备位置」这种选择器）不生成候选；
 - `input_select.*` 同理，服务名自动用 `input_select.select_option`。
 
-除醛仪 Pro Max 完整一份（电源、档位、净化、浓度、超标、童锁）：
+**混合模式：一部分档位走 select 选项、一部分走独立 switch。** 有些集成只把部分模式做成 select（如「智能/强效/母婴」），米家那边还有一档「睡眠」没有对应选项，用户在 HA 里另建了一个 switch 表示它。这时给 caseMap 的每一项加第 4 段「参数」，让没有 on/off 语义的实体也能按档位下发：
 
 ```json
-[{"prop":"2:1","entity":"switch.<区域>_zhi_neng_chu_quan_yi_pro_max_dian_yuan","on":"switch.turn_on","off":"switch.turn_off"},
- {"prop":"2:4","entity":"select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi","enumMap":"0:智能,3:睡眠,5:母婴","numService":"select.select_option","numAttr":"option"},
+{"prop":"2:4","entity":"select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi",
+ "caseMap":"0=select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi|select.select_option||option=智能,3=switch.zhi_neng_chu_quan_yi_pro_max_shui_mian_mo_shi,5=select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi|select.select_option||option=母婴"}
+```
+
+- 第 4 段格式 `k=v&k2=v2`，会原样合并进下发的 payload；
+- 带参数段的项在别的档位命中时**不发关**（select 没有 turn_off，发了会被 HA 拒绝），只发命中那项；
+- 读回：带参数段的项拿实体状态与该参数值**整串比**（select 的 state 就是选项名），不带参数的项仍按 on/off 判定；布尔状态不参与参数比对；
+- 读回时间戳取命中的那一项，不是规则的主实体。
+
+除醛仪 Pro Max 完整一份（电源、模式混合、档位、净化、浓度、超标、童锁）：
+
+```json
+[{"prop":"2:1","entity":"switch.zhi_neng_chu_quan_yi_pro_max_dian_yuan","on":"switch.turn_on","off":"switch.turn_off"},
+ {"prop":"2:4","entity":"select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi","caseMap":"0=select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi|select.select_option||option=智能,3=switch.zhi_neng_chu_quan_yi_pro_max_shui_mian_mo_shi,5=select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi|select.select_option||option=母婴"},
  {"prop":"2:5","entity":"number.zhi_neng_chu_quan_yi_pro_max_qiang_xiao_dang_wei","numService":"number.set_value","numAttr":"value","numOffset":2},
- {"prop":"2:6","entity":"fan.<区域>_zhi_neng_chu_quan_yi_pro_max_qiang_xiao_jing_hua","on":"fan.turn_on","off":"fan.turn_off"},
+ {"prop":"2:6","entity":"fan.zhi_neng_chu_quan_yi_pro_max_qiang_xiao_jing_hua","on":"fan.turn_on","off":"fan.turn_off"},
  {"prop":"3:4","entity":"sensor.zhi_neng_chu_quan_yi_pro_max_jia_quan_nong_du"},
  {"prop":"6:1","entity":"binary_sensor.zhi_neng_chu_quan_yi_pro_max_jia_quan_chao_biao","enumMap":"0:false,1:true"},
- {"prop":"8:1","entity":"switch.<区域>_zhi_neng_chu_quan_yi_pro_max_tong_suo","on":"switch.turn_on","off":"switch.turn_off"}]
+ {"prop":"8:1","entity":"switch.zhi_neng_chu_quan_yi_pro_max_tong_suo","on":"switch.turn_on","off":"switch.turn_off"}]
 ```
 
 留空的字段会自动清除，点「清空映射」可一键移除整条规则。`sim_devices_example.json`（灯 + 插座两台示例）是可以直接导入的 haMap 格式样例。旧版 `haEntityId` / `haProp` / `haOn` 等单映射键仍兼容读取，但新增配置请统一用 haMap 数组。

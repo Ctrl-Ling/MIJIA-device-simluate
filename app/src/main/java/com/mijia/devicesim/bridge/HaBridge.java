@@ -140,6 +140,8 @@ public final class HaBridge {
         String entity = "";
         String on = "";
         String off = "";
+        /** 第 4 段：下发参数（k=v&k2=v2）。select 这类没有 on/off 的实体靠它下发选项。*/
+        String params = "";
     }
 
     /** 解析 caseMap 字符串；格式 "值=实体[|开服务][|关服务],..."。*/
@@ -155,6 +157,7 @@ public final class HaBridge {
             c.entity = parts.length > 0 ? parts[0].trim() : "";
             c.on = parts.length > 1 ? parts[1].trim() : "";
             c.off = parts.length > 2 ? parts[2].trim() : "";
+            c.params = parts.length > 3 ? parts[3].trim() : "";
             if (!c.miValue.isEmpty() && !c.entity.isEmpty()) out.add(c);
         }
         return out;
@@ -711,8 +714,15 @@ public final class HaBridge {
                                 JSONObject cs = byId.get(c.entity);
                                 if (cs == null) continue;
                                 Object cv = valueFromState(cs, "");
-                                Boolean b = asBoolean(cv);
-                                if (b != null && b) {
+                                boolean onCase;
+                                if (com.mijia.devicesim.logic.CaseParams.has(c.params)) {
+                                    // select 这类：状态就是当前选项字符串，和参数段里的选项名比
+                                    onCase = com.mijia.devicesim.logic.CaseParams.match(c.params, cv);
+                                } else {
+                                    Boolean b = asBoolean(cv);
+                                    onCase = b != null && b;
+                                }
+                                if (onCase) {
                                     try { miVal = Integer.valueOf(c.miValue); } catch (Exception ignored) { }
                                     hitState = cs;   // v420/P2：时间戳取命中的 case 实体，不是规则主实体
                                     break;
@@ -1115,6 +1125,9 @@ public final class HaBridge {
 
     /** caseMap 单项下发：开/关服务缺省时按实体 domain 自动拼。*/
     private static void postCase(Case c, boolean on, Context ctx, String did, String model, String key) {
+        // 带参数段的 case 是 select 这类「无开关语义」的实体：别的档位命中时不发关，
+        // 否则会对 select 发一条不存在的 select.turn_off，HA 直接报 400。
+        if (!on && com.mijia.devicesim.logic.CaseParams.has(c.params)) return;
         String service = on ? c.on : c.off;
         if (service == null || service.trim().isEmpty()) {
             service = domainOf(c.entity) + (on ? ".turn_on" : ".turn_off");
@@ -1122,6 +1135,10 @@ public final class HaBridge {
         JSONObject payload = new JSONObject();
         try {
             payload.put("entity_id", c.entity.trim());
+            for (java.util.Map.Entry<String, String> e
+                    : com.mijia.devicesim.logic.CaseParams.parse(c.params).entrySet()) {
+                payload.put(e.getKey(), e.getValue());
+            }
         } catch (Throwable ignored) {
             return;
         }
