@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-07 21:05:00 +08:00
+-->
+<!-- Spinner 收起时显示的那一行：去掉系统默认的内边距和字号，跟模块的玻璃输入格对齐。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="38dp"
+    android:gravity="center_vertical"
+    android:paddingStart="14dp"
+    android:paddingEnd="10dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp"
+    android:textSize="13sp"
+    android:textColor="@color/ink"
+    android:singleLine="true"
+    android:ellipsize="end" />

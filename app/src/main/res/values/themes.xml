@@ -142,8 +142,5 @@
     </style>
 
     <!-- 危险操作药丸：删除，字色走红 -->
-    <style name="Widget.MijiaSim.Button.Danger" parent="Widget.MijiaSim.Button.Pill">
-        <item name="android:textColor">@color/call_set</item>
-    </style>
 
 </resources>

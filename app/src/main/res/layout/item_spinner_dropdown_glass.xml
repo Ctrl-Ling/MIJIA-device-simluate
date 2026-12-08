@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-07 21:05:00 +08:00
+-->
+<!-- Spinner 展开后的每一项：白底、13sp 墨色、整行可点，跟模块三点菜单同一套观感。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="44dp"
+    android:gravity="center_vertical"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp"
+    android:textSize="13sp"
+    android:textColor="@color/ink"
+    android:singleLine="true"
+    android:ellipsize="end"
+    android:background="?android:attr/selectableItemBackground" />

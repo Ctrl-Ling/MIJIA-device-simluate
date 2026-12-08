@@ -18,5 +18,14 @@
     "entity": "climate.bedroom",
     "attr": "hvac_mode",
     "enumMap": "2:cool,3:dry,4:fan_only,5:heat,6:auto"
+  },
+  {
+    "prop": "2:6",
+    "entity": "fan.living_room",
+    "attr": "percentage",
+    "numService": "fan.set_percentage",
+    "numAttr": "percentage",
+    "enumMap": "1:14,2:29,3:43,4:57,5:71,6:86,7:100",
+    "enumRound": "true"
   }
 ]

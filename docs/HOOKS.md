@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-11 21:23:42 +08:00
+  Last Modified At: 2026-12-08 09:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -185,3 +185,93 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 界面「实时调试」页按 FAIL → SKIP → OK 排序显示。
 任何一处注入异常都在自己的 try/catch 里吃掉（`Log.e`），绝不冒到米家；
 挂不上的类一律保留真实行为，不影响真机设备。
+
+## 附：模块侧 hook 类索引（v455）
+
+上面各节记的是「米家侧被钩的点和形状」，这一节是「模块自己有哪些 hook 类、各自管什么」，
+按职责分组，方便按功能找代码。类名都在 `app/src/main/java/com/mijia/devicesim/hook/`。
+
+### 入口与调度（9）
+
+- **XposedEntry** — 模块入口（`assets/xposed_init` 里写的就是这个类）
+- **HookRegistry** — 钩子点调度（plan Phase 6「版本自适应」的实现处）
+- **HookScout** — 侦察兵：盯住米家把类加载进来的那一刻，只做「发现」，不做「挂载」
+- **HookSniper** — 狙击手：把一个「目标」解析成真的 Method 并挂上，且能说清楚是靠什么命中的
+- **HookUtil** — 所有钩子动作的安全壳：任何一步失败都只记一条报告，绝不把异常抛回米家
+- **SimContextHolder** — 拿米家的 Application Context
+- **XposedFieldSetter** — 字段写入的类型对齐层
+- **PageDevice** — 「现在这个页面上，用户看的是哪台模拟设备」
+- **CloudSyncGuard** — 抗检测 / 防云端覆盖（plan Phase 6 的「云同步隔离」）
+
+### 设备列表与家/房间（8）
+
+- **DeviceListHook** — 设备列表注入（plan Phase 3）。两条路一起走，缺一条首页就不显示：
+- **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入
+- **NormalRoomDeviceHook** — 首页房间 tab（feature.vm 这一套）的设备列表注入
+- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点
+- **RoomDidsHook** — 房间 / 家庭设备 did 名单补假设备
+- **HomeAutoScanHook** — 自动抓取「账号里所有家庭」的 did 归属（v349）
+- **DeviceRemovalHook** — 米家侧删除/解绑反向同步（官方语义：删除 = 云端解绑，关联自动化失效）
+- **DeviceBeanFactory** — 用反射造米家自己的设备对象。两个产物：
+
+### 扫描页与添加流程（4）
+
+- **ScanPageHook** — 「设备已重置 → 扫描中…」这一页（`RescanWifiV2Activity`）的注入
+- **BleScanPageHook** — 蓝牙型号的「设备已重置 → 扫描设备」页（`ScanChooseBluetoothDeviceV2`）注入
+- **AddFlowHook** — 「添加设备 → 扫描」这一步的注入（plan Phase 3 里驱动原生添加动画的那条路）
+- **AddShortCircuit** — 「完成添加」短路：假设备被点开时不进入米家的真实配网，而是就地落成正式设备
+
+### 控制面板与 spec（10）
+
+- **SpecPanelHook** — 控制面板可交互（plan Phase 4 的核心）
+- **HostApiPanelHook** — 设备详情页的数据层：插件 Host API（`XmPluginHostApi`）这一层
+- **CardPropSyncHook** — 首页卡片快捷按钮 ↔ 详情页面板：双向同步
+- **CardMoreActionHook** — 设备卡片「更多操作」：恢复米家原链路，只做观测（v134）
+- **SpecCardReadStub** — spec 卡片属性读的本地应答层：`DeviceCardApi.OooOO0o(...)`
+- **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
+- **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）
+- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上
+- **RnPropInfoHook** — RN 详情页初始状态：用状态机的值重写 `Device.doGetConstants` 里的 `propInfo`
+- **RnSpecHook** — RN 插件页（`PluginRNActivity`）的数据闸口：`MIOTSpec` 这个 NativeModule
+
+### RN 插件页云端应答（2）
+
+- **RnCloudStub** — RN 插件页的「云端应答」层：`MIOTService.callSmartHomeAPI(path, params, callback)`
+- **RnDeviceCallStub** — RN 插件页的 JSI 应答层：`MIOTDeviceModuleCore.callMethodFromCloud / callMethodFromLocal`
+
+### 本地自动化场景（11）
+
+- **LocalSceneStore** — 「本地才有」的自动化场景登记表
+- **SceneListLocalHook** — 让「只在本地成立」的自动化出现在米家「智能」tab 列表里（623 重写版，v134）
+- **SceneMenuLocalHook** — 智能 tab 长按「本地自动化」也弹出重命名 / 复制 / 删除三个按钮（623 版）
+- **ScenePickerListHook** — 自动化选设备页：把启用中的模拟设备真正塞进列表（v148）
+- **SceneDetailGuard** — 本地模拟自动化不去拉云端详情 —— 保住「智能」tab 的长按多选
+- **SceneDeviceStateHook** — 自动化编辑页「不在当前家庭 / 部分功能已失效 / 创建点不了」的根修复（v133）
+- **SceneConfigHook** — 自动化触发条件的「设备必须有场景配置」补丁
+- **SceneValidationHook** — 自动化编辑页校验码清零（v133）
+- **SceneCreateLocalHook** — 11.10.623 的「创建自动化 → 保存失败」就地成功（v134）
+- **SceneTcaDataHook** — 触发能力列表（TCA）的补数据层
+- **SceneTcaSeedHook** — 11.10.623 版「可触发能力列表」的补数据层（TCA）
+
+### 门锁与 BLE（6）
+
+- **LockBleSimStub** — 假门锁的「虚拟蓝牙外设」应答层（只对启用中的模拟设备生效）
+- **LockPasswordBypass** — 门锁「验证安全密码」UI 层绕过（仅模拟设备）
+- **DevicePinVerifyBypass** — 门锁模拟设备「验证安全密码」**判断层**绕过（只碰模拟 did）
+- **SecurityPasswordBypass** — 米家账号级「验证安全密码」弹窗绕过（仅模拟设备场景）
+- **BleConnectStub** — 假设备的「本地蓝牙已连接」应答层（门锁这类要直连 BLE 的插件页）
+- **BleGatewayStub** — 蓝牙网关「已连接」应答层：让走网关的假设备（子擎存在传感器、人体传感器 2……）
+
+### HA 同步与小爱（3）
+
+- **HaSyncWatchdog** — 「同步 HA 设备状态」跨进程请求的落地端（跑在米家进程）
+- **HaUiSyncTrigger** — v361：HA 数据「主动刷新」的页面触发层
+- **XiaoaiTextHook** — 小爱同学（手机端）语音文本捕获 PoC
+
+### 探针（诊断页用）（4）
+
+- **ActivationProbe** — 激活探针
+- **HostApiProbe** — 详情页读属性到底走了哪条 Java 通道？
+- **RnBridgeProbe** — 设备详情页是 RN 插件页（`PluginRNActivity`，跑在 `:plugin0`）
+- **RnProviderProbe** — RN 插件的「Provider」层打点：JS 通过 `MIOTBaseJavaModule.getProvider(Class)。
+

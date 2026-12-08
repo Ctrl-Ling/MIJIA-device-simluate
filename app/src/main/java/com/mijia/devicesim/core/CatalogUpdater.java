@@ -88,7 +88,9 @@ public final class CatalogUpdater {
         try {
             ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                     .putString(KEY_ORIGIN, origin == null ? "" : origin).apply();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            // v452：写 prefs 静默失败＝界面上那句「目录来自哪儿」永远不更新，至少留条日志
+            Log.w("记录目录来源失败：" + t);
         }
     }
 
@@ -291,7 +293,8 @@ public final class CatalogUpdater {
         try {
             ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                     .putBoolean(KEY_CHECK_ON_START, on).apply();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w("保存「启动时检查」开关失败：" + t);
         }
     }
 
@@ -320,7 +323,8 @@ public final class CatalogUpdater {
                     .putLong(KEY_REMOTE_TS, remoteTs)
                     .putLong(KEY_CHECK_AT, System.currentTimeMillis())
                     .apply();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w("记录上次检查时间失败：" + t);
         }
     }
 

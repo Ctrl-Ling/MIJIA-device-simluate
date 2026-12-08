@@ -265,6 +265,21 @@ public final class ScanPageHook {
      * 同一型号永远复用同一张 ScanResult（同一个 SSID/BSSID 实例），换型号也只是切到另一张，
      * 绝不把上一张的身份丢掉 —— 身份一变，旧卡就变成列表里清不掉的重复卡。
      */
+    /** 造一个 ScanResult：高版本直连构造器，低版本反射兜底；造不出来返回 null，调用方跳过伪造。*/
+    private static ScanResult newScanResult() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            return new ScanResult();
+        }
+        try {
+            java.lang.reflect.Constructor<ScanResult> c = ScanResult.class.getDeclaredConstructor();
+            c.setAccessible(true);
+            return c.newInstance();
+        } catch (Throwable t) {
+            Log.w("低版本无法构造 ScanResult，跳过扫描页伪造：" + t);
+            return null;
+        }
+    }
+
     private static ScanResult fakeFor(String model, Object activity) {
         ScanResult stable = sFakeByModel.get(model);
         if (stable != null) {
@@ -274,7 +289,10 @@ public final class ScanPageHook {
         }
         RequestedModel.Record rec = RequestedModel.get();
         String mac = (rec != null && model.equals(rec.model)) ? rec.device.mac : SimDevice.newMac();
-        ScanResult sr = new ScanResult();
+        // API 30 起这个无参构造器才对第三方标注可用；Android 9/10 上直接 new 会 NoSuchMethodError，
+        // 被外层 catch 吞掉后表现就是「扫描页看不到模拟设备」，所以低版本走反射兜底。
+        ScanResult sr = newScanResult();
+        if (sr == null) return null;
         sr.SSID = ssidFor(model, mac);
         sr.BSSID = mac.toLowerCase(Locale.ROOT);
         sr.capabilities = "[WPA2-PSK-CCMP][ESS]";
@@ -378,6 +396,7 @@ public final class ScanPageHook {
                 String model = readModel(ctx);
                 if (model.isEmpty()) return;
                 ScanResult fake = fakeFor(model, ctx);
+                if (fake == null) return;
                 appendItem(adapter, fake);
                 List<Object> one = new ArrayList<>(1);
                 one.add(adapter);

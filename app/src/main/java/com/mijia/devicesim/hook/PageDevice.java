@@ -81,7 +81,7 @@ final class PageDevice {
     /** 卡片页 / 插件页优先，其次是拿到焦点的页面。*/
     private static int scoreOf(Activity act, Object record) {
         int score = 0;
-        String name = act.getClass().getSimpleName().toLowerCase();
+        String name = act.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
         if (name.contains("card")) score += 4;
         if (name.contains("plugin") || name.contains("rn")) score += 3;
         Object focused = HookUtil.readFieldQuiet(record, "focused");

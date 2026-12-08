@@ -7,6 +7,7 @@ package com.mijia.devicesim.ui;
 
 import com.mijia.devicesim.core.Toasts;
 
+import android.annotation.SuppressLint;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -979,6 +980,7 @@ public class ModelLibraryActivity extends AppCompatActivity {
      * 首字母归类：# / A-Z。中文用 ICU 的 Han-Latin 转拼音取首字母（小米 → x → X），
      * 转不出来的（生僻字、表情）统统归到 #，总比整条导览条错位强。
      */
+    @SuppressLint("NewApi")   // android.icu.text 自 API 24 可用，且包在 try 里
     private static char sectionOf(String name) {
         if (name == null || name.isEmpty()) return '#';
         char c = name.charAt(0);

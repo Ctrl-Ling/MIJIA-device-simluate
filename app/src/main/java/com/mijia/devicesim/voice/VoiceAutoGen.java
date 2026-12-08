@@ -67,13 +67,13 @@ public final class VoiceAutoGen {
 
     /** 整机跳过：门锁类。*/
     private static boolean skipDevice(String name) {
-        return name != null && (name.contains("门锁") || name.toLowerCase().contains("lock"));
+        return name != null && (name.contains("门锁") || name.toLowerCase(java.util.Locale.ROOT).contains("lock"));
     }
 
     /** 属性跳过：童锁等。*/
     private static boolean skipEntity(String entity) {
         if (entity == null) return true;
-        String e = entity.toLowerCase();
+        String e = entity.toLowerCase(java.util.Locale.ROOT);
         return e.contains("tong_suo") || e.contains("child_lock");
     }
 
@@ -136,7 +136,7 @@ public final class VoiceAutoGen {
 
     /** 电源/开关类实体的功能名（用于区分「打开除醛仪」和「打开除醛仪强效净化」）。*/
     private static boolean isPower(String entity, String label) {
-        String e = entity == null ? "" : entity.toLowerCase();
+        String e = entity == null ? "" : entity.toLowerCase(java.util.Locale.ROOT);
         String l = label == null ? "" : label;
         return l.contains("电源") || e.contains("power") || e.contains("dian_yuan");
     }
@@ -598,7 +598,7 @@ public final class VoiceAutoGen {
         String em = r.optString("enumMap", "");
         String svc = r.optString("numService", "");
         String attr = r.optString("numAttr", "");
-        boolean fanAttr = attr.toLowerCase().contains("fan");
+        boolean fanAttr = attr.toLowerCase(java.util.Locale.ROOT).contains("fan");
         if (!em.isEmpty() && !svc.isEmpty()) {
             String[] items = em.split(",");
             for (String item : items) {
@@ -650,7 +650,7 @@ public final class VoiceAutoGen {
     private static String haNameOf(String entity) {
         if (MODE_CN.containsKey(entity)) return MODE_CN.get(entity);
         if (entity == null) return "";
-        String e = entity.toLowerCase();
+        String e = entity.toLowerCase(java.util.Locale.ROOT);
         for (String[] w : ENTITY_WORDS) {
             if (e.contains(w[0])) return w[1];
         }

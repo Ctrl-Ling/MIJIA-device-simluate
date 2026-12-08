@@ -86,7 +86,7 @@ public final class RnDeviceCallStub {
                 // v409：归属判定替代纯语法判定，避免 10 位 9 开头的真设备被本地应答成 0。
                 if (!Devices.isOwnDid(did) || method == null) return;
 
-                String lower = method.toLowerCase();
+                String lower = method.toLowerCase(java.util.Locale.ROOT);
 
                 // 夺舍转发：写属性 / 动作类方法若配了转发目标，把 did 与 params 改成真设备后
                 // 放行原方法，让米家走云端下发到真设备（这类方法本地应答会吞掉下发，故必须放行）。
