@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 19:45:00 +08:00
+ * Last Modified At: 2026-12-08 20:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -142,13 +142,30 @@ public class ModelLibraryActivity extends AppCompatActivity {
             setContentView(b.getRoot());
         } else {
             // v475：设备库也带底部四 tab 浮条；内容整块塞进 FrameLayout，浮条压在最上面
+            // v480：内容再包一层 TabSwipeLayout，左右滑就切相邻 tab，浮条不跟着动
             android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
-            wrap.addView(b.getRoot(), new android.widget.FrameLayout.LayoutParams(
+            TabSwipeLayout swipe = new TabSwipeLayout(this);
+            swipe.addView(b.getRoot(), new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            swipe.setListener(new TabSwipeLayout.Listener() {
+                @Override
+                public void onSwipeLeft() {
+                    BottomTabs.switchTo(ModelLibraryActivity.this,
+                            BottomTabs.TAB_LIBRARY, BottomTabs.TAB_VOICE);
+                }
+
+                @Override
+                public void onSwipeRight() {
+                    BottomTabs.switchTo(ModelLibraryActivity.this,
+                            BottomTabs.TAB_LIBRARY, BottomTabs.TAB_DEVICES);
+                }
+            });
+            wrap.addView(swipe, new android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             View dock = LayoutInflater.from(this).inflate(R.layout.view_bottom_tabs, wrap, false);
             float density = getResources().getDisplayMetrics().density;
             android.widget.FrameLayout.LayoutParams dlp = new android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(60 * density), Gravity.BOTTOM);
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.round(BottomTabs.DOCK_HEIGHT_DP * density), Gravity.BOTTOM);
             dlp.leftMargin = dlp.rightMargin = Math.round(14 * density);
             dlp.bottomMargin = Math.round(8 * density);
             wrap.addView(dock, dlp);

@@ -2,148 +2,166 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 19:41:00 +08:00
+  Last Modified At: 2026-12-08 20:35:00 +08:00
 -->
 <!--
-  底部四 tab 浮条（v475）：模拟设备 / 设备库 / 语音指令表 / 更多。
-  外观参考液态玻璃：外层一颗 26dp 圆角半透白长胶囊，选中项再托起一颗更亮的小胶囊；
-  图标全部线性、选中染米家主题绿。点击与滚动收放在 ui/BottomTabs 里统一接管，
-  这里只负责长相，谁包含它就把谁的内容底部留出 ~78dp 的让位。
+  底部四 tab 浮条（v480）：
+  · 外层一整块液态玻璃：多层半透明白 + 顶部镜面高光 + 底部内阴影 + 细描边；
+  · 里面只有一枚会滑动的「选中胶囊」tab_indicator，从当前项丝滑滑到目标项（带一点过冲）；
+  · 四个 tab 自身背景透明，只负责图标 / 文字与点击；选中时图标做一次弹起吸附。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tab_dock"
     android:layout_width="match_parent"
-    android:layout_height="60dp"
+    android:layout_height="62dp"
     android:background="@drawable/bg_tab_dock"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:elevation="12dp"
-    android:orientation="horizontal"
     android:padding="5dp">
 
-    <LinearLayout
-        android:id="@+id/tab_item_devices"
+    <!-- 滑动胶囊：位置和宽度由 BottomTabs 按四个 item 的实际边界算，别在 XML 里写死 -->
+    <View
+        android:id="@+id/tab_indicator"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/bg_tab_item"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical">
-
-        <ImageView
-            android:id="@+id/tab_icon_devices"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="@null"
-            android:duplicateParentState="true"
-            android:src="@drawable/ic_tab_devices"
-            android:tint="@color/tab_item_color" />
-
-        <TextView
-            android:id="@+id/tab_label_devices"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:duplicateParentState="true"
-            android:includeFontPadding="false"
-            android:text="模拟设备"
-            android:textColor="@color/tab_item_color"
-            android:textSize="10sp" />
-    </LinearLayout>
+        android:background="@drawable/bg_tab_indicator" />
 
     <LinearLayout
-        android:id="@+id/tab_item_library"
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/bg_tab_item"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical">
+        android:orientation="horizontal">
 
-        <ImageView
-            android:id="@+id/tab_icon_library"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="@null"
-            android:duplicateParentState="true"
-            android:src="@drawable/ic_tab_library"
-            android:tint="@color/tab_item_color" />
+        <LinearLayout
+            android:id="@+id/tab_item_devices"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:clipChildren="false"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tab_label_library"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:duplicateParentState="true"
-            android:includeFontPadding="false"
-            android:text="设备库"
-            android:textColor="@color/tab_item_color"
-            android:textSize="10sp" />
+            <ImageView
+                android:id="@+id/tab_icon_devices"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:duplicateParentState="true"
+                android:src="@drawable/ic_tab_devices"
+                android:tint="@color/tab_item_color" />
+
+            <TextView
+                android:id="@+id/tab_label_devices"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:duplicateParentState="true"
+                android:includeFontPadding="false"
+                android:text="模拟设备"
+                android:textColor="@color/tab_item_color"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tab_item_library"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:clipChildren="false"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/tab_icon_library"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:duplicateParentState="true"
+                android:src="@drawable/ic_tab_library"
+                android:tint="@color/tab_item_color" />
+
+            <TextView
+                android:id="@+id/tab_label_library"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:duplicateParentState="true"
+                android:includeFontPadding="false"
+                android:text="设备库"
+                android:textColor="@color/tab_item_color"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tab_item_voice"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:clipChildren="false"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/tab_icon_voice"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:duplicateParentState="true"
+                android:src="@drawable/ic_tab_voice"
+                android:tint="@color/tab_item_color" />
+
+            <TextView
+                android:id="@+id/tab_label_voice"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:duplicateParentState="true"
+                android:includeFontPadding="false"
+                android:text="语音指令表"
+                android:textColor="@color/tab_item_color"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tab_item_more"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:clipChildren="false"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/tab_icon_more"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:contentDescription="@null"
+                android:duplicateParentState="true"
+                android:src="@drawable/ic_tab_more"
+                android:tint="@color/tab_item_color" />
+
+            <TextView
+                android:id="@+id/tab_label_more"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:duplicateParentState="true"
+                android:includeFontPadding="false"
+                android:text="更多"
+                android:textColor="@color/tab_item_color"
+                android:textSize="10sp" />
+        </LinearLayout>
     </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/tab_item_voice"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/bg_tab_item"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical">
-
-        <ImageView
-            android:id="@+id/tab_icon_voice"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="@null"
-            android:duplicateParentState="true"
-            android:src="@drawable/ic_tab_voice"
-            android:tint="@color/tab_item_color" />
-
-        <TextView
-            android:id="@+id/tab_label_voice"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:duplicateParentState="true"
-            android:includeFontPadding="false"
-            android:text="语音指令表"
-            android:textColor="@color/tab_item_color"
-            android:textSize="10sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/tab_item_more"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/bg_tab_item"
-        android:clickable="true"
-        android:focusable="true"
-        android:gravity="center"
-        android:orientation="vertical">
-
-        <ImageView
-            android:id="@+id/tab_icon_more"
-            android:layout_width="22dp"
-            android:layout_height="22dp"
-            android:contentDescription="@null"
-            android:duplicateParentState="true"
-            android:src="@drawable/ic_tab_more"
-            android:tint="@color/tab_item_color" />
-
-        <TextView
-            android:id="@+id/tab_label_more"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:duplicateParentState="true"
-            android:includeFontPadding="false"
-            android:text="更多"
-            android:textColor="@color/tab_item_color"
-            android:textSize="10sp" />
-    </LinearLayout>
-</LinearLayout>
+</FrameLayout>

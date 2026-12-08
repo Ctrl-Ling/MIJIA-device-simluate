@@ -1,7 +1,7 @@
 /*
  * Author: WorkBuddy
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 19:45:00 +08:00
+ * Last Modified At: 2026-12-08 20:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -156,12 +156,29 @@ public class VoiceRulesActivity extends AppCompatActivity {
         sv.addView(mList);
 
         // v475：语音指令表也带同一条底部浮条，点其它 tab 按 REORDER_TO_FRONT 回去
+        // v480：内容再包一层 TabSwipeLayout，左右滑切相邻 tab，浮条不跟着动
         android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
-        wrap.addView(sv, new android.widget.FrameLayout.LayoutParams(
+        TabSwipeLayout swipe = new TabSwipeLayout(this);
+        swipe.addView(sv, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        swipe.setListener(new TabSwipeLayout.Listener() {
+            @Override
+            public void onSwipeLeft() {
+                BottomTabs.switchTo(VoiceRulesActivity.this,
+                        BottomTabs.TAB_VOICE, BottomTabs.TAB_MORE);
+            }
+
+            @Override
+            public void onSwipeRight() {
+                BottomTabs.switchTo(VoiceRulesActivity.this,
+                        BottomTabs.TAB_VOICE, BottomTabs.TAB_LIBRARY);
+            }
+        });
+        wrap.addView(swipe, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         View dock = LayoutInflater.from(this).inflate(R.layout.view_bottom_tabs, wrap, false);
         android.widget.FrameLayout.LayoutParams dlp = new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60), Gravity.BOTTOM);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(BottomTabs.DOCK_HEIGHT_DP), Gravity.BOTTOM);
         dlp.leftMargin = dlp.rightMargin = dp(14);
         dlp.bottomMargin = dp(8);
         wrap.addView(dock, dlp);

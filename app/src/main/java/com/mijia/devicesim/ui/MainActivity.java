@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 19:45:00 +08:00
+ * Last Modified At: 2026-12-08 20:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -29,9 +29,11 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -168,10 +170,38 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         b = ActivityMainBinding.inflate(getLayoutInflater());
-        setContentView(b.getRoot());
+
+        // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
+        // 浮条先从根里摘出来，留在外层不跟着滑：四页共用同一条，滑动时它应该纹丝不动
+        final View dock = b.bottomTabs.getRoot();
+        final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
+        ((ViewGroup) dock.getParent()).removeView(dock);
+        TabSwipeLayout swipe = new TabSwipeLayout(this);
+        swipe.addView(b.getRoot(), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        swipe.setListener(new TabSwipeLayout.Listener() {
+            @Override
+            public void onSwipeLeft() {
+                if (tabs != null && tabs.currentTab() == BottomTabs.TAB_DEVICES) {
+                    onTabSelected(BottomTabs.TAB_LIBRARY);
+                }
+            }
+
+            @Override
+            public void onSwipeRight() {
+                if (tabs != null && tabs.currentTab() == BottomTabs.TAB_MORE) {
+                    onTabSelected(BottomTabs.TAB_VOICE);
+                }
+            }
+        });
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(swipe, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        shell.addView(dock, dockLp);
+        setContentView(shell);
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
-        tabs = BottomTabs.attach(this, b.bottomTabs.getRoot(), BottomTabs.TAB_DEVICES);
+        tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
         bindListAndGestures();
         bindActions();
         applyTabIntent(getIntent());
@@ -196,29 +226,65 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private void applyTabIntent(Intent intent) {
         int tab = intent == null ? BottomTabs.TAB_DEVICES
                 : intent.getIntExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_DEVICES);
-        showPage(tab);
+        showPage(tab, false);
     }
 
-    /** 本页只有两页可切：模拟设备、更多；其余 tab 交给 {@link #onTabSelected}。*/
-    private void showPage(int tab) {
+    /**
+     * 两页之间切换。animate=true 时新页从侧边滑入、旧页反向退一小段并淡出，
+     * 跟跨页面的左右滑动过渡同一套方向感（序号大 = 往左切）。
+     */
+    private void showPage(int tab, boolean animate) {
         if (tabs == null) return;
-        int t = tab == BottomTabs.TAB_MORE ? BottomTabs.TAB_MORE : BottomTabs.TAB_DEVICES;
-        b.pageDevices.setVisibility(t == BottomTabs.TAB_DEVICES ? View.VISIBLE : View.GONE);
-        b.pageMore.setVisibility(t == BottomTabs.TAB_MORE ? View.VISIBLE : View.GONE);
+        final int t = tab == BottomTabs.TAB_MORE ? BottomTabs.TAB_MORE : BottomTabs.TAB_DEVICES;
+        final int old = tabs.currentTab();
+        final View in = t == BottomTabs.TAB_DEVICES ? b.pageDevices : b.pageMore;
+        final View out = t == BottomTabs.TAB_DEVICES ? b.pageMore : b.pageDevices;
+        if (old == t && in.getVisibility() == View.VISIBLE) {
+            tabs.select(t);
+            return;
+        }
+        in.animate().cancel();
+        out.animate().cancel();
+        if (!animate || in.getWidth() <= 0) {
+            in.setVisibility(View.VISIBLE);
+            in.setTranslationX(0f);
+            in.setAlpha(1f);
+            out.setVisibility(View.GONE);
+            out.setTranslationX(0f);
+            out.setAlpha(1f);
+            tabs.select(t);
+            return;
+        }
+        final float w = in.getWidth();
+        final boolean forward = t > old;
+        in.setVisibility(View.VISIBLE);
+        in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
+        in.setAlpha(0f);
+        in.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(280L)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        out.animate()
+                .translationX(forward ? -w * 0.25f : w * 0.25f)
+                .alpha(0f)
+                .setDuration(200L)
+                .withEndAction(() -> {
+                    out.setVisibility(View.GONE);
+                    out.setTranslationX(0f);
+                    out.setAlpha(1f);
+                })
+                .start();
         tabs.select(t);
-        tabs.show();
     }
 
     @Override
     public void onTabSelected(int tab) {
-        if (tab == BottomTabs.TAB_LIBRARY) {
-            startActivity(new Intent(this, ModelLibraryActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
-        } else if (tab == BottomTabs.TAB_VOICE) {
-            startActivity(new Intent(this, VoiceRulesActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        if (tab == BottomTabs.TAB_LIBRARY || tab == BottomTabs.TAB_VOICE) {
+            BottomTabs.switchTo(this, tabs == null ? BottomTabs.TAB_DEVICES : tabs.currentTab(), tab);
         } else {
-            showPage(tab);
+            showPage(tab, true);
         }
     }
 
