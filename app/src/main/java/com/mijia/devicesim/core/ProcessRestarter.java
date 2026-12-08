@@ -16,7 +16,7 @@ package com.mijia.devicesim.core;
  * 下次用户自己打开它们时才加载新 Hook，效果一样且不打扰。
  *
  * <p>模块 App 自身没有 root 时 {@code su} 会失败，此时返回明确错误让用户去
- * Magisk/KernelSU 给本模块授权 root，绝不假装成功。
+ * 系统 root 管理器给本模块授权，绝不假装成功。
  */
 public final class ProcessRestarter {
 
@@ -31,10 +31,14 @@ public final class ProcessRestarter {
     public static Result hasRoot() {
         String su = findSu();
         if (su == null) {
-            return Result.fail("找不到 su：请确认手机已 root，并在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+            return Result.fail(MSG_NO_SU_AUTH);
         }
         return checkRoot(su);
     }
+
+    /** root 提示统一口令：不点名具体的 root 管理器，也不重复解释。*/
+    private static final String MSG_NO_SU_AUTH =
+            "没有 root 权限（找不到 su）。请给「米家设备模拟」授权后重试。";
 
     /** 执行结果。ok=false 时 message 是可直接给用户看的原因。 */
     public static final class Result {
@@ -64,7 +68,7 @@ public final class ProcessRestarter {
     public static Result restartAll() {
         String su = findSu();
         if (su == null) {
-            return Result.fail("找不到 su：请确认手机已 root，并在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+            return Result.fail(MSG_NO_SU_AUTH);
         }
 
         // 1) 先探一下 root 是否真的可用（授权弹窗还没点 / 没授权都会在这里露馅）
@@ -91,14 +95,15 @@ public final class ProcessRestarter {
             String err = readAll(p.getErrorStream());
             boolean finished = waitFor(p, 20000);
             if (!finished) {
-                return Result.fail("重启命令超时（可能 su 授权弹窗还没确认）。请确认授权后重试。");
+                return Result.fail("重启命令超时（授权弹窗可能还没确认）。请确认授权后重试。");
             }
             if (!out.contains(DONE)) {
                 String detail = (err == null ? "" : err.trim());
                 if (detail.length() > 200) detail = detail.substring(detail.length() - 200);
                 return Result.fail("重启命令未执行完成。" + (detail.isEmpty() ? "" : "\n" + detail));
             }
-            return Result.success("已重启作用域。下次打开应用时才加载新 Hook，不会自动弹窗。");
+            // 成功文案由各调用点自己给（重启、升级、导入三种场景措辞不同），这里不再返回
+            return Result.success("");
         } catch (Throwable t) {
             return Result.fail("执行失败：" + t);
         } finally {
@@ -130,13 +135,13 @@ public final class ProcessRestarter {
             String out = readAll(p.getInputStream());
             readAll(p.getErrorStream());
             if (!waitFor(p, 6000)) {
-                return Result.fail("等待 root 授权超时，请在 Magisk/KernelSU 里确认授权后重试。");
+                return Result.fail("等待 root 授权超时。确认授权弹窗后重试。");
             }
             if (out == null || !"0".equals(out.trim())) {
-                return Result.fail("没有拿到 root 权限（id -u 返回 " + (out == null ? "空" : out.trim())
-                        + "）。请在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+                return Result.fail("没有 root 权限（id -u=" + (out == null ? "空" : out.trim())
+                        + "）。请给「米家设备模拟」授权后重试。");
             }
-            return Result.success("root ok");
+            return Result.success("");
         } catch (Throwable t) {
             return Result.fail("检查 root 失败：" + t);
         } finally {

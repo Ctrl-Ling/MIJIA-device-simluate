@@ -1470,7 +1470,7 @@ public class MainActivity extends AppCompatActivity {
                 ProcessRestarter.Result r = ProcessRestarter.restartAll();
                 runOnUiThread(() -> {
                     toast(r.ok
-                            ? "已自动重启作用域，下次打开即加载新版本"
+                            ? "已重启作用域，下次打开加载新版本"
                             : "自动重启未完成：" + r.message);
                     if (r.ok) markRestarted();
                 });
@@ -1484,11 +1484,9 @@ public class MainActivity extends AppCompatActivity {
     private void confirmRestartApps() {
         new AlertDialog.Builder(this)
                 .setTitle("重启作用域")
-                .setMessage("会强制停止作用域内的全部宿主进程。不会自动打开任何应用；"
-                        + "下次你打开它们时才加载新 Hook。\n\n"
-                        + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
-                        + "当前未保存的编辑不会丢失。\n\n"
-                        + "需要本模块已获得 root 授权。继续？")
+                .setMessage("会强制停止作用域内全部进程，不会自动打开应用；"
+                        + "下次打开才加载新 Hook。\n\n"
+                        + "改作用域或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
                 .setPositiveButton("重启", (d, w) -> restartApps())
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -2086,21 +2084,17 @@ public class MainActivity extends AppCompatActivity {
      * 失败只提示、不回滚（配置已落库）。
      */
     private void restartAfterImport() {
-        toast("配置已保存，正在检测 root 权限…");
+        toast("配置已保存，正在检查 root…");
         new Thread(() -> {
             final ProcessRestarter.Result root = ProcessRestarter.hasRoot();
             if (!root.ok) {
-                runOnUiThread(() -> toast("配置已导入，但当前没有 root 权限，无法自动重启。"
-                        + "请手动重启作用域内的应用（彻底杀掉进程后重开）让新配置生效。"
-                        + "原因：" + root.message));
+                runOnUiThread(() -> toast("配置已保存。没有 root 权限，请手动重启作用域内应用后生效"));
                 return;
             }
-            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启作用域…"));
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> toast(r.ok
-                    ? "已重启作用域，下次打开即加载新配置"
-                    : "配置已保存，但自动重启未完成：" + r.message
-                            + " 请手动重启作用域内的应用"));
+                    ? "已重启作用域，下次打开生效"
+                    : "配置已保存，自动重启失败：" + r.message + "。请手动重启作用域内应用"));
         }, "restart-after-import").start();
     }
 
