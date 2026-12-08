@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:24:30 +08:00
+ * Last Modified At: 2026-12-08 14:35:25 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -17,6 +17,7 @@ import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeLaunch;
 import com.mijia.devicesim.core.Log;
 
 import java.io.File;
@@ -430,7 +431,13 @@ public class ConfigProvider extends ContentProvider {
             o.put("seq", seq);
             o.put("mode", mode);
             boolean ok = write(FILE_CMD, o.toString());
-            if (ok) notify(Consts.PATH_CMD);
+            if (ok) {
+                notify(Consts.PATH_CMD);
+                // v463：米家被 MIUI 杀后台时没人来收单，命令就白写了。
+                // 配置开了 autoLaunchHome 就在这里兜一下：探活发现确实没进程才拉起，
+                // 拉起后 CmdExecutor 装钩子时会自己捡 cmd.json，不用再补发。
+                maybeLaunchHome();
+            }
             r.put("accepted", ok);
             r.put("seq", seq);
             if (!ok) r.put("error", "write-failed");
@@ -438,6 +445,51 @@ public class ConfigProvider extends ContentProvider {
         } catch (Throwable t) {
             Log.w("control 处理失败: " + t);
             return cmdErr(r, "exception");
+        }
+    }
+
+    /** v463：并发守卫，防止一次连发多条命令时起一堆 su 进程。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean S_LAUNCHING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 配置开关打开时，异步探一下米家进程：确实死透了才拉起。
+     *
+     * <p>为什么要探活而不是无脑 am start：米家活着时 am start 会把它切到前台，
+     * 用户正在别的界面操作就会被弹屏打断；而且活着的情况下 CmdExecutor 本来就在收单，
+     * 根本不需要拉。探活要用 root 的 pidof（应用 uid 读不到别的进程 /proc）。
+     * <p>探测结果 UNKNOWN（su 被拒、超时）一律当活着处理，绝不误拉起。
+     */
+    private void maybeLaunchHome() {
+        if (!autoLaunchHome()) return;
+        if (!S_LAUNCHING.compareAndSet(false, true)) return;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    HomeLaunch.State st = HomeLaunch.probe();
+                    if (st == HomeLaunch.State.DEAD) {
+                        boolean started = HomeLaunch.start();
+                        Log.d("自动拉起米家: " + started);
+                    }
+                } catch (Throwable e) {
+                    Log.w("自动拉起米家失败: " + e);
+                } finally {
+                    S_LAUNCHING.set(false);
+                }
+            }
+        }, "mijia-auto-launch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private boolean autoLaunchHome() {
+        try {
+            String raw = read(FILE_CONFIG);
+            if (raw == null) return false;
+            return new JSONObject(raw).optBoolean("autoLaunchHome", false);
+        } catch (Throwable t) {
+            return false;
         }
     }
 

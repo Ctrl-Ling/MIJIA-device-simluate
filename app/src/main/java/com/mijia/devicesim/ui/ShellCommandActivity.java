@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:16:30 +08:00
+ * Last Modified At: 2026-12-08 14:35:25 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -24,6 +24,7 @@ import com.mijia.devicesim.core.MiotLabels;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecFetcher;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.databinding.ActivityShellCommandBinding;
@@ -103,13 +104,17 @@ public class ShellCommandActivity extends AppCompatActivity {
     private final List<Fn> fns = new ArrayList<>();
     /** 程序化回填时会触发监听器，用这个标记避免自己打自己。*/
     private boolean filling;
+    /** v463：正在在线取 spec 的型号（同一会话里同一型号只打一次网络）。*/
+    private final java.util.Set<String> fetching = new java.util.HashSet<>();
+    /** v463：取过但失败/官方库没有的型号，避免每次选中都重扫 7MB 清单。*/
+    private final java.util.Set<String> failed = new java.util.HashSet<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         b = ActivityShellCommandBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
-        setTitle("生成控制命令");
+        setTitle("生成 Shell 命令");
 
         b.spMode.setAdapter(adapter("本地状态（只改假设备）", "仅真机（只下发）", "两边都做"));
         b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));
@@ -199,7 +204,11 @@ public class ShellCommandActivity extends AppCompatActivity {
             b.etDid.setText(d.did);
             // 真设备没有本地 spec 时也允许选「动作」，只是列表为空、需要手填
             b.spMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
-            MiotSpec spec = d.model.isEmpty() ? null : SpecRepository.forModelOnline(this, d.model);
+            // v463：以前只认 forModelOnline 的返回值，可它是同步的——首次没有 spec 时永远给 null，
+            // 页面也不会在异步补取完成后刷新，表现就是「功能列表一直是空的」。
+            // 现在：本地有就用本地；没有就发起一次在线补取，回来后原地重填当前设备。
+            MiotSpec spec = d.model.isEmpty() ? null : SpecRepository.forModel(this, d.model);
+            if (spec == null) kickFetch(d);
             if (spec != null) {
                 for (MiotSpec.Service s : spec.services) {
                     for (MiotSpec.Prop p : s.properties) {
@@ -210,9 +219,17 @@ public class ShellCommandActivity extends AppCompatActivity {
                     }
                 }
             }
-            b.tvHint.setText(spec == null
-                    ? "该型号本地没有 spec（已尝试在线取）：功能列表为空，key 请手填。"
-                    : "共 " + fns.size() + " 个功能，选中会自动带出 key 与值格式。");
+            if (spec != null) {
+                b.tvHint.setText("共 " + fns.size() + " 个功能，选中会自动带出 key 与值格式。");
+            } else if (!d.model.isEmpty() && fetching.contains(d.model)) {
+                b.tvHint.setText("本地没有 " + d.model + " 的 spec，正在在线获取"
+                        + "（要拉全量清单约 7MB，稍等）…");
+            } else if (!d.model.isEmpty() && failed.contains(d.model)) {
+                b.tvHint.setText("取不到 " + d.model + " 的 spec（详见上方提示），功能列表为空，"
+                        + "key 请手填；也可回设备库重新导入。");
+            } else {
+                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，key 请手填。");
+            }
             refreshKeysAdapter();
             if (!fns.isEmpty()) {
                 // 默认落在第一个可写属性上：列表按 spec 顺序，1:1 常是只读的 manufacturer，
@@ -227,6 +244,34 @@ public class ShellCommandActivity extends AppCompatActivity {
             filling = false;
             refreshOutput();
         }
+    }
+
+    /**
+     * v463：本地没 spec 就发起一次在线补取。
+     *
+     * <p>只在 Activity 存活期间补，不落任何「后台任务」；同一型号成功后
+     * SpecFetcher 会写库 + 失效缓存，回调里重填当前设备即可看到功能列表。
+     * 失败原因直接写到提示行，避免用户以为页面卡死。
+     */
+    private void kickFetch(final Dev d) {
+        if (d == null || d.model.isEmpty()) return;
+        if (fetching.contains(d.model) || failed.contains(d.model)) return;
+        fetching.add(d.model);
+        SpecFetcher.fetchForModel(this, d.model, (ok, model, payload) -> {
+            fetching.remove(d.model);
+            if (isFinishing() || isDestroyed()) return;
+            if (!ok) {
+                failed.add(d.model);
+                b.tvHint.setText("取 " + d.model + " 的 spec 失败：" + payload
+                        + "。功能列表为空，key 请手填；也可回设备库手动导入。");
+                return;
+            }
+            SpecRepository.invalidate(model);
+            Dev cur = selectedDevice();
+            if (cur != null && d.did.equals(cur.did)) {
+                fillDevice(cur);
+            }
+        });
     }
 
     private void refreshKeysAdapter() {

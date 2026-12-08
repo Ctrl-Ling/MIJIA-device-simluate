@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 14:12:03 +08:00
+  Last Modified At: 2026-12-08 14:32:36 +08:00
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -128,12 +128,12 @@
             android:label="一键体检"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
-        <!-- v458：命令生成（模拟/真设备功能 → content call / am broadcast 一行命令） -->
+        <!-- v458：Shell 命令生成（模拟/真设备功能 → content call / am broadcast 一行命令） -->
         <activity
             android:name="com.mijia.devicesim.ui.ShellCommandActivity"
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:label="生成控制命令"
+            android:label="生成 Shell 命令"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
     </application>
