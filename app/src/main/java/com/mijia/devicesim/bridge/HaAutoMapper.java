@@ -98,6 +98,8 @@ public final class HaAutoMapper {
         public final List<Slot> slots = new ArrayList<Slot>();
         /** HA 侧多出来、米家没有对应值的枚举（只提示，不写进规则）。*/
         public final List<String> extraHa = new ArrayList<String>();
+        /** 比例折算用到的 HA 百分比候选原串（按数值升序）；refitPercent 靠它重算落点。*/
+        public final List<String> percentCand = new ArrayList<String>();
         /** 需要用户另选实体（如设定湿度不在 climate 上）。*/
         public boolean needsEntity;
         public String title = "";
@@ -959,6 +961,73 @@ public final class HaAutoMapper {
     }
 
     /**
+     * v464：用户剔掉某些档位之后，按剩下的档位重算百分比落点，并保证「一个百分比只认一个米家档」。
+     *
+     * <p>不这么做的话，档数比 HA 的百分比值多时会出现两个米家档同一个落点
+     * （1档 20、2档 20），回读按最近反查就永远命靠前那档，米家面板自己跳档。
+     * 这里按 {@link com.mijia.devicesim.logic.GearSlots#groups} 分组：组内第一个档占该落点，
+     * 同组其余档标忽略（HA 侧表达不了，硬写只会跳档）。
+     *
+     * @return 被合并掉的档位数量；0 表示每个档都有独立落点
+     */
+    public static int refitPercent(Proposal p) {
+        if (p == null || !p.round || p.percentCand.isEmpty()) return 0;
+        List<Slot> keep = new ArrayList<Slot>();
+        for (Slot s : p.slots) {
+            if (!s.ignored && s.ha != null && !s.ha.trim().isEmpty()) keep.add(s);
+        }
+        if (keep.isEmpty()) return 0;
+        java.util.Collections.sort(keep, new java.util.Comparator<Slot>() {
+            @Override
+            public int compare(Slot a, Slot b) {
+                return a.mi < b.mi ? -1 : (a.mi > b.mi ? 1 : 0);
+            }
+        });
+        // 已经被别的槽（自动/关）占住的百分比不能再分给档位
+        java.util.Set<String> used = new java.util.HashSet<String>();
+        for (Slot s : p.slots) {
+            if (s.ignored && s.ha != null && !s.ha.trim().isEmpty()) used.add(s.ha.trim());
+        }
+        List<String> avail = new ArrayList<String>();
+        for (String c : p.percentCand) {
+            String t = c == null ? "" : c.trim();
+            if (!t.isEmpty() && !used.contains(t)) avail.add(t);
+        }
+        int k = avail.size();
+        int n = keep.size();
+        if (k == 0) return 0;
+        if (n <= k) {
+            // 档数够分：一一对应，别动
+            return 0;
+        }
+        int[] g = com.mijia.devicesim.logic.GearSlots.groups(n, k);
+        int[] rep = com.mijia.devicesim.logic.GearSlots.representatives(g, k);
+        int merged = 0;
+        StringBuilder drop = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            Slot s = keep.get(i);
+            int gi = g[i];
+            int ri = gi >= 0 && gi < rep.length ? rep[gi] : -1;
+            if (ri == i) {
+                s.ignored = false;
+                s.ha = avail.get(gi);
+            } else {
+                s.ignored = true;
+                s.ha = "";
+                merged++;
+                if (drop.length() > 0) drop.append('、');
+                drop.append(s.mi).append(s.miLabel.isEmpty() ? "档" : s.miLabel);
+            }
+        }
+        if (merged > 0) {
+            p.warning = "HA 侧只有 " + k + " 个百分比值（" + joinStrings(avail) + "%），"
+                    + "米家 " + n + " 档放不下，已把 " + drop + " 并到相邻档；"
+                    + "这几档在 HA 上分不出来，改它们时 HA 仍显示相邻档的百分比";
+        }
+        return merged;
+    }
+
+    /**
      * 米家连续数值 ↔ HA 固定枚举的反向折算：第 i 个 HA 值落在数值区间的 i/N 处，
      * 例如米家 0-100 分 3 挡 → 33:low / 66:medium / 100:high。
      */
@@ -1076,7 +1145,29 @@ public final class HaAutoMapper {
                 }
             }
         }
-        java.util.Collections.sort(cand);
+        // 候选按数值升序；原串要跟着一起走，否则 candRaw.get(best) 会取到错位的值
+        final java.util.List<Double> c0 = cand;
+        if (cand.size() > 1) {
+            java.util.List<Integer> order = new ArrayList<Integer>();
+            for (int i = 0; i < cand.size(); i++) order.add(i);
+            java.util.Collections.sort(order, new java.util.Comparator<Integer>() {
+                @Override
+                public int compare(Integer x, Integer y) {
+                    double a = c0.get(x);
+                    double b = c0.get(y);
+                    return a < b ? -1 : (a > b ? 1 : 0);
+                }
+            });
+            java.util.List<Double> sc = new ArrayList<Double>();
+            java.util.List<String> sr = new ArrayList<String>();
+            for (Integer idx : order) {
+                sc.add(cand.get(idx));
+                sr.add(candRaw.get(idx));
+            }
+            cand = sc;
+            candRaw = sr;
+        }
+        p.percentCand.addAll(candRaw);
 
         List<Slot> gears = new ArrayList<Slot>();
         for (Slot s : collectGears(prop, candRaw)) {

@@ -1480,6 +1480,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     // 不然旧的错映射原地留着，用户以为没生效
                     java.util.Set<String> superseded = new java.util.HashSet<String>();
                     int skipped = 0;
+                    int mergedSlots = 0;
                     for (int i = 0; i < boxes.size(); i++) {
                         if (!boxes.get(i).isChecked()) continue;
                         HaAutoMapper.Proposal p = boxed.get(i);
@@ -1490,18 +1491,26 @@ public class DeviceEditActivity extends AppCompatActivity {
                         }
                         List<android.widget.Spinner> sps = slotSpinners.get(p);
                         if (sps != null && !sps.isEmpty()) {
+                            boolean userIgnored = false;
                             for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
                                 android.widget.Spinner sp = sps.get(j);
                                 HaAutoMapper.Slot s = p.slots.get(j);
                                 List<String> opts = spinnerOptions.get(sp);
                                 int pos = sp.getSelectedItemPosition();
                                 if (opts == null || pos <= 0) {
+                                    if (!s.ignored) userIgnored = true;
                                     s.ignored = true;
                                     s.ha = "";
                                 } else {
                                     s.ignored = false;
                                     s.ha = opts.get(pos);
                                 }
+                            }
+                            // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
+                            // 按剩下的档位重算百分比落点，避免两个米家档同一个百分比互相跳
+                            if (userIgnored && p.round) {
+                                int mergedCount = HaAutoMapper.refitPercent(p);
+                                if (mergedCount > 0) mergedSlots += mergedCount;
                             }
                             // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
                             if (p.enumMapOfSlots().isEmpty()
@@ -1527,6 +1536,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                         refreshMappingSections();
                         toast("已生成 " + chosen.size() + " 条映射并写入设备"
                                 + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
+                                + (mergedSlots > 0 ? "（其中 " + mergedSlots + " 档 HA 分不出，已并到相邻档）" : "")
                                 + "，点右上「保存」生效");
                         Runnable after = haMapAfterWrite;
                         haMapAfterWrite = null;   // 只收尾一次

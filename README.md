@@ -243,6 +243,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v464 | 档数多于 HA 百分比值时的落点唯一化：同组只留代表档，杜绝「1/2 档都是 20% 互相跳」；剔除不存在的档（如 Max 档）后自动按剩余档数重算；修 fan_modes 非升序时落点错位 |
 | v463 | 切工作模式 / 每次开机后风速自动收回「自动」；只在这两个瞬间收一次，之后手动调风不被覆盖；关机不联动（避免 set_fan_mode 被 HA 拒）；判定抽 `logic/FanResetRule` |
 | v462 | HA 映射新增「整机自动识别」：按型号 spec 一次配完电源/模式/档位/净化/传感器/童锁；分数 = domain 契合 + 名称重合 + 同前缀，全局一对一分配（童锁不再被当电源）；number 自动补 `numOffset`；预筛补 number/sensor/binary_sensor |
 | v461 | `caseMap` 支持参数段（`值=实体|服务||k=v`）：枚举档位可直接落到 select 选项，带参数的项不发关、读回按状态整串比对。除醛仪模式改为「智能/母婴走 select + 睡眠走 switch」；`logic/CaseParams` + 5 例单测 |
