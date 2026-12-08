@@ -502,10 +502,8 @@ public class MainActivity extends AppCompatActivity {
                     .append(voiceAlive ? "已生效（" + voiceN + " 条）" : "未生效（勾小爱作用域）");
         }
 
-        // 第二行：当前设备 / 启用数 / 保存时间
-        sb.append('\n').append("当前设备 ").append(cfg.size()).append(" 台（启用 ")
-                .append(cfg.enabledDevices().size()).append(" 台）　保存时间：")
-                .append(UiBackend.timeText(cfg.updatedAt));
+        // 第二行只剩保存时间：设备台数已经挪到下面功能栏那行，同一个数不在这儿再说一遍
+        sb.append('\n').append("保存时间：").append(UiBackend.timeText(cfg.updatedAt));
 
         // 第三行：本机模块版本；只有与米家进程 Hook 版本不一致时才提示重启（细节在 UiBackend）
         sb.append('\n').append(UiBackend.localVersionLine(this));
@@ -515,14 +513,19 @@ public class MainActivity extends AppCompatActivity {
 
         // 异常兜底提示：只在真出问题时追加，正常状态保持干净的四行。
         // 「未安装米家」已经并进第一行的括号里，不再单独占一行重复说。
-        if (!active) sb.append('\n').append("未生效：LSPosed 启用本模块，勾小爱/米家后重启对应 App。");
+        // 上面三行已经逐个说了「未生效」，这里只给处置办法，不再重复一遍结论
+        if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         b.statusText.setText(sb.toString());
 
         // v449：首页只报「共 N 台」。「注入 M/N」那个比值要自己减、还要跟下面列表的行数对账，
         // 一旦不一致最容易被当成 bug（启用开关、型号有效性都能让它变），索性整条去掉。
-        b.deviceCount.setText("共 " + cfg.size() + " 台");
+        int enabledN = cfg.enabledDevices().size();
+        // 全启用时只说总数；有停用的才补一句，少一个「（启用 N 台）」的括号
+        b.deviceCount.setText(enabledN == cfg.size()
+                ? "共 " + cfg.size() + " 台"
+                : "共 " + cfg.size() + " 台 · 启用 " + enabledN);
         b.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
         b.emptyHint.setText(getString(R.string.hint_no_device) + (active ? "" : "\n" + getString(R.string.msg_module_inactive)));
         refreshBatchBar();
@@ -649,7 +652,7 @@ public class MainActivity extends AppCompatActivity {
                     testResult.setText(r.detail);
                     testResult.setTextColor(r.ok ? 0xFF2E7D32 : 0xFFC62828);
                 });
-            }).start();
+            }, "ha-state-sync").start();
         });
 
         // v374：手动同步所有 HA 映射设备的状态。

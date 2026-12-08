@@ -686,7 +686,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
     /** 设备类型：优先按型号判，型号认不出来再用名字里剩下的词。*/
     private String familyOf(SimDevice dev, String prefix, String hint) {
         if (dev != null && dev.model != null) {
-            String m = dev.model.toLowerCase();
+            String m = dev.model.toLowerCase(Locale.ROOT);
             if (m.contains("airc")) return "空调";
             if (m.contains("airp")) return "空气净化器";
             if (m.contains("hood")) return "油烟机";

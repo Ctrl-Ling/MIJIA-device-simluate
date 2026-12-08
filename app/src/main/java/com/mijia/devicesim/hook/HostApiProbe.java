@@ -115,7 +115,7 @@ public final class HostApiProbe {
         protected void afterHookedMethod(MethodHookParam param) {
             int n = sCounts.getOrDefault(name + "/" + argc, 0);
             if (n > MAX_PER_METHOD) return;
-            if (!name.toLowerCase().contains("prop")) return;
+            if (!name.toLowerCase(java.util.Locale.ROOT).contains("prop")) return;
             Object r = param.getResult();
             String text = r == null ? "null" : String.valueOf(r);
             if (text.length() > 200) text = text.substring(0, 200) + "…";
