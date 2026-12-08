@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 15:28:36 +08:00
+ * Last Modified At: 2026-12-08 15:38:06 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -11,9 +11,12 @@ import android.content.Context;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -116,6 +119,32 @@ public class ShellCommandActivity extends AppCompatActivity {
         }
     }
 
+    /** 「执行模式」下拉的一行：收起只显示 label，展开时下面带一句 desc。*/
+    private static final class ModeOpt {
+        final String label;
+        final String desc;
+
+        ModeOpt(String label, String desc) {
+            this.label = label;
+            this.desc = desc;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /** 执行模式三项，顺序即 currentCommand 里的 0/1/2 下标，不能动。*/
+    private static final ModeOpt[] MODES = new ModeOpt[]{
+            new ModeOpt("本地状态（只改假设备）",
+                    "命令只落在模块自己的模拟状态里，不碰米家/真机。"),
+            new ModeOpt("仅真机（只下发）",
+                    "不写模拟状态，借米家宿主把同样的属性/动作转发到在模块配置里绑定的真实设备。"),
+            new ModeOpt("两边都做",
+                    "模拟状态和真设备同时执行。"),
+    };
+
     private ActivityShellCommandBinding b;
     private final List<Dev> devices = new ArrayList<>();
     private final List<Fn> fns = new ArrayList<>();
@@ -133,7 +162,7 @@ public class ShellCommandActivity extends AppCompatActivity {
         setContentView(b.getRoot());
         setTitle("生成 Shell 命令");
 
-        b.spMode.setAdapter(adapter("本地状态（只改假设备）", "仅真机（只下发）", "两边都做"));
+        b.spMode.setAdapter(modeAdapter());
         b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));
         // 下拉弹出列表换成模块的白色玻璃弹窗，不再跟系统走默认样式
         b.spDevice.setPopupBackgroundResource(R.drawable.bg_glass_popup);
@@ -572,6 +601,21 @@ public class ShellCommandActivity extends AppCompatActivity {
                 R.layout.item_spinner_glass, items);
         a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
         return a;
+    }
+
+    /** 执行模式专用：收起只显示短标签，展开每项下面多一行灰字说明。*/
+    private ArrayAdapter<ModeOpt> modeAdapter() {
+        return new ArrayAdapter<ModeOpt>(this, R.layout.item_spinner_glass, MODES) {
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                View v = LayoutInflater.from(getContext())
+                        .inflate(R.layout.item_spinner_dropdown_desc, parent, false);
+                ModeOpt o = getItem(position);
+                ((TextView) v.findViewById(R.id.tv_title)).setText(o == null ? "" : o.label);
+                ((TextView) v.findViewById(R.id.tv_desc)).setText(o == null ? "" : o.desc);
+                return v;
+            }
+        };
     }
 
     private static String num(double d) {
