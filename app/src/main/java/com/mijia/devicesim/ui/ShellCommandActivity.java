@@ -1,0 +1,446 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
+ */
+package com.mijia.devicesim.ui;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.MiotLabels;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.core.Toasts;
+import com.mijia.devicesim.databinding.ActivityShellCommandBinding;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * v458：命令生成页。把「模拟设备 / 真设备 + spec 里的属性或动作」翻译成两条可直接粘贴的命令：
+ *
+ * <pre>
+ *   adb shell content call --uri content://com.mijia.devicesim.provider --method control --arg &lt;base64&gt;
+ *   adb shell am broadcast -a com.mijia.devicesim.CONTROL -n com.mijia.devicesim/.bridge.ControlReceiver \
+ *       --es did 9816517057 --es op set --es key 2:6 --es value true
+ * </pre>
+ *
+ * <p>为什么要给用户生成而不是让用户自己拼：{@code content call --extra} 传不了 JSON（按冒号切段），
+ * {@code --arg} 又必须整段 Base64；spec 里的 key 是 siid:piid、值是枚举或区间，人肉拼十次错九次。
+ * 这里按 spec 列出可选项，生成的东西拿起来就能跑。发送按钮走的是和脚本同一条 Provider 通道，
+ * 顺手用 op=wait 把回执捞回来，方便当场确认。
+ */
+public class ShellCommandActivity extends AppCompatActivity {
+
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static final String URI_BASE = "content://" + Consts.PROVIDER_AUTHORITY;
+    private static final String AM_BASE = "adb shell am broadcast -a " + Consts.ACTION_CONTROL
+            + " -n " + Consts.MODULE_PACKAGE + "/.bridge.ControlReceiver";
+
+    /** 设备下拉的一行：模拟设备或真设备。*/
+    private static final class Dev {
+        final String did;
+        final String model;
+        final String name;
+        final boolean sim;
+
+        Dev(String did, String model, String name, boolean sim) {
+            this.did = did;
+            this.model = model;
+            this.name = name;
+            this.sim = sim;
+        }
+
+        @Override
+        public String toString() {
+            String tag = sim ? "模拟" : "真机";
+            return tag + "：" + name + "（" + did + "）";
+        }
+    }
+
+    /** 功能下拉的一行：属性或动作。*/
+    private static final class Fn {
+        final String key;
+        final String label;
+        final boolean action;
+        final MiotSpec.Prop prop;
+
+        Fn(String key, String label, boolean action, MiotSpec.Prop prop) {
+            this.key = key;
+            this.label = label;
+            this.action = action;
+            this.prop = prop;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private ActivityShellCommandBinding b;
+    private final List<Dev> devices = new ArrayList<>();
+    private final List<Fn> fns = new ArrayList<>();
+    /** 程序化回填时会触发监听器，用这个标记避免自己打自己。*/
+    private boolean filling;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        b = ActivityShellCommandBinding.inflate(getLayoutInflater());
+        setContentView(b.getRoot());
+        setTitle("生成控制命令");
+
+        b.spMode.setAdapter(adapter("本地状态（只改假设备）", "仅真机（只下发）", "两边都做"));
+        b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));
+
+        loadDevices();
+        b.spDevice.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (filling) return;
+                Dev d = position >= 0 && position < devices.size() ? devices.get(position) : null;
+                fillDevice(d);
+            }
+        });
+
+        b.spKey.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (filling) return;
+                Fn f = position >= 0 && position < fns.size() ? fns.get(position) : null;
+                fillFunction(f);
+            }
+        });
+
+        TextWatcher watcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) { }
+            @Override public void onTextChanged(CharSequence s, int st, int b2, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (!filling) refreshOutput();
+            }
+        };
+        b.etDid.addTextChangedListener(watcher);
+        b.etKey.addTextChangedListener(watcher);
+        b.etValue.addTextChangedListener(watcher);
+        b.etArgs.addTextChangedListener(watcher);
+
+        b.btnCopyCall.setOnClickListener(v -> copy(b.tvCmd.getText().toString(), "content 命令"));
+        b.btnCopyAm.setOnClickListener(v -> copy(b.tvCmdAm.getText().toString(), "广播命令"));
+        b.btnDescribe.setOnClickListener(v -> showDescribe());
+        b.btnSend.setOnClickListener(v -> sendAndWait());
+    }
+
+    /* ---------- 设备与功能列表 ---------- */
+
+    private void loadDevices() {
+        devices.clear();
+        try {
+            ConfigRepository.init(getApplicationContext());
+            SimConfig cfg = ConfigRepository.current();
+            if (cfg != null && cfg.devices != null) {
+                for (SimDevice d : cfg.devices) {
+                    if (d == null || !d.enabled || d.did == null || d.did.isEmpty()) continue;
+                    String name = d.name == null || d.name.isEmpty() ? d.model : d.name;
+                    devices.add(new Dev(d.did, d.model, name, true));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONArray arr = new JSONArray(String.valueOf(ConfigChannel.readRealDevs(this)));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String did = o.optString("did", "").trim();
+                if (did.isEmpty()) continue;
+                String model = o.optString("model", "").trim();
+                String name = o.optString("name", "").trim();
+                if (name.isEmpty()) name = model.isEmpty() ? did : model;
+                devices.add(new Dev(did, model, name, false));
+            }
+        } catch (Throwable ignored) {
+        }
+        b.spDevice.setAdapter(adapter(devices.toArray()));
+        if (!devices.isEmpty()) fillDevice(devices.get(0));
+    }
+
+    private void fillDevice(Dev d) {
+        filling = true;
+        try {
+            fns.clear();
+            if (d == null) {
+                b.etDid.setText("");
+                b.etKey.setText("");
+                b.tvHint.setText("没选到设备：可直接手填 did 与 key");
+                refreshKeysAdapter();
+                return;
+            }
+            b.etDid.setText(d.did);
+            // 真设备没有本地 spec 时也允许选「动作」，只是列表为空、需要手填
+            b.spMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
+            MiotSpec spec = d.model.isEmpty() ? null : SpecRepository.forModelOnline(this, d.model);
+            if (spec != null) {
+                for (MiotSpec.Service s : spec.services) {
+                    for (MiotSpec.Prop p : s.properties) {
+                        fns.add(new Fn(p.key(), MiotLabels.propLabel(p), false, p));
+                    }
+                    for (MiotSpec.Action a : s.actions) {
+                        fns.add(new Fn(a.key(), "动作 " + a.name() + " " + a.key(), true, null));
+                    }
+                }
+            }
+            b.tvHint.setText(spec == null
+                    ? "该型号本地没有 spec（已尝试在线取）：功能列表为空，key 请手填。"
+                    : "共 " + fns.size() + " 个功能，选中会自动带出 key 与值格式。");
+            refreshKeysAdapter();
+            if (!fns.isEmpty()) {
+                b.spKey.setSelection(0);
+                fillFunction(fns.get(0));
+            } else {
+                b.etKey.setText("");
+            }
+        } finally {
+            filling = false;
+            refreshOutput();
+        }
+    }
+
+    private void refreshKeysAdapter() {
+        b.spKey.setAdapter(adapter(fns.toArray()));
+    }
+
+    private void fillFunction(Fn f) {
+        if (f == null) {
+            b.etKey.setText("");
+            return;
+        }
+        filling = true;
+        try {
+            b.etKey.setText(f.key);
+            b.spOp.setSelection(f.action ? 1 : 0, false);
+            if (f.prop != null) {
+                b.etValue.setHint(valueHint(f.prop));
+                if (b.etValue.getText().toString().trim().isEmpty()) {
+                    Object def = defaultValue(f.prop);
+                    b.etValue.setText(def == null ? "" : String.valueOf(def));
+                }
+                if (f.prop.hasValueList() || f.prop.isBool()) {
+                    b.etArgs.setVisibility(View.GONE);
+                }
+            }
+            b.etArgs.setVisibility(f.action ? View.VISIBLE : View.GONE);
+        } finally {
+            filling = false;
+            refreshOutput();
+        }
+    }
+
+    private static String valueHint(MiotSpec.Prop p) {
+        if (p.isBool()) return "true / false";
+        if (p.hasValueList()) {
+            StringBuilder sb = new StringBuilder("可选：");
+            for (MiotSpec.ValueUnit v : p.valueList) {
+                sb.append(v.value).append(' ');
+            }
+            return sb.toString().trim();
+        }
+        if (p.range != null && p.range.length >= 2) {
+            return "范围 " + num(p.range[0]) + " ~ " + num(p.range[1])
+                    + (p.range.length > 2 ? " 步进 " + num(p.range[2]) : "");
+        }
+        if (p.isString()) return "文本";
+        return "数值";
+    }
+
+    private static Object defaultValue(MiotSpec.Prop p) {
+        if (p.isBool()) return Boolean.FALSE;
+        if (p.hasValueList() && !p.valueList.isEmpty()) return p.valueList.get(0).value;
+        if (p.range != null && p.range.length >= 1) return p.range[0];
+        return null;
+    }
+
+    /* ---------- 命令拼装 ---------- */
+
+    /** 当前四项拼出来的命令 JSON；填不全返回 null。*/
+    private JSONObject currentCommand() {
+        try {
+            String did = b.etDid.getText().toString().trim();
+            String key = b.etKey.getText().toString().trim();
+            if (did.isEmpty()) return null;
+            int opIdx = b.spOp.getSelectedItemPosition();
+            String op = opIdx == 1 ? "call" : opIdx == 2 ? "toggle" : opIdx == 3 ? "reset" : "set";
+            if (!"reset".equals(op) && !key.matches("\\d+:\\d+")) return null;
+
+            JSONObject o = new JSONObject();
+            o.put("did", did);
+            o.put("op", op);
+            if (!key.isEmpty()) o.put("key", key);
+
+            Dev d = selectedDevice();
+            // 手填的 did 不属于任何列表项时按模拟设备处理（默认带 mode）
+            if (d != null && !d.sim) {
+                // 真设备没有 mode 概念
+            } else {
+                int modeIdx = b.spMode.getSelectedItemPosition();
+                o.put("mode", modeIdx == 1 ? "forward" : modeIdx == 2 ? "both" : "local");
+            }
+
+            if ("set".equals(op) || ("call".equals(op))) {
+                Object value = parseValue(b.etValue.getText().toString().trim());
+                if (value != null) o.put("value", value);
+            }
+            if ("call".equals(op)) {
+                String args = b.etArgs.getText().toString().trim();
+                if (args.startsWith("[")) o.put("args", new JSONArray(args));
+            }
+            return o;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private Dev selectedDevice() {
+        int pos = b.spDevice.getSelectedItemPosition();
+        return pos >= 0 && pos < devices.size() ? devices.get(pos) : null;
+    }
+
+    private static Object parseValue(String s) {
+        if (s == null || s.isEmpty()) return null;
+        if ("true".equalsIgnoreCase(s)) return Boolean.TRUE;
+        if ("false".equalsIgnoreCase(s)) return Boolean.FALSE;
+        try {
+            if (s.matches("-?\\d+")) return Long.parseLong(s);
+            if (s.matches("-?\\d+\\.\\d+")) return Double.parseDouble(s);
+            if (s.startsWith("{") || s.startsWith("[")) return new JSONObject("{\"v\":" + s + "}").opt("v");
+        } catch (Throwable ignored) {
+        }
+        return s;
+    }
+
+    private void refreshOutput() {
+        JSONObject cmd = currentCommand();
+        if (cmd == null) {
+            b.tvCmd.setText("把 did / key 填完就会出现命令");
+            b.tvCmdAm.setText("");
+            return;
+        }
+        String json = cmd.toString();
+        String b64 = android.util.Base64.encodeToString(
+                json.getBytes(UTF8), android.util.Base64.NO_WRAP);
+        b.tvCmd.setText("adb shell content call --uri " + URI_BASE
+                + " --method control --arg " + b64);
+        b.tvCmdAm.setText(amCommand(cmd));
+    }
+
+    /** 广播版：每个 extra 独立，不受 content call 的冒号切分限制。*/
+    private static String amCommand(JSONObject cmd) {
+        StringBuilder sb = new StringBuilder(AM_BASE);
+        sb.append(" --es did ").append(cmd.optString("did"));
+        sb.append(" --es op ").append(cmd.optString("op"));
+        if (cmd.has("key")) sb.append(" --es key ").append(cmd.optString("key"));
+        if (cmd.has("mode")) sb.append(" --es mode ").append(cmd.optString("mode"));
+        Object v = cmd.opt("value");
+        if (v != null && v != JSONObject.NULL) {
+            sb.append(" --es value ").append(String.valueOf(v));
+        }
+        if (cmd.has("args")) sb.append(" --es args '").append(cmd.optJSONArray("args")).append('\'');
+        return sb.toString();
+    }
+
+    /* ---------- 按钮 ---------- */
+
+    private void copy(String text, String what) {
+        if (text == null || text.trim().isEmpty()) {
+            Toasts.show(this, "还没有生成内容");
+            return;
+        }
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("mijia-sim-command", text));
+            Toasts.show(this, "已复制" + what);
+        } catch (Throwable t) {
+            Toasts.show(this, "复制失败：" + t);
+        }
+    }
+
+    /** 走和脚本同一条通道：先 control 拿 seq，再 op=wait 等执行回执。*/
+    private void sendAndWait() {
+        final JSONObject cmd = currentCommand();
+        if (cmd == null) {
+            Toasts.show(this, "先选设备、填 key");
+            return;
+        }
+        b.tvAck.setText("发送中…");
+        final String json = cmd.toString();
+        new Thread(() -> {
+            String reply = ConfigChannel.controlResult(ShellCommandActivity.this, json);
+            long seq = 0L;
+            if (reply != null) {
+                try {
+                    seq = new JSONObject(reply).optLong("seq", 0L);
+                } catch (Throwable ignored) {
+                }
+            }
+            String wait = seq > 0
+                    ? ConfigChannel.controlWait(ShellCommandActivity.this, seq, 8000L) : null;
+            final String out = "收单：" + String.valueOf(reply) + "\n回执：" + String.valueOf(wait);
+            runOnUiThread(() -> b.tvAck.setText(out));
+        }, "cmd-wait").start();
+    }
+
+    /** describe：把这台设备 spec 派生的属性/动作清单打进下方文本框，方便核对 key。*/
+    private void showDescribe() {
+        String did = b.etDid.getText().toString().trim();
+        if (did.isEmpty()) {
+            Toasts.show(this, "先选设备或填 did");
+            return;
+        }
+        b.tvAck.setText("读取功能清单…");
+        new Thread(() -> {
+            final String out = ConfigChannel.describe(this, did);
+            runOnUiThread(() -> b.tvAck.setText(
+                    "describe：\n" + (out == null ? "读不到（Provider 不可达或型号无 spec）" : out)));
+        }, "cmd-describe").start();
+    }
+
+    /* ---------- 小工具 ---------- */
+
+    private ArrayAdapter<Object> adapter(Object... items) {
+        ArrayAdapter<Object> a = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        return a;
+    }
+
+    private static String num(double d) {
+        return d == Math.rint(d) ? String.valueOf((long) d) : String.format(Locale.ROOT, "%.2f", d);
+    }
+
+    /** 只关心选中事件的点击适配器。*/
+    private abstract static class SimpleSelect implements AdapterView.OnItemSelectedListener {
+        @Override
+        public void onNothingSelected(AdapterView<?> parent) {
+        }
+    }
+}

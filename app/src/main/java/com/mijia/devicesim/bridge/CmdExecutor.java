@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 10:34:01 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -20,11 +20,7 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * 米家进程侧：执行 shell / 脚本下发的统一控制命令（v457）。
@@ -193,7 +189,7 @@ public final class CmdExecutor {
         }
         if ("call".equals(op)) {
             // 动作没有可落的本地状态：有转发规则就下发真机，没有就算本地空操作
-            boolean forwarded = forwardAction(ctx, dev, k[0], k[1], cmd.opt("value"));
+            boolean forwarded = ForwardTargets.action(ctx, dev, k[0], k[1], cmd.opt("value"));
             if (forwarded) {
                 putAck(ack, true, null);
             } else {
@@ -219,7 +215,7 @@ public final class CmdExecutor {
         }
         // forward-only：不动本地值，直接发给真机
         if ("forward".equals(mode)) {
-            boolean ok = forwardProperty(ctx, dev, k[0], k[1], value);
+            boolean ok = ForwardTargets.property(ctx, dev, k[0], k[1], value);
             ack.put("value", value);
             putAck(ack, ok, ok ? null : "no-forward");
             return;
@@ -232,7 +228,7 @@ public final class CmdExecutor {
         }
         ack.put("value", applied);
         if ("both".equals(mode)) {
-            boolean ok = forwardProperty(ctx, dev, k[0], k[1], applied);
+            boolean ok = ForwardTargets.property(ctx, dev, k[0], k[1], applied);
             ack.put("forwarded", ok);
         }
         putAck(ack, true, null);
@@ -270,7 +266,8 @@ public final class CmdExecutor {
             ack.put("value", value);
             putAck(ack, ok, ok ? null : "host-api-failed");
         } else if ("call".equals(op)) {
-            boolean ok = HostApiCaller.doAction(ctx, did, k[0], k[1], parseArgs(cmd.optJSONArray("args")));
+            boolean ok = HostApiCaller.doAction(ctx, did, k[0], k[1],
+                    ForwardTargets.parseArgs(cmd.optJSONArray("args")));
             putAck(ack, ok, ok ? null : "host-api-failed");
         } else {
             // toggle 需要读真机当前值，宿主插件 API 没有稳定的读取面；reset 只对模拟设备有意义
@@ -278,80 +275,10 @@ public final class CmdExecutor {
         }
     }
 
-    /* ---------- 转发（模拟设备 → 真设备） ---------- */
-
-    private static boolean forwardProperty(Context ctx, SimDevice dev, int siid, int piid, Object value) {
-        ForwardBridge.ActiveRule ar = ForwardBridge.activeRuleFor(
-                dev, siid, piid, ForwardBridge.KIND_PROPERTY, value);
-        if (ar != null) return ForwardBridge.fire(ctx, ar);
-        if (dev.extra == null) return false;
-        String fwdDid = dev.extra.get(ForwardBridge.K_FORWARD_DID);
-        if (fwdDid == null || fwdDid.trim().isEmpty()) return false;
-        int[] to = mapTarget(dev, siid + ":" + piid, false);
-        return to != null && HostApiCaller.setProperty(ctx, fwdDid.trim(), to[0], to[1], value);
-    }
-
-    private static boolean forwardAction(Context ctx, SimDevice dev, int siid, int aiid, Object want) {
-        ForwardBridge.ActiveRule ar = ForwardBridge.activeRuleFor(
-                dev, siid, aiid, ForwardBridge.KIND_ACTION, want);
-        if (ar != null) return ForwardBridge.fire(ctx, ar);
-        if (dev.extra == null) return false;
-        String fwdDid = dev.extra.get(ForwardBridge.K_FORWARD_DID);
-        if (fwdDid == null || fwdDid.trim().isEmpty()) return false;
-        int[] to = mapTarget(dev, siid + ":" + aiid, true);
-        return to != null && HostApiCaller.doAction(ctx, fwdDid.trim(), to[0], to[1], null);
-    }
-
-    /**
-     * forwardMap 里 from 精确匹配那一项的 to（action 优先 toAction）。
-     * 没有规则时返回原编号（整台透传语义）。
-     */
-    private static int[] mapTarget(SimDevice dev, String fromKey, boolean action) {
-        String raw = dev.extra == null ? null : dev.extra.get(ForwardBridge.K_FORWARD_MAP);
-        String toKey = fromKey;
-        if (raw != null && !raw.trim().isEmpty()) {
-            try {
-                JSONArray arr = new JSONArray(raw);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.optJSONObject(i);
-                    if (o == null || !fromKey.equals(o.optString("from", "").trim())) continue;
-                    String act = o.optString("toAction", "").trim();
-                    String to = o.optString("to", "").trim();
-                    if (action && !act.isEmpty()) toKey = act;
-                    else if (!to.isEmpty()) toKey = to;
-                    break;
-                }
-            } catch (Throwable t) {
-                Log.v(TAG + " forwardMap 解析失败: " + t);
-            }
-        }
-        return parseKey(toKey);
-    }
-
     /* ---------- 小工具 ---------- */
 
-    private static List<HostApiCaller.Arg> parseArgs(JSONArray ja) {
-        if (ja == null) return null;
-        List<HostApiCaller.Arg> out = new ArrayList<>();
-        for (int i = 0; i < ja.length(); i++) {
-            JSONObject o = ja.optJSONObject(i);
-            if (o == null) continue;
-            String name = o.optString("name", "").trim();
-            if (name.isEmpty()) continue;
-            out.add(new HostApiCaller.Arg(name, o.opt("value")));
-        }
-        return out;
-    }
-
     private static int[] parseKey(String key) {
-        if (key == null) return null;
-        String[] p = key.split(":");
-        if (p.length != 2) return null;
-        try {
-            return new int[]{Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim())};
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return ForwardTargets.parseKey(key);
     }
 
     private static void putAck(JSONObject ack, boolean ok, String error) {

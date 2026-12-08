@@ -1,6 +1,7 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-12-01 08:45:00 +08:00
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -17,7 +18,6 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimDevice;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -101,7 +101,7 @@ public final class VoiceCmdExecutor {
                 return;
             }
 
-            int[] kk = parseKey(key);
+            int[] kk = ForwardTargets.parseKey(key);
             if (kk == null) {
                 Log.w(TAG + " key 格式错误: " + key);
                 record(ctx, did, key, phrase, "bad-key");
@@ -111,62 +111,19 @@ public final class VoiceCmdExecutor {
             // 属性写入值来自命令；动作按值分派也用它
             Object want = cmd.has("value") && !cmd.isNull("value") ? cmd.opt("value") : null;
 
-            ForwardBridge.ActiveRule ar = ForwardBridge.activeRuleFor(
-                    dev, kk[0], kk[1],
-                    ForwardBridge.KIND_ACTION.equalsIgnoreCase(kind)
-                            ? ForwardBridge.KIND_ACTION : ForwardBridge.KIND_PROPERTY,
-                    want);
-            if (ar != null && ForwardBridge.fire(ctx, ar)) {
-                Log.v(TAG + " 已转发 " + phrase + " -> " + ar.toDid + " "
-                        + (ar.toAction.isEmpty() ? ar.toProperty : ar.toAction));
-                record(ctx, did, key + "/" + kind, phrase,
-                        "->" + ar.toDid + "/" + (ar.toAction.isEmpty() ? ar.toProperty : ar.toAction));
-                return;
-            }
-
-            // 没有主动规则时，把 key 直接映射到真设备同编号 action（整台透传的兜底）。
-            // 语音没有面板参数对象，无法走改 did 放行，只能主动构造 doAction。
-            String fwdDid = dev.extra.get(ForwardBridge.K_FORWARD_DID).trim();
-            String toKey = key; // 默认编号不变
-            JSONArray map = null;
-            try {
-                String raw = dev.extra.get(ForwardBridge.K_FORWARD_MAP);
-                if (raw != null && !raw.trim().isEmpty()) map = new JSONArray(raw);
-            } catch (Throwable ignored) {
-            }
-            if (map != null) {
-                for (int i = 0; i < map.length(); i++) {
-                    JSONObject o = map.optJSONObject(i);
-                    if (o == null) continue;
-                    if (!key.equals(o.optString("from", "").trim())) continue;
-                    String to = o.optString("to", "").trim();
-                    if (!to.isEmpty()) toKey = to;
-                    String act = o.optString("toAction", "").trim();
-                    if (!act.isEmpty()) toKey = act;
-                    break;
-                }
-            }
-            int[] to = parseKey(toKey);
-            if (to != null && HostApiCaller.doAction(ctx, fwdDid, to[0], to[1], null)) {
-                Log.v(TAG + " 兜底 doAction " + fwdDid + " " + toKey);
-                record(ctx, did, key + "/" + kind, phrase, "fallback->" + fwdDid + "/" + toKey);
+            // v458：转发实现统一到 ForwardTargets（与 shell/广播通道同一套规则、同一套兜底映射）
+            boolean ok = ForwardBridge.KIND_ACTION.equalsIgnoreCase(kind)
+                    ? ForwardTargets.action(ctx, dev, kk[0], kk[1], want)
+                    : ForwardTargets.property(ctx, dev, kk[0], kk[1], want);
+            if (ok) {
+                Log.v(TAG + " 已转发 " + phrase + " " + key + "/" + kind);
+                record(ctx, did, key + "/" + kind, phrase, "forwarded");
             } else {
-                Log.w(TAG + " 转发失败：无匹配规则且兜底 doAction 失败");
+                Log.w(TAG + " 转发失败：无匹配规则且兜底下发失败");
                 record(ctx, did, key + "/" + kind, phrase, "FAIL");
             }
         } catch (Throwable t) {
             Log.w(TAG + " 处理命令异常: " + t);
-        }
-    }
-
-    private static int[] parseKey(String key) {
-        if (key == null) return null;
-        String[] p = key.split(":");
-        if (p.length < 2) return null;
-        try {
-            return new int[]{Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim())};
-        } catch (NumberFormatException e) {
-            return null;
         }
     }
 

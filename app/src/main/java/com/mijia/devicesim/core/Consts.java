@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 10:34:01 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -97,8 +97,7 @@ public final class Consts {
     public static final String FLAG_RESCAN_REALDEVS = "rescan-realdevs.flag";
 
     /* ---------- Provider call 方法名 ---------- */
-    public static final String CALL_PING = "ping";
-    public static final String CALL_PUT_CONFIG = "putConfig";
+    public static final String CALL_PING = "ping";    public static final String CALL_PUT_CONFIG = "putConfig";
     public static final String CALL_GET_CONFIG = "getConfig";
     public static final String CALL_PUT_STATE = "putState";
     public static final String CALL_GET_STATE = "getState";
@@ -132,6 +131,18 @@ public final class Consts {
      * Provider 只负责补 seq 并落盘 + notify，真正的执行在米家进程的 CmdExecutor。
      */
     public static final String CALL_CONTROL = "control";
+    /**
+     * v458：按 did/model 返回 spec 派生的属性/动作清单，给脚本生成命令用。
+     * arg 传 did（纯数字）或 model（含点的型号名），也接受 {"did":"..."} / {"model":"..."}。
+     */
+    public static final String CALL_DESCRIBE = "describe";
+    /**
+     * v458：广播控制入口。explicit 广播到本模块的 ControlReceiver，
+     * 单个 extras 装 did/op/key/value/mode/args，绕过 content call 的 --extra 冒号限制。
+     * 只接受 root / shell / system / 本模块自身发来的广播。
+     */
+    public static final String ACTION_CONTROL = "com.mijia.devicesim.CONTROL";
+    public static final String RECEIVER_CLASS = "com.mijia.devicesim.bridge.ControlReceiver";
     public static final String CALL_PUT_CMD = "putCmd";
     public static final String CALL_GET_CMD = "getCmd";
     public static final String CALL_PUT_CMDACK = "putCmdAck";

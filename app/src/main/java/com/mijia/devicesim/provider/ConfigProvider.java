@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 10:34:01 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -281,6 +281,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, r.optBoolean("accepted", false));
                     break;
                 }
+                case Consts.CALL_DESCRIBE: {
+                    JSONObject r = describe(arg != null ? arg : payload);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, r.toString());
+                    reply.putBoolean(ConfigChannel.EXTRA_OK,
+                            !r.has("error") || "no-spec".equals(r.optString("error")));
+                    break;
+                }
                 case Consts.CALL_GET_CMD:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CMD));
                     break;
@@ -406,6 +413,9 @@ public class ConfigProvider extends ContentProvider {
             String op = o.optString("op", "set").trim().toLowerCase(Locale.ROOT);
             String key = o.optString("key", "").trim();
             String mode = o.optString("mode", "local").trim().toLowerCase(Locale.ROOT);
+            // v458：op=wait 不是控制命令，是「等某条命令的回执」——它不落 cmd.json，
+            // 直接在 Provider 线程上盯 cmdack.json，最多等 timeout 毫秒。
+            if ("wait".equals(op)) return waitAck(o);
             if (did.isEmpty()) return cmdErr(r, "no-did");
             if (!"set".equals(op) && !"call".equals(op)
                     && !"toggle".equals(op) && !"reset".equals(op)) {
@@ -446,6 +456,199 @@ public class ConfigProvider extends ContentProvider {
         long next = Math.max(now, prev + 1);
         S_CMD_SEQ.set(next);
         return next;
+    }
+
+    /**
+     * v458：等回执。脚本里常见写法是「发一条命令，等它真的执行完再决定下一步」，
+     * 但执行在米家进程，Provider 只能盯 cmdack.json。
+     *
+     * <p>参数：{@code {"op":"wait","seq":123,"timeout":3000}}，seq 必填（就是 control 返回的那个），
+     * timeout 默认 3000ms、上限 30000ms。返回 {@code {"accepted":bool,"matched":bool,"ack":{...}}}。
+     * 这里阻塞的是 Provider 的 binder 线程，shell 的 `content call` 会同步等到返回，正好符合脚本语义。
+     */
+    private JSONObject waitAck(JSONObject q) {
+        JSONObject r = new JSONObject();
+        try {
+            long target = q.optLong("seq", 0L);
+            long timeout = Math.max(200L, Math.min(30000L, q.optLong("timeout", 3000L)));
+            if (target <= 0) return cmdErr(r, "no-seq");
+            long deadline = System.currentTimeMillis() + timeout;
+            JSONObject ack = null;
+            while (true) {
+                String raw = read(FILE_CMDACK);
+                if (raw != null && !raw.trim().isEmpty()) {
+                    try {
+                        JSONObject one = new JSONObject(raw);
+                        if (one.optLong("seq", 0L) >= target) {
+                            ack = one;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (System.currentTimeMillis() >= deadline) break;
+                try {
+                    Thread.sleep(40L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            r.put("seq", target);
+            r.put("accepted", ack != null);
+            r.put("matched", ack != null);
+            if (ack != null) {
+                r.put("ok", ack.optBoolean("ok", false));
+                r.put("ack", ack);
+            } else {
+                r.put("timedOut", true);
+            }
+            return r;
+        } catch (Throwable t) {
+            Log.w("waitAck 异常: " + t);
+            return cmdErr(r, "exception");
+        }
+    }
+
+    /**
+     * v458：把型号 spec 压成「脚本能直接用」的清单：属性 key/中文名/格式/取值范围/枚举，
+     * 动作 key/中文名/入参。did 与 model 二选一：只给 did 时按 config.json / realdevs.json 反查。
+     */
+    private JSONObject describe(String raw) {
+        JSONObject r = new JSONObject();
+        try {
+            String did = "";
+            String model = "";
+            String source = "";
+            if (raw != null) {
+                String a = raw.trim();
+                if (a.startsWith("{")) {
+                    JSONObject q = new JSONObject(a);
+                    did = q.optString("did", "").trim();
+                    model = q.optString("model", "").trim();
+                } else if (a.matches("\\d+")) {
+                    did = a;
+                } else if (!a.isEmpty()) {
+                    model = a;
+                }
+            }
+
+            if (model.isEmpty() && !did.isEmpty()) {
+                // 先找假设备：config.json 里 did 是唯一键
+                try {
+                    JSONObject cfg = new JSONObject(read(FILE_CONFIG) == null ? "{}" : read(FILE_CONFIG));
+                    JSONArray ds = cfg.optJSONArray("devices");
+                    for (int i = 0; ds != null && i < ds.length(); i++) {
+                        JSONObject d = ds.optJSONObject(i);
+                        if (d == null || !did.equals(d.optString("did", "").trim())) continue;
+                        model = d.optString("model", "").trim();
+                        source = "sim";
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+                // 再找真设备清单
+                if (model.isEmpty()) {
+                    try {
+                        String all = read(FILE_REALDEVS);
+                        JSONArray arr = all == null ? null : new JSONArray(all);
+                        for (int i = 0; arr != null && i < arr.length(); i++) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o == null || !did.equals(o.optString("did", "").trim())) continue;
+                            model = o.optString("model", "").trim();
+                            source = "real";
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (model.isEmpty()) return cmdErr(r, "unknown-device");
+
+            r.put("did", did);
+            r.put("model", model);
+            if (!source.isEmpty()) r.put("source", source);
+
+            String specJson = readSpec(model);
+            if (specJson == null) {
+                r.put("spec", false);
+                r.put("hint", "本地没有该型号 spec：先在型号库导入，或等在线取到再试");
+                return r;
+            }
+            JSONObject spec = new JSONObject(specJson);
+            JSONArray services = spec.optJSONArray("services");
+            JSONArray props = new JSONArray();
+            JSONArray actions = new JSONArray();
+            for (int i = 0; services != null && i < services.length(); i++) {
+                JSONObject svc = services.optJSONObject(i);
+                if (svc == null) continue;
+                int siid = svc.optInt("iid", 0);
+                JSONArray ps = svc.optJSONArray("properties");
+                for (int j = 0; ps != null && j < ps.length(); j++) {
+                    JSONObject p = ps.optJSONObject(j);
+                    if (p == null) continue;
+                    JSONObject one = new JSONObject();
+                    one.put("key", siid + ":" + p.optInt("iid", 0));
+                    one.put("type", p.optString("type", ""));
+                    one.put("name", p.optString("description", ""));
+                    if (!p.optString("comment", "").isEmpty()) one.put("comment", p.optString("comment"));
+                    one.put("format", p.optString("format", ""));
+                    JSONArray acc = p.optJSONArray("access");
+                    StringBuilder sb = new StringBuilder();
+                    for (int k = 0; acc != null && k < acc.length(); k++) {
+                        String one2 = acc.optString(k);
+                        if ("read".equals(one2)) sb.append('r');
+                        else if ("write".equals(one2)) sb.append('w');
+                        else if ("notify".equals(one2)) sb.append('n');
+                    }
+                    one.put("access", sb.toString());
+                    JSONArray vr = p.optJSONArray("value-range");
+                    if (vr != null) one.put("range", vr);
+                    JSONArray vl = p.optJSONArray("value-list");
+                    if (vl != null) {
+                        JSONArray vals = new JSONArray();
+                        for (int k = 0; k < vl.length(); k++) {
+                            JSONObject v = vl.optJSONObject(k);
+                            if (v == null) continue;
+                            JSONObject vv = new JSONObject();
+                            vv.put("value", v.opt("value"));
+                            vv.put("desc", v.optString("description", ""));
+                            vals.put(vv);
+                        }
+                        one.put("values", vals);
+                    }
+                    props.put(one);
+                }
+                JSONArray as = svc.optJSONArray("actions");
+                for (int j = 0; as != null && j < as.length(); j++) {
+                    JSONObject a = as.optJSONObject(j);
+                    if (a == null) continue;
+                    JSONObject one = new JSONObject();
+                    one.put("key", siid + ":" + a.optInt("iid", 0));
+                    one.put("type", a.optString("type", ""));
+                    one.put("name", a.optString("description", ""));
+                    JSONArray ins = a.optJSONArray("in");
+                    JSONArray inList = new JSONArray();
+                    for (int k = 0; ins != null && k < ins.length(); k++) {
+                        JSONObject ip = ins.optJSONObject(k);
+                        if (ip == null) continue;
+                        JSONObject ipp = new JSONObject();
+                        ipp.put("name", ip.optString("description", ip.optString("type", "")));
+                        ipp.put("format", ip.optString("format", ""));
+                        inList.put(ipp);
+                    }
+                    if (inList.length() > 0) one.put("in", inList);
+                    actions.put(one);
+                }
+            }
+            r.put("spec", true);
+            r.put("props", props);
+            r.put("actions", actions);
+            return r;
+        } catch (Throwable t) {
+            Log.w("describe 异常: " + t);
+            return cmdErr(r, "exception");
+        }
     }
 
     /**

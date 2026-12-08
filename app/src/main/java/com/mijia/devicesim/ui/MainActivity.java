@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-04 07:58:29 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -1273,6 +1273,10 @@ public class MainActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == R.id.menu_view_voice) {
             startActivity(new Intent(this, VoiceRulesActivity.class));
+            return true;
+        }
+        if (id == R.id.menu_shell_command) {
+            startActivity(new Intent(this, ShellCommandActivity.class));
             return true;
         }
         if (id == R.id.menu_health) {
