@@ -8,6 +8,7 @@ package com.mijia.devicesim.bridge;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 
@@ -44,7 +45,7 @@ public class ControlReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         try {
             if (intent == null || !Consts.ACTION_CONTROL.equals(intent.getAction())) return;
-            int uid = getSentFromUid();
+            int uid = senderUid();
             if (!trusted(uid)) {
                 Log.w(TAG + " 拒绝未授权广播 uid=" + uid);
                 return;
@@ -57,6 +58,22 @@ public class ControlReceiver extends BroadcastReceiver {
         } catch (Throwable t) {
             Log.w(TAG + " 处理广播异常: " + t);
         }
+    }
+
+    /**
+     * 发送者 uid 的取值在 API 34 换了方法名：{@code getSentFromUid} 是 34 才有的，
+     * 直接调在 Android 9-13 上会 NoSuchMethodError（被外层 catch 吞掉，广播命令整条失效）。
+     */
+    private int senderUid() {
+        if (Build.VERSION.SDK_INT >= 34) return getSentFromUid();
+        // getSendingUid 是 @hide（编译期看不到），只能反射；拿不到就按「未知发送者」处理，
+        // 实际拦截仍由 manifest 里的 DUMP 权限兜着（普通 App 根本发不进这条广播）
+        try {
+            Object r = BroadcastReceiver.class.getMethod("getSendingUid").invoke(this);
+            if (r instanceof Integer) return (Integer) r;
+        } catch (Throwable ignored) {
+        }
+        return UNKNOWN_SENDER;
     }
 
     private static boolean trusted(int uid) {
