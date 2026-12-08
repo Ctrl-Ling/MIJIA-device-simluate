@@ -977,6 +977,15 @@ public final class HaAutoMapper {
             if (!s.ignored && s.ha != null && !s.ha.trim().isEmpty()) keep.add(s);
         }
         if (keep.isEmpty()) return 0;
+        // 没有剔除任何档时保持生成时的落点，别打乱用户已经核对过的对照表
+        int total = 0;
+        for (Slot s : p.slots) {
+            String lb = canonical(s.miLabel);
+            if (lb.contains("自动") || lb.equals("auto") || lb.contains("关") || lb.equals("off")
+                    || lb.contains("空") || lb.contains("停")) continue;
+            total++;
+        }
+        if (keep.size() >= total) return 0;
         java.util.Collections.sort(keep, new java.util.Comparator<Slot>() {
             @Override
             public int compare(Slot a, Slot b) {
@@ -1181,6 +1190,20 @@ public final class HaAutoMapper {
             }
             p.slots.add(s);
         }
+        // v465：规格里标着 Max / 最大 / 强力 的顶档，多数米家面板只到 7 档、根本选不到它，
+        // 默认忽略；面板真有这一档就在确认页把下拉改回来。剔掉之后再按剩下的档数折算，
+        // 免得 8 档硬塞进 6 个百分比值里出现「两档同一个落点」来回跳。
+        Slot maxSlot = null;
+        if (gears.size() > 1) {
+            Slot top = gears.get(gears.size() - 1);
+            String tl = canonical(top.miLabel);
+            if (tl.contains("max") || tl.contains("最大")
+                    || tl.contains("最强") || tl.contains("强力")) {
+                maxSlot = top;
+                top.ignored = true;
+                gears.remove(gears.size() - 1);
+            }
+        }
         int n = gears.size();
         if (n == 0) {
             p.supported = false;
@@ -1223,6 +1246,10 @@ public final class HaAutoMapper {
                 + (cand.size() < n ? "；HA 只有 " + cand.size() + " 个百分比值，米家 " + n
                 + " 档会合并成 " + cand.size() + " 个实际档位" : "")
                 + "）");
+        if (maxSlot != null) {
+            p.warning += "；规格里的「" + maxSlot.mi + " " + maxSlot.miLabel
+                    + "」多数面板选不到，已默认忽略，面板有这档就在下拉里改回来";
+        }
     }
 
     /** 米家风速是宽量程（0-100 这类无极值），按挡位补槽没有意义，要走区间折算。*/

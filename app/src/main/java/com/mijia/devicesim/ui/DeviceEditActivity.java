@@ -1491,14 +1491,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                         }
                         List<android.widget.Spinner> sps = slotSpinners.get(p);
                         if (sps != null && !sps.isEmpty()) {
-                            boolean userIgnored = false;
                             for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
                                 android.widget.Spinner sp = sps.get(j);
                                 HaAutoMapper.Slot s = p.slots.get(j);
                                 List<String> opts = spinnerOptions.get(sp);
                                 int pos = sp.getSelectedItemPosition();
                                 if (opts == null || pos <= 0) {
-                                    if (!s.ignored) userIgnored = true;
                                     s.ignored = true;
                                     s.ha = "";
                                 } else {
@@ -1508,7 +1506,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                             }
                             // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
                             // 按剩下的档位重算百分比落点，避免两个米家档同一个百分比互相跳
-                            if (userIgnored && p.round) {
+                            if (p.round) {
                                 int mergedCount = HaAutoMapper.refitPercent(p);
                                 if (mergedCount > 0) mergedSlots += mergedCount;
                             }
