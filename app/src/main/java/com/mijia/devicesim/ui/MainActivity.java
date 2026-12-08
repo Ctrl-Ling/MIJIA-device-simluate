@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 16:39:05 +08:00
+ * Last Modified At: 2026-12-08 19:03:21 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -15,12 +15,17 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -45,6 +50,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -128,6 +134,8 @@ public class MainActivity extends AppCompatActivity {
     private static final long RESTART_TIP_WINDOW_MS = 30L * 60L * 1000L;
     /** 0 = 没重启过。*/
     private long restartAt;
+    /** 「更新日志」独立滚动块最多展示的条数，历史再长也不把弹窗拖成一本册子。*/
+    private static final int CHANGELOG_SHOWN = 20;
     /**
      * 上一步批量/整组操作的逆操作。批量改房间、批量启停、整组改名都只记"改之前是什么"，
      * 点一下撤销就原样写回；只保留最近一次，够用且不会让人以为能无限回退。
@@ -1559,8 +1567,8 @@ public class MainActivity extends AppCompatActivity {
         card.addView(usageTitle, at);
         card.addView(usageBody, at + 1);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(view, new ScrollView.LayoutParams(
+        NestedScrollView scroll = new NestedScrollView(this);
+        scroll.addView(view, new NestedScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         AlertDialog dlg = new AlertDialog.Builder(this).setView(scroll).create();
@@ -1581,6 +1589,11 @@ public class MainActivity extends AppCompatActivity {
         dlg.show();
     }
 
+    /**
+     * 填「更新日志」独立滚动块：最多列最近 {@link #CHANGELOG_SHOWN} 条，
+     * 每条先一行「版本号 + 日期」（加粗、主题绿），下面缩进列条目。
+     * 读不到或为空时只在块内提示，不动标题，不抛给用户。
+     */
     private void fillChangelog(TextView title, TextView body) {
         InputStream in = null;
         try {
@@ -1591,25 +1604,35 @@ public class MainActivity extends AppCompatActivity {
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             JSONArray list = new JSONArray(new String(out.toByteArray(), "UTF-8"));
             if (list.length() == 0) {
-                title.setText(R.string.about_changelog_missing);
-                body.setVisibility(View.GONE);
+                title.setText(R.string.about_changelog_title);
+                body.setText(R.string.about_changelog_missing);
                 return;
             }
-            JSONObject entry = list.getJSONObject(0);
-            title.setText(getString(R.string.about_changelog_title,
-                    entry.optString("label"), entry.optString("date")));
-            JSONArray items = entry.optJSONArray("items");
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; items != null && i < items.length(); i++) {
-                if (sb.length() > 0) sb.append('\n');
-                sb.append("• ").append(items.getString(i));
+            int shown = Math.min(list.length(), CHANGELOG_SHOWN);
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            for (int i = 0; i < shown; i++) {
+                JSONObject entry = list.getJSONObject(i);
+                if (sb.length() > 0) sb.append("\n\n");
+                int headFrom = sb.length();
+                sb.append(entry.optString("label"));
+                String date = entry.optString("date");
+                if (!date.isEmpty()) sb.append("  ").append(date);
+                int accent = ContextCompat.getColor(this, R.color.accent_deep);
+                sb.setSpan(new StyleSpan(Typeface.BOLD), headFrom, sb.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(accent), headFrom, sb.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                JSONArray items = entry.optJSONArray("items");
+                for (int j = 0; items != null && j < items.length(); j++) {
+                    sb.append("\n• ").append(items.getString(j));
+                }
             }
+            title.setText(R.string.about_changelog_title);
             body.setText(sb);
-            body.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
         } catch (Exception ex) {
             Log.w("读取更新日志失败：" + ex);
-            title.setText(R.string.about_changelog_missing);
-            body.setVisibility(View.GONE);
+            title.setText(R.string.about_changelog_title);
+            body.setText(R.string.about_changelog_missing);
         } finally {
             try {
                 if (in != null) in.close();

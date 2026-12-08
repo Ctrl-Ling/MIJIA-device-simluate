@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 17:18:13 +08:00
+  Last Modified At: 2026-12-08 19:03:21 +08:00
 -->
 <!--
   「关于」弹窗：白卡 + 玻璃描边，内容顺序 = 名字 → 版本 → 最近一次更新 → GitHub 入口。
@@ -54,18 +54,36 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
+            android:text="@string/about_changelog_title"
             android:textColor="@color/ink"
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/about_log_body"
+        <!--
+          更新日志独立滚动块：固定高度 + 内部 NestedScrollView，外层「使用说明」再长也不把这份日志撑开；
+          两层都用 NestedScrollView，块内先滚到底才轮到外层，最多列最近 20 条。
+        -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/about_log_scroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="210dp"
             android:layout_marginTop="6dp"
-            android:lineSpacingExtra="4dp"
-            android:textColor="@color/ink"
-            android:textSize="13sp" />
+            android:background="@drawable/bg_glass_card_faint"
+            android:fadeScrollbars="false"
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp"
+            android:scrollbars="vertical">
+
+            <TextView
+                android:id="@+id/about_log_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/ink"
+                android:textSize="12sp" />
+        </androidx.core.widget.NestedScrollView>
 
         <View
             android:layout_width="match_parent"
