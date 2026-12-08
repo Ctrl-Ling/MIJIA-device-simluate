@@ -379,11 +379,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         return t;
     }
 
-    /** 胶囊的选中 / 未选中两态：选中换成与「新增设备」同款的主色实心 + 白字。
-     *  v450：原来是主色淡底 + 深主色字，在浅色玻璃面板上对比太低，看着像一整块发灰的绿。*/
+    /** 胶囊的选中 / 未选中两态；皮肤统一在 UiKit 里定义，这层只决定未选中长什么样。*/
     private void styleChip(TextView t, boolean on) {
-        t.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_glass_pill);
-        t.setTextColor(getColor(on ? android.R.color.white : R.color.ink_muted));
+        UiKit.chip(t, on, R.drawable.bg_glass_pill, R.color.ink_muted);
     }
 
     /** 一组胶囊里只有一颗亮：分组筛选是单选。*/

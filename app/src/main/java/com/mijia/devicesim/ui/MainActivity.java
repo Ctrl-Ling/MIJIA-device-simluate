@@ -1113,18 +1113,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void styleChip(TextView v, boolean on) {
-        if (v == null) return;
-        // v450：选中态换成和「新增设备」同一颗绿色实心胶囊 —— 淡绿底 + 深绿字在白色外壳上
-        // 又灰又割裂（截图里那一块绿底绿字几乎读不清），实心 + 白字才有「滑到这一段」的分量。
-        v.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_pill_ripple);
-        v.setTextColor(ContextCompat.getColor(this, on ? android.R.color.white : R.color.ink));
+        // v450 起选中态是绿色实心 + 白字（与「新增设备」同款）；v451 把皮肤收进 UiKit，
+        // 首页和设备选择器不再各写一份。
+        UiKit.chip(v, on, R.drawable.bg_pill_ripple, R.color.ink);
     }
 
     /** 正在排序的那颗：正序亮上箭头、倒序亮下箭头；没参与的上下都淡，形状占位照留。*/
     private void setSortIcon(TextView v, boolean active) {
         int icon = !active ? R.drawable.ic_sort_idle
                 : (sortDesc ? R.drawable.ic_sort_desc : R.drawable.ic_sort_asc);
-        v.setCompoundDrawablesWithIntrinsicBounds(0, 0, icon, 0);
+        // 选中段是绿色实心底，墨色箭头压上去几乎看不见 —— 选中态把图标刷白，
+        // 图标自带的 alpha 差异（一颗实心一颗淡）保留，方向仍然分得清。
+        UiKit.tintIcon(v, icon, active);
     }
 
     /** 排完立刻落库：界面顺序就是注入顺序（sort 重新编号）。
