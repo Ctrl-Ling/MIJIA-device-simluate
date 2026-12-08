@@ -20,6 +20,7 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.logic.TcaSeq;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -486,6 +487,30 @@ public final class SceneTcaDataHook {
         return fromSpec(dev, homeId);
     }
 
+    /**
+     * 假设备的状态条件项：米家「当…」那一侧的能力列表。
+     *
+     * <p>结构与触发项同源（TCTplItem → aps → x38，见 {@link #fromSpec}），差别只在两处：
+     * sc_id 走独立号段（{@link TcaSeq#CONDITION_BASE}），且不借同品类 donor —— donor 那一行的
+     * siid/piid 属于别的型号，搬到条件位上就变成「条件是别台的」，宁可只按本机 spec 生成。
+     *
+     * <p>11.11.501 里 {@code SpecSceneConfigRepository.<clinit>} 建的 {@code OooOOoo:Set<Integer>}
+     * 值域是 {101,103,104,108}，只作用于仓库自己组列表时（{@code o00000O0} 内对每项 tr_id 做
+     * {@code contains} 判定）；模块在 before 阶段整段 {@code setResult}，结果不经过它。
+     */
+    private static List<Object> buildConditionItems(SimDevice dev, Object repo) {
+        String homeId = homeIdOf(repo);
+        List<Object> out = fromSpec(dev, homeId, TcaSeq.CONDITION_BASE);
+        if (out.isEmpty()) {
+            Log.w("TCA 条件项：spec 生不出来 —— " + dev.model);
+            return out;
+        }
+        Log.d("TCA 条件项按 spec 生成: " + dev.model + " → " + out.size() + " 项");
+        CallLog.record(context(), CallLog.OP_INJECT, dev.did, dev.model, "tca-condition",
+                "", out.size(), 0, "条件项（当…）整段兜底");
+        return out;
+    }
+
     /** 借同品类 donor 的 launch 配置：换型号后建 aps，再包成 x38。*/
     private static List<Object> fromDonor(SimDevice dev, String[] donor, String homeId) {
         List<Object> out = new ArrayList<>();
@@ -555,7 +580,13 @@ public final class SceneTcaDataHook {
      * 真实行的三种：布尔 {@code value_type=4}、枚举 {@code =1}、数值区间 {@code =3}。
      * 名称优先用 spec 自带的中文 {@code comment}，没有才走词表翻译。
      */
+    /** 触发项/条件项的 sc_id 号段由 {@link TcaSeq} 统一分配（两段不重叠，见那边的注释）。*/
+
     private static List<Object> fromSpec(SimDevice dev, String homeId) {
+        return fromSpec(dev, homeId, TcaSeq.TRIGGER_BASE);
+    }
+
+    private static List<Object> fromSpec(SimDevice dev, String homeId, int scBase) {
         List<Object> out = new ArrayList<>();
         Context ctx = context();
         if (ctx == null) return out;
@@ -579,7 +610,7 @@ public final class SceneTcaDataHook {
             return out;
         }
 
-        int base = 900000 + (Math.abs(dev.model.hashCode()) % 90000);
+        int base = TcaSeq.of(scBase, dev.model);
         List<JSONObject> jsons = new ArrayList<>();
         int propSeen = 0;
         int eventSeen = 0;
@@ -611,7 +642,8 @@ public final class SceneTcaDataHook {
             Object item = wrapItem(CL_X38, dev.did, aps);
             if (item != null) out.add(item);
         }
-        Log.d("TCA spec 生成触发项: " + dev.model + " 服务=" + spec.services.size()
+        Log.d("TCA spec 生成" + (scBase == TcaSeq.CONDITION_BASE ? "条件项" : "触发项") + ": "
+                + dev.model + " 服务=" + spec.services.size()
                 + " 属性=" + propSeen + " 事件=" + eventSeen
                 + " 候选=" + jsons.size() + " → " + out.size() + " 项");
         return out;
@@ -955,7 +987,7 @@ public final class SceneTcaDataHook {
      * donor」时直接问这里要一份现成的结果，只有一个决策点。
      *
      * @param methodName 仓库方法名：{@code o0ooOO0 / o0Oo0oo} 是「执行动作」，
-     *                   {@code o000000 / o00000O0} 是「状态条件」（暂不生成，返回 null），
+     *                   {@code o000000 / o00000O0} 是「状态条件」，
      *                   其余按「触发条件」处理
      * @param repo       仓库实例（{@code param.thisObject}），用来取当前家庭 id
      * @return 可直接 {@code setResult} 的结果；生成不出任何条目时返回 null（保持米家原行为）
@@ -966,9 +998,12 @@ public final class SceneTcaDataHook {
         if ("o0ooOO0".equals(methodName) || "o0Oo0oo".equals(methodName)) {
             items = buildActionItems(dev, repo);
         } else if ("o000000".equals(methodName) || "o00000O0".equals(methodName)) {
-            // 条件项的列表还要过仓库里那张白名单（{@code OooOOoo:Set<Integer>}），
-            // 现造的 id 一定不在里面，硬塞只会被整段滤掉 —— 这里保持米家原行为。
-            return null;
+            // 条件项。白名单 OooOOoo 是仓库「自己组列表」时才用的过滤器（11.11.501 里
+            // SpecSceneConfigRepository.<clinit> 用 {101,103,104,108} 建这个 Set，
+            // o00000O0 里对每项的 tr_id 做 contains 判定）；本模块是在 before 阶段整段
+            // setResult，结果不经过那道过滤，所以能给出自己的条目。
+            // 结构与触发项同源（TCTplItem → aps → x38），只是 sc_id 另起号段。
+            items = buildConditionItems(dev, repo);
         } else {
             items = buildTriggerItems(dev, repo);
         }

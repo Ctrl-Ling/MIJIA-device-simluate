@@ -1,5 +1,15 @@
 [
   {
+    "label": "v458",
+    "date": "2026-12-08",
+    "items": [
+      "场景「当…」条件项接上模拟设备：按设备自己的 MIoT spec 生成属性/事件条件项，结构沿用触发项那套（TCTplItem → aps → x38），进条件页后能和触发项一样被选中",
+      "条件项 sc_id 另起 100 万号段（触发项仍是 90 万段），同一场景里两条项不会撞号；号段分配抽成 logic/TcaSeq 纯函数",
+      "11.11.501 原版 APK 取证：SpecSceneConfigRepository.<clinit> 里 OooOOoo 是 PUBLIC STATIC FINAL Set，值为 {101,103,104,108}，只在仓库自己组条件列表（o00000O0）时对每项 tr_id 做 contains 判定；模块是在 before 阶段整段 setResult，结果不经过那道过滤",
+      "新增 5 条逻辑自检（号段区间、两段不重叠、空型号与极端 hash 不越界），verifyLogic 19 → 24 项"
+    ]
+  },
+  {
     "label": "v457",
     "date": "2026-12-08",
     "items": [
