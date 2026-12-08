@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 16:47:32 +08:00
+  Last Modified At: 2026-12-08 17:24:20 +08:00
 -->
 <resources>
 
@@ -107,15 +107,15 @@
 
     <!-- 关于页 -->
     <string name="about_app_name">米家设备模拟</string>
-    <string name="about_subtitle">MIJIA DEVICE SIMULATOR</string>
+    <string name="about_subtitle">MIJIA DEVICE SIMLUATE</string>
     <string name="about_version_short">%1$s · versionCode %2$d</string>
     <string name="about_changelog_title">最近一次更新 · %1$s · %2$s</string>
     <string name="about_changelog_missing">最近一次更新：暂无更新日志</string>
-    <string name="about_repo_title">本仓库（fork）</string>
-    <string name="about_upstream_title">上游仓库（Ctrl-Ling）</string>
-    <string name="about_license_note">Fork 自 Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling。上游与本 fork 均未声明 License；转载或再分发请保留署名与上游链接。</string>
-    <string name="msg_repo_copied">仓库地址已复制</string>
-    <string name="msg_upstream_copied">上游仓库地址已复制</string>
+    <string name="about_repo_title">联合分支（shinnaluo）</string>
+    <string name="about_upstream_title">主分支（Ctrl-Ling）</string>
+    <string name="about_license_note">作者Ctrl-Ling，联合作者shinnaluo。本模块未声明License；转载或再分发请保留署名与上游链接</string>
+    <string name="msg_repo_copied">联合分支地址已复制</string>
+    <string name="msg_upstream_copied">主分支地址已复制</string>
 
     <string name="title_more_switches">全局开关</string>
     <string name="label_real_device_binding">绑定真实设备（开启后设备详情页显示转发选项）</string>
@@ -155,7 +155,7 @@
     <string name="label_none_gateway">不挂网关</string>
     <string name="confirm_delete_title">删除这台模拟设备？保存后米家列表立刻少一台。</string>
     <string name="lbl_root_hint">同名文件（/data/local/tmp/mijia_devicesim）Hook 优先读，界面保存可能被盖。</string>
-    <string name="usage_text">点右上角「⋮」直接弹出菜单列表：语音指令表 / 体检与调试 / HA 连接设置 / 更多开关 / 重启小爱和米家 / 导入配置 / 导出配置 / 剪贴板导入 / 剪贴板导出 / 使用说明与关于。\n\n1) LSPosed 启用本模块，作用域勾「米家」+ 本模块自身；用小爱语音再勾小爱同学。改完点菜单「重启小爱和米家」：只停进程，下次打开才加载新 Hook。\n\n2) 本页「新增设备」→ 填型号（主界面「设备库」挑或手输）→ 保存。假设备出现在米家首页；已打开的首页下拉刷新或重进。\n\n3) 点假设备进控制面板：开关、亮度等走本地状态机，不联网；改完持久化，重启米家仍保留。\n\n4) 菜单「HA 连接设置」填地址和 token；设备编辑页「多实体映射」指向 HA 实体，即可用米家面板控 HA。\n\n5) 进「语音指令表」点「生成语音指令表」：自动从设备配置生成口令（门锁解锁、童锁等已排除），再对小爱说口令即可下发 HA（需勾小爱 + root）。同页可配别名、默认指令、试一句自测。\n\n6) 菜单「体检与调试」：一键体检看绿/黄/红，点红的直达修复；「实时调试」看钩子命中、设备属性、控制流水。\n\n7) 临时隐藏设备：关掉行尾开关，数据保留。\n\n8) 配置传递：文件用「导入/导出配置」，剪贴板用「剪贴板导入/导出」，可识别整份配置、单台设备、haMap 数组。\n\n9) 米家升级后列表空了：开「更多开关 → 详细日志」，去「实时调试」看哪行红了，按 docs/HOOKS.md 补候选类名。\n\n10) 本仓库 github.com/shinnaluo/MIJIA-device-simluate fork 自 github.com/Ctrl-Ling/MIJIA-device-simluate，原作者 Ctrl-Ling；均未声明 License，再分发请保留署名与链接。</string>
+    <string name="usage_text">点右上角「⋮」直接弹出菜单列表：语音指令表 / 生成米家Shell命令 / 生成红外Shell命令 / 体检与调试 / HA 连接设置 / 同步 HA 设备状态 / 更多开关 / 重启小爱和米家 / 恢复上一版配置 / 导入配置 / 导出配置 / 剪贴板导入 / 剪贴板导出 / 使用说明与关于。\n\n1) LSPosed 启用本模块，作用域勾「米家」+ 本模块自身；用小爱语音再勾小爱同学；要用红外抓码再勾「万能遥控」。改完点菜单「重启小爱和米家」：只停进程，下次打开才加载新 Hook。首页状态卡会标出哪一路没生效。\n\n2) 「新增设备」→ 从「设备库」挑型号或手输 → 保存。假设备出现在米家首页；已打开的首页下拉刷新或重进。要在米家「添加设备 → 手动添加 → 设备已重置 → 扫描设备」里直接出卡，先去「更多开关」打开「扫描结果注入」。\n\n3) 点假设备进控制面板：开关、亮度等走本地状态机，不联网；改完持久化，重启米家仍保留。首页行尾开关可临时停用（数据保留）；长按可多选批量改房间/启停/删除，删除后可撤销。\n\n4) HA 双向同步：菜单「HA 连接设置」填 HA 地址与长期访问令牌并启用；设备编辑页「HA 映射」可「从 HA 选实体」逐条配，也可「整机自动识别」按型号 spec 一次配完整套（电源/模式/档位/净化/传感器/童锁）。支持 light/switch/climate/lock/select/number/sensor 等；门锁自动带开锁/上锁与电量；空调切模式或开机后风速自动回「自动」。菜单「同步 HA 设备状态」可手动对账。\n\n5) 语音指令表：进「语音指令表」点「生成语音指令表」，可「补齐缺失口令」或「整表重新生成」；同页配别名、默认指令、试一句自测，再对小爱说口令即可下发 HA（需勾小爱 + root）。\n\n6) 「生成米家Shell命令」：选设备/属性/值，生成 content call 或 am broadcast 命令，可带 wait 等回执；适合脚本、自动化与远程控制模拟设备。\n\n7) 「生成红外Shell命令」：先在 LSPosed 勾「万能遥控」并重开万能遥控；页面点「打开万能遥控」进已配对设备按一下想复刻的键；回来点「刷新抓码」选一段，即生成 adb shell service call consumer_ir 命令——不需要 root，复制就能直接发射，也可点「本机试发」。\n\n8) 菜单「体检与调试」：一键体检看绿/黄/红，点红的直达修复；「实时调试」看钩子命中、设备属性、控制流水。\n\n9) 配置传递：文件用「导入/导出配置」，剪贴板用「剪贴板导入/导出」，可识别整份配置、单台设备、haMap 数组；改坏了用「恢复上一版配置」回退。\n\n10) 米家升级后列表空了：开「更多开关 → 详细日志」，去「实时调试」看哪行红了，按 docs/HOOKS.md 补候选类名。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>
