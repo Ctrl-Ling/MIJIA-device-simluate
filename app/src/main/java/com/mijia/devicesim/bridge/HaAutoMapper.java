@@ -974,10 +974,24 @@ public final class HaAutoMapper {
         if (p == null || !p.round || p.percentCand.isEmpty()) return 0;
         List<Slot> keep = new ArrayList<Slot>();
         for (Slot s : p.slots) {
+            String lb = canonical(s.miLabel);
+            // 自动档绑的是「102」这类编码值，不是百分比，不参与重算
+            if (lb.contains("自动") || lb.equals("auto")
+                    || lb.contains("关") || lb.equals("off")
+                    || lb.contains("空") || lb.contains("停")) continue;
             if (!s.ignored && s.ha != null && !s.ha.trim().isEmpty()) keep.add(s);
         }
         if (keep.isEmpty()) return 0;
-        // 没有剔除任何档时保持生成时的落点，别打乱用户已经核对过的对照表
+        // 落点已经各占一个、没有重复时保持原样，别打乱用户核对过的对照表；
+        // 有重复（7 档硬塞 5 个值必然出现）才重排合并
+        java.util.Set<String> seenHa = new java.util.HashSet<String>();
+        boolean dup = false;
+        for (Slot s : keep) {
+            if (!seenHa.add(s.ha.trim())) {
+                dup = true;
+                break;
+            }
+        }
         int total = 0;
         for (Slot s : p.slots) {
             String lb = canonical(s.miLabel);
@@ -985,7 +999,7 @@ public final class HaAutoMapper {
                     || lb.contains("空") || lb.contains("停")) continue;
             total++;
         }
-        if (keep.size() >= total) return 0;
+        if (!dup && keep.size() >= total) return 0;
         java.util.Collections.sort(keep, new java.util.Comparator<Slot>() {
             @Override
             public int compare(Slot a, Slot b) {
@@ -1140,7 +1154,7 @@ public final class HaAutoMapper {
      * {@code set_fan_mode} 只接受列表里存在的值，所以每个落点必须从候选里挑最近的，
      * 不能硬塞 43 给一个只有 0/25/50/75/100 五档的实体。
      */
-    private static void fillGearPercentSlots(Proposal p, MiotSpec.Prop prop, JSONArray haValues) {
+    static void fillGearPercentSlots(Proposal p, MiotSpec.Prop prop, JSONArray haValues) {
         java.util.List<Double> cand = new ArrayList<Double>();
         java.util.List<String> candRaw = new ArrayList<String>();
         if (haValues != null) {
@@ -1176,15 +1190,42 @@ public final class HaAutoMapper {
             cand = sc;
             candRaw = sr;
         }
-        p.percentCand.addAll(candRaw);
+        // v466：0-100 之外的值不是百分比档。不少空调集成把「自动」编码成 102 之类，
+        // 拿它当落点会让最高一档变成「自动」（米家拨到 7 档、HA 显示自动，看着就是调不动）。
+        // 这类值不参与百分比折算，只留给米家的自动档做绑定。
+        java.util.List<Double> snap = new ArrayList<Double>();
+        java.util.List<String> snapRaw = new ArrayList<String>();
+        java.util.List<String> specialRaw = new ArrayList<String>();
+        for (int i = 0; i < cand.size(); i++) {
+            double v = cand.get(i);
+            if (v >= 0 && v <= 100) {
+                snap.add(v);
+                snapRaw.add(candRaw.get(i));
+            } else {
+                specialRaw.add(candRaw.get(i));
+            }
+        }
+        if (snap.isEmpty()) {          // 全是怪值（全世界只有 auto 编码），退回全量，别把规则弄空
+            snap = cand;
+            snapRaw = candRaw;
+            specialRaw.clear();
+        }
+        p.percentCand.addAll(snapRaw);
 
+        String autoHa = null;
         List<Slot> gears = new ArrayList<Slot>();
         for (Slot s : collectGears(prop, candRaw)) {
             String label = canonical(s.miLabel);
-            if (label.contains("自动") || label.equals("auto")
-                    || label.contains("关") || label.equals("off")
+            boolean isAuto = label.contains("自动") || label.equals("auto");
+            if (isAuto || label.contains("关") || label.equals("off")
                     || label.contains("空") || label.contains("停")) {
                 s.ignored = true;      // 自动/关不是挡位，不占百分比
+                // 自动档单独绑到那个超出 0-100 的编码值（如 102），双向才对得上
+                if (isAuto && autoHa == null && !specialRaw.isEmpty()) {
+                    autoHa = specialRaw.get(0);
+                    s.ha = autoHa;
+                    s.ignored = false;
+                }
             } else {
                 gears.add(s);
             }
@@ -1216,19 +1257,19 @@ public final class HaAutoMapper {
             double ideal = GearMap.toPercent(i - 1, n, true);
             Slot s = gears.get(i - 1);
             String ha;
-            if (cand.isEmpty()) {
+            if (snap.isEmpty()) {
                 ha = String.valueOf((long) Math.round(ideal));
             } else {
                 int best = 0;
                 double diff = Double.MAX_VALUE;
-                for (int c = 0; c < cand.size(); c++) {
-                    double d = Math.abs(cand.get(c) - ideal);
+                for (int c = 0; c < snap.size(); c++) {
+                    double d = Math.abs(snap.get(c) - ideal);
                     if (d < diff) {
                         diff = d;
                         best = c;
                     }
                 }
-                ha = candRaw.get(best);
+                ha = snapRaw.get(best);
             }
             s.ha = ha;
             s.inferred = true;
@@ -1241,11 +1282,14 @@ public final class HaAutoMapper {
         p.detail = "HA 是 0-100 百分比档，米家是 " + n + " 个固定挡位；"
                 + "HA→米家按最近百分比反查挡位，米家→HA 下发 climate.set_fan_mode(fan_mode) 百分比";
         p.warning = "按 i*100/N 折算为 " + pairs + "，勾选前请核对"
-                + (cand.isEmpty() ? ""
+                + (snap.isEmpty() ? ""
                 : "（落点取 HA fan_modes 里最近的值"
-                + (cand.size() < n ? "；HA 只有 " + cand.size() + " 个百分比值，米家 " + n
-                + " 档会合并成 " + cand.size() + " 个实际档位" : "")
+                + (snap.size() < n ? "；HA 只有 " + snap.size() + " 个百分比值，米家 " + n
+                + " 档会合并成 " + snap.size() + " 个实际档位" : "")
                 + "）");
+        if (autoHa != null) {
+            p.warning += "；HA 把自动编码成 " + autoHa + "（超出 0-100，不算百分比落点），已绑到米家自动档";
+        }
         if (maxSlot != null) {
             p.warning += "；规格里的「" + maxSlot.mi + " " + maxSlot.miLabel
                     + "」多数面板选不到，已默认忽略，面板有这档就在下拉里改回来";
