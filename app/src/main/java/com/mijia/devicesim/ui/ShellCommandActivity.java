@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 15:18:45 +08:00
+ * Last Modified At: 2026-12-08 15:28:36 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -229,13 +229,13 @@ public class ShellCommandActivity extends AppCompatActivity {
             if (d == null) {
                 b.etDid.setText("");
                 b.etKey.setText("");
-                b.tvHint.setText("没选到设备：可直接手填 did 与 key");
+                b.tvHint.setText("没选到设备：请回设备库添加或导入模拟设备后再来。");
                 refreshKeysAdapter();
                 return;
             }
             b.etDid.setText(d.did);
-            // 真设备没有本地 spec 时也允许选「动作」，只是列表为空、需要手填
-            b.wrapMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
+            // 真设备没有本地 spec 时也允许选「动作」，只是列表为空、无处可选
+            b.boxMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
             // v463：以前只认 forModelOnline 的返回值，可它是同步的——首次没有 spec 时永远给 null，
             // 页面也不会在异步补取完成后刷新，表现就是「功能列表一直是空的」。
             // 现在：本地有就用本地；没有就发起一次在线补取，回来后原地重填当前设备。
@@ -257,10 +257,10 @@ public class ShellCommandActivity extends AppCompatActivity {
                 b.tvHint.setText("本地没有 " + d.model + " 的 spec，正在在线获取"
                         + "（要拉全量清单约 7MB，稍等）…");
             } else if (!d.model.isEmpty() && failed.contains(d.model)) {
-                b.tvHint.setText("取不到 " + d.model + " 的 spec（详见上方提示），功能列表为空，"
-                        + "key 请手填；也可回设备库重新导入。");
+                b.tvHint.setText("取不到 " + d.model + " 的 spec（详见上方提示），功能列表为空；"
+                        + "可回设备库重新导入该型号。");
             } else {
-                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，key 请手填。");
+                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，可回设备库重新导入。");
             }
             refreshKeysAdapter();
             if (!fns.isEmpty()) {
@@ -295,7 +295,7 @@ public class ShellCommandActivity extends AppCompatActivity {
             if (!ok) {
                 failed.add(d.model);
                 b.tvHint.setText("取 " + d.model + " 的 spec 失败：" + payload
-                        + "。功能列表为空，key 请手填；也可回设备库手动导入。");
+                        + "。功能列表为空，可回设备库手动导入。");
                 return;
             }
             SpecRepository.invalidate(model);
@@ -357,7 +357,7 @@ public class ShellCommandActivity extends AppCompatActivity {
                     b.etValue.setHint("动作入参 value（可空）");
                 }
             }
-            b.etArgs.setVisibility(f.action ? View.VISIBLE : View.GONE);
+            b.boxArgs.setVisibility(f.action ? View.VISIBLE : View.GONE);
         } finally {
             filling = false;
             refreshOutput();
@@ -431,7 +431,7 @@ public class ShellCommandActivity extends AppCompatActivity {
             if (!key.isEmpty()) o.put("key", key);
 
             Dev d = selectedDevice();
-            // 手填的 did 不属于任何列表项时按模拟设备处理（默认带 mode）
+            // 真设备没有 mode 概念；模拟设备按「执行模式」下拉带上 local/forward/both
             if (d != null && !d.sim) {
                 // 真设备没有 mode 概念
             } else {
