@@ -182,6 +182,7 @@ public final class HaAutoMapper {
             out.add("climate");     // 空调的风速
             out.add("fan");         // 风扇/净化器/油烟机的风量
         }
+        if (kinds.contains(Kind.LOCK)) out.add("lock");
         if (kinds.contains(Kind.POSITION)) out.add("cover");
         if (kinds.contains(Kind.VOLUME)) out.add("media_player");
         if (kinds.contains(Kind.TEMPERATURE) || kinds.contains(Kind.HUMIDITY)
@@ -203,7 +204,7 @@ public final class HaAutoMapper {
 
     private enum Kind {
         POWER, BRIGHTNESS, COLOR_TEMP, MODE, TARGET_TEMP, FAN, SWING,
-        POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, OTHER
+        POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, LOCK, OTHER
     }
 
     /* ---------- 入口 ---------- */
@@ -229,6 +230,9 @@ public final class HaAutoMapper {
                 break;
             case "cover":
                 proposeCover(spec, entity, used, out);
+                break;
+            case "lock":
+                proposeLock(spec, entity, used, out);
                 break;
             case "media_player":
                 proposeMedia(spec, entity, used, out);
@@ -516,6 +520,96 @@ public final class HaAutoMapper {
     }
 
     /* ---------- 窗帘 ---------- */
+
+    /* ---------- 门锁 ---------- */
+
+    /**
+     * HA lock 实体 → 米家锁属性。
+     *
+     * <p>门锁的语法和别的品类不一样：HA 的 state 是 {@code locked} / {@code unlocked}，
+     * 服务是 {@code lock.lock} / {@code lock.unlock}（不带参数）。所以规则要写成
+     * 「enumMap 双向对状态 + on/off 下发」：
+     * <ul>
+     *   <li>enumMap 第一条放 {@code unlocked} —— 米家写「未锁」那个值时命中第一条，
+     *       走 {@code on}（= unlock）；写「已锁」走 {@code off}；</li>
+     *   <li>HA 回读 {@code locked}/{@code unlocked} 时用 enumMap 反查成米家整数。</li>
+     * </ul>
+     *
+     * <p>spec 里没写清「哪档是已锁」时不瞎猜方向：按 0=未锁 / 1=已锁 生成，
+     * 状态标成「需确认」，由界面默认不勾选，提示用户显示反了就交换。
+     */
+    private static void proposeLock(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        MiotSpec.Prop state = take(spec, Kind.LOCK, false, used);
+        if (state != null) {
+            Proposal p = new Proposal(state.key(), e.id, nameOf(state));
+            p.title = "门锁状态";
+            p.on = "lock.unlock";
+            p.off = "lock.lock";
+            if (!state.writable()) {
+                p.readOnly = true;
+                p.on = "";
+                p.off = "";
+                p.warning = "这个锁状态属性只读，只能把 HA 的锁状态同步到米家，米家侧点不动";
+            } else if (!fillLockSlots(p, state)) {
+                Slot un = new Slot(0, "未锁（假设）");
+                un.ha = "unlocked";
+                Slot lk = new Slot(1, "已锁（假设）");
+                lk.ha = "locked";
+                p.slots.add(un);
+                p.slots.add(lk);
+                p.status = Status.NEEDS_CHOICE;
+                p.warning = "spec 里锁状态的取值没写清哪档是「已锁」，先按 0=未锁 / 1=已锁；显示反了把两个值调过来";
+            }
+            out.add(p);
+        }
+
+        // 电量：HA 的 lock 实体不一定带 battery，带就一起接上（只读回显）
+        String batAttr = e.attrs.has("battery_level") ? "battery_level"
+                : (e.attrs.has("battery") ? "battery" : "");
+        if (!batAttr.isEmpty()) {
+            MiotSpec.Prop bat = take(spec, Kind.BATTERY, false, used);
+            if (bat != null) {
+                Proposal p = new Proposal(bat.key(), e.id, nameOf(bat));
+                p.title = "门锁电量（仅同步）";
+                p.attr = batAttr;
+                p.readOnly = true;
+                out.add(p);
+            }
+        }
+    }
+
+    /** 从 spec 的 value-list 认出「未锁 / 已锁」两档；认不出返回 false。*/
+    private static boolean fillLockSlots(Proposal p, MiotSpec.Prop prop) {
+        if (!prop.hasValueList()) return false;
+        Slot unlocked = null;
+        Slot locked = null;
+        for (MiotSpec.ValueUnit v : prop.valueList) {
+            int mi = intOf(v.value);
+            if (mi < 0) continue;
+            String t = (safe(v.description) + " " + safe(v.comment)).toLowerCase(Locale.ROOT);
+            if (unlocked == null && (t.contains("unlocked") || t.contains("未锁")
+                    || t.contains("解锁") || t.contains("开锁") || t.contains("开门"))) {
+                unlocked = new Slot(mi, v.description);
+                unlocked.ha = "unlocked";
+            } else if (locked == null && (t.contains("locked") || t.contains("已锁")
+                    || t.contains("上锁") || t.contains("关锁"))) {
+                locked = new Slot(mi, v.description);
+                locked.ha = "locked";
+            }
+        }
+        if (unlocked == null || locked == null) return false;
+        p.slots.add(unlocked);      // 第一条 = on（unlock）对应的值
+        p.slots.add(locked);
+        return true;
+    }
+
+    private static int intOf(Object v) {
+        try {
+            return (int) Double.parseDouble(String.valueOf(v).trim());
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
 
     private static void proposeCover(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
         MiotSpec.Prop pos = take(spec, Kind.POSITION, true, used);
@@ -1198,6 +1292,8 @@ public final class HaAutoMapper {
         String slug = slugOf(p);
         String text = (slug + " " + safe(p.comment) + " " + safe(p.description)).toLowerCase(Locale.ROOT);
         if (slug.equals("on") || slug.equals("power") || text.contains("开关") || text.contains("电源")) return Kind.POWER;
+        if ((slug.contains("lock") || text.contains("锁")) && !slug.contains("battery")
+                && !text.contains("电量") && !text.contains("电池")) return Kind.LOCK;
         if (slug.contains("color-temperature") || slug.contains("color-temp") || text.contains("色温")) return Kind.COLOR_TEMP;
         if (slug.contains("brightness") || text.contains("亮度")) return Kind.BRIGHTNESS;
         if (slug.contains("target-temperature") || text.contains("设定温度") || text.contains("目标温度")) return Kind.TARGET_TEMP;

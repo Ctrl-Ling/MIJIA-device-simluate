@@ -59,6 +59,21 @@
 | `read` | `"false"` 表示 HA→米家不回写这条，默认回写 |
 | `modeResetFan` | `"false"` 关闭「切换 hvac_mode 时把风速重置为 auto」，默认开启 |
 
+### 门锁（lock）怎么写
+
+HA 的锁服务 `lock.lock` / `lock.unlock` **不带参数**，状态又只有 `locked` / `unlocked`，所以门锁规则是「enumMap 对状态 + on/off 决定调哪个服务」：
+
+```json
+[{"prop":"3:1","entity":"lock.front_door","on":"lock.unlock","off":"lock.lock","enumMap":"0:unlocked,1:locked"}]
+```
+
+- **enumMap 第一条 = 调 `on` 时对应的值**，所以 `unlocked` 必须排第一（米家 0 = 未锁）；
+- 米家点开锁写「未锁」→ 命中第一条 → 调 `lock.unlock`；写「已锁」→ 调 `lock.lock`；
+- HA 改锁 → `locked`/`unlocked` 反查成 1/0 同步到米家，面板状态跟着变；
+- 编辑页「从 HA 选实体」选到 `lock.*` 时已能自动生成这条；spec 没写清方向时会按 0=未锁 / 1=已锁 生成并标「需确认」，显示反了把两个值对调即可；
+- 电量：HA 锁实体 attributes 带 `battery_level` 时，会再自动生成一条只读规则；
+- 只配 `on`/`off` 不带 `enumMap` 也能开锁，但**状态不会回显**（HA 的 `locked` 灌不进 0/1）。
+
 留空的字段会自动清除，点「清空映射」可一键移除整条规则。`sim_devices_example.json`（灯 + 插座两台示例）是可以直接导入的 haMap 格式样例。旧版 `haEntityId` / `haProp` / `haOn` 等单映射键仍兼容读取，但新增配置请统一用 haMap 数组。
 
 ### 4. 验证

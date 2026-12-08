@@ -27,5 +27,12 @@
     "numAttr": "percentage",
     "enumMap": "1:14,2:29,3:43,4:57,5:71,6:86,7:100",
     "enumRound": "true"
+  },
+  {
+    "prop": "3:1",
+    "entity": "lock.front_door",
+    "on": "lock.unlock",
+    "off": "lock.lock",
+    "enumMap": "0:unlocked,1:locked"
   }
 ]

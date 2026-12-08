@@ -18,6 +18,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.logic.EnumOnOff;
 import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -991,6 +992,22 @@ public final class HaBridge {
                 return;
             }
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
+                // 枚举 + on/off 组合（门锁这类）：enumMap 第一条是「期望回写值」，
+                // 命中它走 on，其余走 off。以前这里直接跳过，「配了 enumMap 就开不了锁」。
+                if (onService != null && !onService.trim().isEmpty()) {
+                    String svc = EnumOnOff.serviceOf(enumMap, haVal, onService, offService);
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("entity_id", eid.trim());
+                    } catch (Throwable ignored) {
+                        clearLocalWrite(did, key);
+                        return;
+                    }
+                    postService(svc.trim(), payload, ctx, did, model, key);
+                    Log.d(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
+                            + " → " + haVal + " → " + svc);
+                    return;
+                }
                 Log.v(TAG + " 枚举属性未配置 numService/numAttr，跳过 " + did + " " + key);
                 clearLocalWrite(did, key);
                 return;
