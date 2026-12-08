@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:35:00 +08:00
+ * Last Modified At: 2026-12-08 20:15:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -52,6 +52,8 @@ public final class BottomTabs {
 
     /** 发起页带这个 extra 让 MainActivity 直接落在指定页。*/
     public static final String EXTRA_TAB = "com.mijia.devicesim.EXTRA_TAB";
+    /** 从哪个 tab 切过来的：目标页据此让选中胶囊从那一项滑过来，手感跟同页切换一致。*/
+    public static final String EXTRA_FROM_TAB = "com.mijia.devicesim.EXTRA_FROM_TAB";
     /** 本页初始 tab；语音/设备库页只做高亮，不用它跳转。*/
     public static final String EXTRA_CURRENT_TAB = "com.mijia.devicesim.EXTRA_CURRENT_TAB";
 
@@ -65,6 +67,7 @@ public final class BottomTabs {
     private final int[] tabs = {TAB_DEVICES, TAB_LIBRARY, TAB_VOICE, TAB_MORE};
     private final String libraryText;
     private int current;
+    private int pendingFrom = -1;
     private boolean hidden;
     private boolean placed;
 
@@ -92,9 +95,22 @@ public final class BottomTabs {
         }
         // 尺寸定下来才知道每个 item 多宽：布局变化时重新贴一次胶囊（方向、横竖屏都吃这套）
         dock.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (!placed || (r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                placeIndicator(current, false);
+            if (!placed) {
                 placed = true;
+                if (pendingFrom >= 0) {
+                    // 跨页进来：先把胶囊摆到来源项，再滑到本页，跟同页点击同一条轨迹
+                    int from = pendingFrom;
+                    pendingFrom = -1;
+                    placeIndicator(from, false);
+                    if (from != current) {
+                        placeIndicator(current, true);
+                        bounceIcon(current);
+                    }
+                } else {
+                    placeIndicator(current, false);
+                }
+            } else if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                placeIndicator(current, false);
             }
         });
         select(current);
@@ -117,11 +133,13 @@ public final class BottomTabs {
 
     /**
      * 带方向过渡地切到另一个 tab。
-     * 目标序号更大 = 向前（新页从右进、旧页往左退），更小 = 向后，两个方向都套左右滑动。
+     *
+     * <p>v480 起不再让整个窗口左右滑：那会把浮条一起带走，跟「模拟设备 ↔ 更多」同页切换的手感对不上。
+     * 现在窗口切换做成零动画，页面内容由目标页自己滑入（{@link #slideIn}），
+     * 选中胶囊由 {@link #selectFrom} 从来源项滑到目标项，浮条原地不动。
      */
     public static void switchTo(Activity act, int from, int to) {
         if (act == null || from == to) return;
-        boolean forward = to > from;
         Intent intent;
         if (to == TAB_LIBRARY) {
             intent = new Intent(act, ModelLibraryActivity.class)
@@ -131,14 +149,67 @@ public final class BottomTabs {
                     .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         } else {
             intent = new Intent(act, MainActivity.class)
-                    .putExtra(EXTRA_TAB, to)
                     .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                             | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         }
+        intent.putExtra(EXTRA_TAB, to).putExtra(EXTRA_FROM_TAB, from);
         act.startActivity(intent);
-        act.overridePendingTransition(
-                forward ? R.anim.tab_slide_in_right : R.anim.tab_slide_in_left,
-                forward ? R.anim.tab_slide_out_left : R.anim.tab_slide_out_right);
+        // 窗口本身不参与动画：底色四页一致，看起来就是内容在换，而不是整块屏幕在飞
+        act.overridePendingTransition(0, 0);
+    }
+
+    /**
+     * 跨页进入时让内容区从来源方向滑入，方向和同页切换保持一致（序号大 = 从右边来）。
+     * 宽度还没量出来就等一次布局，避免第一帧整块贴在中间。
+     */
+    public static void slideIn(final View content, final int fromTab, final int toTab) {
+        if (content == null || fromTab < 0 || fromTab == toTab) return;
+        final Runnable run = () -> {
+            int w = content.getWidth();
+            if (w <= 0) return;
+            boolean forward = toTab > fromTab;
+            content.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
+            content.setAlpha(0f);
+            content.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(280L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        };
+        if (content.getWidth() > 0) {
+            run.run();
+            return;
+        }
+        content.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if (r - l <= 0) return;
+                v.removeOnLayoutChangeListener(this);
+                run.run();
+            }
+        });
+    }
+
+    /**
+     * 胶囊从 {@code fromTab} 那一项起步、滑到 {@code tab}。
+     * 跨页被复用实例时 current 已经是目标项，所以不能再用 {@link #select} 那套「从当前位置出发」。
+     */
+    public void selectFrom(int fromTab, int tab) {
+        current = tab;
+        for (int i = 0; i < items.length; i++) {
+            items[i].setSelected(tabs[i] == tab);
+        }
+        if (placed) {
+            placeIndicator(fromTab, false);
+            if (fromTab != tab) {
+                placeIndicator(tab, true);
+                bounceIcon(tab);
+            }
+        } else {
+            pendingFrom = fromTab;
+        }
+        show();
     }
 
     /** 只改高亮与胶囊位置；MainActivity 切页后调它同步底部。*/

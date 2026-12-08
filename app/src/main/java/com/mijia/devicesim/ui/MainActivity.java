@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:05:00 +08:00
+ * Last Modified At: 2026-12-08 20:15:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -226,21 +226,28 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private void applyTabIntent(Intent intent) {
         int tab = intent == null ? BottomTabs.TAB_DEVICES
                 : intent.getIntExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_DEVICES);
-        showPage(tab, false);
+        int from = intent == null ? -1
+                : intent.getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
+        // 从别的 tab 回来：页面滑入、胶囊从来源项滑过来，和同页点击同一套手感
+        showPage(tab, from >= 0, from);
     }
 
     /**
      * 两页之间切换。animate=true 时新页从侧边滑入、旧页反向退一小段并淡出，
      * 跟跨页面的左右滑动过渡同一套方向感（序号大 = 往左切）。
+     *
+     * @param fromTab 从哪个 tab 过来的（-1 = 首次进入，胶囊直接摆到位）；跨页回来时用它让胶囊走完整段
      */
-    private void showPage(int tab, boolean animate) {
+    private void showPage(int tab, boolean animate, int fromTab) {
         if (tabs == null) return;
         final int t = tab == BottomTabs.TAB_MORE ? BottomTabs.TAB_MORE : BottomTabs.TAB_DEVICES;
         final int old = tabs.currentTab();
         final View in = t == BottomTabs.TAB_DEVICES ? b.pageDevices : b.pageMore;
         final View out = t == BottomTabs.TAB_DEVICES ? b.pageMore : b.pageDevices;
         if (old == t && in.getVisibility() == View.VISIBLE) {
-            tabs.select(t);
+            // 本页已经在这，但用户是从别的 tab 点回来的：内容不动，胶囊照样滑一段
+            if (fromTab >= 0 && fromTab != t) tabs.selectFrom(fromTab, t);
+            else tabs.select(t);
             return;
         }
         in.animate().cancel();
@@ -276,7 +283,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     out.setAlpha(1f);
                 })
                 .start();
-        tabs.select(t);
+        if (fromTab >= 0 && fromTab != t) tabs.selectFrom(fromTab, t);
+        else tabs.select(t);
     }
 
     @Override
@@ -284,7 +292,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (tab == BottomTabs.TAB_LIBRARY || tab == BottomTabs.TAB_VOICE) {
             BottomTabs.switchTo(this, tabs == null ? BottomTabs.TAB_DEVICES : tabs.currentTab(), tab);
         } else {
-            showPage(tab, true);
+            showPage(tab, true, tabs == null ? -1 : tabs.currentTab());
         }
     }
 

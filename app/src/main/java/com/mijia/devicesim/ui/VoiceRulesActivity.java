@@ -1,7 +1,7 @@
 /*
  * Author: WorkBuddy
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:05:00 +08:00
+ * Last Modified At: 2026-12-08 20:15:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -99,6 +99,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private LinearLayout mList;
     /** 底部浮条；从别的 tab 回来时确保它是露出来的。*/
     private BottomTabs tabs;
+    /** 整页滚动内容：跨页切进来时只让它做位移动画，浮条留在原地。*/
+    private View pageContent;
     private TextView mDiagText;
     /** v331：状态卡 / 诊断明细 / 别名与默认指令输入框，默认都收起。 */
     private boolean mStatusExpanded = false;
@@ -125,6 +127,23 @@ public class VoiceRulesActivity extends AppCompatActivity {
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
         render(); // 回到页面就重画，喊话后切回来能看到最新记录
         mUi.postDelayed(mDiagPoll, 1500L); // 停留在本页时每 1.5s 刷新诊断区
+    }
+
+    /**
+     * 复用已有实例从别的 tab 切回来：窗口零动画，这里补内容滑入 + 胶囊位移。
+     * 放到下一帧再做，避开 onResume 里的 render()，否则边重建卡片边滑。
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null || tabs == null) return;
+        final int fromTab = intent.getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
+        if (fromTab < 0 || fromTab == BottomTabs.TAB_VOICE) return;
+        tabs.selectFrom(fromTab, BottomTabs.TAB_VOICE);
+        if (pageContent != null) {
+            pageContent.post(() -> BottomTabs.slideIn(pageContent, fromTab, BottomTabs.TAB_VOICE));
+        }
     }
 
     @Override
@@ -185,7 +204,15 @@ public class VoiceRulesActivity extends AppCompatActivity {
         setContentView(wrap);
         BottomTabs tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_VOICE);
         this.tabs = tabs;
+        this.pageContent = sv;
         tabs.bindHideOnScroll(sv);
+        // v481：从别的 tab 切进来时，内容滑入 + 胶囊从来源项滑过来（窗口本身零动画）
+        int fromTab = getIntent() == null ? -1
+                : getIntent().getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
+        if (fromTab >= 0 && fromTab != BottomTabs.TAB_VOICE) {
+            tabs.selectFrom(fromTab, BottomTabs.TAB_VOICE);
+            BottomTabs.slideIn(sv, fromTab, BottomTabs.TAB_VOICE);
+        }
 
         ArrayList<String> leftQ = savedInstanceState == null ? null
                 : savedInstanceState.getStringArrayList("import_queue");

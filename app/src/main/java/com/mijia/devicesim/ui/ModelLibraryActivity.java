@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:05:00 +08:00
+ * Last Modified At: 2026-12-08 20:15:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -96,6 +96,8 @@ public class ModelLibraryActivity extends AppCompatActivity {
     private boolean pickMode;
     /** 底部浮条；挑型号的模态流程里为 null。*/
     private BottomTabs tabs;
+    /** 滑动层（内容根）：跨页切进来时只让它做位移动画，浮条留在原地。*/
+    private View pageContent;
 
     /** 分类 / 子类 / 品牌都是多选：空集合 = 不限，集合内部是「或」。*/
     private final java.util.LinkedHashSet<String> selCats = new java.util.LinkedHashSet<>();
@@ -128,6 +130,21 @@ public class ModelLibraryActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
+    }
+
+    /**
+     * 复用已有实例从别的 tab 切回来：窗口零动画，这里补内容滑入 + 胶囊位移，
+     * 不重建列表、不重跑 sync。
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null || tabs == null) return;
+        int fromTab = intent.getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
+        if (fromTab < 0 || fromTab == BottomTabs.TAB_LIBRARY) return;
+        tabs.selectFrom(fromTab, BottomTabs.TAB_LIBRARY);
+        BottomTabs.slideIn(pageContent, fromTab, BottomTabs.TAB_LIBRARY);
     }
 
     @Override
@@ -176,7 +193,15 @@ public class ModelLibraryActivity extends AppCompatActivity {
                     b.modelList.getPaddingRight(), Math.round(80 * density));
             BottomTabs tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_LIBRARY);
             this.tabs = tabs;
+            this.pageContent = swipe;
             tabs.bindHideOnScroll(b.modelList);
+            // v481：从别的 tab 切进来时，内容滑入 + 胶囊从来源项滑过来（窗口本身零动画）
+            int fromTab = getIntent() == null ? -1
+                    : getIntent().getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
+            if (fromTab >= 0 && fromTab != BottomTabs.TAB_LIBRARY) {
+                tabs.selectFrom(fromTab, BottomTabs.TAB_LIBRARY);
+                BottomTabs.slideIn(swipe, fromTab, BottomTabs.TAB_LIBRARY);
+            }
         }
         adapter = new Adapter();
         b.modelList.setLayoutManager(new LinearLayoutManager(this));
