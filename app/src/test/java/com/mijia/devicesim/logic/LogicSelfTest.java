@@ -80,6 +80,26 @@ public final class LogicSelfTest {
         eq("10e 脏键拆分", Arrays.toString(DirtyKeyMerger.splitSlot("9202631638|2:1")),
                 "[9202631638, 2:1]");
 
+        // 11. TCA 条目 sc_id 号段：触发项 90 万段、条件项 100 万段，两段不重叠、都不越界
+        String[] models = {"mijia.zhimi.airpurifier.mb3", "mijia.lumi.lock.v1", "x", "",
+                "polygenelubricants"};   // 最后这个的 hashCode 是 Integer.MIN_VALUE
+        boolean inTrigger = true;
+        boolean inCondition = true;
+        boolean apart = true;
+        for (String m : models) {
+            int t = TcaSeq.trigger(m);
+            int c = TcaSeq.condition(m);
+            inTrigger &= t >= TcaSeq.TRIGGER_BASE && t < TcaSeq.TRIGGER_BASE + TcaSeq.SPAN;
+            inCondition &= c >= TcaSeq.CONDITION_BASE && c < TcaSeq.CONDITION_BASE + TcaSeq.SPAN;
+            apart &= c > t;
+        }
+        check("11a 触发项落在 90 万段内", inTrigger);
+        check("11b 条件项落在 100 万段内", inCondition);
+        check("11c 条件项号恒大于触发项号", apart);
+        eq("11d 空型号取段首", TcaSeq.trigger(""), TcaSeq.TRIGGER_BASE);
+        check("11e hash 极小值不越界",
+                TcaSeq.of(TcaSeq.CONDITION_BASE, "polygenelubricants") >= TcaSeq.CONDITION_BASE);
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

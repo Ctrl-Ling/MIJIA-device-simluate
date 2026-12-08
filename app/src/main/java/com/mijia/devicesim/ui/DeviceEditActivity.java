@@ -742,6 +742,13 @@ public class DeviceEditActivity extends AppCompatActivity {
         pickLp.bottomMargin = dp(10);
         wrap.addView(pick, pickLp);
 
+        // v462：一台设备一次配完 —— 按 spec 把电源/模式/档位/净化/传感器一次扫成整套 haMap
+        Button auto = pillButton("整机自动识别（一台设备一次配完）");
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        autoLp.bottomMargin = dp(10);
+        wrap.addView(auto, autoLp);
+
         TextView label = new TextView(this);
         label.setText("映射内容（可直接编辑）");
         label.setTextSize(11f);
@@ -767,6 +774,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         pick.setOnClickListener(v -> startEntityPicker(field));
+        auto.setOnClickListener(v -> startAutoMap(field));
 
         ScrollView sv = new ScrollView(this);
         sv.addView(wrap);
@@ -829,6 +837,47 @@ public class DeviceEditActivity extends AppCompatActivity {
      *   <li>勾选后合并进 haMap 文本，点弹窗「保存」才落盘。</li>
      * </ol>
      */
+    /** v462：整机自动识别 —— 一次拉全部实体，按 spec 把整台设备的属性配成一整套 haMap。*/
+    private void startAutoMap(final EditText field) {
+        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        if (spec == null) {
+            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            return;
+        }
+        SimConfig cfg = UiBackend.config();
+        String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
+            toast("先在 首页 ⋮ → HA 连接设置 里填好地址、令牌，并打开 HA 桥接");
+            return;
+        }
+        Toasts.show(this, "正在读取 HA 实体并自动匹配…");
+        HaBridge.fetchEntities(url, token, (list, error) -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                showHaFetchError(field, spec, url, token, error);
+                return;
+            }
+            HaAutoMapper.DevicePlan plan = HaAutoMapper.proposeDevice(spec, list);
+            if (plan.count == 0) {
+                toast("没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词");
+                return;
+            }
+            field.setText(plan.json);
+            field.clearFocus();
+            StringBuilder sb = new StringBuilder("已自动生成 " + plan.count + " 条映射，核对后点保存");
+            if (!plan.notes.isEmpty()) {
+                sb.append("\n\n没认出的属性（可手动补）：\n");
+                for (String n : plan.notes) sb.append("· ").append(n).append('\n');
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("整机自动识别")
+                    .setMessage(sb.toString().trim())
+                    .setPositiveButton("知道了", null)
+                    .show();
+        });
+    }
+
     private void startEntityPicker(final EditText field) {
         MiotSpec spec = SpecRepository.forModel(this, dev.model);
         if (spec == null) {
@@ -1431,6 +1480,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     // 不然旧的错映射原地留着，用户以为没生效
                     java.util.Set<String> superseded = new java.util.HashSet<String>();
                     int skipped = 0;
+                    int mergedSlots = 0;
                     for (int i = 0; i < boxes.size(); i++) {
                         if (!boxes.get(i).isChecked()) continue;
                         HaAutoMapper.Proposal p = boxed.get(i);
@@ -1453,6 +1503,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                                     s.ignored = false;
                                     s.ha = opts.get(pos);
                                 }
+                            }
+                            // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
+                            // 按剩下的档位重算百分比落点，避免两个米家档同一个百分比互相跳
+                            if (p.round) {
+                                int mergedCount = HaAutoMapper.refitPercent(p);
+                                if (mergedCount > 0) mergedSlots += mergedCount;
                             }
                             // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
                             if (p.enumMapOfSlots().isEmpty()
@@ -1478,6 +1534,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                         refreshMappingSections();
                         toast("已生成 " + chosen.size() + " 条映射并写入设备"
                                 + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
+                                + (mergedSlots > 0 ? "（其中 " + mergedSlots + " 档 HA 分不出，已并到相邻档）" : "")
                                 + "，点右上「保存」生效");
                         Runnable after = haMapAfterWrite;
                         haMapAfterWrite = null;   // 只收尾一次

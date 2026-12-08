@@ -173,6 +173,12 @@ final class UiBackend {
         return r == null ? null : r.optString("moduleVersion", "?");
     }
 
+    /** 米家那份报告写出来的时刻（毫秒）；没上报过或字段缺失都返回 0。*/
+    static long hostCapturedAt(Context ctx) {
+        org.json.JSONObject r = hostReport(ctx);
+        return r == null ? 0L : r.optLong("capturedAt", 0L);
+    }
+
     /**
      * 状态卡第三行：只报本机版本号。
      * 不再挂「（当前已安装）」——那是废话；只在米家进程 Hook 版本和本机不一致时，

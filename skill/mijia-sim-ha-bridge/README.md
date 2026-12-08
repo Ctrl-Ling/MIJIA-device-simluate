@@ -52,6 +52,7 @@ mijia-sim-ha-bridge/
 | 11 | 字段表停在 16 个，漏了 v442 起的 `enumRound` | 补 `enumRound`：「米家固定挡位 ↔ HA 百分比」回读取最近档，自动/关不参与吸附 |
 | 12 | 只教手写 JSON，没提自动生成与批量 | 第 4 步改「先自动（从 HA 选实体）→ 再手写 → 多台用批量映射」 |
 | 13 | 说 UI 文案对应 v427 / `1edab9b` | 改为对应 v456，并保留「上游合并后需重核」的提醒 |
+| 14 | 完全没写门锁（lock）怎么配，用户只能自己摸 | `ha-bridge-mapping.md` 加「门锁配方」：enumMap 第一条必须 unlocked + on/off 分工；troubleshooting 加两条门锁现象 |
 
 ## 五、维护约定
 

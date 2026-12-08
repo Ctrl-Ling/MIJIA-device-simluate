@@ -18,6 +18,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.logic.EnumOnOff;
 import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
@@ -107,8 +108,10 @@ public final class HaBridge {
      *                HA→米家回写 value/scale。用于米家 0-100 音量 ↔ HA 0-1，
      *                或米家 -6~6 EQ ↔ HA -12~12。scale 必须 > 0，否则按 1 处理。
      *                与 numOffset 同时存在时，先缩放后偏移：HA=mi*scale+offset。
-     *   modeResetFan 可选，默认 true。hvac_mode 规则切换模式时，把同设备 fan_mode
-     *                规则重置为 enumMap 里的 auto（米家自动风）。填 "false" 关闭。
+     *   modeResetFan 可选，默认 true。hvac_mode 规则切模式、电源规则开机时，
+     *                把同设备 fan_mode 规则重置为 enumMap 里的 auto（米家自动风）。
+     *                只在值真变化的那一刻收一次，之后手动调风速不再被覆盖。
+     *                关机不联动。填 "false" 关闭。
      *   modeResetFanValue 可选，指定重置用的米家风速整数；默认从 fan 规则 enumMap
      *                反查 auto（现有配置是 0:auto，不用改配置也能生效）。
      */
@@ -139,6 +142,8 @@ public final class HaBridge {
         String entity = "";
         String on = "";
         String off = "";
+        /** 第 4 段：下发参数（k=v&k2=v2）。select 这类没有 on/off 的实体靠它下发选项。*/
+        String params = "";
     }
 
     /** 解析 caseMap 字符串；格式 "值=实体[|开服务][|关服务],..."。*/
@@ -154,6 +159,7 @@ public final class HaBridge {
             c.entity = parts.length > 0 ? parts[0].trim() : "";
             c.on = parts.length > 1 ? parts[1].trim() : "";
             c.off = parts.length > 2 ? parts[2].trim() : "";
+            c.params = parts.length > 3 ? parts[3].trim() : "";
             if (!c.miValue.isEmpty() && !c.entity.isEmpty()) out.add(c);
         }
         return out;
@@ -710,8 +716,15 @@ public final class HaBridge {
                                 JSONObject cs = byId.get(c.entity);
                                 if (cs == null) continue;
                                 Object cv = valueFromState(cs, "");
-                                Boolean b = asBoolean(cv);
-                                if (b != null && b) {
+                                boolean onCase;
+                                if (com.mijia.devicesim.logic.CaseParams.has(c.params)) {
+                                    // select 这类：状态就是当前选项字符串，和参数段里的选项名比
+                                    onCase = com.mijia.devicesim.logic.CaseParams.match(c.params, cv);
+                                } else {
+                                    Boolean b = asBoolean(cv);
+                                    onCase = b != null && b;
+                                }
+                                if (onCase) {
                                     try { miVal = Integer.valueOf(c.miValue); } catch (Exception ignored) { }
                                     hitState = cs;   // v420/P2：时间戳取命中的 case 实体，不是规则主实体
                                     break;
@@ -737,7 +750,7 @@ public final class HaBridge {
                         // v420/P1：读 attributes 的规则看 last_updated，读 state 的看 last_changed
                         long stamp = (!r.attr.isEmpty()) ? haUpdatedMs(state) : haChangedMs(state);
                         if (!applyRemoteSafe(ctx, dev, r.prop, value, stamp)) continue;
-                        // v405：HA 侧切模式也重置风速；电源规则（带 off）在方法内部跳过
+                        // v405/v463：HA 侧切模式、开机都重置风速；关机在方法内部跳过
                         if (!r.enumMap.isEmpty()) resetFanOnModeChange(ctx, dev, r, value);
                         changed++;
                         changedDids.add(dev.did);
@@ -991,6 +1004,22 @@ public final class HaBridge {
                 return;
             }
             if (numService == null || numService.trim().isEmpty() || numAttr == null || numAttr.trim().isEmpty()) {
+                // 枚举 + on/off 组合（门锁这类）：enumMap 第一条是「期望回写值」，
+                // 命中它走 on，其余走 off。以前这里直接跳过，「配了 enumMap 就开不了锁」。
+                if (onService != null && !onService.trim().isEmpty()) {
+                    String svc = EnumOnOff.serviceOf(enumMap, haVal, onService, offService);
+                    JSONObject payload = new JSONObject();
+                    try {
+                        payload.put("entity_id", eid.trim());
+                    } catch (Throwable ignored) {
+                        clearLocalWrite(did, key);
+                        return;
+                    }
+                    postService(svc.trim(), payload, ctx, did, model, key);
+                    Log.d(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
+                            + " → " + haVal + " → " + svc);
+                    return;
+                }
                 Log.v(TAG + " 枚举属性未配置 numService/numAttr，跳过 " + did + " " + key);
                 clearLocalWrite(did, key);
                 return;
@@ -1036,30 +1065,31 @@ public final class HaBridge {
     private static final java.util.Map<String, Object> sLastModeValue = new ConcurrentHashMap<>();
 
     /**
-     * hvac_mode 规则切换模式后，把同一台设备的 fan_mode 规则重置成自动风。
+     * 切模式 / 开机之后，把同一台设备的 fan_mode 规则重置成自动风。
      *
-     * <p>只在模式值变化时触发一次；靠 DeviceStateStore.write 走标准写链路，
-     * 米家状态、HA set_fan_mode 与首页卡片会一起对齐。风速目标值默认从
-     * fan 规则的 enumMap 反查 "auto"（现有 Haier 配置是 0:auto），
-     * 也可以在该规则上写 modeResetFanValue 指定。
+     * <p>触发点只有两个：hvac_mode 规则（climate 的 set_hvac_mode）真的换了模式，
+     * 或者电源规则（2:1，enumMap 里同时有 off/on）从关机变成开机。关机不联动。
      *
-     * <p>配置上写 modeResetFan=false 可单独关闭；非 hvac_mode 的规则一律不碰。
+     * <p>只在值真的变化时收一次，靠 DeviceStateStore.write 走标准写链路，
+     * 米家状态、HA set_fan_mode 与首页卡片会一起对齐；之后用户手动调风速不会被
+     * 再次打回自动。风速目标值默认从 fan 规则的 enumMap 反查 "auto"
+     * （现有 Haier 配置是 0:auto），也可以在该规则上写 modeResetFanValue 指定。
+     *
+     * <p>配置上写 modeResetFan=false 可单独关闭。
      */
     private static void resetFanOnModeChange(Context ctx, SimDevice dev, Rule modeRule, Object newModeValue) {
         if (ctx == null || dev == null || modeRule == null || !modeRule.modeResetFan) return;
         String attr = modeRule.numAttr == null ? "" : modeRule.numAttr.trim();
         String svc = modeRule.numService == null ? "" : modeRule.numService.trim();
-        boolean isHvacMode = "hvac_mode".equalsIgnoreCase(attr)
-                || "climate.set_hvac_mode".equalsIgnoreCase(svc)
-                || svc.endsWith("/set_hvac_mode");
-        if (!isHvacMode) return;
-        // 带 off 映射的是电源规则（2:1），开关机不算模式切换
-        if (miEnum(modeRule.enumMap, "off", false) != null) return;
+        if (!com.mijia.devicesim.logic.FanResetRule.applies(attr, svc, modeRule.enumMap)) return;
 
         String slot = dev.did + "|" + modeRule.prop;
         Object last = sLastModeValue.get(slot);
-        if (last != null && sameValue(last, newModeValue)) return;
+        if (!com.mijia.devicesim.logic.FanResetRule.changed(last, newModeValue)) return;
         sLastModeValue.put(slot, newModeValue == null ? "" : newModeValue);
+        // 关机不联动：HA 对已经 off 的 climate 设置风速常报 400。
+        // 只在「开机」和「切模式」两个瞬间收一次，之后用户手动调的风速不再被覆盖。
+        if (com.mijia.devicesim.logic.FanResetRule.isOff(modeRule.enumMap, newModeValue)) return;
 
         Rule fanRule = null;
         for (Rule r : rulesOf(dev)) {
@@ -1098,6 +1128,9 @@ public final class HaBridge {
 
     /** caseMap 单项下发：开/关服务缺省时按实体 domain 自动拼。*/
     private static void postCase(Case c, boolean on, Context ctx, String did, String model, String key) {
+        // 带参数段的 case 是 select 这类「无开关语义」的实体：别的档位命中时不发关，
+        // 否则会对 select 发一条不存在的 select.turn_off，HA 直接报 400。
+        if (!on && com.mijia.devicesim.logic.CaseParams.has(c.params)) return;
         String service = on ? c.on : c.off;
         if (service == null || service.trim().isEmpty()) {
             service = domainOf(c.entity) + (on ? ".turn_on" : ".turn_off");
@@ -1105,6 +1138,10 @@ public final class HaBridge {
         JSONObject payload = new JSONObject();
         try {
             payload.put("entity_id", c.entity.trim());
+            for (java.util.Map.Entry<String, String> e
+                    : com.mijia.devicesim.logic.CaseParams.parse(c.params).entrySet()) {
+                payload.put(e.getKey(), e.getValue());
+            }
         } catch (Throwable ignored) {
             return;
         }
