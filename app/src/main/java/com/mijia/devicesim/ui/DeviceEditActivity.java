@@ -379,10 +379,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         return t;
     }
 
-    /** 胶囊的选中 / 未选中两态：选中换主色淡底 + 主色描边，文字压深保证读得清。*/
+    /** 胶囊的选中 / 未选中两态：选中换成与「新增设备」同款的主色实心 + 白字。
+     *  v450：原来是主色淡底 + 深主色字，在浅色玻璃面板上对比太低，看着像一整块发灰的绿。*/
     private void styleChip(TextView t, boolean on) {
-        t.setBackgroundResource(on ? R.drawable.bg_glass_chip_on : R.drawable.bg_glass_pill);
-        t.setTextColor(getColor(on ? R.color.accent_deep : R.color.ink_muted));
+        t.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_glass_pill);
+        t.setTextColor(getColor(on ? android.R.color.white : R.color.ink_muted));
     }
 
     /** 一组胶囊里只有一颗亮：分组筛选是单选。*/
@@ -1020,7 +1021,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 这样「退出多选」和「执行批量」在视觉上是同一个控件上的两个分区，逻辑相近但不是同一个动作。
         LinearLayout batchAction = new LinearLayout(this);
         batchAction.setOrientation(LinearLayout.HORIZONTAL);
-        batchAction.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        // 外壳改用更实的底 + 更硬的描边：这层浅玻璃上，半透白胶囊的轮廓根本看不出来
+        batchAction.setBackgroundResource(R.drawable.bg_seg_group);
+        batchAction.setElevation(dp(2));
         batchAction.setPadding(dp(2), dp(2), dp(2), dp(2));
         TextView batchClear = new TextView(this);
         batchClear.setText("取消多选");

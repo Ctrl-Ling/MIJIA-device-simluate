@@ -1114,8 +1114,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void styleChip(TextView v, boolean on) {
         if (v == null) return;
-        v.setBackgroundResource(on ? R.drawable.bg_glass_chip_on : R.drawable.bg_pill_ripple);
-        v.setTextColor(ContextCompat.getColor(this, on ? R.color.accent_deep : R.color.ink));
+        // v450：选中态换成和「新增设备」同一颗绿色实心胶囊 —— 淡绿底 + 深绿字在白色外壳上
+        // 又灰又割裂（截图里那一块绿底绿字几乎读不清），实心 + 白字才有「滑到这一段」的分量。
+        v.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_pill_ripple);
+        v.setTextColor(ContextCompat.getColor(this, on ? android.R.color.white : R.color.ink));
     }
 
     /** 正在排序的那颗：正序亮上箭头、倒序亮下箭头；没参与的上下都淡，形状占位照留。*/

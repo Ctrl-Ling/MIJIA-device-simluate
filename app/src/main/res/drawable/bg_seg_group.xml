@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-08 08:40:00 +08:00
+-->
+<!--
+  分段控件的外壳（批量多选条专用）：比 bg_glass_pill_input 更实、边界更硬。
+  原来那版是 80% 白底 + 80% 白描边 —— 在实体选择器这层浅玻璃上几乎看不出形状，
+  一整条「取消多选 | 批量映射」糊在背景里。这里底色拉到 95% 白、描边换成 20% 墨蓝灰，
+  再配 2dp 投影，胶囊的轮廓才立得起来。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#F2FFFFFF" />
+    <corners android:radius="99dp" />
+    <stroke
+        android:width="1.5dp"
+        android:color="#335C6B7A" />
+</shape>
