@@ -18,6 +18,8 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -108,6 +110,24 @@ public class MainActivity extends AppCompatActivity {
     private DeviceOrder.Layout orderLayout = new DeviceOrder.Layout();
     /** 上次看到的「did → 家庭+房间」快照：只有归属变了才重排，拖动/名称排序不会被回滚。*/
     private Map<String, String> orderMembership;
+
+    /**
+     * 首页顶部状态卡的刷新节拍。
+     *
+     * <p>为什么要轮询：这张卡的「已生效 / 未生效」取决于米家、小爱进程自己上报的信号，
+     * 而重启这两个 App 时模块界面常常还停在前台 —— 重建计时器没有发生，onResume 也不触发，
+     * 卡上的字就会一直停在重启前的结论上。3 秒看一次，只有文本真的变了才贴上去。
+     */
+    private static final long STATUS_POLL_MS = 3000L;
+    private Handler statusTickHandler;
+    private Runnable statusTick;
+
+    /** 本模块最后一次「重启小爱和米家」的时刻，存 prefs（关掉再进来也要记得）。*/
+    private static final String KEY_RESTART_AT = "last_restart_at";
+    /** 小爱那一路没有进程报告，靠「重启后这段时间内先别宣称已生效」来表达。*/
+    private static final long RESTART_TIP_WINDOW_MS = 30L * 60L * 1000L;
+    /** 0 = 没重启过。*/
+    private long restartAt;
     /**
      * 上一步批量/整组操作的逆操作。批量改房间、批量启停、整组改名都只记"改之前是什么"，
      * 点一下撤销就原样写回；只保留最近一次，够用且不会让人以为能无限回退。
@@ -155,6 +175,7 @@ public class MainActivity extends AppCompatActivity {
         bindListAndGestures();
         bindActions();
 
+        restartAt = getPreferences(MODE_PRIVATE).getLong(KEY_RESTART_AT, 0L);
         loadAndRefresh();
         autoRestartOnUpgrade();
     }
@@ -313,6 +334,93 @@ public class MainActivity extends AppCompatActivity {
         UiBackend.wakeHost(this);
         loadAndRefresh();
         syncRemovedFromHost();
+        startStatusPoll();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopStatusPoll();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopStatusPoll();
+        super.onDestroy();
+    }
+
+    /** 从米家/小爱切回来时立刻对一次，不必等下一个 3 秒节拍。*/
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) pollStatusOnce();
+    }
+
+    /* ---------- 状态卡：前台轮询 ---------- */
+
+    private void startStatusPoll() {
+        if (statusTickHandler == null) statusTickHandler = new Handler(Looper.getMainLooper());
+        if (statusTick == null) {
+            statusTick = new Runnable() {
+                @Override
+                public void run() {
+                    pollStatusOnce();
+                    if (statusTickHandler != null) {
+                        statusTickHandler.postDelayed(this, STATUS_POLL_MS);
+                    }
+                }
+            };
+        }
+        statusTickHandler.removeCallbacks(statusTick);
+        statusTickHandler.postDelayed(statusTick, STATUS_POLL_MS);
+        pollStatusOnce();   // 进来先对一次，别让用户盯着旧结论等 3 秒
+    }
+
+    private void stopStatusPoll() {
+        if (statusTickHandler != null && statusTick != null) {
+            statusTickHandler.removeCallbacks(statusTick);
+        }
+    }
+
+    /** 两秒、六秒后再各对一次：重启动作是异步的，报上来的信号会晚一步。*/
+    private void refreshStatusSoon() {
+        if (statusTickHandler == null) statusTickHandler = new Handler(Looper.getMainLooper());
+        statusTickHandler.postDelayed(this::pollStatusOnce, 2000L);
+        statusTickHandler.postDelayed(this::pollStatusOnce, 6000L);
+    }
+
+    /**
+     * 记下「刚刚重启过」：状态卡立刻改口径为「已重启，打开即生效」，
+     * 而不是继续拿上一次进程留下的报告说「已生效」。
+     * 米家那边一旦重新上报（capturedAt 晚于这个时刻），判定自动恢复正常。
+     */
+    private void markRestarted() {
+        try {
+            restartAt = System.currentTimeMillis();
+            getPreferences(MODE_PRIVATE).edit().putLong(KEY_RESTART_AT, restartAt).apply();
+        } catch (Throwable t) {
+            Log.w("记录重启时刻失败: " + t);
+        }
+        pollStatusOnce();
+        refreshStatusSoon();
+    }
+
+    /**
+     * 一次状态对账：重算文本，只在「和屏幕上的字不一样」时替换。
+     *
+     * <p>不重排列表、不重建适配器 —— 设备台数、房间分组只跟随配置变化，轮询不碰它们。
+     * 读的是本模块自己的 Provider（同进程），不是跨进程调用，主线程做没有 ANR 风险。
+     */
+    private void pollStatusOnce() {
+        if (isFinishing() || b == null || b.statusText == null) return;
+        try {
+            String text = composeStatusText();
+            if (!text.contentEquals(b.statusText.getText())) {
+                b.statusText.setText(text);
+            }
+        } catch (Throwable t) {
+            Log.w("状态卡轮询失败: " + t);
+        }
     }
 
     /* ---------- 米家侧删除反向同步 ---------- */
@@ -479,43 +587,53 @@ public class MainActivity extends AppCompatActivity {
         return v.getMeasuredHeight();
     }
 
-    private void refreshStatus() {
+    /** 状态卡文本：纯计算，构造与轮询共用；不碰列表、不碰适配器。*/
+    private String composeStatusText() {
         boolean self = UiBackend.moduleActive();
         boolean host = UiBackend.hostInjected(this);
+        long hostAt = UiBackend.hostCapturedAt(this);
         int voiceN = UiBackend.voiceCaptures(this);
         boolean voiceAlive = voiceN > 0;
-        // 三条独立通路：米家注入 / 模块自身探针 / 小爱语音 Hook（抓到过语音记录即为活）。
-        // 语音这条和米家 report 无关——用户勾了小爱就能用语音，米家 report 停旧版不影响它。
+        // 本模块重启过米家之后，那份报告还是上一次进程留下的：capturedAt 早于重启时刻，
+        // 就说明新 Hook 还没进米家进程，此时再说「已生效」是假话。
+        boolean hostStale = host && restartAt > 0 && hostAt > 0 && hostAt < restartAt;
+        if (hostStale) host = false;
+        // 小爱那一路没有进程报告，只能按时间窗口说「已重启，打开即生效」。
+        boolean inRestartWindow = restartAt > 0
+                && System.currentTimeMillis() - restartAt < RESTART_TIP_WINDOW_MS;
+        boolean voiceFreshTip = voiceAlive && inRestartWindow;
         boolean active = host || self || voiceAlive;
         boolean provider = UiBackend.providerAlive(this);
         boolean installed = UiBackend.targetInstalled(this);
 
         StringBuilder sb = new StringBuilder();
-        // 第一行：模块 / 米家 / 小爱语音三路是否生效。
-        // 全生效时并列一行；任一未生效就三路各占一行。
-        // 未生效原因保持今日调整前的原文：米家「重启米家」、小爱「勾小爱作用域」，
-        // 模块这一路本来就不带括号原因——只有米家新增一个「未安装米家」的判断：
-        // 根本没装目标 App 才是「未安装米家」，装了但没上报仍是「重启米家」。
+        // 第一行：模块 / 米家 / 小爱语音三路是否生效。全生效时并列一行；
+        // 任一未生效就三路各占一行，并说清是「没勾作用域」「没重启」「已重启还没打开」哪一种。
         String mijiaState;
         if (host) {
             mijiaState = "已生效";
         } else if (!installed) {
             mijiaState = "未生效（未安装米家）";
+        } else if (hostStale) {
+            mijiaState = "已重启，打开米家即生效";
         } else {
             mijiaState = "未生效（重启米家）";
         }
-        boolean allOk = active && host && voiceAlive;
+        boolean allOk = active && host && voiceAlive && !voiceFreshTip;
         if (allOk) {
             sb.append("模块：已生效　米家：已生效　小爱语音：已生效");
         } else {
             sb.append("模块：").append(active ? "已生效" : "未生效");
             sb.append('\n').append("米家：").append(mijiaState);
-            sb.append('\n').append("小爱语音：")
-                    .append(voiceAlive ? "已生效（" + voiceN + " 条）" : "未生效（勾小爱作用域）");
+            sb.append('\n').append("小爱语音：").append(voiceAlive
+                    ? (voiceFreshTip ? "已重启，打开小爱即生效（已有 " + voiceN + " 条）"
+                                     : "已生效（" + voiceN + " 条）")
+                    : "未生效（勾小爱作用域）");
         }
 
         // 第二行只剩保存时间：设备台数已经挪到下面功能栏那行，同一个数不在这儿再说一遍
-        sb.append('\n').append("保存时间：").append(UiBackend.timeText(cfg.updatedAt));
+        sb.append('\n').append("保存时间：")
+                .append(UiBackend.timeText(cfg == null ? 0L : cfg.updatedAt));
 
         // 第三行：本机模块版本；只有与米家进程 Hook 版本不一致时才提示重启（细节在 UiBackend）
         sb.append('\n').append(UiBackend.localVersionLine(this));
@@ -525,11 +643,16 @@ public class MainActivity extends AppCompatActivity {
 
         // 异常兜底提示：只在真出问题时追加，正常状态保持干净的四行。
         // 「未安装米家」已经并进第一行的括号里，不再单独占一行重复说。
-        // 上面三行已经逐个说了「未生效」，这里只给处置办法，不再重复一遍结论
         if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启对应 App。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
-        b.statusText.setText(sb.toString());
+        return sb.toString();
+    }
+
+    private void refreshStatus() {
+        // 文本可能已经被 3 秒轮询先写好，这里只在真的不同才替换
+        String status = composeStatusText();
+        if (!status.contentEquals(b.statusText.getText())) b.statusText.setText(status);
 
         // v449：首页只报「共 N 台」。「注入 M/N」那个比值要自己减、还要跟下面列表的行数对账，
         // 一旦不一致最容易被当成 bug（启用开关、型号有效性都能让它变），索性整条去掉。
@@ -539,8 +662,15 @@ public class MainActivity extends AppCompatActivity {
                 ? "共 " + cfg.size() + " 台"
                 : "共 " + cfg.size() + " 台 · 启用 " + enabledN);
         b.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
-        b.emptyHint.setText(getString(R.string.hint_no_device) + (active ? "" : "\n" + getString(R.string.msg_module_inactive)));
+        b.emptyHint.setText(getString(R.string.hint_no_device)
+                + (isAnyPathActive() ? "" : "\n" + getString(R.string.msg_module_inactive)));
         refreshBatchBar();
+    }
+
+    /** 三路里有没有一条是活的；空列表提示用它决定要不要补一句「去启用模块」。*/
+    private boolean isAnyPathActive() {
+        return UiBackend.hostInjected(this) || UiBackend.moduleActive()
+                || UiBackend.voiceCaptures(this) > 0;
     }
 
     /* ---------- 全局开关 ---------- */
@@ -1346,9 +1476,12 @@ public class MainActivity extends AppCompatActivity {
             toast("模块已更新，正在自动重启小爱和米家…");
             new Thread(() -> {
                 ProcessRestarter.Result r = ProcessRestarter.restartAll();
-                runOnUiThread(() -> toast(r.ok
-                        ? "已自动重启，下次打开米家/小爱即加载新版本"
-                        : "自动重启未完成：" + r.message));
+                runOnUiThread(() -> {
+                    toast(r.ok
+                            ? "已自动重启，下次打开米家/小爱即加载新版本"
+                            : "自动重启未完成：" + r.message);
+                    if (r.ok) markRestarted();
+                });
             }, "auto-restart-on-upgrade").start();
         } catch (Throwable ignored) {
             // 自动重启只是便利项，失败绝不能影响模块正常打开
@@ -1372,7 +1505,10 @@ public class MainActivity extends AppCompatActivity {
         toast("正在重启…");
         new Thread(() -> {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
-            runOnUiThread(() -> toast(r.ok ? "已重启，下次打开生效" : r.message));
+            runOnUiThread(() -> {
+                toast(r.ok ? "已重启，下次打开生效" : r.message);
+                if (r.ok) markRestarted();
+            });
         }, "restart-apps").start();
     }
 

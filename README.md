@@ -243,6 +243,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v459 | 首页状态卡改成活的：前台 3 秒对账 + 窗口聚焦即刷；重启小爱/米家后立刻改口「已重启，打开即生效」，米家重新上报后自动恢复；状态文本抽 `composeStatusText()`，只变才贴 |
 | v458 | 场景「当…」条件项：按设备自身 spec 生成属性/事件条件项进条件页（结构同触发项），sc_id 另起 100 万号段；号段分配抽成 `logic/TcaSeq`，自检 19 → 24 项；依据 11.11.501 原版 APK 取证（`OooOOoo` 白名单 = {101,103,104,108}，只作用于仓库自组列表） |
 | v457 | 门锁映射：`lock` 域进映射器（状态双向 + 开锁/上锁 + 电量自动生成）；写路径支持「enumMap + on/off」组合，修掉「配了 enumMap 就开不了锁」；单测 79 → 91 |
 | v456 | 文档整理：`docs/HOOKS.md` 补 57 个 hook 类索引（此前 49 个类搜不到）、`docs/USAGE.md` 第九节按 v448+ 界面重写、`HA_BRIDGE.md` 补 `enumRound`、`sim_devices_example.json` 补到当前 schema |
