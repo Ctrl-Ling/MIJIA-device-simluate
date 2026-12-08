@@ -182,6 +182,7 @@ public final class HaAutoMapper {
             out.add("climate");     // 空调的风速
             out.add("fan");         // 风扇/净化器/油烟机的风量
         }
+        if (kinds.contains(Kind.MODE)) out.add("select");   // 新版集成常把模式做成 select
         if (kinds.contains(Kind.LOCK)) out.add("lock");
         if (kinds.contains(Kind.POSITION)) out.add("cover");
         if (kinds.contains(Kind.VOLUME)) out.add("media_player");
@@ -233,6 +234,10 @@ public final class HaAutoMapper {
                 break;
             case "lock":
                 proposeLock(spec, entity, used, out);
+                break;
+            case "select":
+            case "input_select":
+                proposeSelect(spec, entity, used, out);
                 break;
             case "media_player":
                 proposeMedia(spec, entity, used, out);
@@ -609,6 +614,52 @@ public final class HaAutoMapper {
         } catch (Throwable t) {
             return -1;
         }
+    }
+
+    /* ---------- 选择器（select） ---------- */
+
+    /**
+     * HA 的 select / input_select 实体 → 米家枚举属性。
+     *
+     * <p>新版第三方集成常把「工作模式」做成一个 select（选项是中文），而不是
+     * 「一个模式一个 switch」的互斥开关组。这种实体没有 on/off，主状态就是当前
+     * 选项字符串，所以规则写成 {@code enumMap + numService=<domain>.select_option
+     * + numAttr=option}：米家整数换中文选项发下去，HA 的中文选项再反查回整数。
+     *
+     * <p>并不是所有 select 都该映射（「设备位置」这类选择器既不在 spec 里、也不是
+     * 米家属性）。用选项名与 spec 枚举名比对：一个都对不上、且数量也不一致的，
+     * 直接不生成候选；数量一致但名字对不上的按顺序推断，并标成需确认。
+     */
+    private static void proposeSelect(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        JSONArray options = e.attrs.optJSONArray("options");
+        if (options == null || options.length() == 0) return;
+        MiotSpec.Prop mode = take(spec, Kind.MODE, true, used);
+        if (mode == null || !mode.hasValueList()) return;
+
+        Proposal p = new Proposal(mode.key(), e.id, nameOf(mode));
+        p.title = "模式";
+        p.numService = e.domain + ".select_option";
+        p.numAttr = "option";
+        p.detail = "读主状态（当前选项），下发 " + p.numService + "(option)";
+        fillSlots(p, mode, options, Kind.MODE);
+
+        int matched = 0;
+        for (Slot s : p.slots) if (!s.ha.isEmpty()) matched++;
+        if (matched == 0) {
+            if (p.slots.size() != options.length()) return;   // 不是同一个属性
+            for (int i = 0; i < p.slots.size(); i++) {
+                Slot s = p.slots.get(i);
+                if (!s.ha.isEmpty()) continue;
+                String hv = options.optString(i, "").trim();
+                if (hv.isEmpty()) continue;
+                s.ha = hv;
+                s.inferred = true;
+            }
+            p.status = Status.NEEDS_CHOICE;
+            p.warning = "HA 选项名与米家枚举名对不上，按顺序推断，保存前请逐项核对";
+        }
+        if (p.enumMapOfSlots().isEmpty()) return;
+        out.add(p);
     }
 
     private static void proposeCover(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {

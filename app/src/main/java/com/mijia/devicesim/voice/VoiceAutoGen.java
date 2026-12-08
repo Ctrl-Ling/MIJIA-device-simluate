@@ -615,7 +615,13 @@ public final class VoiceAutoGen {
                         : (FAN_SPEED_CN.containsKey(label) ? FAN_SPEED_CN.get(label) : label));
                 JSONObject p = new JSONObject();
                 try { p.put(attr, label); } catch (Throwable ignored) { }
-                add(out, fanAttr ? (nick + "风速" + cn) : (nick + cn), svc, entity, p);
+                // select.select_option 的下发值是中文选项（智能/睡眠），直接拼成
+                // 「除醛仪智能」容易被当成形容词，补「模式」二字更像指令
+                String phrase;
+                if (fanAttr) phrase = nick + "风速" + cn;
+                else if (svc.endsWith(".select_option") && !cn.contains("模式")) phrase = nick + cn + "模式";
+                else phrase = nick + cn;
+                add(out, phrase, svc, entity, p);
             }
         }
 

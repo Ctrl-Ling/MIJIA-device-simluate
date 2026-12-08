@@ -74,6 +74,31 @@ HA 的锁服务 `lock.lock` / `lock.unlock` **不带参数**，状态又只有 `
 - 电量：HA 锁实体 attributes 带 `battery_level` 时，会再自动生成一条只读规则；
 - 只配 `on`/`off` 不带 `enumMap` 也能开锁，但**状态不会回显**（HA 的 `locked` 灌不进 0/1）。
 
+### 下拉选择器（select / input_select）怎么写
+
+新版第三方集成常把「工作模式」做成一个下拉选择器：实体是 `select.*`，**没有 on/off**，主状态就是当前选项字符串（中文，如「智能」），服务是 `select.select_option`，参数是 `option`。这类属性用「enumMap 双向对值 + numService/numAttr」写：
+
+```json
+[{"prop":"2:4","entity":"select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi","enumMap":"0:智能,3:睡眠,5:母婴","numService":"select.select_option","numAttr":"option"}]
+```
+
+- 米家写 3 → `select.select_option(option="睡眠")`；HA 改成「智能」→ 反查成 0 同步到米家；
+- **enumMap 里的字符串必须和 HA 的 `options` 一字不差**（大小写不敏感、整串比较）。写成「睡眠」而实体选项叫「睡眠模式」，HA 会直接拒收；
+- 编辑页「从 HA 选实体」选到 `select.*` 时能自动生成：选项名与米家枚举名对得上就直接用 HA 原串；一个都对不上但数量一致时按顺序推断并标「需确认」；数量也不一致的（如「设备位置」这种选择器）不生成候选；
+- `input_select.*` 同理，服务名自动用 `input_select.select_option`。
+
+除醛仪 Pro Max 完整一份（电源、档位、净化、浓度、超标、童锁）：
+
+```json
+[{"prop":"2:1","entity":"switch.<区域>_zhi_neng_chu_quan_yi_pro_max_dian_yuan","on":"switch.turn_on","off":"switch.turn_off"},
+ {"prop":"2:4","entity":"select.zhi_neng_chu_quan_yi_pro_max_gong_zuo_mo_shi","enumMap":"0:智能,3:睡眠,5:母婴","numService":"select.select_option","numAttr":"option"},
+ {"prop":"2:5","entity":"number.zhi_neng_chu_quan_yi_pro_max_qiang_xiao_dang_wei","numService":"number.set_value","numAttr":"value","numOffset":2},
+ {"prop":"2:6","entity":"fan.<区域>_zhi_neng_chu_quan_yi_pro_max_qiang_xiao_jing_hua","on":"fan.turn_on","off":"fan.turn_off"},
+ {"prop":"3:4","entity":"sensor.zhi_neng_chu_quan_yi_pro_max_jia_quan_nong_du"},
+ {"prop":"6:1","entity":"binary_sensor.zhi_neng_chu_quan_yi_pro_max_jia_quan_chao_biao","enumMap":"0:false,1:true"},
+ {"prop":"8:1","entity":"switch.<区域>_zhi_neng_chu_quan_yi_pro_max_tong_suo","on":"switch.turn_on","off":"switch.turn_off"}]
+```
+
 留空的字段会自动清除，点「清空映射」可一键移除整条规则。`sim_devices_example.json`（灯 + 插座两台示例）是可以直接导入的 haMap 格式样例。旧版 `haEntityId` / `haProp` / `haOn` 等单映射键仍兼容读取，但新增配置请统一用 haMap 数组。
 
 ### 4. 验证
