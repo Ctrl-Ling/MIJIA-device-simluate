@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 11:10:00 +08:00
+ * Last Modified At: 2026-12-08 14:24:30 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -479,7 +479,9 @@ public class ConfigProvider extends ContentProvider {
                 if (raw != null && !raw.trim().isEmpty()) {
                     try {
                         JSONObject one = new JSONObject(raw);
-                        if (one.optLong("seq", 0L) >= target) {
+                        // 必须精确对上目标 seq：cmdack 只留最后一条，拿「>=」比会把
+                        // 别的命令（seq 更大）的回执当成自己的，脚本会读到别人的结果。
+                        if (one.optLong("seq", 0L) == target) {
                             ack = one;
                             break;
                         }

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 11:10:00 +08:00
+ * Last Modified At: 2026-12-08 14:16:30 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -215,8 +215,11 @@ public class ShellCommandActivity extends AppCompatActivity {
                     : "共 " + fns.size() + " 个功能，选中会自动带出 key 与值格式。");
             refreshKeysAdapter();
             if (!fns.isEmpty()) {
-                b.spKey.setSelection(0);
-                fillFunction(fns.get(0));
+                // 默认落在第一个可写属性上：列表按 spec 顺序，1:1 常是只读的 manufacturer，
+                // 直接选中它生成的 set 命令必然白跑，用户还得自己往下找。
+                int pick = firstWritable();
+                b.spKey.setSelection(pick, false);
+                fillFunction(fns.get(pick));
             } else {
                 b.etKey.setText("");
             }
@@ -228,6 +231,15 @@ public class ShellCommandActivity extends AppCompatActivity {
 
     private void refreshKeysAdapter() {
         b.spKey.setAdapter(adapter(fns.toArray()));
+    }
+
+    /** 第一个可写属性的下标；没有可写属性就退回 0（动作或只读）。*/
+    private int firstWritable() {
+        for (int i = 0; i < fns.size(); i++) {
+            MiotSpec.Prop p = fns.get(i).prop;
+            if (p != null && p.writable()) return i;
+        }
+        return 0;
     }
 
     private void fillFunction(Fn f) {

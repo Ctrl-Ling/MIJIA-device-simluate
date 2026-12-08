@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 11:10:00 +08:00
+ * Last Modified At: 2026-12-08 14:12:03 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -31,8 +31,10 @@ import org.json.JSONObject;
  * JSON 里只要出现 "siid:piid" 就报 Binding not well formed；广播的每个 extra 是独立字符串，
  * 天然没有这个问题。两条入口最终都汇到 Provider 的 {@code control}，执行仍然只发生在米家进程。
  *
- * <p>权限：manifest 里 exported=true（不然 adb 发不进来），入口按发送者 uid 过滤——
- * 只认 root(0)、shell(2000)、system(1000) 和本模块自身。普通 App 发同样的广播会被丢掉。
+ * <p>权限：manifest 里 exported=true 且声明 {@code android.permission.DUMP}（shell/system 持有，
+ * 普通 App 拿不到，否则 adb 也发不进来），入口再按发送者 uid 过滤——
+ * 只认 root(0)、shell(2000)、system(1000)、本模块自身，以及 adb 广播特有的「-1 未知发送者」。
+ * 普通 App 发同样的广播会在系统侧就被 DUMP 权限挡住。
  */
 public class ControlReceiver extends BroadcastReceiver {
 
@@ -58,11 +60,15 @@ public class ControlReceiver extends BroadcastReceiver {
     }
 
     private static boolean trusted(int uid) {
-        return uid == Process.ROOT_UID          // 0：su / root shell
+        return uid == UNKNOWN_SENDER        // -1：adb shell / root 发的广播系统记不到发送者（权限已由 DUMP 兜底）
+                || uid == Process.ROOT_UID          // 0：su / root shell
                 || uid == Process.SHELL_UID     // 2000：adb shell
                 || uid == Process.SYSTEM_UID    // 1000：系统（与 Provider 白名单一致）
                 || uid == Process.myUid();      // 本模块自身（界面「发送」按钮）
     }
+
+    /** adb 通过 shell 发的广播，BroadcastRecord.sentFromUid 为 -1（caller=null）。*/
+    private static final int UNKNOWN_SENDER = -1;
 
     /**
      * extras → 命令 JSON。字段与 {@link Consts#CALL_CONTROL} 一致：

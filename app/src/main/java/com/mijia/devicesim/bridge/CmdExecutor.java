@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 11:10:00 +08:00
+ * Last Modified At: 2026-12-08 14:22:10 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -164,12 +164,25 @@ public final class CmdExecutor {
         }
 
         SimDevice sim = ConfigRepository.current().findEnabledByDid(did);
+        if (sim == null && !ConfigRepository.loaded()) {
+            // 冷启动竞态：命令可能比配置先到（MIUI 自启动拦截会让 Provider 首读失败），
+            // 这时把模拟 did 当成真设备去借宿主 API 必然 host-api-failed。先重读一次再判断。
+            ConfigRepository.reload();
+            sim = ConfigRepository.current().findEnabledByDid(did);
+        }
         if (sim != null) {
             execSim(ctx, cmd, sim, op, k, mode, ack);
             return;
         }
         if (ConfigRepository.current().findByDid(did) != null) {
             putAck(ack, false, "sim-disabled");
+            return;
+        }
+        if (!ConfigRepository.loaded()) {
+            // 冷启动时命令可能比配置先到（MIUI 自启动会拦掉首读 Provider），这个 did 到底
+            // 是模拟还是真机还判断不了：宁可明确报「配置未就绪」让脚本重试，
+            // 也不要把它当真人设备去借宿主 API，回一个假的 host-api-failed。
+            putAck(ack, false, "config-not-ready");
             return;
         }
         execReal(ctx, cmd, did, op, k, ack);
