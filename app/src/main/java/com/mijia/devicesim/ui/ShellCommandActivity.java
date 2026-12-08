@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:35:25 +08:00
+ * Last Modified At: 2026-12-08 15:00:48 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -99,6 +99,22 @@ public class ShellCommandActivity extends AppCompatActivity {
         }
     }
 
+    /** 「功能值」下拉的一行：显示文案 + 真正要下发到命令里的值。*/
+    private static final class ValOpt {
+        final Object value;
+        final String label;
+
+        ValOpt(Object value, String label) {
+            this.value = value;
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     private ActivityShellCommandBinding b;
     private final List<Dev> devices = new ArrayList<>();
     private final List<Fn> fns = new ArrayList<>();
@@ -135,6 +151,15 @@ public class ShellCommandActivity extends AppCompatActivity {
                 if (filling) return;
                 Fn f = position >= 0 && position < fns.size() ? fns.get(position) : null;
                 fillFunction(f);
+            }
+        });
+
+        // v464：功能值下拉。布尔给 true/false，枚举按 spec 的 value-list 动态生成，
+        // 数值区间/文本没有可枚举值，退回下面的输入框。
+        b.spValue.setOnItemSelectedListener(new SimpleSelect() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!filling) refreshOutput();
             }
         });
 
@@ -287,23 +312,42 @@ public class ShellCommandActivity extends AppCompatActivity {
         return 0;
     }
 
+    /**
+     * v464：选中功能后回填 key 与「功能值」。
+     *
+     * <p>key 只读展示（由功能列表带出，手填容易打错 siid/piid）。
+     * 功能值能枚举就出下拉：bool → true/false，枚举 → spec 的 value-list（带中文）；
+     * 数值区间、文本这类没有固定可选项的，退回输入框并给出范围提示。
+     */
     private void fillFunction(Fn f) {
         if (f == null) {
             b.etKey.setText("");
+            b.spValue.setVisibility(View.GONE);
+            b.etValue.setVisibility(View.VISIBLE);
             return;
         }
         filling = true;
         try {
             b.etKey.setText(f.key);
             b.spOp.setSelection(f.action ? 1 : 0, false);
-            if (f.prop != null) {
-                b.etValue.setHint(valueHint(f.prop));
-                if (b.etValue.getText().toString().trim().isEmpty()) {
-                    Object def = defaultValue(f.prop);
-                    b.etValue.setText(def == null ? "" : String.valueOf(def));
-                }
-                if (f.prop.hasValueList() || f.prop.isBool()) {
-                    b.etArgs.setVisibility(View.GONE);
+            boolean enumerable = f.prop != null && (f.prop.isBool() || f.prop.hasValueList());
+            List<ValOpt> opts = enumerable ? valueOptions(f.prop) : null;
+            if (opts != null && !opts.isEmpty()) {
+                b.spValue.setVisibility(View.VISIBLE);
+                b.etValue.setVisibility(View.GONE);
+                b.spValue.setAdapter(adapter(opts.toArray()));
+                b.spValue.setSelection(defaultIndex(opts, defaultValue(f.prop)), false);
+            } else {
+                b.spValue.setVisibility(View.GONE);
+                b.etValue.setVisibility(View.VISIBLE);
+                if (f.prop != null) {
+                    b.etValue.setHint(valueHint(f.prop));
+                    if (b.etValue.getText().toString().trim().isEmpty()) {
+                        Object def = defaultValue(f.prop);
+                        b.etValue.setText(def == null ? "" : String.valueOf(def));
+                    }
+                } else {
+                    b.etValue.setHint("动作入参 value（可空）");
                 }
             }
             b.etArgs.setVisibility(f.action ? View.VISIBLE : View.GONE);
@@ -311,6 +355,31 @@ public class ShellCommandActivity extends AppCompatActivity {
             filling = false;
             refreshOutput();
         }
+    }
+
+    /** 按属性类型生成「功能值」下拉项：bool 固定两项，枚举取 spec 的 value-list。*/
+    private static List<ValOpt> valueOptions(MiotSpec.Prop p) {
+        List<ValOpt> out = new ArrayList<>();
+        if (p.isBool()) {
+            out.add(new ValOpt(Boolean.TRUE, "true"));
+            out.add(new ValOpt(Boolean.FALSE, "false"));
+            return out;
+        }
+        for (MiotSpec.ValueUnit vu : p.valueList) {
+            out.add(new ValOpt(vu.value, MiotLabels.valueTitle(vu.value, vu.description)));
+        }
+        return out;
+    }
+
+    /** 默认值对应的下拉下标；对不上就选第一项。*/
+    private static int defaultIndex(List<ValOpt> opts, Object def) {
+        if (def != null) {
+            for (int i = 0; i < opts.size(); i++) {
+                Object v = opts.get(i).value;
+                if (v != null && String.valueOf(v).equals(String.valueOf(def))) return i;
+            }
+        }
+        return 0;
     }
 
     private static String valueHint(MiotSpec.Prop p) {
@@ -364,8 +433,15 @@ public class ShellCommandActivity extends AppCompatActivity {
             }
 
             if ("set".equals(op) || ("call".equals(op))) {
-                Object value = parseValue(b.etValue.getText().toString().trim());
-                if (value != null) o.put("value", value);
+                // v464：能枚举的功能值直接取下拉选中项（布尔/枚举保持原类型），
+                // 区间/文本没有可选项时走手填框解析。
+                if (b.spValue.getVisibility() == View.VISIBLE) {
+                    Object sel = b.spValue.getSelectedItem();
+                    if (sel instanceof ValOpt) o.put("value", ((ValOpt) sel).value);
+                } else {
+                    Object value = parseValue(b.etValue.getText().toString().trim());
+                    if (value != null) o.put("value", value);
+                }
             }
             if ("call".equals(op)) {
                 String args = b.etArgs.getText().toString().trim();
