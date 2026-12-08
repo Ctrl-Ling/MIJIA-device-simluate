@@ -19,8 +19,8 @@ import android.widget.FrameLayout;
  * 所以列表的上下滚动、长按拖拽排序都不受影响；接管后在手指跟手位移一小段（带阻尼），
  * 松手时超过 56dp 就回调 {@link Listener}，没过就弹回去。
  *
- * <p>不自己画两页：真正的切页交给 Activity（{@link BottomTabs#switchTo} 套左右滑动过渡）
- * 或 MainActivity 的两页容器，这样不用把三个页面硬塞进一个 Pager。
+ * <p>不自己画多页：真正的切页交给 MainActivity 的四页容器（v482 起四页同窗，只切可见性），
+ * 这样不用把四个页面硬塞进一个 Pager。
  */
 public class TabSwipeLayout extends FrameLayout {
 

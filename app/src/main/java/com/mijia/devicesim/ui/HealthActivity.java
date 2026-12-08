@@ -1,6 +1,7 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-12-01 13:35:00 +08:00
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-08 21:10:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -313,7 +314,8 @@ public class HealthActivity extends AppCompatActivity {
             d.show();
             return;
         }
-        if ("voice".equals(action)) intent = new Intent(this, VoiceRulesActivity.class);
+        if ("voice".equals(action)) intent = new Intent(this, MainActivity.class)
+                .putExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_VOICE);
         else if ("debug".equals(action)) intent = new Intent(this, DebugActivity.class);
         else if ("restart".equals(action)) intent = new Intent(this, MainActivity.class)
                 .putExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_MORE);

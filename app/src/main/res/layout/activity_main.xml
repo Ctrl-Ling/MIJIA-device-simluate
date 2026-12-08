@@ -2,14 +2,15 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 20:05:00 +08:00
+  Last Modified At: 2026-12-08 21:00:00 +08:00
 -->
 <!--
   v475 底部四 tab 版主界面：
   · 上面那块「状态 / 设备库 / 总开关」整体从首页拿掉，状态和总开关搬进「更多」页；
   · 首页只剩功能栏、筛选、列表三件，右上角不再挂 ⋮；
   · 最底下是浮起的液态玻璃 tab 条，往下翻自动让位、往上翻浮回来。
-  两页叠在同一个 FrameLayout 里，切页只切可见性，列表和轮询都不重建。
+  v482：设备库、语音指令表也并进同一个窗口，四个页面叠在同一个 FrameLayout 里，
+  切页只切可见性，懒加载一次后常驻，不再跨 Activity 跳转。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -831,6 +832,20 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <!-- ================= 第 3 页：设备库（运行时懒加载填入） ================= -->
+    <FrameLayout
+        android:id="@+id/page_library"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- ================= 第 4 页：语音指令表（运行时懒加载填入） ================= -->
+    <FrameLayout
+        android:id="@+id/page_voice"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
     <!-- ================= 底部浮条 ================= -->
     <include

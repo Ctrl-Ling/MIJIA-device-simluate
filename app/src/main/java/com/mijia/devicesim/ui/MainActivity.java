@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:15:00 +08:00
+ * Last Modified At: 2026-12-08 21:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -24,6 +24,8 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -97,8 +99,14 @@ import java.util.Set;
 public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     private ActivityMainBinding b;
-    /** 底部浮条：模拟设备 / 更多 两页在同一个 Activity 里切，库和语音由它跳转。*/
+    /** 底部浮条：四个 tab 页都住在同一个窗口里，切页只切可见性。*/
     private BottomTabs tabs;
+    /** 设备库页：第一次切到「设备库」才建，之后常驻复用。*/
+    private DeviceLibraryPage libraryPage;
+    /** 语音指令表页：第一次切到「语音指令表」才建，之后常驻复用。*/
+    private VoiceRulesPage voicePage;
+    /** 进程被回收后重建时留下的 bundle：懒建页面时转交，「全部导入」中断提示靠它。*/
+    private Bundle savedState;
     private DeviceAdapter adapter;
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
@@ -165,10 +173,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             registerForActivityResult(new ActivityResultContracts.GetContent(), this::doImport);
     private final ActivityResultLauncher<String> exportLauncher =
             registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), this::doExport);
+    // 设备库页的 spec 导入/导出：launcher 必须挂在 Activity 上，页面通过构造注入使用
+    private final ActivityResultLauncher<String> libraryImport =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null && libraryPage != null) libraryPage.doImportSpecs(uri);
+            });
+    private final ActivityResultLauncher<String> libraryExport =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), uri -> {
+                if (uri != null && libraryPage != null) libraryPage.doExportSpecs(uri);
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        savedState = savedInstanceState;
         b = ActivityMainBinding.inflate(getLayoutInflater());
 
         // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
@@ -182,16 +200,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         swipe.setListener(new TabSwipeLayout.Listener() {
             @Override
             public void onSwipeLeft() {
-                if (tabs != null && tabs.currentTab() == BottomTabs.TAB_DEVICES) {
-                    onTabSelected(BottomTabs.TAB_LIBRARY);
-                }
+                if (tabs == null) return;
+                int next = tabs.currentTab() + 1;
+                if (next <= BottomTabs.TAB_MORE) onTabSelected(next);
             }
 
             @Override
             public void onSwipeRight() {
-                if (tabs != null && tabs.currentTab() == BottomTabs.TAB_MORE) {
-                    onTabSelected(BottomTabs.TAB_VOICE);
-                }
+                if (tabs == null) return;
+                int prev = tabs.currentTab() - 1;
+                if (prev >= BottomTabs.TAB_DEVICES) onTabSelected(prev);
             }
         });
         FrameLayout shell = new FrameLayout(this);
@@ -226,74 +244,179 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private void applyTabIntent(Intent intent) {
         int tab = intent == null ? BottomTabs.TAB_DEVICES
                 : intent.getIntExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_DEVICES);
-        int from = intent == null ? -1
-                : intent.getIntExtra(BottomTabs.EXTRA_FROM_TAB, -1);
-        // 从别的 tab 回来：页面滑入、胶囊从来源项滑过来，和同页点击同一套手感
-        showPage(tab, from >= 0, from);
+        showPage(tab, true);
     }
 
     /**
-     * 两页之间切换。animate=true 时新页从侧边滑入、旧页反向退一小段并淡出，
-     * 跟跨页面的左右滑动过渡同一套方向感（序号大 = 往左切）。
-     *
-     * @param fromTab 从哪个 tab 过来的（-1 = 首次进入，胶囊直接摆到位）；跨页回来时用它让胶囊走完整段
+     * 四个 tab 页之间切换。四页同窗，只切可见性：
+     * animate=true 时新页从侧边滑入、旧页反向退一小段并淡出（序号大 = 往左切）；
+     * 目标页第一次出现时懒创建，创建完直接显示，不做位移动画。
      */
-    private void showPage(int tab, boolean animate, int fromTab) {
+    private void showPage(int tab, boolean animate) {
         if (tabs == null) return;
-        final int t = tab == BottomTabs.TAB_MORE ? BottomTabs.TAB_MORE : BottomTabs.TAB_DEVICES;
+        final int t = clampTab(tab);
         final int old = tabs.currentTab();
-        final View in = t == BottomTabs.TAB_DEVICES ? b.pageDevices : b.pageMore;
-        final View out = t == BottomTabs.TAB_DEVICES ? b.pageMore : b.pageDevices;
-        if (old == t && in.getVisibility() == View.VISIBLE) {
-            // 本页已经在这，但用户是从别的 tab 点回来的：内容不动，胶囊照样滑一段
-            if (fromTab >= 0 && fromTab != t) tabs.selectFrom(fromTab, t);
-            else tabs.select(t);
+        final View in = pageView(t);
+        if (in == null) return;
+        final View prev = pageViewOrNull(old);
+        if (t == old && in.getVisibility() == View.VISIBLE) {
+            // 已经停在这一页：不重建，只把底部高亮摆好
+            tabs.select(t);
+            if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
             return;
         }
+        // 先清掉其余页，避免来回切之后叠在下面抢事件
+        View[] all = {b.pageDevices, b.pageMore, b.pageLibrary, b.pageVoice};
+        for (View v : all) {
+            if (v == null || v == in) continue;
+            v.animate().cancel();
+            v.setVisibility(View.GONE);
+            v.setTranslationX(0f);
+            v.setAlpha(1f);
+        }
         in.animate().cancel();
-        out.animate().cancel();
         if (!animate || in.getWidth() <= 0) {
             in.setVisibility(View.VISIBLE);
             in.setTranslationX(0f);
             in.setAlpha(1f);
-            out.setVisibility(View.GONE);
-            out.setTranslationX(0f);
-            out.setAlpha(1f);
-            tabs.select(t);
-            return;
+        } else {
+            final float w = in.getWidth();
+            final boolean forward = t > old;
+            in.setVisibility(View.VISIBLE);
+            in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
+            in.setAlpha(0f);
+            in.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(280L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            if (prev != null && prev != in) {
+                prev.animate()
+                        .translationX(forward ? -w * 0.25f : w * 0.25f)
+                        .alpha(0f)
+                        .setDuration(200L)
+                        .withEndAction(() -> {
+                            prev.setVisibility(View.GONE);
+                            prev.setTranslationX(0f);
+                            prev.setAlpha(1f);
+                        })
+                        .start();
+            }
         }
-        final float w = in.getWidth();
-        final boolean forward = t > old;
-        in.setVisibility(View.VISIBLE);
-        in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
-        in.setAlpha(0f);
-        in.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(280L)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
-        out.animate()
-                .translationX(forward ? -w * 0.25f : w * 0.25f)
-                .alpha(0f)
-                .setDuration(200L)
-                .withEndAction(() -> {
-                    out.setVisibility(View.GONE);
-                    out.setTranslationX(0f);
-                    out.setAlpha(1f);
-                })
-                .start();
-        if (fromTab >= 0 && fromTab != t) tabs.selectFrom(fromTab, t);
-        else tabs.select(t);
+        if (old == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onHidden();
+        tabs.select(t);
+        if (t == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
+        else if (old == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
+        if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
+        tabs.show();
+    }
+
+    private static int clampTab(int tab) {
+        if (tab < BottomTabs.TAB_DEVICES || tab > BottomTabs.TAB_MORE) return BottomTabs.TAB_DEVICES;
+        return tab;
+    }
+
+    /** 目标页的容器视图；设备库/语音首次访问时在这里懒创建。*/
+    private View pageView(int tab) {
+        switch (tab) {
+            case BottomTabs.TAB_LIBRARY:
+                return ensureLibrary();
+            case BottomTabs.TAB_VOICE:
+                return ensureVoice();
+            case BottomTabs.TAB_MORE:
+                return b.pageMore;
+            default:
+                return b.pageDevices;
+        }
+    }
+
+    /** 只取已经建好的页视图，没建出来就返回 null（做退场动画用，不触发创建）。*/
+    private View pageViewOrNull(int tab) {
+        switch (tab) {
+            case BottomTabs.TAB_LIBRARY:
+                return libraryPage == null ? null : b.pageLibrary;
+            case BottomTabs.TAB_VOICE:
+                return voicePage == null ? null : b.pageVoice;
+            case BottomTabs.TAB_MORE:
+                return b.pageMore;
+            default:
+                return b.pageDevices;
+        }
+    }
+
+    private View ensureLibrary() {
+        if (libraryPage == null) {
+            libraryPage = new DeviceLibraryPage(this, false, libraryImport, libraryExport, null);
+            View v = libraryPage.create(savedState);
+            b.pageLibrary.addView(v, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            RecyclerView list = libraryPage.list();
+            if (list != null) tabs.bindHideOnScroll(list);
+            invalidateOptionsMenu();
+        }
+        return b.pageLibrary;
+    }
+
+    private View ensureVoice() {
+        if (voicePage == null) {
+            voicePage = new VoiceRulesPage(this);
+            View v = voicePage.create(savedState);
+            b.pageVoice.addView(v, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            ScrollView sc = voicePage.scroll();
+            if (sc != null) tabs.bindHideOnScroll(sc);
+        }
+        return b.pageVoice;
     }
 
     @Override
     public void onTabSelected(int tab) {
-        if (tab == BottomTabs.TAB_LIBRARY || tab == BottomTabs.TAB_VOICE) {
-            BottomTabs.switchTo(this, tabs == null ? BottomTabs.TAB_DEVICES : tabs.currentTab(), tab);
-        } else {
-            showPage(tab, true, tabs == null ? -1 : tabs.currentTab());
+        showPage(tab, true);
+    }
+
+    /* ---------- 页面菜单：只有设备库页有自己的 ⋮ 菜单 ---------- */
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        if (tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY && libraryPage != null) {
+            return libraryPage.onCreateOptionsMenu(menu);
         }
+        return false;
+    }
+
+    @Override
+    public boolean onPrepareOptionsMenu(Menu menu) {
+        return tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY
+                && libraryPage != null && libraryPage.onPrepareOptionsMenu(menu);
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        return tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY
+                && libraryPage != null && libraryPage.onOptionsItemSelected(item);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 不在设备页时，返回先回设备页，而不是直接退出模块
+        if (tabs != null && tabs.currentTab() != BottomTabs.TAB_DEVICES) {
+            showPage(BottomTabs.TAB_DEVICES, true);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (voicePage != null) voicePage.handleActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (voicePage != null) voicePage.saveState(outState);
     }
 
     /**
@@ -416,6 +539,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     protected void onResume() {
         super.onResume();
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
+        // 语音页的回前台重画（含诊断轮询）；别的页不受影响
+        if (tabs != null && tabs.currentTab() == BottomTabs.TAB_VOICE && voicePage != null) {
+            voicePage.onShown();
+        }
         // 界面能显示 = 模块进程活着；趁这个窗口喊米家把配置重读一遍
         UiBackend.wakeHost(this);
         loadAndRefresh();
@@ -425,6 +552,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     @Override
     protected void onPause() {
+        if (voicePage != null) voicePage.onHidden();
         super.onPause();
         stopStatusPoll();
     }
