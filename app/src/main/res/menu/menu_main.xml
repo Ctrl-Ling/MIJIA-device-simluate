@@ -8,6 +8,11 @@
   v342：按用户要求恢复 v334 之前更早的样式——⋮ 直接弹出系统菜单列表，逐行排列。
   选项用当前精简后的这一套：设备库/生成语音指令表不在菜单里，「体检与调试」合并为一项，
   「使用说明」与「关于」合并为一项，「重启小爱和米家」按用户说法改名。
+  v473：按用途重排顺序，不再按「什么时候加的」排——
+    ① 看/写数据：语音指令表、两个命令页
+    ② 连接与开关：HA 连接设置、更多开关
+    ③ 配置搬运：导入、导出、恢复上一版（三件相邻，回滚紧跟写入）
+    ④ 收尾与说明：重启小爱和米家、使用说明与关于
 -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
@@ -29,17 +34,17 @@
         android:id="@+id/menu_more_switches"
         android:title="@string/action_more_switches" />
     <item
-        android:id="@+id/menu_restart_apps"
-        android:title="重启小爱和米家" />
-    <item
-        android:id="@+id/menu_restore_previous"
-        android:title="@string/action_restore_previous_config" />
-    <item
         android:id="@+id/menu_import_config"
         android:title="@string/action_import" />
     <item
         android:id="@+id/menu_export_config"
         android:title="@string/action_export" />
+    <item
+        android:id="@+id/menu_restore_previous"
+        android:title="@string/action_restore_previous_config" />
+    <item
+        android:id="@+id/menu_restart_apps"
+        android:title="重启小爱和米家" />
     <item
         android:id="@+id/menu_usage_about"
         android:title="使用说明与关于" />

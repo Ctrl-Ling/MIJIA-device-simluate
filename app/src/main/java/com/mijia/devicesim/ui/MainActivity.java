@@ -1077,30 +1077,28 @@ public class MainActivity extends AppCompatActivity {
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
+        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前，
+        // 顺序＝看 → 拷 → 导 → 查历史 → 重置 → 批量 → 删
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
-                getString(R.string.action_delete),
-                getString(R.string.action_reset_state),
-                "属性历史",
                 "导出此设备配置",
+                "属性历史",
+                getString(R.string.action_reset_state),
                 "多选（批量操作）",
+                getString(R.string.action_delete),
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) openDetail(d.model, d.name);
                     else if (which == 1) copyDevice(d);
-                    else if (which == 2) confirmDelete(d);
-                    else if (which == 3) {
+                    else if (which == 2) exportDevice(d);
+                    else if (which == 3) showHistory(d);
+                    else if (which == 4) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
-                    } else if (which == 4) {
-                        showHistory(d);
-                    } else if (which == 5) {
-                        exportDevice(d);
-                    } else if (which == 6) {
-                        enterSelection(d.did);
-                    }
+                    } else if (which == 5) enterSelection(d.did);
+                    else if (which == 6) confirmDelete(d);
                 })
                 .show();
     }

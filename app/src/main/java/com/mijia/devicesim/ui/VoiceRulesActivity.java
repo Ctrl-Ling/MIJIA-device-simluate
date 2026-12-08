@@ -2018,10 +2018,11 @@ public class VoiceRulesActivity extends AppCompatActivity {
         int cur = VoiceRuleStore.read(this).rules.size();
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("生成语音指令表（当前 " + cur + " 条）")
+                // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
                 .setItems(new String[]{
-                        "重新生成（整表覆盖，生成前自动备份）",
-                        "只补齐缺失口令（保留现有，只追加新设备的）"
-                }, (d, w) -> regenerate(w == 1))
+                        "只补齐缺失口令（保留现有，只追加新设备的）",
+                        "重新生成（整表覆盖，生成前自动备份）"
+                }, (d, w) -> regenerate(w == 0))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
