@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-08 10:20:00 +08:00
+-->
+<!--
+  分段控件的右半边：主色实心 + 99dp 全圆角，压在透明外壳里内缩 2dp，
+  左边缘收成圆头与左边白段交界，看着就是「一颗胶囊里滑到右边的那块」。
+  按下转深一点的主色，不做水波纹 —— 实心底上看不出波纹。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/accent_deep" />
+            <corners android:radius="99dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/accent" />
+            <corners android:radius="99dp" />
+        </shape>
+    </item>
+</selector>

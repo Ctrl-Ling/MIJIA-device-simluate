@@ -990,31 +990,6 @@ public class DeviceEditActivity extends AppCompatActivity {
         hsLp.topMargin = dp(8);
         wrap.addView(hs, hsLp);
 
-        // 区域条：HA 的 area（房间）。实体上千时「先挑房间、再挑类型」比只按类型翻有效得多。
-        // 区域不在 /api/states 的 attributes 里，要额外让 HA 算一遍，晚到几秒；
-        // 拿到之前整条隐藏，拿到后再插入胶囊并重刷一次列表。
-        final Map<String, String> areaOf = new java.util.HashMap<String, String>();
-        final String[] selArea = {"全部"};
-        final List<TextView> areaChips = new ArrayList<TextView>();
-        final LinearLayout areaStrip = new LinearLayout(this);
-        areaStrip.setOrientation(LinearLayout.HORIZONTAL);
-        final android.widget.HorizontalScrollView areaHs =
-                new android.widget.HorizontalScrollView(this);
-        areaHs.setHorizontalScrollBarEnabled(false);
-        areaHs.addView(areaStrip);
-        areaHs.setVisibility(View.GONE);
-        LinearLayout.LayoutParams areaLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        areaLp.topMargin = dp(2);
-
-        // 区域这块必须能自己说话：读不回来时不能静默消失，否则看起来就是「没做这个功能」
-        final TextView areaNote = new TextView(this);
-        areaNote.setTextSize(11f);
-        areaNote.setTextColor(getColor(R.color.ink_muted));
-        areaNote.setText("正在读取 HA 区域…");
-        areaNote.setPadding(dp(4), dp(6), 0, 0);
-        wrap.addView(areaNote);
-        wrap.addView(areaHs, areaLp);
 
         final EntityRowAdapter ad = new EntityRowAdapter();
         android.widget.ListView lv = new android.widget.ListView(this);
@@ -1040,30 +1015,33 @@ public class DeviceEditActivity extends AppCompatActivity {
         batchText.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         batchBar.addView(batchText);
-        // 和「批量映射」同款：同样的绿色实心胶囊、同样的高度与内边距，
-        // 只靠文字区分动作，不再一个裸字一个实心（看着像漏画了底）
+        // v449：取消多选 / 批量映射不是两颗各自为政的按钮，而是一颗胶囊里的左右两段 ——
+        // 外层描边把两段框成整体，左段透明走水波、右段绿色实心，等宽等高、中间不留缝。
+        // 这样「退出多选」和「执行批量」在视觉上是同一个控件上的两个分区，逻辑相近但不是同一个动作。
+        LinearLayout batchAction = new LinearLayout(this);
+        batchAction.setOrientation(LinearLayout.HORIZONTAL);
+        batchAction.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        batchAction.setPadding(dp(2), dp(2), dp(2), dp(2));
         TextView batchClear = new TextView(this);
         batchClear.setText("取消多选");
         batchClear.setTextSize(12f);
-        batchClear.setTextColor(0xFFFFFFFF);
+        batchClear.setTextColor(getColor(R.color.ink_muted));
         batchClear.setGravity(Gravity.CENTER);
-        batchClear.setBackgroundResource(R.drawable.bg_search_action_green);
-        batchClear.setPadding(dp(14), dp(7), dp(14), dp(7));
-        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clearLp.leftMargin = dp(6);
-        batchBar.addView(batchClear, clearLp);
+        batchClear.setBackgroundResource(R.drawable.bg_pill_ripple);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        batchAction.addView(batchClear, clearLp);
         TextView batchGo = new TextView(this);
         batchGo.setText("批量映射");
         batchGo.setTextSize(12f);
         batchGo.setTextColor(0xFFFFFFFF);
         batchGo.setGravity(Gravity.CENTER);
-        batchGo.setBackgroundResource(R.drawable.bg_search_action_green);
-        batchGo.setPadding(dp(14), dp(7), dp(14), dp(7));
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        goLp.leftMargin = dp(6);
-        batchBar.addView(batchGo, goLp);
+        batchGo.setBackgroundResource(R.drawable.bg_seg_action);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        batchAction.addView(batchGo, goLp);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                dp(196), ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.leftMargin = dp(6);
+        batchBar.addView(batchAction, actLp);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.topMargin = dp(2);
@@ -1096,9 +1074,9 @@ public class DeviceEditActivity extends AppCompatActivity {
             @Override
             public void run() {
                 String q = search.getText().toString().trim();
-                fillEntityList(ad, shown, sorted, byGroup, recentIdx, areaOf, recDomains,
-                        selArea[0], q, groups[Math.max(0, selGroup[0])], aux[0]);
-                String more = shown.size() >= usableCount ? "" : "（已按区域/分组/搜索收窄）";
+                fillEntityList(ad, shown, sorted, byGroup, recentIdx, recDomains,
+                        q, groups[Math.max(0, selGroup[0])], aux[0]);
+                String more = shown.size() >= usableCount ? "" : "（已按分组/搜索收窄）";
                 count.setText("当前 " + shown.size() + " 条 / 可选 " + usableCount + " 条" + more
                         + "；点一条进入属性映射确认");
                 batchUpd.run();
@@ -1152,65 +1130,6 @@ public class DeviceEditActivity extends AppCompatActivity {
         });
         dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
 
-        // 区域对照表晚到：异步拉，回来后再建胶囊条、再刷一次列表；失败就把原因摊在 note 上
-        final Runnable[] areaReload = new Runnable[1];
-        areaReload[0] = () -> {
-            areaNote.setText("正在读取 HA 区域…");
-            areaNote.setTextColor(getColor(R.color.ink_muted));
-            areaNote.setOnClickListener(null);
-            areaHs.setVisibility(View.GONE);
-            HaBridge.fetchAreaMap(url, token, (map, error) -> {
-            if (isFinishing() || !dlg.isShowing()) return;
-            if (error != null || map == null || map.isEmpty()) {
-                String why = error != null ? error
-                        : "HA 里还没有配置任何区域（区域在「设置 → 区域」里建）";
-                areaNote.setText("区域筛选不可用：" + why + "　点这里重试");
-                areaNote.setTextColor(0xFFB26A00);
-                areaNote.setOnClickListener(v -> areaReload[0].run());
-                return;
-            }
-            areaOf.putAll(map);
-            Map<String, Integer> freq = new java.util.HashMap<String, Integer>();
-            for (String a : map.values()) {
-                Integer c = freq.get(a);
-                freq.put(a, c == null ? 1 : c + 1);
-            }
-            final List<String> names = new ArrayList<String>(freq.keySet());
-            java.util.Collections.sort(names, (x, y) -> {
-                Integer cx = freq.get(x);
-                Integer cy = freq.get(y);
-                int nx = cx == null ? 0 : cx;
-                int ny = cy == null ? 0 : cy;
-                return nx != ny ? ny - nx : x.compareTo(y);   // 实体多的房间排前面
-            });
-            areaStrip.removeAllViews();
-            areaChips.clear();
-            final List<String> opts = new ArrayList<String>();
-            opts.add("全部");
-            opts.addAll(names);
-            if (opts.size() <= 1) return;                      // 一个区域都没配，条也不显示
-            for (int i = 0; i < opts.size(); i++) {
-                final int idx = i;
-                final String name = opts.get(i);
-                TextView c = chipView(name);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-                lp.rightMargin = dp(6);
-                areaStrip.addView(c, lp);
-                areaChips.add(c);
-                c.setOnClickListener(v -> {
-                    selArea[0] = name;
-                    syncChips(areaChips, idx);
-                    if (refillRef[0] != null) refillRef[0].run();
-                });
-            }
-            syncChips(areaChips, 0);
-            areaNote.setVisibility(View.GONE);
-            areaHs.setVisibility(View.VISIBLE);
-            if (refillRef[0] != null) refillRef[0].run();
-            });
-        };
-        areaReload[0].run();
         dlg.show();
     }
 
@@ -1222,9 +1141,9 @@ public class DeviceEditActivity extends AppCompatActivity {
      */
     private void fillEntityList(EntityRowAdapter ad, List<HaEntity> shown,
                                 List<HaEntity> all, Map<String, List<HaEntity>> byGroup,
-                                Map<String, Integer> recentIdx, Map<String, String> areaOf,
+                                Map<String, Integer> recentIdx,
                                 java.util.Set<String> recDomains,
-                                String area, String query, String group,
+                                String query, String group,
                                 boolean showAux) {
         String q = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
         ad.items.clear();
@@ -1252,8 +1171,6 @@ public class DeviceEditActivity extends AppCompatActivity {
         }
         for (HaEntity e : pool) {
             if (e.hiddenByDefault() && !showAux) continue;
-            // 区域与类型是「与」关系：先房后型，两个都收窄
-            if (!"全部".equals(area) && !area.equals(areaOf.get(e.id))) continue;
             if (!q.isEmpty() && e.searchText().indexOf(q) < 0) continue;
             ad.items.add(e);
             shown.add(e);

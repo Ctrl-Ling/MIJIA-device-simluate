@@ -136,14 +136,17 @@
         android:textSize="12sp" />
 
     <!--
-      设备数 + 排序 + 新增，一行装完：排序原来占一整行、两颗大药丸太吃高度，
-      现在缩成纯文字，紧挨在「新增设备」左边；不再单独占一行，列表多出一个按钮的高度。
-      文字样式照抄左边的「列表 N 台 · 注入 M 台」：14sp、墨色、无底无框，只有按下时有水波。
+      功能栏（v449 重做）：上一版把「列表 N 台 · 注入 M 台」、四个裸文字筛选、两颗按钮
+      全塞在一行里 —— 左边计数被挤成省略号，「注入 M/N」跟列表实际行数对不上时又最容易被
+      当成 bug，四个筛选也看不出哪个是开着的。现在拆成两行：
+        第一行：设备总数 + 新增设备（绿色实心，主动作）+ 打开米家（白胶囊副动作）
+        第二行：名称 / 时间 / 房间 / 搜索 四段装在同一个胶囊里，选中的那段亮淡绿底，
+                一眼看清当前按什么排序、房间视图开没开、搜索框开没开。
     -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -151,89 +154,10 @@
             android:id="@+id/device_count"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="@string/count_placeholder"
-            android:textColor="@color/ink"
-            android:textSize="14sp" />
-
-        <!-- 排序字眼只有「名称 / 时间」两个字，方向交给右边那颗固定 12dp 的双箭头，
-             文字宽度永远不变，切正序/倒序时按钮不会忽宽忽窄。
-             左右内边距压到 4dp：这两颗是附属动作，宽度要省下来给左边的计数文字，
-             不能让「列表 N 台 · 注入 M 台」被挤成省略号。 -->
-        <TextView
-            android:id="@+id/btn_sort_name"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
-            android:clickable="true"
-            android:drawablePadding="1dp"
-            android:drawableEnd="@drawable/ic_sort_idle"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
-            android:text="@string/sort_name"
-            android:textColor="@color/ink"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btn_sort_time"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
-            android:clickable="true"
-            android:drawablePadding="1dp"
-            android:drawableEnd="@drawable/ic_sort_idle"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
-            android:text="@string/sort_time"
-            android:textColor="@color/ink"
-            android:textSize="14sp" />
-
-        <!-- 房间视图开关：和排序按钮同款文字按钮，点一下列表按房间分组，
-             再点回到平铺。分组时行序由房间决定，拖拽暂时禁用，避免拖了没反应。 -->
-        <TextView
-            android:id="@+id/btn_room"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
-            android:text="房间"
-            android:textColor="@color/ink"
-            android:textSize="14sp" />
-
-        <TextView
-            android:id="@+id/btn_search"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
-            android:text="搜索"
             android:textColor="@color/ink"
             android:textSize="14sp" />
 
@@ -242,11 +166,10 @@
             style="@style/Widget.MijiaSim.Button.Pill"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="@string/action_add" />
+            android:background="@drawable/bg_seg_action"
+            android:text="@string/action_add"
+            android:textColor="#FFFFFFFF" />
 
-        <!-- 跳转米家：跟「新增设备」同一颗药丸皮肤，挨着放；
-             只调系统 launch intent，米家没装就给个提示，不做别的。 -->
         <Button
             android:id="@+id/btn_open_mijia"
             style="@style/Widget.MijiaSim.Button.Pill"
@@ -254,6 +177,73 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:text="@string/action_open_mijia" />
+    </LinearLayout>
+
+    <!-- 筛选分段：外层一颗白胶囊做壳（1dp 高光描边），里面四段等宽，中间不留缝。 -->
+    <LinearLayout
+        android:id="@+id/filter_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_glass_pill_input"
+        android:orientation="horizontal"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/btn_sort_name"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_ripple"
+            android:clickable="true"
+            android:drawablePadding="1dp"
+            android:drawableEnd="@drawable/ic_sort_idle"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/sort_name"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btn_sort_time"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_ripple"
+            android:clickable="true"
+            android:drawablePadding="1dp"
+            android:drawableEnd="@drawable/ic_sort_idle"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/sort_time"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btn_room"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="房间"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btn_search"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="搜索"
+            android:textColor="@color/ink"
+            android:textSize="13sp" />
     </LinearLayout>
 
     <!--

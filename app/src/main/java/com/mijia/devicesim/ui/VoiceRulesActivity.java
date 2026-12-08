@@ -1452,8 +1452,13 @@ public class VoiceRulesActivity extends AppCompatActivity {
     private static final int REQ_IMPORT_VOICE = 8802;
     private static final int REQ_EXPORT_CSV = 8803;
     private static final int REQ_IMPORT_CSV = 8804;
+    private static final int REQ_IMPORT_ALL = 8805;
     private String mPendingVoiceJson;
     private String mPendingVoiceCsv;
+    /** 「全部导出」：指令表存完立刻接着弹可读表的保存框，中间不打断。 */
+    private boolean mExportBoth = false;
+    /** 「全部导入」：一次多选选中的几个文件按顺序排队，每个单独确认，确认后自动走下一个。 */
+    private java.util.List<Uri> mImportQueue = null;
 
     /** 当前生效的 voice.json 原文（root 文件 → Provider → 镜像，和生成器同一套读法）。*/
     private String currentVoiceJson() {
@@ -1581,6 +1586,51 @@ public class VoiceRulesActivity extends AppCompatActivity {
     }
 
     /** 导入可读表：选 CSV 文件，先算差异给人看，确认后才写回。*/
+    /** 「全部导出」：先存指令表，存完在 onActivityResult 里自动接着弹可读表，不需要点两次。*/
+    private void startExportBoth() {
+        String json = currentVoiceJson();
+        if (json == null || json.trim().isEmpty()) {
+            Toasts.show(this, "还没有指令表，先点「生成语音指令表」");
+            return;
+        }
+        mExportBoth = true;
+        startExportVoice();
+    }
+
+    /** 「全部导入」：文件选择器允许多选，选几个就按顺序问几次。*/
+    private void startImportAll() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, REQ_IMPORT_ALL);
+        } catch (Throwable t) {
+            Toasts.show(this, "打不开文件选择器：" + t.getMessage());
+        }
+    }
+
+    /** 队列里还有就继续下一个：JSON 走整表覆盖、其余按 CSV 合并，各自弹各自的确认框。*/
+    private void runNextImport() {
+        if (mImportQueue == null || mImportQueue.isEmpty()) {
+            mImportQueue = null;
+            return;
+        }
+        Uri u = mImportQueue.remove(0);
+        String raw = UiBackend.readText(this, u);
+        if (raw == null || raw.trim().isEmpty()) {
+            Toasts.show(this, "跳过空文件");
+            runNextImport();
+            return;
+        }
+        String probe = raw.trim();
+        if (probe.startsWith("{") || probe.contains("\"rules\"")) {
+            confirmImportVoice(raw, this::runNextImport);
+        } else {
+            confirmImportCsv(raw, this::runNextImport);
+        }
+    }
+
     private void startImportCsv() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1593,7 +1643,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
     }
 
     /** CSV 与现表逐条比对，列出新增/修改/删除再决定是否落盘。*/
-    private void confirmImportCsv(String raw) {
+    private void confirmImportCsv(String raw, final Runnable after) {
         if (raw == null || raw.trim().isEmpty()) {
             Toasts.show(this, "文件是空的");
             return;
@@ -1636,7 +1686,9 @@ public class VoiceRulesActivity extends AppCompatActivity {
             new androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("导入可读表")
                     .setMessage(msg.toString())
-                    .setPositiveButton("知道了", null)
+                    .setPositiveButton("知道了", (d, w) -> {
+                        if (after != null) after.run();
+                    })
                     .show();
             return;
         }
@@ -1645,12 +1697,12 @@ public class VoiceRulesActivity extends AppCompatActivity {
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("导入可读表")
                 .setMessage(msg.toString())
-                .setPositiveButton("应用这版", (d, w) -> doImportCsv(oldJson, rows))
+                .setPositiveButton("应用这版", (d, w) -> doImportCsv(oldJson, rows, after))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
-    private void doImportCsv(String oldJson, List<VoiceCsv.Row> rows) {
+    private void doImportCsv(String oldJson, List<VoiceCsv.Row> rows, final Runnable after) {
         String json;
         int[] bad = new int[1];
         try {
@@ -1660,16 +1712,17 @@ public class VoiceRulesActivity extends AppCompatActivity {
             return;
         }
         if (!saveImportBackup(oldJson)) {
-            warnNoBackup(() -> applyImportCsv(json, rows.size() - bad[0], bad[0]));
+            warnNoBackup(() -> applyImportCsv(json, rows.size() - bad[0], bad[0], after));
             return;
         }
-        applyImportCsv(json, rows.size() - bad[0], bad[0]);
+        applyImportCsv(json, rows.size() - bad[0], bad[0], after);
     }
 
-    private void applyImportCsv(String json, int n, int skipped) {
+    private void applyImportCsv(String json, int n, int skipped, final Runnable after) {
         boolean ok = VoiceRuleStore.write(this, json);
         if (!ok) {
             Toasts.show(this, "导入失败：配置未就绪");
+            if (after != null) after.run();
             return;
         }
         VoiceRuleStore.notifyChanged(this);
@@ -1677,6 +1730,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         Toasts.show(this, skipped > 0
                 ? "已导入 " + n + " 条，跳过 " + skipped + " 条参数写坏的行"
                 : "已导入 " + n + " 条口令，喊一句试试");
+        if (after != null) after.run();
     }
 
     /**
@@ -1729,18 +1783,47 @@ public class VoiceRulesActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+        // 多选导入时 getData() 是空的、文件都在 ClipData 里，所以这里只判 data 本身
+        if (resultCode != Activity.RESULT_OK || data == null) {
             if (requestCode == REQ_EXPORT_VOICE) mPendingVoiceJson = null;
             if (requestCode == REQ_EXPORT_CSV) mPendingVoiceCsv = null;
+            mExportBoth = false;
+            mImportQueue = null;
             return;
         }
         Uri uri = data.getData();
+        if (requestCode == REQ_IMPORT_ALL) {
+            List<Uri> uris = new ArrayList<Uri>();
+            android.content.ClipData cd = data.getClipData();
+            if (cd != null) {
+                for (int k = 0; k < cd.getItemCount(); k++) {
+                    Uri u = cd.getItemAt(k).getUri();
+                    if (u != null) uris.add(u);
+                }
+            } else if (uri != null) {
+                uris.add(uri);
+            }
+            if (uris.isEmpty()) {
+                Toasts.show(this, "一个文件都没选");
+                return;
+            }
+            mImportQueue = uris;
+            runNextImport();
+            return;
+        }
+        if (uri == null) return;
         if (requestCode == REQ_EXPORT_VOICE) {
             String json = mPendingVoiceJson;
             mPendingVoiceJson = null;
             if (json == null) return;
             boolean ok = UiBackend.writeText(this, uri, json);
-            Toasts.show(this, ok ? "指令表已导出，可发给别人改" : "导出失败：写不进这个位置");
+            if (mExportBoth) {
+                mExportBoth = false;
+                Toasts.show(this, ok ? "指令表已导出，接着选可读表的保存位置" : "指令表导出失败，跳过可读表");
+                if (ok) startExportCsv();
+            } else {
+                Toasts.show(this, ok ? "指令表已导出，可发给别人改" : "导出失败：写不进这个位置");
+            }
         } else if (requestCode == REQ_EXPORT_CSV) {
             String csv = mPendingVoiceCsv;
             mPendingVoiceCsv = null;
@@ -1748,14 +1831,14 @@ public class VoiceRulesActivity extends AppCompatActivity {
             boolean ok = UiBackend.writeText(this, uri, csv);
             Toasts.show(this, ok ? "可读表已导出，用 Excel/WPS 打开即可" : "导出失败：写不进这个位置");
         } else if (requestCode == REQ_IMPORT_VOICE) {
-            confirmImportVoice(UiBackend.readText(this, uri));
+            confirmImportVoice(UiBackend.readText(this, uri), null);
         } else if (requestCode == REQ_IMPORT_CSV) {
-            confirmImportCsv(UiBackend.readText(this, uri));
+            confirmImportCsv(UiBackend.readText(this, uri), null);
         }
     }
 
     /** 导入前先校验 + 说清后果，确认后才整表覆盖。*/
-    private void confirmImportVoice(String raw) {
+    private void confirmImportVoice(String raw, final Runnable after) {
         if (raw == null || raw.trim().isEmpty()) {
             Toasts.show(this, "文件是空的");
             return;
@@ -1806,27 +1889,28 @@ public class VoiceRulesActivity extends AppCompatActivity {
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("导入指令表")
                 .setMessage(msg.toString())
-                .setPositiveButton("覆盖导入", (d, w) -> doImportVoice(json))
+                .setPositiveButton("覆盖导入", (d, w) -> doImportVoice(json, after))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
 
-    private void doImportVoice(final String json) {
+    private void doImportVoice(final String json, final Runnable after) {
         final String old = currentVoiceJson();
         if (!saveImportBackup(old)) {
-            warnNoBackup(() -> applyImportVoice(json));
+            warnNoBackup(() -> applyImportVoice(json, after));
             return;
         }
-        applyImportVoice(json);
+        applyImportVoice(json, after);
     }
 
-    private void applyImportVoice(String json) {
+    private void applyImportVoice(String json, final Runnable after) {
         boolean ok = VoiceRuleStore.write(this, json);
         Toasts.show(this, ok ? "指令表已导入，喊一句试试" : "导入失败：配置未就绪");
         if (ok) {
             VoiceRuleStore.notifyChanged(this);
             render();
         }
+        if (after != null) after.run();
     }
 
     /** 从生成前留下的备份恢复口令表（files/voice.backup.json）。*/
@@ -1861,10 +1945,12 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 .setTitle("导出")
                 .setItems(new String[]{
                         "指令表（voice.json，可再导入回来）",
-                        "可读表（CSV，Excel 直接打开）"
+                        "可读表（CSV，Excel 直接打开）",
+                        "全部（两个都导：先存指令表，接着存可读表）"
                 }, (d, w) -> {
                     if (w == 0) startExportVoice();
-                    else startExportCsv();
+                    else if (w == 1) startExportCsv();
+                    else startExportBoth();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
@@ -1875,10 +1961,12 @@ public class VoiceRulesActivity extends AppCompatActivity {
                 .setTitle("导入")
                 .setItems(new String[]{
                         "指令表（voice.json / JSON）",
-                        "可读表（CSV）"
+                        "可读表（CSV）",
+                        "全部（一次选多个文件，按顺序逐个导入）"
                 }, (d, w) -> {
                     if (w == 0) startImportVoice();
-                    else startImportCsv();
+                    else if (w == 1) startImportCsv();
+                    else startImportAll();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

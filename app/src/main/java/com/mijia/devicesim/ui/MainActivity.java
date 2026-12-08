@@ -235,7 +235,7 @@ public class MainActivity extends AppCompatActivity {
         b.btnSearch.setOnClickListener(v -> {
             boolean open = b.searchBox.getVisibility() != View.VISIBLE;
             b.searchBox.setVisibility(open ? View.VISIBLE : View.GONE);
-            b.btnSearch.setTextColor(ContextCompat.getColor(this, open ? R.color.accent : R.color.ink));
+            syncFilterChips();
             if (open) {
                 b.searchBox.requestFocus();
             } else {
@@ -255,7 +255,7 @@ public class MainActivity extends AppCompatActivity {
         });
         b.btnRoom.setOnClickListener(v -> {
             roomView = !roomView;
-            b.btnRoom.setTextColor(ContextCompat.getColor(this, roomView ? R.color.accent : R.color.ink));
+            syncFilterChips();
             adapter.reload();
         });
         b.batchExit.setOnClickListener(v -> exitSelection());
@@ -520,11 +520,9 @@ public class MainActivity extends AppCompatActivity {
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         b.statusText.setText(sb.toString());
 
-        // 计数只留一个比值：分母 = 配置里的全部设备，分子 = 真会注入的（启用且型号有效）。
-        // 以前写成「列表 N 台 · 注入 M 台」，两个数并排还得自己减，现在一眼看完。
-        int valid = 0;
-        for (SimDevice d : cfg.devices) if (d.enabled && d.isValid()) valid++;
-        b.deviceCount.setText("注入 " + valid + "/" + cfg.size());
+        // v449：首页只报「共 N 台」。「注入 M/N」那个比值要自己减、还要跟下面列表的行数对账，
+        // 一旦不一致最容易被当成 bug（启用开关、型号有效性都能让它变），索性整条去掉。
+        b.deviceCount.setText("共 " + cfg.size() + " 台");
         b.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
         b.emptyHint.setText(getString(R.string.hint_no_device) + (active ? "" : "\n" + getString(R.string.msg_module_inactive)));
         refreshBatchBar();
@@ -1101,6 +1099,23 @@ public class MainActivity extends AppCompatActivity {
         b.btnSortTime.setText(R.string.sort_time);
         setSortIcon(b.btnSortName, sortField == 1);
         setSortIcon(b.btnSortTime, sortField == 2);
+        syncFilterChips();
+    }
+
+    /** 分段控件选中态：名称/时间看 sortField，房间看 roomView，搜索看搜索框是否展开。
+     *  选中段亮淡绿底 + 深绿字，未选中段透明只留水波 —— 四段在同一颗胶囊里看不出边界，
+     *  所以必须有明确的「哪个是开着的」。*/
+    private void syncFilterChips() {
+        styleChip(b.btnSortName, sortField == 1);
+        styleChip(b.btnSortTime, sortField == 2);
+        styleChip(b.btnRoom, roomView);
+        styleChip(b.btnSearch, b.searchBox.getVisibility() == View.VISIBLE);
+    }
+
+    private void styleChip(TextView v, boolean on) {
+        if (v == null) return;
+        v.setBackgroundResource(on ? R.drawable.bg_glass_chip_on : R.drawable.bg_pill_ripple);
+        v.setTextColor(ContextCompat.getColor(this, on ? R.color.accent_deep : R.color.ink));
     }
 
     /** 正在排序的那颗：正序亮上箭头、倒序亮下箭头；没参与的上下都淡，形状占位照留。*/
