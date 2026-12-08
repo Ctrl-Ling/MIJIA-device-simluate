@@ -186,7 +186,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 任何一处注入异常都在自己的 try/catch 里吃掉（`Log.e`），绝不冒到米家；
 挂不上的类一律保留真实行为，不影响真机设备。
 
-## 附：模块侧 hook 类索引（v455）
+## 附：模块侧 hook 类索引（v471）
 
 上面各节记的是「米家侧被钩的点和形状」，这一节是「模块自己有哪些 hook 类、各自管什么」，
 按职责分组，方便按功能找代码。类名都在 `app/src/main/java/com/mijia/devicesim/hook/`。
@@ -267,6 +267,10 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **HaSyncWatchdog** — 「同步 HA 设备状态」跨进程请求的落地端（跑在米家进程）
 - **HaUiSyncTrigger** — v361：HA 数据「主动刷新」的页面触发层
 - **XiaoaiTextHook** — 小爱同学（手机端）语音文本捕获 PoC
+
+### 红外抓码（1）
+
+- **IrCaptureHook** — v469/v470 红外波形抓取（`logic/IrCommand` 负责拼命令）：挂 `ConsumerIrManager.transmit`，另挂 `IConsumerIrService$Stub$Proxy#transmit` 兜底 Binder 直连的 ROM；后台线程经 Provider 写 `files/ircap.json`，1.2 秒内同码去重、超 4096 段丢弃
 
 ### 探针（诊断页用）（4）
 

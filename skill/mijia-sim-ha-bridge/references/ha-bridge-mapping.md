@@ -55,7 +55,7 @@
 | `actionPayload` | 否 | 动作的额外参数，**JSON 对象字符串**，会与 `entity_id` 合并 | `"{\"entity_id\":\"script.movie\"}"` |
 | `read` | 否 | 写 `"false"` 表示 HA→米家不回写这条；默认回写 | `"false"` |
 | `enumMap` | 否 | 枚举转换表 `"米家整数:HA字符串,..."` | `"2:cool,3:dry,4:fan_only,5:heat,6:auto"` |
-| `enumRound` | 否 | 写 `"true"` 时，`enumMap` 双向对不上就按**最近值**吸附。用于「米家固定挡位 ↔ HA 0-100 百分比」这类换算（7 挡 → 14/29/43/57/71/86/100，回读时取最近一档）；`自动`/`关`这类档位不参与吸附 | `"true"` |
+| `enumRound` | 否 | 写 `"true"` 时，`enumMap` 双向对不上就按**最近值**吸附。用于「米家固定挡位 ↔ HA 0-100 百分比」这类换算（7 挡 → 14/29/43/57/71/86/100，回读时取最近一条）；`自动`/`关`这类档位不参与吸附，**超出 0-100 的值（如 102 = 自动）也不算百分比落点**，会单独绑到自动档 | `"true"` |
 | `caseMap` | 否 | 一个米家枚举 → 多个 HA 开关（互斥组） | `"3=switch.sleep,5=switch.baby,0=switch.auto"` |
 | `numOffset` | 否 | 数值偏移，默认 0；下发 `value+offset`，回写 `value-offset` | `2` |
 | `numScale` | 否 | 数值缩放，默认 1，必须 > 0；下发 `value*scale`，回写 `value/scale`；与 offset 同时存在时**先缩放后偏移** | `2.55` |
