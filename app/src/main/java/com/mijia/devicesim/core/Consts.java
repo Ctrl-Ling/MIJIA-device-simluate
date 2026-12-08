@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 11:10:00 +08:00
+ * Last Modified At: 2026-12-08 16:36:40 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -24,6 +24,8 @@ public final class Consts {
     };
     /** 本模块自身包名，用于 LSPosed 里的「模块是否生效」自挂检测。*/
     public static final String MODULE_PACKAGE = "com.mijia.devicesim";
+    /** v469：万能遥控包名。只在这个进程里挂红外发射口，抓按键波形。*/
+    public static final String IR_REMOTE_PACKAGE = "com.duokan.phone.remotecontroller";
     /** logcat / LSPosed 日志里的统一前缀，方便 {@code logcat | grep} 过滤。*/
     public static final String LOG_TAG = "MijiaSim";
 
@@ -84,6 +86,8 @@ public final class Consts {
     public static final String PATH_REMOVED = "/removed";
     /** 属性历史（SDS 本地版）：米家进程按秒采样写入，界面按 did 回放。*/
     public static final String PATH_HISTORY = "/history";
+    /** v469：万能遥控按键抓到的红外波形（万能遥控进程写、界面读）。*/
+    public static final String PATH_IRCAP = "/ircap";
 
     /**
      * 无 root 场景的兜底目录。Magisk 环境下用户可以用 adb/终端把同一份 JSON 放进去，
@@ -147,6 +151,10 @@ public final class Consts {
     public static final String CALL_GET_CMD = "getCmd";
     public static final String CALL_PUT_CMDACK = "putCmdAck";
     public static final String CALL_GET_CMDACK = "getCmdAck";
+    /** v469：红外抓码读写（万能遥控进程追加、界面读、界面清空）。*/
+    public static final String CALL_PUT_IRCAP = "putIrCapture";
+    public static final String CALL_GET_IRCAP = "getIrCapture";
+    public static final String CALL_CLEAR_IRCAP = "clearIrCapture";
 
     /* ---------- 假设备身份约定 ---------- */
     /**

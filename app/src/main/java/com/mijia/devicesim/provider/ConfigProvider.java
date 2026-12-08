@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:35:25 +08:00
+ * Last Modified At: 2026-12-08 16:41:58 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   files/cmdack.json          v457 控制命令回执（米家进程写，界面/脚本读）
  *   files/removed.json         米家侧已删除的模拟设备 did 墓碑（米家写、界面读后清理）
  *   files/history.json         属性历史（按 did 分组的秒级采样，界面回放）
+ *   files/ircap.json           万能遥控发射的真实红外波形（载波+脉冲，万能遥控进程写，界面读）
  * </pre>
  * 写入后 notifyChange，米家进程里注册的 ContentObserver 立刻重载，不需要重编模块或杀进程。
  */
@@ -72,6 +73,8 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
     private static final String FILE_HISTORY = "history.json";
+    /** v469：万能遥控按键抓到的红外波形（hook/IrCaptureHook 写，界面读）。*/
+    private static final String FILE_IRCAP = "ircap.json";
     private static final String DIR_SPECS = "specs";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
@@ -89,6 +92,7 @@ public class ConfigProvider extends ContentProvider {
             "com.miui.voiceassistProxy",    // 超级小爱 Proxy
             "com.xiaomi.voiceassistant",    // 小爱备用进程
             "com.xiaomi.mibrain.speech",    // 小爱语音备用进程
+            Consts.IR_REMOTE_PACKAGE,       // v469 万能遥控：抓码写 ircap.json
             "com.android.shell"             // adb shell 调试通道
     };
 
@@ -147,7 +151,8 @@ public class ConfigProvider extends ContentProvider {
                 || Consts.CALL_PUT_STATE.equals(method)
                 || Consts.CALL_PUT_CMD.equals(method)
                 || Consts.CALL_PUT_CMDACK.equals(method)
-                || Consts.CALL_CONTROL.equals(method);
+                || Consts.CALL_CONTROL.equals(method)
+                || Consts.CALL_PUT_IRCAP.equals(method);
     }
 
     @Override
@@ -303,6 +308,17 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CMDACK, payload));
                     notify(Consts.PATH_CMDACK);
                     break;
+                case Consts.CALL_GET_IRCAP:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_IRCAP));
+                    break;
+                case Consts.CALL_PUT_IRCAP:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, appendIrCapture(payload));
+                    notify(Consts.PATH_IRCAP);
+                    break;
+                case Consts.CALL_CLEAR_IRCAP:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_IRCAP, "[]"));
+                    notify(Consts.PATH_IRCAP);
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -352,6 +368,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_DELAYTASKS.equals(path)) return FILE_DELAYTASKS;
         if (Consts.PATH_CMD.equals(path)) return FILE_CMD;
         if (Consts.PATH_CMDACK.equals(path)) return FILE_CMDACK;
+        if (Consts.PATH_IRCAP.equals(path)) return FILE_IRCAP;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
@@ -703,6 +720,71 @@ public class ConfigProvider extends ContentProvider {
             Log.w("describe 异常: " + t);
             return cmdErr(r, "exception");
         }
+    }
+
+    /* ---------- v469：万能遥控抓码 ---------- */
+
+    /** 列表上限：40 段足够覆盖家里常用按键，再多的旧码没有保留价值。*/
+    private static final int IRCAP_MAX = 40;
+    /** 同波形去重窗口：按住不放连发、或 Manager/Proxy 两层重复命中时只留一条。*/
+    private static final long IRCAP_DEDUPE_MS = 1500L;
+    private static final Object IRCAP_LOCK = new Object();
+
+    /**
+     * 追加一段红外波形：payload = {"freq":38000,"pattern":[...],"t":毫秒,"src":"manager"}。
+     *
+     * <p>只做校验、去重、封顶，不解释波形——波形的语义（是开机还是 26 度）在万能遥控里，
+     * 模块只负责把这一下原样抄下来。写入仍是 .tmp + rename，抓码和界面读取不会互相截断。
+     */
+    private boolean appendIrCapture(String payload) {
+        if (payload == null) return false;
+        JSONObject one;
+        try {
+            one = new JSONObject(payload);
+        } catch (Throwable t) {
+            Log.w("抓码参数不是 JSON: " + t);
+            return false;
+        }
+        int freq = one.optInt("freq", 0);
+        JSONArray p = one.optJSONArray("pattern");
+        if (freq <= 0 || p == null || p.length() == 0) return false;
+        long t = one.optLong("t", 0L);
+        if (t <= 0L) t = System.currentTimeMillis();
+        synchronized (IRCAP_LOCK) {
+            try {
+                JSONArray arr;
+                String all = read(FILE_IRCAP);
+                try {
+                    arr = all == null ? new JSONArray() : new JSONArray(all);
+                } catch (Throwable ignored) {
+                    arr = new JSONArray();
+                }
+                JSONObject last = arr.optJSONObject(arr.length() - 1);
+                if (last != null
+                        && last.optInt("freq", 0) == freq
+                        && t - last.optLong("t", 0L) < IRCAP_DEDUPE_MS
+                        && samePattern(last.optJSONArray("pattern"), p)) {
+                    // 同一段码的连发：不重复入列，但把时间推到最后一次，列表按「最近按过」排
+                    last.put("t", t);
+                    return write(FILE_IRCAP, arr.toString());
+                }
+                one.put("t", t);
+                arr.put(one);
+                while (arr.length() > IRCAP_MAX) arr.remove(0);
+                return write(FILE_IRCAP, arr.toString());
+            } catch (Throwable e) {
+                Log.e("抓码写入失败", e);
+                return false;
+            }
+        }
+    }
+
+    private static boolean samePattern(JSONArray a, JSONArray b) {
+        if (a == null || b == null || a.length() != b.length()) return false;
+        for (int i = 0; i < a.length(); i++) {
+            if (a.optInt(i, -1) != b.optInt(i, -2)) return false;
+        }
+        return true;
     }
 
     /**

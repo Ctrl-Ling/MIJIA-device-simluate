@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:35:25 +08:00
+ * Last Modified At: 2026-12-08 16:39:05 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -1410,6 +1410,10 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.menu_shell_command) {
             startActivity(new Intent(this, ShellCommandActivity.class));
+            return true;
+        }
+        if (id == R.id.menu_ir_shell_command) {
+            startActivity(new Intent(this, IrShellCommandActivity.class));
             return true;
         }
         if (id == R.id.menu_health) {
