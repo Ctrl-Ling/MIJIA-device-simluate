@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 10:34:01 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -30,6 +30,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 配置的唯一落地点，跑在本模块进程里。所有数据都是 UTF-8 JSON 文件：
@@ -43,6 +45,8 @@ import java.util.List;
  *   files/homes.json           米家家庭+房间清单，按家庭分组（米家进程写，界面读）
  *   files/realdevs.json        米家真实已配设备清单 did/model/name（米家进程写，界面读）
  *   files/voicecmd.json        语音命中后的本地米家转发命令（小爱进程写，米家进程读并执行）
+ *   files/cmd.json             v457 shell 控制命令（模块侧写，米家进程 CmdExecutor 执行）
+ *   files/cmdack.json          v457 控制命令回执（米家进程写，界面/脚本读）
  *   files/removed.json         米家侧已删除的模拟设备 did 墓碑（米家写、界面读后清理）
  *   files/history.json         属性历史（按 did 分组的秒级采样，界面回放）
  * </pre>
@@ -60,6 +64,9 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String FILE_VOICECMD = "voicecmd.json";
+    /** v457：shell 控制命令与回执。*/
+    private static final String FILE_CMD = "cmd.json";
+    private static final String FILE_CMDACK = "cmdack.json";
     /** v407：小爱语音延时任务队列。*/
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
@@ -133,6 +140,15 @@ public class ConfigProvider extends ContentProvider {
         return cursor;
     }
 
+    /** 整段 JSON 就是载荷的方法：允许用 --arg 传入，绕开 content 命令按冒号切 --extra 的限制。*/
+    private static boolean isJsonArgMethod(String method) {
+        return Consts.CALL_PUT_CONFIG.equals(method)
+                || Consts.CALL_PUT_STATE.equals(method)
+                || Consts.CALL_PUT_CMD.equals(method)
+                || Consts.CALL_PUT_CMDACK.equals(method)
+                || Consts.CALL_CONTROL.equals(method);
+    }
+
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle reply = new Bundle();
@@ -142,6 +158,20 @@ public class ConfigProvider extends ContentProvider {
             return reply;
         }
         String payload = extras == null ? null : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
+        // v457：adb shell 的 `content` 命令用 ":" 切 --extra，JSON 里满屏冒号（含 "siid:piid"），
+        // 走 --extra 一律 Binding not well formed。这些「整段 JSON 就是载荷」的方法统一支持 --arg，
+        // 脚本里写 --arg '{"did":"...","key":"2:1"}' 即可。
+        if (payload == null && isJsonArgMethod(method)) payload = arg;
+        // v457：adb shell 里 JSON 的引号会被宿主 shell 吃掉，脚本最稳的写法是把整条命令
+        // Base64 编码后放 --arg（字母数字 +/= 不含引号冒号，一路不会被拆）。这里自动解码。
+        if (payload != null && isJsonArgMethod(method) && !payload.trim().startsWith("{")) {
+            try {
+                byte[] raw = android.util.Base64.decode(payload.trim(), android.util.Base64.DEFAULT);
+                payload = new String(raw, UTF8);
+            } catch (Throwable ignored) {
+                // 不是 Base64 就按原样交给下面校验，返回坏 JSON 错误
+            }
+        }
         try {
             switch (method == null ? "" : method) {
                 case Consts.CALL_PING:
@@ -245,6 +275,26 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, appendHistory(arg, payload));
                     notify(Consts.PATH_HISTORY);
                     break;
+                case Consts.CALL_CONTROL: {
+                    JSONObject r = control(payload);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, r.toString());
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, r.optBoolean("accepted", false));
+                    break;
+                }
+                case Consts.CALL_GET_CMD:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CMD));
+                    break;
+                case Consts.CALL_PUT_CMD:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CMD, payload));
+                    notify(Consts.PATH_CMD);
+                    break;
+                case Consts.CALL_GET_CMDACK:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CMDACK));
+                    break;
+                case Consts.CALL_PUT_CMDACK:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CMDACK, payload));
+                    notify(Consts.PATH_CMDACK);
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -292,6 +342,8 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
         if (Consts.PATH_VOICECMD.equals(path)) return FILE_VOICECMD;
         if (Consts.PATH_DELAYTASKS.equals(path)) return FILE_DELAYTASKS;
+        if (Consts.PATH_CMD.equals(path)) return FILE_CMD;
+        if (Consts.PATH_CMDACK.equals(path)) return FILE_CMDACK;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
@@ -326,6 +378,74 @@ public class ConfigProvider extends ContentProvider {
             Log.w("历史读取失败 did=" + did + ": " + t);
             return null;
         }
+    }
+
+    /* ---------- v457：shell 控制命令 ---------- */
+
+    /** 命令序号必须单调：同毫秒连发两条时靠它保证不重复。*/
+    private static final AtomicLong S_CMD_SEQ = new AtomicLong(0L);
+
+    /**
+     * 统一控制入口：校验 + 补 seq + 落盘 + notify。
+     *
+     * <p>这里只做「收单」，不执行——真机控制必须借宿主 API，只有米家进程能调；
+     * 模拟设备的统一写通道（{@code DeviceStateStore.write}）也带着卡片/HA/历史副作用，
+     * 放在宿主进程执行才不会漏。执行结果由米家进程的 CmdExecutor 写回 cmdack.json。
+     */
+    private JSONObject control(String payload) {
+        JSONObject r = new JSONObject();
+        try {
+            if (payload == null || payload.trim().isEmpty()) return cmdErr(r, "empty");
+            JSONObject o;
+            try {
+                o = new JSONObject(payload);
+            } catch (Throwable t) {
+                return cmdErr(r, "bad-json");
+            }
+            String did = o.optString("did", "").trim();
+            String op = o.optString("op", "set").trim().toLowerCase(Locale.ROOT);
+            String key = o.optString("key", "").trim();
+            String mode = o.optString("mode", "local").trim().toLowerCase(Locale.ROOT);
+            if (did.isEmpty()) return cmdErr(r, "no-did");
+            if (!"set".equals(op) && !"call".equals(op)
+                    && !"toggle".equals(op) && !"reset".equals(op)) {
+                return cmdErr(r, "bad-op");
+            }
+            if (!"reset".equals(op) && !key.matches("\\d+:\\d+")) return cmdErr(r, "bad-key");
+            if (!"local".equals(mode) && !"forward".equals(mode) && !"both".equals(mode)) {
+                return cmdErr(r, "bad-mode");
+            }
+            long seq = o.optLong("seq", 0L);
+            if (seq <= 0) seq = nextCmdSeq();
+            o.put("seq", seq);
+            o.put("mode", mode);
+            boolean ok = write(FILE_CMD, o.toString());
+            if (ok) notify(Consts.PATH_CMD);
+            r.put("accepted", ok);
+            r.put("seq", seq);
+            if (!ok) r.put("error", "write-failed");
+            return r;
+        } catch (Throwable t) {
+            Log.w("control 处理失败: " + t);
+            return cmdErr(r, "exception");
+        }
+    }
+
+    private static JSONObject cmdErr(JSONObject r, String why) {
+        try {
+            r.put("accepted", false);
+            r.put("error", why);
+        } catch (Throwable ignored) {
+        }
+        return r;
+    }
+
+    private static long nextCmdSeq() {
+        long now = System.currentTimeMillis();
+        long prev = S_CMD_SEQ.get();
+        long next = Math.max(now, prev + 1);
+        S_CMD_SEQ.set(next);
+        return next;
     }
 
     /**

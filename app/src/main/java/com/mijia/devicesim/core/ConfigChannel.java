@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 10:34:01 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -341,6 +341,31 @@ public final class ConfigChannel {
         // 上游版本一直只写 Provider，是唯一真实的来源；镜像只能反映「确实从 Provider 读到的值」，
         // 绝不能记录一个写失败、根本没生效的新值。
         return providerPut(ctx, Consts.CALL_PUT_STATE, null, json);
+    }
+
+    /* ---------- v457：shell 控制命令与回执 ---------- */
+
+    /** 下发一条控制命令（模块侧统一入口；Provider 负责补 seq + notify）。返回是否已收单。*/
+    public static boolean control(Context ctx, String cmdJson) {
+        return providerPut(ctx, Consts.CALL_CONTROL, null, cmdJson);
+    }
+
+    /** 当前排队中的命令（诊断用；正常执行由米家进程的 CmdExecutor 消费）。*/
+    public static String readCmd(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_CMD, null);
+    }
+
+    public static boolean writeCmd(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_CMD, null, json);
+    }
+
+    /** 最近一条命令的执行回执。*/
+    public static String readCmdAck(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_CMDACK, null);
+    }
+
+    public static boolean writeCmdAck(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_CMDACK, null, json);
     }
 
     /**

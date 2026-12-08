@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 20:41:05 +08:00
+ * Last Modified At: 2026-12-08 10:34:01 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -333,6 +333,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             com.mijia.devicesim.bridge.VoiceCmdExecutor.install(ctx);
             // v406：小爱语音登记的「X分钟后开关设备」一次性任务，由米家进程常驻执行
             com.mijia.devicesim.bridge.DelayedVoiceRunner.install(ctx);
+            // v457：shell/脚本控制命令——模拟设备走状态写通道，真设备借宿主 API 下发
+            com.mijia.devicesim.bridge.CmdExecutor.install(ctx);
             HookReport.ok("bootstrap", ctx.getClass().getName(),
                     "配置设备数=" + ConfigRepository.current().size());
             publishSoon();
