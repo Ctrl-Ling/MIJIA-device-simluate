@@ -675,45 +675,6 @@ public class MainActivity extends AppCompatActivity {
 
     /* ---------- 全局开关 ---------- */
 
-    private void showMoreSwitches() {
-        String[] titles = {
-                getString(R.string.label_real_device_binding),
-                getString(R.string.label_cloud_guard),
-                getString(R.string.label_scan_injection),
-                getString(R.string.label_persist_state),
-                getString(R.string.label_verbose),
-                "诊断探针（排障用，默认开）",
-                "安全密码绕过（账号级，默认关）",
-                "米家未运行时自动拉起（收到控制命令）",
-        };
-        final boolean oldProbes = cfg.probesEnabled;
-        boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
-                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass,
-                cfg.autoLaunchHome};
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_more_switches)
-                .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
-                .setPositiveButton(R.string.action_save, (d, w) -> {
-                    cfg.realDeviceBinding = state[0];
-                    cfg.cloudGuard = state[1];
-                    cfg.scanInjection = state[2];
-                    cfg.persistState = state[3];
-                    cfg.verboseLog = state[4];
-                    cfg.probesEnabled = state[5];
-                    cfg.passwordBypass = state[6];
-                    cfg.autoLaunchHome = state[7];
-                    Log.setVerbose(state[4]);
-                    // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
-                    persist();
-                    // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
-                    if (cfg.probesEnabled != oldProbes) {
-                        toast("诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭") + "，重启米家后生效");
-                    }
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
-
     /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
 
     /**
@@ -1435,10 +1396,6 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.menu_ha_settings) {
             showHaSettings();
-            return true;
-        }
-        if (id == R.id.menu_more_switches) {
-            showMoreSwitches();
             return true;
         }
         if (id == R.id.menu_restart_apps) {
