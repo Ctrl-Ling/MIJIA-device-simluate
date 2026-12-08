@@ -54,6 +54,7 @@
 | `actionService` / `actionPayload` | 按钮动作对应的服务与额外参数（JSON 字符串，如 `{"brightness_pct": 50}`） |
 | `enumMap` | 枚举转换表 `米家整数:HA字符串,...`，如 `2:cool,3:dry,4:fan_only,5:heat,6:auto`；多对一时把期望回写值放最前 |
 | `caseMap` | 一个米家枚举 ↔ 多个 HA 开关（互斥组），如 `3=switch.睡眠,5=switch.母婴,0=switch.智能` |
+| `enumRound` | `"true"` = enumMap 双向对不上时按最近值吸附。用于「米家固定挡位 ↔ HA 0-100 百分比」这类折算（7 挡 → 14/29/43/57/71/86/100，回读时取最近一档）；`自动`/`关`这类档位不参与吸附。「从 HA 选实体」自动生成的这类规则会自动写它 |
 | `numOffset` / `numScale` | 数值偏移与缩放（先缩放后偏移：HA=mi*scale+offset） |
 | `read` | `"false"` 表示 HA→米家不回写这条，默认回写 |
 | `modeResetFan` | `"false"` 关闭「切换 hvac_mode 时把风速重置为 auto」，默认开启 |

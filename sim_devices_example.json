@@ -1,10 +1,19 @@
 {
   "version": 1,
   "injectEnabled": true,
+  "realDeviceBinding": false,
   "cloudGuard": true,
   "scanInjection": false,
+  "acceptShortCircuit": true,
   "persistState": true,
   "verboseLog": false,
+  "passwordBypass": false,
+  "probesEnabled": true,
+  "updatedAt": 1770000000000,
+  "haEnabled": true,
+  "haBaseUrl": "http://192.168.1.10:8123",
+  "haToken": "REPLACE_WITH_HA_LONG_LIVED_ACCESS_TOKEN",
+  "haPollMs": 1500,
   "devices": [
     {
       "did": "9007132455",
@@ -20,7 +29,11 @@
       "extra": {
         "haEnabled": true,
         "haMap": "[{\"prop\":\"2:1\",\"entity\":\"light.living_room\",\"attr\":\"state\",\"on\":\"light.turn_on\",\"off\":\"light.turn_off\"},{\"prop\":\"2:2\",\"entity\":\"light.living_room\",\"attr\":\"brightness\",\"numService\":\"light.turn_on\",\"numAttr\":\"brightness\"}]"
-      }
+      },
+      "roomId": "room-1",
+      "homeId": "home-1",
+      "sort": 1,
+      "addedAt": 1769900000000
     },
     {
       "did": "9007132456",
@@ -35,7 +48,11 @@
       "extra": {
         "haEnabled": true,
         "haMap": "[{\"prop\":\"2:1\",\"entity\":\"switch.tv_plug\",\"attr\":\"state\",\"on\":\"switch.turn_on\",\"off\":\"switch.turn_off\",\"actionService\":\"switch.turn_on\",\"actionPayload\":\"{}\"}]"
-      }
+      },
+      "roomId": "room-1",
+      "homeId": "home-1",
+      "sort": 2,
+      "addedAt": 1769900001000
     }
   ]
 }

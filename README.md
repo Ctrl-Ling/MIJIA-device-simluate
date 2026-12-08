@@ -243,6 +243,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v456 | 文档整理：`docs/HOOKS.md` 补 57 个 hook 类索引（此前 49 个类搜不到）、`docs/USAGE.md` 第九节按 v448+ 界面重写、`HA_BRIDGE.md` 补 `enumRound`、`sim_devices_example.json` 补到当前 schema |
 | v455 | 结构整理：语音页 render 218 行拆成 14 行骨架 + 4 个构建方法；首页 onCreate 146 行拆成 11 行骨架 + 两个绑定方法（纯搬移，无行为改动） |
 | v454 | 映射器其余分支补 8 例单测（灯/风扇/窗帘/媒体/传感器）；能力预筛 candidateDomains 补 4 例；README 版本表顺序修正 |
 | v453 | haMap 映射器补 5 个单测；生成失败不再误报「没有设备配置」；lint error 归零并进 CI 门禁 |
@@ -342,6 +343,8 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | `provider/` | `ConfigProvider` 与多个 Blob（配置 / 状态 / 历史 / 诊断 / 家庭等） | 跨进程唯一落地点 |
 | `ui/` | `HealthCheck` / `HealthActivity` / `DebugActivity` / `VoiceRulesActivity` | 一键体检、诊断包、配置界面 |
 | `docs/` `skill/` `HA_BRIDGE.md` | fork 手册、skill references、HA 字段表 | 使用与维护文档 |
+| `app/src/test/` | 79 例 JVM 单测（`bridge/` 17 / `fan/` 19 / `order/` 8 / `voice/` 35），测试必须放独立包，放 `logic/` 会让 CI 的 compileLogicTest 失败 | CI `testDebugUnitTest` 门禁 |
+| `tools/` | `gen_catalog.mjs` / `gen_names.mjs`：生成 `assets` 里的设备目录与中文名表 | 设备库构建 |
 
 ### 上游同步节奏
 

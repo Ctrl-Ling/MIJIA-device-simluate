@@ -1,5 +1,17 @@
 [
   {
+    "label": "v456",
+    "date": "2026-12-08",
+    "items": [
+      "文档整理：docs/HOOKS.md 补「模块侧 hook 类索引」，57 个 hook 类按 9 组记职责；此前 49 个类在文档里搜不到",
+      "docs/USAGE.md 第九节按 v448+ 实际界面重写：语音页 5 颗按钮、「生成」内含补齐、备份统一走「回退到备份」、导入/导出支持「全部」",
+      "首页口径同步：功能栏两行（共 N 台 + 新增设备 + 打开米家；名称/时间/房间/搜索一颗胶囊），批量条改左右分段胶囊",
+      "HA_BRIDGE.md 补 enumRound 字段：米家固定挡位 ↔ HA 0-100 百分比双向取最近档",
+      "sim_devices_example.json 补齐当前 schema：顶层 16 个开关（含 realDeviceBinding/acceptShortCircuit/probesEnabled/passwordBypass/ha*），设备补 roomId/homeId/sort/addedAt",
+      "README 工程结构表补 app/src/test 与 tools 两行"
+    ]
+  },
+  {
     "label": "v455",
     "date": "2026-12-08",
     "items": [
