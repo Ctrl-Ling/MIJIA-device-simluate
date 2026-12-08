@@ -139,7 +139,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // getDeviceProp）。不挂这层，页面读不到假设备属性就弹「数据获取异常」、控件全灰、开关点了没反应
             HostApiPanelHook.install(lpparam);
             // v379 观测：详情页首次读值到底叫了实现类的哪个方法（见 HostApiProbe 注释）
-            // v411：诊断探针可在「体检与调试 → 全局开关」关掉，默认开保持原诊断行为
+            // v411：诊断探针可在「更多开关」关掉，默认开保持原诊断行为
             if (ConfigRepository.current().probesEnabled) {
                 deferProbe(() -> HostApiProbe.install(lpparam));   // v427：诊断探针，首帧 8 秒后再扫
             } else {

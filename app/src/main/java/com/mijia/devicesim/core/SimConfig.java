@@ -38,7 +38,7 @@ public class SimConfig {
     /** 总开关：关掉以后所有钩子直接放行真实逻辑，用来做 A/B 回归。*/
     public boolean injectEnabled = true;
     /**
-     * v353：绑定真实设备总开关（体检与调试 → 全局开关）。
+     * v353：绑定真实设备总开关（⋮ → 更多开关）。
      *
      * <p>默认关闭。这不只是 UI 显示开关——真设备清单采集（captureRealDevices / CAPTURE_HOME 的
      * did 登记 / HomeAutoScanHook 全家庭重扫 / 磁盘恢复与种子补全）是一组高频旁路逻辑，
@@ -65,7 +65,7 @@ public class SimConfig {
     /** 详细日志（定位新版米家钩子失效时打开）。*/
     public boolean verboseLog = false;
     /**
-     * v411：诊断探针总开关（体检与调试 → 全局开关）。默认开——诊断包里的
+     * v411：诊断探针总开关（⋮ → 更多开关）。默认开——诊断包里的
      * hookReport 依赖 HostApiProbe / RnProviderProbe / RnBridgeProbe 这三个探针采集的
      * 「类加载了吗、铺开几个方法」；关掉后探针不安装，hookReport 会少这些分组。
      * 平时排障需要诊断数据，所以默认开；只在确认不需要诊断、想少挂几层钩子时关掉。

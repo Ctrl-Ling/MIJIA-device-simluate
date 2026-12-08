@@ -122,7 +122,7 @@ public class MainActivity extends AppCompatActivity {
     private Handler statusTickHandler;
     private Runnable statusTick;
 
-    /** 本模块最后一次「重启小爱和米家」的时刻，存 prefs（关掉再进来也要记得）。*/
+    /** 本模块最后一次「重启作用域」的时刻，存 prefs（关掉再进来也要记得）。*/
     private static final String KEY_RESTART_AT = "last_restart_at";
     /** 小爱那一路没有进程报告，靠「重启后这段时间内先别宣称已生效」来表达。*/
     private static final long RESTART_TIP_WINDOW_MS = 30L * 60L * 1000L;
@@ -1398,6 +1398,10 @@ public class MainActivity extends AppCompatActivity {
             showHaSettings();
             return true;
         }
+        if (id == R.id.menu_more_switches) {
+            GlobalSwitches.show(this, this::refreshStatus);
+            return true;
+        }
         if (id == R.id.menu_restart_apps) {
             confirmRestartApps();
             return true;
@@ -1461,7 +1465,7 @@ public class MainActivity extends AppCompatActivity {
             sp.edit().putInt(KEY_LAST_VERSION, cur).apply();
             if (last <= 0 || last == cur) return;   // 首次安装 / 同版本：不做任何事
 
-            toast("模块已更新，正在自动重启小爱和米家…");
+            toast("模块已更新，正在自动重启作用域…");
             new Thread(() -> {
                 ProcessRestarter.Result r = ProcessRestarter.restartAll();
                 runOnUiThread(() -> {
@@ -1476,11 +1480,12 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 一键重启小爱和米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
+    /** 一键重启作用域：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
     private void confirmRestartApps() {
         new AlertDialog.Builder(this)
-                .setTitle("重启小爱和米家")
-                .setMessage("会强制停止小爱同学和米家的全部进程，不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
+                .setTitle("重启作用域")
+                .setMessage("会强制停止作用域内的全部宿主进程——米家、小爱同学（含各语音进程）、"
+                        + "万能遥控。不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
                         + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
                         + "当前未保存的编辑不会丢失。\n\n"
                         + "需要本模块已获得 root 授权。继续？")
@@ -1490,11 +1495,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void restartApps() {
-        toast("正在重启…");
+        toast("正在重启作用域…");
         new Thread(() -> {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> {
-                toast(r.ok ? "已重启，下次打开生效" : r.message);
+                toast(r.ok ? "已重启作用域，下次打开生效" : r.message);
                 if (r.ok) markRestarted();
             });
         }, "restart-apps").start();

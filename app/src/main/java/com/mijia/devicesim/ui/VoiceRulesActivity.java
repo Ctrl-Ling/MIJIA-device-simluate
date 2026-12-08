@@ -1080,7 +1080,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         } else if (noHa > 0 && ok == 0) {
             verdict = "✗ 口令命中了，但小爱进程读不到 HA 配置（" + noHa + " 次「未配置 HA」）。"
                     + "本版已修复：VoiceBridge 改为走 Provider 读取 HA 地址。请覆盖安装后，"
-                    + "点一次「重启小爱和米家」再测。";
+                    + "点一次「重启作用域」再测。";
             color = C_WARN;
         } else if (ok > 0) {
             verdict = "✓ 已成功下发 HA " + ok + " 次。若设备没反应，去 HA 看实体状态和 HA 连接设置。";

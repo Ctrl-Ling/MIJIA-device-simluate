@@ -188,16 +188,6 @@ public class HealthActivity extends AppCompatActivity {
         driftBox = card();
         root.addView(driftBox);
 
-        // v474：全局开关从首页 ⋮ 挪到体检页尾部——低频、且与探针/日志/诊断包是同一批排障动作，
-        // 放这里顺手；不再占 ⋮ 菜单一格。
-        Button switches = button("全局开关");
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(12);
-        switches.setLayoutParams(slp);
-        switches.setOnClickListener(v -> GlobalSwitches.show(this, this::startCheck));
-        root.addView(switches);
-
         startCheck();
     }
 
