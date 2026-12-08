@@ -106,3 +106,4 @@ adb shell content call --uri content://com.mijia.devicesim.provider/config --met
 ```
 
 判读：`configSource` 是 `provider` 说明读的是界面保存的那份；是 `file` 说明被 root 兜底文件接管了。**不要用 root 目录下的文件内容当证据**，米家未必读它。
+| 挡位回读差一档 | 米家固定挡位 ↔ HA 0-100 百分比不是整点对应 | 规则加 `enumRound:"true"`，回读取最近档；自动/关档不参与 |

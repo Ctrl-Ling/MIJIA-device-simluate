@@ -331,7 +331,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 ## 相对上游的差异与同步流程
 
-本 fork 基于上游 `Ctrl-Ling/MIJIA-device-simluate`。当前相对上游 `e99a754` 为纯快进（behind 0；ahead 数字以 [PR #12](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/12) 页面为准），差异按包集中，不跨包散落：
+本 fork 基于上游 `Ctrl-Ling/MIJIA-device-simluate`。当前相对上游 `9082618`（v435）为纯快进（behind 0；ahead 数字以 [PR #17](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/17) 页面为准），差异按包集中，不跨包散落：
 
 | 包 / 目录 | fork 侧主要内容 | 对应能力 |
 |---|---|---|
