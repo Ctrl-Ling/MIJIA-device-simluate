@@ -90,6 +90,8 @@ dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.1.0'
     // 纯 JVM 单测：语音文本归一化这类逻辑不该靠真机验证
     testImplementation 'junit:junit:4.13.2'
+    // 纯逻辑单测要构造 MiotSpec / HaEntity 的原始 JSON，Android 的 org.json 在 JVM 里是空壳
+    testImplementation 'org.json:json:20231013'
 }
 
 // 发版一键进位：gradle bumpVersion -Psuffix=authfix

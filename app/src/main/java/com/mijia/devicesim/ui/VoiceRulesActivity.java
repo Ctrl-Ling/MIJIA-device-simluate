@@ -2133,13 +2133,19 @@ public class VoiceRulesActivity extends AppCompatActivity {
             final List<String> notes = new ArrayList<String>();
             try {
                 n[0] = VoiceAutoGen.generateAndInstall(this, notes, merge);
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                // 以前这里吞掉异常，n 保持初始值 -2，界面就会说「生成失败：没有设备配置」，
+                // 把真正的崩溃掩盖成一句误导的原因。用 -3 单独区分。
+                n[0] = -3;
+                android.util.Log.w("VoiceRules", "口令生成异常", t);
             }
             final int count = n[0];
             mUi.post(() -> {
                 String msg = count > 0
                         ? (merge ? "已补齐，共 " + count + " 条口令" : "已生成 " + count + " 条口令")
-                        : (count == -1 ? "生成失败：配置未就绪" : "生成失败：没有设备配置");
+                        : (count == -1 ? "生成失败：配置未就绪"
+                        : count == -3 ? "生成失败：内部错误，详见日志"
+                        : "生成失败：没有设备配置");
                 StringBuilder conflicts = new StringBuilder();
                 StringBuilder fixedUp = new StringBuilder();
                 StringBuilder selfNote = new StringBuilder();

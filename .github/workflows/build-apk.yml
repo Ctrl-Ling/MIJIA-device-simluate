@@ -48,6 +48,19 @@ jobs:
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
+      # v453：lint 进 CI。error 会让构建失败；存量误报已在代码处 @SuppressLint 说明理由
+      - name: Lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 

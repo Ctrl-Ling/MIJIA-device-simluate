@@ -6,6 +6,7 @@ package com.mijia.devicesim.ui;
 
 import com.mijia.devicesim.core.Toasts;
 
+import android.annotation.SuppressLint;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -425,7 +426,12 @@ public class HealthActivity extends AppCompatActivity {
         writeDump(target, redact, t2, viaSaf);
     }
 
-    /** API 29+：写进 Download/米家设备模拟/，不需要任何权限弹窗。*/
+    /**
+     * API 29+：写进 Download/米家设备模拟/，不需要任何权限弹窗。
+     * 调用方（{@code :352} / {@code :411}）已有 {@code SDK_INT >= Q} 守卫，lint 只在方法内看不出来，
+     * 所以这里显式声明，避免每次构建都报一条误报。
+     */
+    @SuppressLint("NewApi")
     private Uri createInDownloads() {
         ContentValues v = new ContentValues();
         String name = dumpFileName();
