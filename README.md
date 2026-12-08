@@ -243,6 +243,8 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
+| v471 | 修广播控制在 Android 9–13 上的静默失效（getSentFromUid 是 API 34 才有的）；红外命令拼接抽 `logic/IrCommand` 并补单测 |
+| v470 | 新增「红外抓码 → 生成红外Shell命令」：hook `ConsumerIrManager.transmit` 抓真实波形写 `ircap.json`；原命令页改名「生成米家Shell命令」；编辑页型号块提到首行 |
 | v468 | 风速：HA 把「自动」编码成 102 这类超出 0-100 的值时不再当百分比落点（否则最高档拨过去 HA 显示自动），改绑米家自动档；落点重复即合并，不再依赖剔档触发 |
 | v465 | 风速顶档（Max / 最大 / 强力）默认忽略：面板只到 7 档的空调不再凭空多一档；剔档后按剩余档数重算落点，未剔除时不动原有对照表 |
 | v464 | 档数多于 HA 百分比值时的落点唯一化：同组只留代表档，杜绝「1/2 档都是 20% 互相跳」；剔除不存在的档（如 Max 档）后自动按剩余档数重算；修 fan_modes 非升序时落点错位 |

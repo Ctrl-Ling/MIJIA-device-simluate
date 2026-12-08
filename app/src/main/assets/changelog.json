@@ -1,5 +1,22 @@
 [
   {
+    "label": "v471",
+    "date": "2026-12-08",
+    "items": [
+      "修 v458 起就埋着的兼容缺陷：广播控制取发送者 uid 用了 API 34 才有的 getSentFromUid，Android 9–13 上直接 NoSuchMethodError，被 catch 吞掉后 adb 广播 / 界面「发送」整条链路静默失效；改为 34 以上直调、以下反射 getSendingUid，拿不到按未知发送者（拦截仍由 DUMP 权限兜底）",
+      "红外 command 拼接抽到 logic/IrCommand（载波带宽 20–60k、段数上限 4096、新旧签名各一条），补 6 例单测；抓码列表按同一套规则过滤，超长波形不再写进 ircap.json"
+    ]
+  },
+  {
+    "label": "v470",
+    "date": "2026-12-08",
+    "items": [
+      "新增「红外抓码 → 生成红外Shell命令」：hook ConsumerIrManager.transmit（另挂 IConsumerIrService 的 Proxy 兜底 Binder 直连的 ROM），抓到真实波形后台写 files/ircap.json，1.2 秒内同码去重、超 4096 段丢弃",
+      "两个命令页改名：原「Shell 命令」改为「生成米家Shell命令」，新页为「生成红外Shell命令」",
+      "设备编辑页型号块提到首行；万能遥控包名加进 hook 白名单"
+    ]
+  },
+  {
     "label": "v468",
     "date": "2026-12-08",
     "items": [
