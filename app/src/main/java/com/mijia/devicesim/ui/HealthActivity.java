@@ -45,6 +45,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
 
 import java.io.File;
@@ -199,7 +200,7 @@ public class HealthActivity extends AppCompatActivity {
      */
     private void startCheck() {
         final int seq = checkSeq.incrementAndGet();
-        summary.setText("正在检查…（HA 连接测试最多 4 秒）");
+        summary.setText("正在检查…（HA 连接最多 4 秒，root 探测最多 6 秒）");
         checksBox.removeAllViews();
         driftBox.removeAllViews();
         CHECK_EXEC.execute(() -> {
@@ -218,8 +219,15 @@ public class HealthActivity extends AppCompatActivity {
                 } catch (Throwable ignored) {
                 }
 
+                // ②.5 root 授权（v478）：su 探测最多 6 秒；本机没有 su 时立刻返回，不弹授权框
+                ProcessRestarter.Result root = null;
+                try {
+                    root = ProcessRestarter.hasRoot();
+                } catch (Throwable ignored) {
+                }
+
                 // ③ 全量检查（多次跨进程读取）仍在后台
-                final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha);
+                final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha, root);
                 ui.post(() -> {
                     if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
                     cfg = snap;

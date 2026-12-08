@@ -617,7 +617,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (hostStale) {
             mijiaState = "已重启，打开米家即生效";
         } else {
-            mijiaState = "未生效（重启米家）";
+            mijiaState = "未生效（重启作用域）";
         }
         boolean allOk = active && host && voiceAlive && !voiceFreshTip;
         if (allOk) {
@@ -643,7 +643,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 异常兜底提示：只在真出问题时追加，正常状态保持干净的四行。
         // 「未安装米家」已经并进第一行的括号里，不再单独占一行重复说。
-        if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启对应 App。");
+        if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启作用域。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         return sb.toString();
@@ -1360,7 +1360,7 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     loadAndRefresh();
-                    toast("已恢复上一版（" + n + " 台），重启作用域后生效");
+                    restartAfterEdit("已恢复上一版（" + n + " 台）");
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -1501,6 +1501,26 @@ public class MainActivity extends AppCompatActivity {
                 if (r.ok) markRestarted();
             });
         }, "restart-apps").start();
+    }
+
+    /**
+     * v478：改完配置直接重启作用域，省掉「再点一次菜单」这一步。
+     * 界面进程不受影响（只停作用域内的宿主），所以在操作完成处就能直接调；
+     * done 传 null 表示不重复播报操作结果，只报重启结果。
+     */
+    private void restartAfterEdit(final String done) {
+        if (done != null) toast(done);
+        new Thread(() -> {
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> {
+                if (r.ok) {
+                    toast("已重启作用域，下次打开生效");
+                    markRestarted();
+                } else {
+                    toast("自动重启未完成：" + r.message + " 请手动重启作用域");
+                }
+            });
+        }, "restart-after-edit").start();
     }
 
     /** 使用说明 + 关于 合并成一页：上半使用说明，下半版本 / 更新日志 / 仓库入口。 */
@@ -2016,6 +2036,42 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 导入完设备后还原附属数据；失败只提示不阻断（设备已经落地了）。*/
+    /**
+     * v478：导入落库的公共收尾。mode 0=全部 1=只导设备 2=只导语音表。
+     * 附属数据整份覆盖曾把「只想补语音表」的人的房间和真设备绑定一起换掉，所以给三档。
+     */
+    private void commitImport(final MergeResult r, final int mode) {
+        scrubRedactedTokens(r.config);
+        if (!UiBackend.save(this, r.config)) {
+            toast(getString(R.string.msg_save_failed));
+            return;
+        }
+        if (mode == 0) {
+            applyExtras();
+        } else if (mode == 2) {
+            applyExtrasVoiceOnly();
+        } else {
+            pendingExtras = null;
+        }
+        loadAndRefresh();
+        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
+        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
+        if (r.added > 0 || r.replaced > 0) restartAfterImport();
+    }
+
+    /** 只替换语音指令表，房间与真设备绑定保持当前值。*/
+    private void applyExtrasVoiceOnly() {
+        JSONObject ex = pendingExtras;
+        pendingExtras = null;
+        if (ex == null) return;
+        if (restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD) > 0) {
+            toast("已替换语音指令表（房间 / 真设备绑定没动）");
+        } else {
+            toast("这份备份里没有语音指令表，已按只导设备处理");
+        }
+    }
+
     private void applyExtras() {
         JSONObject ex = pendingExtras;
         pendingExtras = null;
@@ -2057,25 +2113,26 @@ public class MainActivity extends AppCompatActivity {
             msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启作用域让配置立即生效"
                     + "（下次打开应用即可，不会自动弹窗）；无权限则只导入，需你手动重启作用域内的应用。");
         }
-        new AlertDialog.Builder(this)
+        final boolean hasExtras = pendingExtras != null && pendingExtras.length() > 0;
+        if (hasExtras) {
+            msg.append("\n\n备份里还带了附属数据（语音指令表 / 房间 / 真设备绑定），默认整份替换；"
+                    + "只想要其中一部分，按下面选。");
+        }
+        AlertDialog.Builder ib = new AlertDialog.Builder(this)
                 .setTitle("增量导入配置")
-                .setMessage(msg.toString())
-                .setPositiveButton(R.string.action_import, (d, w) -> {
-                    scrubRedactedTokens(r.config);
-                    if (UiBackend.save(this, r.config)) {
-                        applyExtras();
-                        loadAndRefresh();
-                        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced
-                                + " / 跳过 " + r.unchanged);
-                        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
-                        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
-                        if (changed) restartAfterImport();
-                    } else {
-                        toast(getString(R.string.msg_save_failed));
-                    }
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                .setMessage(msg.toString());
+        if (hasExtras) {
+            ib.setItems(new String[]{
+                    "全部导入：设备 + 语音表 + 房间 + 真设备绑定",
+                    "只导设备：附属数据保持现状",
+                    "只导语音表：房间 / 真设备绑定保持现状"},
+                    (d, which) -> commitImport(r, which));
+            ib.setNegativeButton(R.string.action_cancel, null);
+        } else {
+            ib.setPositiveButton(R.string.action_import, (d, w) -> commitImport(r, 0));
+            ib.setNegativeButton(R.string.action_cancel, null);
+        }
+        ib.show();
     }
 
     /**
@@ -2178,8 +2235,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "「" + from + "」的 " + cnt + " 台已改到「" + to + "」，重启作用域后生效"
-                            : "保存失败，房间名没有改");
+                    if (ok) {
+                        restartAfterEdit("「" + from + "」的 " + cnt + " 台已改到「" + to + "」");
+                    } else {
+                        toast("保存失败，房间名没有改");
+                    }
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -2255,8 +2315,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已把 " + list.size() + " 台改到「" + room + "」，重启作用域后生效"
-                            : "保存失败，房间没有改（检查存储权限）");
+                    if (ok) {
+                        restartAfterEdit("已把 " + list.size() + " 台改到「" + room + "」");
+                    } else {
+                        toast("保存失败，房间没有改（检查存储权限）");
+                    }
                     exitSelection();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -2280,8 +2343,11 @@ public class MainActivity extends AppCompatActivity {
             lastUndo = undo;
             showUndoBar();
         }
-        toast(ok ? "已" + (on ? "启用" : "停用") + " " + list.size() + " 台，重启作用域后生效"
-                : "保存失败，启用状态没有改");
+        if (ok) {
+            restartAfterEdit("已" + (on ? "启用" : "停用") + " " + list.size() + " 台");
+        } else {
+            toast("保存失败，启用状态没有改");
+        }
         exitSelection();
     }
 
@@ -2364,8 +2430,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已删除 " + undo.removed.size() + " 台，重启作用域后生效"
-                            : "保存失败，设备没有删（配置通道不可用）");
+                    if (ok) {
+                        restartAfterEdit("已删除 " + undo.removed.size() + " 台");
+                    } else {
+                        toast("保存失败，设备没有删（配置通道不可用）");
+                    }
                     exitSelection();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -2420,9 +2489,11 @@ public class MainActivity extends AppCompatActivity {
         if (ok && !u.removed.isEmpty()) {
             toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
                     + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「生成语音指令表 → 只补齐缺失口令」重生成一次。");
+            restartAfterEdit(null);
+        } else if (ok) {
+            restartAfterEdit("已撤销「" + u.label + "」（" + n + " 处改动）");
         } else {
-            toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启作用域后生效"
-                    : "撤销没写进配置：存储读不到，改动会在重启后丢失");
+            toast("撤销没写进配置：存储读不到，改动会在重启后丢失");
         }
     }
 

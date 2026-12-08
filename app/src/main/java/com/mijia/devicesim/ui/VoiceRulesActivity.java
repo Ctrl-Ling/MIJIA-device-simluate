@@ -357,8 +357,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
             Collections.sort(sortedGroups, new java.util.Comparator<Group>() {
                 @Override
                 public int compare(Group a, Group b) {
-                    int ia = DeviceOrder.indexOf(a.samplePhrase, devices, cfg.aliases);
-                    int ib = DeviceOrder.indexOf(b.samplePhrase, devices, cfg.aliases);
+                    int ia = DeviceOrder.indexOfGroup(a.homeKey, a.rooms, a.samplePhrase, devices, cfg.aliases);
+                    int ib = DeviceOrder.indexOfGroup(b.homeKey, b.rooms, b.samplePhrase, devices, cfg.aliases);
                     if (ia < 0) ia = Integer.MAX_VALUE;
                     if (ib < 0) ib = Integer.MAX_VALUE;
                     return ia != ib ? ia - ib : a.subject.compareTo(b.subject);

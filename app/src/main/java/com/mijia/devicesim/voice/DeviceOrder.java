@@ -4,9 +4,11 @@
  */
 package com.mijia.devicesim.voice;
 
+import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.SimDevice;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -50,6 +52,43 @@ public final class DeviceOrder {
             }
         }
         return best;
+    }
+
+    /**
+     * v478：分组卡片按「家庭 + 房间」定位设备序，认不出再用口令文本兜底。
+     *
+     * <p>v332 起卡片排序靠 {@link #indexOf} 拿第一条口令原文反查设备，设备改名或
+     * 重新生成口令后，旧口令里不再含新名字，整批卡片会一起落到末尾，退化成按
+     * 设备字典序排列。分组本身已经知道家庭和房间，先按这两个字段对齐设备表更稳。
+     *
+     * @param homeId       卡片归属的家庭 id（空串 = 未指定家庭，匹配所有）
+     * @param rooms        卡片覆盖的房间名（空 = 不限房间）
+     * @param fallbackText 定位失败时退回文本匹配用的口令
+     * @return 设备表里的最小下标；认不出返回 -1
+     */
+    public static int indexOfGroup(String homeId, Collection<String> rooms, String fallbackText,
+                                   List<SimDevice> devices, Map<String, List<String>> aliases) {
+        if (devices == null || devices.isEmpty()) return -1;
+        String home = homeId == null ? "" : homeId.trim();
+        for (int i = 0; i < devices.size(); i++) {
+            SimDevice d = devices.get(i);
+            if (d == null) continue;
+            String devHome = d.homeId == null ? "" : d.homeId.trim();
+            if (!home.isEmpty() && !home.equals(devHome)) continue;
+            if (rooms != null && !rooms.isEmpty()) {
+                String room = Consts.effectiveRoom(d.roomName);
+                boolean hit = false;
+                for (String r : rooms) {
+                    if (Consts.effectiveRoom(r).equals(room)) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) continue;
+            }
+            return i;
+        }
+        return indexOf(fallbackText, devices, aliases);
     }
 
     /** 设备所有可识别叫法：原名、去 # 名、简称、用户别名（去重保序）。 */

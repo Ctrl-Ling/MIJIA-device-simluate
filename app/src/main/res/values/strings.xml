@@ -117,7 +117,7 @@
     <string name="msg_repo_copied">仓库地址已复制</string>
     <string name="msg_upstream_copied">上游仓库地址已复制</string>
 
-    <string name="title_more_switches">全局开关</string>
+    <string name="title_more_switches">更多开关</string>
     <string name="label_real_device_binding">绑定真实设备（开启后设备详情页显示转发选项）</string>
     <string name="label_cloud_guard">云同步隔离（下发列表不冲掉假设备）</string>
     <string name="label_scan_injection">扫描结果注入（实验，默认关）</string>
