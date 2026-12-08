@@ -481,7 +481,7 @@ public class DeviceEditActivity extends AppCompatActivity {
      * 和下方的 HA 映射互斥：打开转发会把 HA 开关关掉。
      */
     private void setupForwardCard() {
-        // v353：绑定真实设备是全局开关项（功能面板 → 更多开关 → 全局开关），默认关闭。
+        // v353：绑定真实设备是全局开关项（⋮ → 更多开关），默认关闭。
         // 关闭时整张转发卡片 + 动作映射框都不显示、不参与编辑，等同于没有这个功能；
         // 打开后才恢复原来的绑定/对齐/透传行为。
         SimConfig curCfg = UiBackend.config();

@@ -23,6 +23,7 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Toasts;
+import com.mijia.devicesim.logic.IrCommand;
 import com.mijia.devicesim.databinding.ActivityIrShellCommandBinding;
 
 import org.json.JSONArray;
@@ -152,7 +153,8 @@ public class IrShellCommandActivity extends AppCompatActivity {
                         break;
                     }
                 }
-                if (bad) continue;
+                // 载波带宽、段数上限、负数段统一由 IrCommand 判，免得两边标准漂移
+                if (bad || !IrCommand.usable(freq, pattern)) continue;
                 out.add(new Cap(freq, pattern, o.optLong("t", 0L)));
             }
         } catch (Throwable ignored) {
@@ -204,7 +206,7 @@ public class IrShellCommandActivity extends AppCompatActivity {
         detail.append("载波 ").append(c.freq).append(" Hz（")
                 .append(String.format(Locale.ROOT, "%.1f", c.freq / 1000f)).append(" kHz）\n");
         detail.append("段数 ").append(c.pattern.length).append(" · 估算时长 ")
-                .append(String.format(Locale.ROOT, "%.2f", durationMs(c.pattern) / 1000f)).append(" 秒\n");
+                .append(String.format(Locale.ROOT, "%.2f", IrCommand.durationMs(c.pattern) / 1000f)).append(" 秒\n");
         detail.append("抓取时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
                 .format(new Date(c.time))).append('\n');
         detail.append("波形前 12 段：");
@@ -226,23 +228,11 @@ public class IrShellCommandActivity extends AppCompatActivity {
 
     /* ---------- 生成命令 ---------- */
 
-    /** 脉冲总时长（微秒）。红外波形的脉冲就是「亮/灭」交替的微秒数。*/
-    private static long durationMs(int[] pattern) {
-        long sum = 0L;
-        for (int v : pattern) sum += v;
-        return sum / 1000L;
-    }
-
     private static String command(Cap c) {
-        StringBuilder sb = new StringBuilder("adb shell service call consumer_ir 2 ");
-        if (needsPackageArg()) {
-            // 本机 Android 16 的服务接口是 transmit(String packageName, int freq, int[] pattern)
-            sb.append("s16 ").append(Consts.IR_REMOTE_PACKAGE).append(' ');
-        }
-        sb.append("i32 ").append(c.freq);
-        sb.append(" i32 ").append(c.pattern.length);
-        for (int v : c.pattern) sb.append(" i32 ").append(v);
-        return sb.toString();
+        // 本机 Android 16 的服务接口是 transmit(String packageName, int freq, int[] pattern)；
+        // 新旧签名和 i32 拼接都在 logic/IrCommand（纯函数，有单测）
+        return IrCommand.serviceCall(c.freq, c.pattern,
+                needsPackageArg() ? Consts.IR_REMOTE_PACKAGE : null);
     }
 
     /**
@@ -268,17 +258,9 @@ public class IrShellCommandActivity extends AppCompatActivity {
     /* ---------- 按钮 ---------- */
 
     private void copy(String text) {
-        if (text == null || text.trim().isEmpty() || text.startsWith("还没有")) {
-            Toasts.show(this, "先选一段抓到的码");
-            return;
-        }
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("mijia-ir-command", text));
-            Toasts.show(this, "已复制红外命令");
-        } catch (Throwable t) {
-            Toasts.show(this, "复制失败：" + t);
-        }
+        // 「还没有…」的占位串也按没东西可复制处理
+        if (text != null && text.startsWith("还没有")) text = null;
+        UiKit.copy(this, text, "先选一段抓到的码", "mijia-ir-command", "已复制红外命令");
     }
 
     /** 本机试发：模块自己申请了 TRANSMIT_IR（普通权限，装包即给），不经过 shell。*/
@@ -300,7 +282,7 @@ public class IrShellCommandActivity extends AppCompatActivity {
                 } else {
                     ir.transmit(c.freq, c.pattern);
                     out = "已发射：载波 " + c.freq + " Hz，" + c.pattern.length + " 段，"
-                            + String.format(Locale.ROOT, "%.2f", durationMs(c.pattern) / 1000f) + " 秒";
+                            + String.format(Locale.ROOT, "%.2f", IrCommand.durationMs(c.pattern) / 1000f) + " 秒";
                 }
             } catch (Throwable t) {
                 out = "发射失败：" + t;
@@ -352,8 +334,6 @@ public class IrShellCommandActivity extends AppCompatActivity {
     private static final int IRCAP_MAX = 40;
 
     private ArrayAdapter<Object> adapter(Object... items) {
-        ArrayAdapter<Object> a = new ArrayAdapter<>(this, R.layout.item_spinner_glass, items);
-        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
-        return a;
+        return UiKit.spinnerAdapter(this, items);
     }
 }

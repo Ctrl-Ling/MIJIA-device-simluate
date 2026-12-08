@@ -128,7 +128,7 @@ public class MainActivity extends AppCompatActivity {
     private Handler statusTickHandler;
     private Runnable statusTick;
 
-    /** 本模块最后一次「重启小爱和米家」的时刻，存 prefs（关掉再进来也要记得）。*/
+    /** 本模块最后一次「重启作用域」的时刻，存 prefs（关掉再进来也要记得）。*/
     private static final String KEY_RESTART_AT = "last_restart_at";
     /** 小爱那一路没有进程报告，靠「重启后这段时间内先别宣称已生效」来表达。*/
     private static final long RESTART_TIP_WINDOW_MS = 30L * 60L * 1000L;
@@ -625,7 +625,7 @@ public class MainActivity extends AppCompatActivity {
         } else if (hostStale) {
             mijiaState = "已重启，打开米家即生效";
         } else {
-            mijiaState = "未生效（重启米家）";
+            mijiaState = "未生效（重启作用域）";
         }
         boolean allOk = active && host && voiceAlive && !voiceFreshTip;
         if (allOk) {
@@ -651,7 +651,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 异常兜底提示：只在真出问题时追加，正常状态保持干净的四行。
         // 「未安装米家」已经并进第一行的括号里，不再单独占一行重复说。
-        if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启对应 App。");
+        if (!active) sb.append('\n').append("怎么办：LSPosed 启用本模块 → 勾小爱/米家作用域 → 重启作用域。");
         else if (!provider) sb.append('\n').append(getString(R.string.msg_provider_dead));
         if (StateBridge.rootConfigShadowed()) sb.append('\n').append(getString(R.string.lbl_root_hint));
         return sb.toString();
@@ -682,45 +682,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /* ---------- 全局开关 ---------- */
-
-    private void showMoreSwitches() {
-        String[] titles = {
-                getString(R.string.label_real_device_binding),
-                getString(R.string.label_cloud_guard),
-                getString(R.string.label_scan_injection),
-                getString(R.string.label_persist_state),
-                getString(R.string.label_verbose),
-                "诊断探针（排障用，默认开）",
-                "安全密码绕过（账号级，默认关）",
-                "米家未运行时自动拉起（收到控制命令）",
-        };
-        final boolean oldProbes = cfg.probesEnabled;
-        boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
-                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass,
-                cfg.autoLaunchHome};
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_more_switches)
-                .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
-                .setPositiveButton(R.string.action_save, (d, w) -> {
-                    cfg.realDeviceBinding = state[0];
-                    cfg.cloudGuard = state[1];
-                    cfg.scanInjection = state[2];
-                    cfg.persistState = state[3];
-                    cfg.verboseLog = state[4];
-                    cfg.probesEnabled = state[5];
-                    cfg.passwordBypass = state[6];
-                    cfg.autoLaunchHome = state[7];
-                    Log.setVerbose(state[4]);
-                    // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
-                    persist();
-                    // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
-                    if (cfg.probesEnabled != oldProbes) {
-                        toast("诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭") + "，重启米家后生效");
-                    }
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
 
     /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
 
@@ -854,7 +815,7 @@ public class MainActivity extends AppCompatActivity {
                 awaitHaSyncResult(syncResult);
             } else {
                 syncResult.setText("投递失败：模块 Provider 不可达，"
-                        + "请确认模块已在 LSPosed 启用作用域并重启米家");
+                        + "请确认模块已在 LSPosed 启用作用域并重启作用域");
                 syncResult.setTextColor(0xFFC62828);
             }
         });
@@ -1085,30 +1046,28 @@ public class MainActivity extends AppCompatActivity {
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
+        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前，
+        // 顺序＝看 → 拷 → 导 → 查历史 → 重置 → 批量 → 删
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
-                getString(R.string.action_delete),
-                getString(R.string.action_reset_state),
-                "属性历史",
                 "导出此设备配置",
+                "属性历史",
+                getString(R.string.action_reset_state),
                 "多选（批量操作）",
+                getString(R.string.action_delete),
         };
         new AlertDialog.Builder(this)
                 .setTitle(d.name + "\n" + d.did)
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) openDetail(d.model, d.name);
                     else if (which == 1) copyDevice(d);
-                    else if (which == 2) confirmDelete(d);
-                    else if (which == 3) {
+                    else if (which == 2) exportDevice(d);
+                    else if (which == 3) showHistory(d);
+                    else if (which == 4) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
-                    } else if (which == 4) {
-                        showHistory(d);
-                    } else if (which == 5) {
-                        exportDevice(d);
-                    } else if (which == 6) {
-                        enterSelection(d.did);
-                    }
+                    } else if (which == 5) enterSelection(d.did);
+                    else if (which == 6) confirmDelete(d);
                 })
                 .show();
     }
@@ -1374,27 +1333,42 @@ public class MainActivity extends AppCompatActivity {
      * 这里把那份写回去。做的是整表回滚，所以要先把设备数报清楚再确认。
      */
     private void restorePreviousConfig() {
-        if (!com.mijia.devicesim.core.ConfigRepository.hasBackup(this)) {
+        final int now = cfg == null ? 0 : cfg.devices.size();
+        // v472：备份从 1 代改成 3 代，先让用户挑退回到哪一版
+        final java.util.List<java.io.File> files =
+                com.mijia.devicesim.core.ConfigRepository.backupFiles(this);
+        if (files.isEmpty()) {
             toast("还没有上一版：改过设备并保存一次之后就会留一份");
             return;
         }
-        long when = com.mijia.devicesim.core.ConfigRepository.backupTime(this);
-        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
-                .format(new java.util.Date(when));
-        int now = cfg == null ? 0 : cfg.devices.size();
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT);
+        String[] labels = new String[files.size()];
+        for (int i = 0; i < files.size(); i++) {
+            java.io.File f = files.get(i);
+            labels[i] = (i == 0 ? "最新一版" : "更早一版") + " · "
+                    + fmt.format(new java.util.Date(f.lastModified()))
+                    + " · " + Math.max(1, (int) (f.length() / 1024)) + " KB";
+        }
         new AlertDialog.Builder(this)
-                .setTitle("恢复上一版配置")
-                .setMessage("上一版备份于 " + time + "。\n\n"
-                        + "恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
+                .setTitle("恢复哪一版配置")
+                .setItems(labels, (d, which) -> confirmRestore(files.get(which), now))
+                .show();
+    }
+
+    private void confirmRestore(final java.io.File file, int now) {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复这版配置")
+                .setMessage("恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
                         + "当前这版会先被存成新的上一版，需要时还能再恢复回来。")
                 .setPositiveButton("恢复", (d, w) -> {
-                    int n = com.mijia.devicesim.core.ConfigRepository.restoreBackup(this);
+                    int n = com.mijia.devicesim.core.ConfigRepository.restoreBackupFile(this, file);
                     if (n < 0) {
                         toast("恢复失败：读不到备份或配置通道不可用");
                         return;
                     }
                     loadAndRefresh();
-                    toast("已恢复上一版（" + n + " 台），重启米家后生效");
+                    restartAfterEdit("已恢复上一版（" + n + " 台）");
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -1432,12 +1406,8 @@ public class MainActivity extends AppCompatActivity {
             showHaSettings();
             return true;
         }
-        if (id == R.id.menu_ha_sync) {
-            syncHaNow();
-            return true;
-        }
         if (id == R.id.menu_more_switches) {
-            showMoreSwitches();
+            GlobalSwitches.show(this, this::refreshStatus);
             return true;
         }
         if (id == R.id.menu_restart_apps) {
@@ -1445,7 +1415,14 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.menu_import_config) {
-            importLauncher.launch("application/json");
+            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
+            new AlertDialog.Builder(this)
+                    .setTitle("从哪里导入")
+                    .setItems(new String[]{"从文件", "从剪贴板"}, (d, which) -> {
+                        if (which == 0) importLauncher.launch("application/json");
+                        else importFromClipboard();
+                    })
+                    .show();
             return true;
         }
         if (id == R.id.menu_restore_previous) {
@@ -1453,19 +1430,23 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.menu_export_config) {
-            askRedaction(redact -> {
-                exportRedacted = redact;
-                exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
-                        + (redact ? "-shared" : "-backup") + ".json");
-            });
-            return true;
-        }
-        if (id == R.id.menu_import_clipboard) {
-            importFromClipboard();
-            return true;
-        }
-        if (id == R.id.menu_export_clipboard) {
-            exportToClipboard();
+            new AlertDialog.Builder(this)
+                    .setTitle("导出到哪里")
+                    .setItems(new String[]{
+                            "保存到文件 · 脱敏（分享用）",
+                            "保存到文件 · 完整（自己备份）",
+                            "复制到剪贴板 · 脱敏",
+                            "复制到剪贴板 · 完整"}, (d, which) -> {
+                        boolean redact = which < 2 ? which == 0 : which == 2;
+                        exportRedacted = redact;
+                        if (which < 2) {
+                            exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
+                                    + (redact ? "-shared" : "-backup") + ".json");
+                        } else {
+                            copyConfig(redact);
+                        }
+                    })
+                    .show();
             return true;
         }
         if (id == R.id.menu_usage_about) {
@@ -1492,12 +1473,12 @@ public class MainActivity extends AppCompatActivity {
             sp.edit().putInt(KEY_LAST_VERSION, cur).apply();
             if (last <= 0 || last == cur) return;   // 首次安装 / 同版本：不做任何事
 
-            toast("模块已更新，正在自动重启小爱和米家…");
+            toast("模块已更新，正在自动重启作用域…");
             new Thread(() -> {
                 ProcessRestarter.Result r = ProcessRestarter.restartAll();
                 runOnUiThread(() -> {
                     toast(r.ok
-                            ? "已自动重启，下次打开米家/小爱即加载新版本"
+                            ? "已重启作用域，下次打开加载新版本"
                             : "自动重启未完成：" + r.message);
                     if (r.ok) markRestarted();
                 });
@@ -1507,28 +1488,47 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 一键重启小爱和米家：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
+    /** 一键重启作用域：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
     private void confirmRestartApps() {
         new AlertDialog.Builder(this)
-                .setTitle("重启小爱和米家")
-                .setMessage("会强制停止小爱同学和米家的全部进程，不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
-                        + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
-                        + "当前未保存的编辑不会丢失。\n\n"
-                        + "需要本模块已获得 root 授权。继续？")
+                .setTitle("重启作用域")
+                .setMessage("会强制停止作用域内全部进程，不会自动打开应用；"
+                        + "下次打开才加载新 Hook。\n\n"
+                        + "改作用域或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
                 .setPositiveButton("重启", (d, w) -> restartApps())
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 
     private void restartApps() {
-        toast("正在重启…");
+        toast("正在重启作用域…");
         new Thread(() -> {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> {
-                toast(r.ok ? "已重启，下次打开生效" : r.message);
+                toast(r.ok ? "已重启作用域，下次打开生效" : r.message);
                 if (r.ok) markRestarted();
             });
         }, "restart-apps").start();
+    }
+
+    /**
+     * v478：改完配置直接重启作用域，省掉「再点一次菜单」这一步。
+     * 界面进程不受影响（只停作用域内的宿主），所以在操作完成处就能直接调；
+     * done 传 null 表示不重复播报操作结果，只报重启结果。
+     */
+    private void restartAfterEdit(final String done) {
+        if (done != null) toast(done);
+        new Thread(() -> {
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            runOnUiThread(() -> {
+                if (r.ok) {
+                    toast("已重启作用域，下次打开生效");
+                    markRestarted();
+                } else {
+                    toast("自动重启未完成：" + r.message + " 请手动重启作用域");
+                }
+            });
+        }, "restart-after-edit").start();
     }
 
     /** 使用说明 + 关于 合并成一页：上半使用说明，下半版本 / 更新日志 / 仓库入口。 */
@@ -1668,6 +1668,8 @@ public class MainActivity extends AppCompatActivity {
      */
     private void doImport(Uri uri) {
         if (uri == null) return;
+        // 上一次导入没走完就取消时可能留着待还原的附属数据，别串到这一次
+        pendingExtras = null;
         String text = UiBackend.readText(this, uri);
         ClipCandidate c = text == null ? null : recognizeClipboard(text);
         if (c == null || c.kind == ClipCandidate.NONE) {
@@ -1694,14 +1696,15 @@ public class MainActivity extends AppCompatActivity {
 
     private void doExport(Uri uri) {
         if (uri == null) return;
-        String json = UiBackend.config().toJsonString();
-        if (exportRedacted) json = HealthCheck.redactConfig(json);
+        String json = exportJson(exportRedacted);
         boolean ok = UiBackend.writeText(this, uri, json);
         toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed)
                 + (exportRedacted ? "（令牌已脱敏，分享用）" : "（完整备份）"));
     }
 
     private boolean exportRedacted = true;
+    /** 待还原的附属数据，由 actOnCandidate 从导入的 JSON 里拿出来，applyMerge 落地后消费。*/
+    private JSONObject pendingExtras;
 
     /** 导出前问一句：脱敏（发给别人求助）/ 完整（自己留底）。默认脱敏，避免令牌泄露。*/
     private void askRedaction(java.util.function.Consumer<Boolean> then) {
@@ -1726,6 +1729,8 @@ public class MainActivity extends AppCompatActivity {
         String mapJson;
         String configRaw;
         String raw;
+        /** 完整备份里带的附属数据（语音指令表 / 房间 / 真设备绑定）；老备份没有这个键。*/
+        JSONObject extras;
     }
 
     private String readClipboardText() {
@@ -1776,6 +1781,7 @@ public class MainActivity extends AppCompatActivity {
                         c.kind = ClipCandidate.CONFIG;
                         c.config = parsed;
                         c.configRaw = json;
+                        c.extras = o.optJSONObject("extras");
                     }
                 } else if (o.has("did") && o.has("model")) {
                     c.kind = ClipCandidate.DEVICE;
@@ -1804,24 +1810,22 @@ public class MainActivity extends AppCompatActivity {
         return c;
     }
 
-    private void exportToClipboard() {
+    /** 直接复制到剪贴板：脱敏与否由调用方定（菜单里已经问过一遍，不再二次弹窗）。*/
+    private void copyConfig(boolean redact) {
         if (cfg == null) return;
-        askRedaction(redact -> {
-            try {
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm == null) {
-                    toast("复制失败：拿不到剪贴板");
-                    return;
-                }
-                String json = UiBackend.config().toJsonString();
-                if (redact) json = HealthCheck.redactConfig(json);
-                cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
-                toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
-                        + (redact ? "令牌已脱敏" : "完整备份") + "）");
-            } catch (Throwable t) {
-                toast("复制失败：" + t.getMessage());
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                toast("复制失败：拿不到剪贴板");
+                return;
             }
-        });
+            String json = exportJson(redact);
+            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
+            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
+                    + (redact ? "令牌已脱敏" : "完整备份") + "）");
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
     }
 
     /** 剪贴板导入：认出什么就直接按对应方式处理，省得用户先存文件。 */
@@ -1841,6 +1845,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void actOnCandidate(ClipCandidate c) {
         if (c.kind == ClipCandidate.CONFIG) {
+            pendingExtras = c.extras;
             confirmImport(c.config, HealthCheck.isRedacted(c.configRaw == null ? "" : c.configRaw));
         } else if (c.kind == ClipCandidate.DEVICE) {
             final SimDevice d = c.device;
@@ -2008,6 +2013,105 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 增量导入确认框：把新增/覆盖/跳过数量摆出来，用户确认后才落库。 */
+    /**
+     * 导出成整份 JSON。完整备份把语音指令表 / 房间 / 真设备绑定一起塞进 {@code extras}，
+     * 换机时一个文件就够；脱敏版（给别人看）不带 realdevs —— 那里面是真设备的 token。
+     * 老版本读到不认识的 extras 会直接忽略，所以格式是向后兼容的。
+     */
+    private String exportJson(boolean redact) {
+        JSONObject root;
+        try {
+            root = UiBackend.config().toJson();
+        } catch (Throwable t) {
+            return "{}";
+        }
+        JSONObject extras = bundleExtras(redact);
+        if (extras != null) {
+            try {
+                root.put("extras", extras);
+            } catch (Throwable ignored) {
+            }
+        }
+        String json;
+        try {
+            json = root.toString(2);
+        } catch (Throwable t) {
+            json = "{}";
+        }
+        return redact ? HealthCheck.redactConfig(json) : json;
+    }
+
+    private JSONObject bundleExtras(boolean redact) {
+        JSONObject ex = new JSONObject();
+        putExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
+        putExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
+        if (!redact) putExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
+        return ex.length() > 0 ? ex : null;
+    }
+
+    private void putExtra(JSONObject ex, String key, String getMethod) {
+        String payload = ConfigChannel.providerGet(this, getMethod, null);
+        if (payload == null || payload.trim().isEmpty() || "[]".equals(payload.trim())) return;
+        try {
+            ex.put(key, payload);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 导入完设备后还原附属数据；失败只提示不阻断（设备已经落地了）。*/
+    /**
+     * v478：导入落库的公共收尾。mode 0=全部 1=只导设备 2=只导语音表。
+     * 附属数据整份覆盖曾把「只想补语音表」的人的房间和真设备绑定一起换掉，所以给三档。
+     */
+    private void commitImport(final MergeResult r, final int mode) {
+        scrubRedactedTokens(r.config);
+        if (!UiBackend.save(this, r.config)) {
+            toast(getString(R.string.msg_save_failed));
+            return;
+        }
+        if (mode == 0) {
+            applyExtras();
+        } else if (mode == 2) {
+            applyExtrasVoiceOnly();
+        } else {
+            pendingExtras = null;
+        }
+        loadAndRefresh();
+        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
+        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
+        if (r.added > 0 || r.replaced > 0) restartAfterImport();
+    }
+
+    /** 只替换语音指令表，房间与真设备绑定保持当前值。*/
+    private void applyExtrasVoiceOnly() {
+        JSONObject ex = pendingExtras;
+        pendingExtras = null;
+        if (ex == null) return;
+        if (restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD) > 0) {
+            toast("已替换语音指令表（房间 / 真设备绑定没动）");
+        } else {
+            toast("这份备份里没有语音指令表，已按只导设备处理");
+        }
+    }
+
+    private void applyExtras() {
+        JSONObject ex = pendingExtras;
+        pendingExtras = null;
+        if (ex == null) return;
+        int n = 0;
+        n += restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
+        n += restoreExtra(ex, "rooms", Consts.CALL_PUT_ROOMS);
+        n += restoreExtra(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
+        if (n > 0) toast("同时替换了 " + n + " 份附属数据（语音指令表 / 房间 / 真设备绑定）");
+    }
+
+    private int restoreExtra(JSONObject ex, String key, String putMethod) {
+        String payload = ex.optString(key, "");
+        if (payload == null || payload.trim().isEmpty()) return 0;
+        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
+    }
+
     private void applyMerge(final MergeResult r, boolean redacted) {
         if (r == null || r.config == null) {
             toast(getString(R.string.msg_import_failed));
@@ -2029,27 +2133,29 @@ public class MainActivity extends AppCompatActivity {
         final boolean changed = r.added > 0 || r.replaced > 0;
         msg.append("\n全局设置（HA 令牌、开关）保持当前值不变。");
         if (changed) {
-            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启米家和小爱让配置立即生效"
-                    + "（下次打开米家即可，不会自动弹窗）；无权限则只导入，需你手动重启米家。");
+            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启作用域让配置立即生效"
+                    + "（下次打开应用即可，不会自动弹窗）；无权限则只导入，需你手动重启作用域内的应用。");
         }
-        new AlertDialog.Builder(this)
+        final boolean hasExtras = pendingExtras != null && pendingExtras.length() > 0;
+        if (hasExtras) {
+            msg.append("\n\n备份里还带了附属数据（语音指令表 / 房间 / 真设备绑定），默认整份替换；"
+                    + "只想要其中一部分，按下面选。");
+        }
+        AlertDialog.Builder ib = new AlertDialog.Builder(this)
                 .setTitle("增量导入配置")
-                .setMessage(msg.toString())
-                .setPositiveButton(R.string.action_import, (d, w) -> {
-                    scrubRedactedTokens(r.config);
-                    if (UiBackend.save(this, r.config)) {
-                        loadAndRefresh();
-                        toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced
-                                + " / 跳过 " + r.unchanged);
-                        // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
-                        // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
-                        if (changed) restartAfterImport();
-                    } else {
-                        toast(getString(R.string.msg_save_failed));
-                    }
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                .setMessage(msg.toString());
+        if (hasExtras) {
+            ib.setItems(new String[]{
+                    "全部导入：设备 + 语音表 + 房间 + 真设备绑定",
+                    "只导设备：附属数据保持现状",
+                    "只导语音表：房间 / 真设备绑定保持现状"},
+                    (d, which) -> commitImport(r, which));
+            ib.setNegativeButton(R.string.action_cancel, null);
+        } else {
+            ib.setPositiveButton(R.string.action_import, (d, w) -> commitImport(r, 0));
+            ib.setNegativeButton(R.string.action_cancel, null);
+        }
+        ib.show();
     }
 
     /**
@@ -2058,21 +2164,17 @@ public class MainActivity extends AppCompatActivity {
      * 失败只提示、不回滚（配置已落库）。
      */
     private void restartAfterImport() {
-        toast("配置已保存，正在检测 root 权限…");
+        toast("配置已保存，正在检查 root…");
         new Thread(() -> {
             final ProcessRestarter.Result root = ProcessRestarter.hasRoot();
             if (!root.ok) {
-                runOnUiThread(() -> toast("配置已导入，但当前没有 root 权限，无法自动重启。"
-                        + "请手动重启米家（彻底杀掉米家进程后重开）让新配置生效。"
-                        + "原因：" + root.message));
+                runOnUiThread(() -> toast("配置已保存。没有 root 权限，请手动重启作用域内应用后生效"));
                 return;
             }
-            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启米家和小爱…"));
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> toast(r.ok
-                    ? "已重启，下次打开米家即加载新配置"
-                    : "配置已保存，但自动重启未完成：" + r.message
-                            + " 请手动重启米家"));
+                    ? "已重启作用域，下次打开生效"
+                    : "配置已保存，自动重启失败：" + r.message + "。请手动重启作用域内应用"));
         }, "restart-after-import").start();
     }
 
@@ -2156,8 +2258,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "「" + from + "」的 " + cnt + " 台已改到「" + to + "」，重启米家后生效"
-                            : "保存失败，房间名没有改");
+                    if (ok) {
+                        restartAfterEdit("「" + from + "」的 " + cnt + " 台已改到「" + to + "」");
+                    } else {
+                        toast("保存失败，房间名没有改");
+                    }
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -2233,8 +2338,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已把 " + list.size() + " 台改到「" + room + "」，重启米家后生效"
-                            : "保存失败，房间没有改（检查存储权限）");
+                    if (ok) {
+                        restartAfterEdit("已把 " + list.size() + " 台改到「" + room + "」");
+                    } else {
+                        toast("保存失败，房间没有改（检查存储权限）");
+                    }
                     exitSelection();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -2258,8 +2366,11 @@ public class MainActivity extends AppCompatActivity {
             lastUndo = undo;
             showUndoBar();
         }
-        toast(ok ? "已" + (on ? "启用" : "停用") + " " + list.size() + " 台，重启米家后生效"
-                : "保存失败，启用状态没有改");
+        if (ok) {
+            restartAfterEdit("已" + (on ? "启用" : "停用") + " " + list.size() + " 台");
+        } else {
+            toast("保存失败，启用状态没有改");
+        }
         exitSelection();
     }
 
@@ -2342,8 +2453,11 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已删除 " + undo.removed.size() + " 台，重启米家后生效"
-                            : "保存失败，设备没有删（配置通道不可用）");
+                    if (ok) {
+                        restartAfterEdit("已删除 " + undo.removed.size() + " 台");
+                    } else {
+                        toast("保存失败，设备没有删（配置通道不可用）");
+                    }
                     exitSelection();
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -2398,9 +2512,11 @@ public class MainActivity extends AppCompatActivity {
         if (ok && !u.removed.isEmpty()) {
             toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
                     + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「生成语音指令表 → 只补齐缺失口令」重生成一次。");
+            restartAfterEdit(null);
+        } else if (ok) {
+            restartAfterEdit("已撤销「" + u.label + "」（" + n + " 处改动）");
         } else {
-            toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启米家后生效"
-                    : "撤销没写进配置：存储读不到，改动会在重启后丢失");
+            toast("撤销没写进配置：存储读不到，改动会在重启后丢失");
         }
     }
 

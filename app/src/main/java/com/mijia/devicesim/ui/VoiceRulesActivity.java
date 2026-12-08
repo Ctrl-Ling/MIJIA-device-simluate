@@ -357,8 +357,8 @@ public class VoiceRulesActivity extends AppCompatActivity {
             Collections.sort(sortedGroups, new java.util.Comparator<Group>() {
                 @Override
                 public int compare(Group a, Group b) {
-                    int ia = DeviceOrder.indexOf(a.samplePhrase, devices, cfg.aliases);
-                    int ib = DeviceOrder.indexOf(b.samplePhrase, devices, cfg.aliases);
+                    int ia = DeviceOrder.indexOfGroup(a.homeKey, a.rooms, a.samplePhrase, devices, cfg.aliases);
+                    int ib = DeviceOrder.indexOfGroup(b.homeKey, b.rooms, b.samplePhrase, devices, cfg.aliases);
                     if (ia < 0) ia = Integer.MAX_VALUE;
                     if (ib < 0) ib = Integer.MAX_VALUE;
                     return ia != ib ? ia - ib : a.subject.compareTo(b.subject);
@@ -1080,7 +1080,7 @@ public class VoiceRulesActivity extends AppCompatActivity {
         } else if (noHa > 0 && ok == 0) {
             verdict = "✗ 口令命中了，但小爱进程读不到 HA 配置（" + noHa + " 次「未配置 HA」）。"
                     + "本版已修复：VoiceBridge 改为走 Provider 读取 HA 地址。请覆盖安装后，"
-                    + "点一次「重启小爱和米家」再测。";
+                    + "点一次「重启作用域」再测。";
             color = C_WARN;
         } else if (ok > 0) {
             verdict = "✓ 已成功下发 HA " + ok + " 次。若设备没反应，去 HA 看实体状态和 HA 连接设置。";
@@ -2018,10 +2018,11 @@ public class VoiceRulesActivity extends AppCompatActivity {
         int cur = VoiceRuleStore.read(this).rules.size();
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("生成语音指令表（当前 " + cur + " 条）")
+                // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
                 .setItems(new String[]{
-                        "重新生成（整表覆盖，生成前自动备份）",
-                        "只补齐缺失口令（保留现有，只追加新设备的）"
-                }, (d, w) -> regenerate(w == 1))
+                        "只补齐缺失口令（保留现有，只追加新设备的）",
+                        "重新生成（整表覆盖，生成前自动备份）"
+                }, (d, w) -> regenerate(w == 0))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }

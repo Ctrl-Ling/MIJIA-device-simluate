@@ -121,7 +121,7 @@ public class DebugActivity extends AppCompatActivity {
         try {
             o = new JSONObject(raw);
         } catch (Throwable t) {
-            b.reportSummary.setText("还没有钩子报告：说明米家进程压根没载入模块（未生效 / 未重启米家）");
+            b.reportSummary.setText("还没有钩子报告：说明米家进程压根没载入模块（未生效 / 未重启作用域）");
             b.reportList.setText("");
             return;
         }

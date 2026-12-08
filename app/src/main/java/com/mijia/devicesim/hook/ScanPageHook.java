@@ -206,7 +206,7 @@ public final class ScanPageHook {
     }
 
     /**
-     * 扫描结果注入的总闸，和首页「⋮ → 更多开关 → 扫描结果注入」读的是同一个
+     * 扫描结果注入的总闸，和「更多开关 → 扫描结果注入」读的是同一个
      * {@link SimConfig#scanInjection}（外加总注入开关）。
      *
      * <p>为什么每个入口都要单独问一次：这条页面注入根本不经 {@code DeviceScanManager.dispatchOnScan}，

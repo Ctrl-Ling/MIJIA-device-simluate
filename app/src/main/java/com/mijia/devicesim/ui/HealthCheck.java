@@ -19,6 +19,7 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
@@ -89,6 +90,15 @@ public final class HealthCheck {
 
     /** 跑全量检查。HA 连接单独在后台测，结果通过 haResult 传进来（null = 未启用/未测）。*/
     public static Result run(Context ctx, SimConfig cfg, HaBridge.TestResult haResult) {
+        return run(ctx, cfg, haResult, null);
+    }
+
+    /**
+     * v478：带 root 探测结果的版本。rootCheck 为 null 表示本次没测（诊断包等旧调用点）；
+     * 传了就在末尾补一条「root 授权」——导入配置失败后不再弹 root 原因，这里给它一个常驻入口。
+     */
+    public static Result run(Context ctx, SimConfig cfg, HaBridge.TestResult haResult,
+                             ProcessRestarter.Result rootCheck) {
         Result r = new Result();
         if (cfg == null) cfg = ConfigRepository.current();
 
@@ -104,7 +114,7 @@ public final class HealthCheck {
                     null));
         } else {
             r.checks.add(new Check(FAIL, "模块未生效",
-                    "LSPosed 里启用本模块、勾选米家（和小爱同学），然后重启米家。", "restart"));
+                    "LSPosed 里启用本模块、勾选米家（和小爱同学），然后重启作用域。", "restart"));
         }
 
         // ② Provider：读写配置的总通道
@@ -285,6 +295,19 @@ public final class HealthCheck {
             }
         } catch (Throwable t) {
             Log.w("设备库体检失败: " + t);
+        }
+
+        // ⑪ root 授权：重启作用域依赖它，也是导入配置后自动重启的前提。
+        // 探测本身会跑一次 su（未授权时会弹系统授权框），只在体检页做，首页不做。
+        if (rootCheck != null) {
+            if (rootCheck.ok) {
+                r.checks.add(new Check(OK, "root 授权",
+                        "su 可用，重启作用域能把作用域内进程全部停掉。", null));
+            } else {
+                r.checks.add(new Check(WARN, "没有 root 权限",
+                        rootCheck.message + " 不影响面板控制；只是改作用域、装新版后"
+                                + "要手动停止作用域内应用再打开。", null));
+            }
         }
 
         return r;

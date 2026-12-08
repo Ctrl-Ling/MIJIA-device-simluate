@@ -540,17 +540,7 @@ public class ShellCommandActivity extends AppCompatActivity {
     /* ---------- 按钮 ---------- */
 
     private void copy(String text, String what) {
-        if (text == null || text.trim().isEmpty()) {
-            Toasts.show(this, "还没有生成内容");
-            return;
-        }
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("mijia-sim-command", text));
-            Toasts.show(this, "已复制" + what);
-        } catch (Throwable t) {
-            Toasts.show(this, "复制失败：" + t);
-        }
+        UiKit.copy(this, text, "还没有生成内容", "mijia-sim-command", "已复制" + what);
     }
 
     /** 走和脚本同一条通道：先 control 拿 seq，再 op=wait 等执行回执。*/
@@ -596,11 +586,7 @@ public class ShellCommandActivity extends AppCompatActivity {
     /* ---------- 小工具 ---------- */
 
     private ArrayAdapter<Object> adapter(Object... items) {
-        // 与设备编辑页同一套 Spinner 皮肤：收起玻璃胶囊 13sp 墨色，展开白底列表
-        ArrayAdapter<Object> a = new ArrayAdapter<>(this,
-                R.layout.item_spinner_glass, items);
-        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
-        return a;
+        return UiKit.spinnerAdapter(this, items);
     }
 
     /** 执行模式专用：收起只显示短标签，展开每项下面多一行灰字说明。*/

@@ -6,7 +6,7 @@
 package com.mijia.devicesim.core;
 
 /**
- * 一键重启小爱同学 / 米家进程（root）。
+ * 一键重启作用域内的宿主进程（root）。
  *
  * <p>LSPosed 改了作用域、或刚装完新版本后，宿主必须完全退出再进才会重新注入。
  * 以往只能在 LSPosed 里手动「强制停止」再开，这里把它做成一键：
@@ -16,7 +16,7 @@ package com.mijia.devicesim.core;
  * 下次用户自己打开它们时才加载新 Hook，效果一样且不打扰。
  *
  * <p>模块 App 自身没有 root 时 {@code su} 会失败，此时返回明确错误让用户去
- * Magisk/KernelSU 给本模块授权 root，绝不假装成功。
+ * 系统 root 管理器给本模块授权，绝不假装成功。
  */
 public final class ProcessRestarter {
 
@@ -31,10 +31,14 @@ public final class ProcessRestarter {
     public static Result hasRoot() {
         String su = findSu();
         if (su == null) {
-            return Result.fail("找不到 su：请确认手机已 root，并在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+            return Result.fail(MSG_NO_SU_AUTH);
         }
         return checkRoot(su);
     }
+
+    /** root 提示统一口令：不点名具体的 root 管理器，也不重复解释。*/
+    private static final String MSG_NO_SU_AUTH =
+            "没有 root 权限（找不到 su）。请给「米家设备模拟」授权后重试。";
 
     /** 执行结果。ok=false 时 message 是可直接给用户看的原因。 */
     public static final class Result {
@@ -59,12 +63,12 @@ public final class ProcessRestarter {
     private static final String DONE = "__DS_RESTART_DONE__";
 
     /**
-     * 重启小爱 + 米家。调用方应放到后台线程，本方法会阻塞几秒。
+     * 重启作用域。调用方应放到后台线程，本方法会阻塞几秒。
      */
     public static Result restartAll() {
         String su = findSu();
         if (su == null) {
-            return Result.fail("找不到 su：请确认手机已 root，并在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+            return Result.fail(MSG_NO_SU_AUTH);
         }
 
         // 1) 先探一下 root 是否真的可用（授权弹窗还没点 / 没授权都会在这里露馅）
@@ -91,14 +95,15 @@ public final class ProcessRestarter {
             String err = readAll(p.getErrorStream());
             boolean finished = waitFor(p, 20000);
             if (!finished) {
-                return Result.fail("重启命令超时（可能 su 授权弹窗还没确认）。请确认授权后重试。");
+                return Result.fail("重启命令超时（授权弹窗可能还没确认）。请确认授权后重试。");
             }
             if (!out.contains(DONE)) {
                 String detail = (err == null ? "" : err.trim());
                 if (detail.length() > 200) detail = detail.substring(detail.length() - 200);
                 return Result.fail("重启命令未执行完成。" + (detail.isEmpty() ? "" : "\n" + detail));
             }
-            return Result.success("已强制停止小爱同学和米家。下次打开它们时才加载新 Hook，不会自动弹窗。");
+            // 成功文案由各调用点自己给（重启、升级、导入三种场景措辞不同），这里不再返回
+            return Result.success("");
         } catch (Throwable t) {
             return Result.fail("执行失败：" + t);
         } finally {
@@ -109,12 +114,17 @@ public final class ProcessRestarter {
         }
     }
 
-    /** 要杀的进程：小爱所有可能包名 + 米家。不存在的包 force-stop 只是报错，无害。 */
+    /**
+     * 要杀的进程：作用域里的全部宿主——米家、小爱各可能包名、万能遥控（v470 起抓红外码的是它）。
+     * 提示文案里不点具体应用名：作用域随时会扩，文案跟着列容易过期。
+     * 不存在的包 force-stop 只是报错，无害。模块自身不在此列：重启界面进程等于自杀。
+     */
     private static String[] allPackages() {
         String[] voice = Consts.VOICE_PACKAGES;
-        String[] all = new String[voice.length + 1];
+        String[] all = new String[voice.length + 2];
         System.arraycopy(voice, 0, all, 0, voice.length);
         all[voice.length] = Consts.TARGET_PACKAGE;
+        all[voice.length + 1] = Consts.IR_REMOTE_PACKAGE;
         return all;
     }
 
@@ -125,13 +135,13 @@ public final class ProcessRestarter {
             String out = readAll(p.getInputStream());
             readAll(p.getErrorStream());
             if (!waitFor(p, 6000)) {
-                return Result.fail("等待 root 授权超时，请在 Magisk/KernelSU 里确认授权后重试。");
+                return Result.fail("等待 root 授权超时。确认授权弹窗后重试。");
             }
             if (out == null || !"0".equals(out.trim())) {
-                return Result.fail("没有拿到 root 权限（id -u 返回 " + (out == null ? "空" : out.trim())
-                        + "）。请在 Magisk/KernelSU 里给「米家设备模拟」授权 root。");
+                return Result.fail("没有 root 权限（id -u=" + (out == null ? "空" : out.trim())
+                        + "）。请给「米家设备模拟」授权后重试。");
             }
-            return Result.success("root ok");
+            return Result.success("");
         } catch (Throwable t) {
             return Result.fail("检查 root 失败：" + t);
         } finally {
