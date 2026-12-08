@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-04 07:58:29 +08:00
+ * Last Modified At: 2026-12-08 14:35:25 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -684,10 +684,12 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.label_verbose),
                 "诊断探针（排障用，默认开）",
                 "安全密码绕过（账号级，默认关）",
+                "米家未运行时自动拉起（收到控制命令）",
         };
         final boolean oldProbes = cfg.probesEnabled;
         boolean[] state = {cfg.realDeviceBinding, cfg.cloudGuard, cfg.scanInjection,
-                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass};
+                cfg.persistState, cfg.verboseLog, cfg.probesEnabled, cfg.passwordBypass,
+                cfg.autoLaunchHome};
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_more_switches)
                 .setMultiChoiceItems(titles, state, (d, which, checked) -> state[which] = checked)
@@ -699,6 +701,7 @@ public class MainActivity extends AppCompatActivity {
                     cfg.verboseLog = state[4];
                     cfg.probesEnabled = state[5];
                     cfg.passwordBypass = state[6];
+                    cfg.autoLaunchHome = state[7];
                     Log.setVerbose(state[4]);
                     // persist() 写 Provider 会 notify 米家进程 reload，配置监听里会按需触发重采
                     persist();
@@ -1403,6 +1406,10 @@ public class MainActivity extends AppCompatActivity {
         int id = item.getItemId();
         if (id == R.id.menu_view_voice) {
             startActivity(new Intent(this, VoiceRulesActivity.class));
+            return true;
+        }
+        if (id == R.id.menu_shell_command) {
+            startActivity(new Intent(this, ShellCommandActivity.class));
             return true;
         }
         if (id == R.id.menu_health) {

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 16:37:14 +08:00
+ * Last Modified At: 2026-12-08 14:35:25 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -50,6 +50,13 @@ public final class SpecFetcher {
 
     /** 正在取的型号；同一型号并发只打一次网络。*/
     private static final Set<String> INFLIGHT = ConcurrentHashMap.newKeySet();
+
+    /**
+     * 同一型号在取的过程中又有人来要：以前是直接丢弃（界面永远等不到回调），
+     * 现在把他们挂在这儿，结果出来一起通知，保证每个 Listener 都收到一次。
+     */
+    private static final java.util.Map<String, List<Listener>> WAITERS =
+            new ConcurrentHashMap<>();
 
     public interface Listener {
         /** 成功：model = 真正入库的型号，payload = urn；失败：payload = 原因。*/
@@ -133,28 +140,46 @@ public final class SpecFetcher {
             post(l, false, "", "型号为空");
             return;
         }
-        if (!INFLIGHT.add(want)) return;
+        if (!INFLIGHT.add(want)) {
+            // 已经有人在取这个型号：挂个号等同一份结果，别再开一轮 7MB 下载
+            if (l != null) {
+                WAITERS.compute(want, (k, old) -> {
+                    List<Listener> list = old == null ? new java.util.concurrent.CopyOnWriteArrayList<>()
+                            : old;
+                    list.add(l);
+                    return list;
+                });
+            }
+            return;
+        }
         POOL.execute(() -> {
             try {
                 if (skipIfLocal && SpecRepository.hasLocal(ctx, want)) {
-                    post(l, true, want, "本地已有");
+                    finish(want, l, true, want, "本地已有");
                     return;
                 }
                 List<Hit> hits = scanInstances(want);
                 if (hits.isEmpty()) {
-                    post(l, false, want, "官方库里没有这个型号");
+                    finish(want, l, false, want, "官方库里没有这个型号");
                     return;
                 }
                 Hit best = pickBest(hits);
                 String spec = get(BASE + "/instance?type=" + best.urn);
                 JSONObject parsed = store(ctx, spec, want, best.urn);
-                post(l, true, parsed.optString("model", want), best.urn);
+                finish(want, l, true, parsed.optString("model", want), best.urn);
             } catch (Throwable t) {
-                post(l, false, want, "出错：" + t.getClass().getSimpleName() + " " + msg(t));
+                finish(want, l, false, want, "出错：" + t.getClass().getSimpleName() + " " + msg(t));
             } finally {
                 INFLIGHT.remove(want);
             }
         });
+    }
+
+    /** 通知首个调用方 + 所有挂号的等待者，然后清空等待队列。*/
+    private static void finish(String want, Listener l, boolean ok, String model, String payload) {
+        post(l, ok, model, payload);
+        List<Listener> ws = WAITERS.remove(want);
+        if (ws != null) for (Listener x : ws) post(x, ok, model, payload);
     }
 
     /* ---------- 校验 + 入库 ---------- */

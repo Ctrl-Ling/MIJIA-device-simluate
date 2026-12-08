@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -47,6 +47,13 @@ public final class Consts {
     public static final String PATH_CONFIG = "/config";
     /** 运行时属性状态：每个假设备当前 siid:piid 取值。*/
     public static final String PATH_STATE = "/state";
+    /**
+     * v457：shell/脚本控制命令通道。模块侧（Provider / 广播）写入，米家进程
+     * {@code CmdExecutor} 监听后统一执行——模拟设备写状态、真设备借宿主 API 下发。
+     */
+    public static final String PATH_CMD = "/cmd";
+    /** v457：控制命令的执行回执（米家进程写，模块界面 / adb 脚本读）。*/
+    public static final String PATH_CMDACK = "/cmdack";
     /** 型号 spec 库：model -> MIoT spec JSON。*/
     public static final String PATH_SPEC = "/spec";
     /** 钩子命中报告：哪些点挂上了、哪些没挂上。*/
@@ -90,8 +97,7 @@ public final class Consts {
     public static final String FLAG_RESCAN_REALDEVS = "rescan-realdevs.flag";
 
     /* ---------- Provider call 方法名 ---------- */
-    public static final String CALL_PING = "ping";
-    public static final String CALL_PUT_CONFIG = "putConfig";
+    public static final String CALL_PING = "ping";    public static final String CALL_PUT_CONFIG = "putConfig";
     public static final String CALL_GET_CONFIG = "getConfig";
     public static final String CALL_PUT_STATE = "putState";
     public static final String CALL_GET_STATE = "getState";
@@ -118,6 +124,29 @@ public final class Consts {
     public static final String CALL_GET_REMOVED = "getRemoved";
     public static final String CALL_GET_HISTORY = "getHistory";
     public static final String CALL_APPEND_HISTORY = "appendHistory";
+    /**
+     * v457：统一控制入口。payload 是一条控制命令 JSON：
+     * <pre>{"did":"...","op":"set|call|toggle|reset","key":"siid:piid|siid:aiid",
+     * "value":...,"args":[{"name":"x","value":1}],"mode":"local|forward|both","seq":123}</pre>
+     * Provider 只负责补 seq 并落盘 + notify，真正的执行在米家进程的 CmdExecutor。
+     */
+    public static final String CALL_CONTROL = "control";
+    /**
+     * v458：按 did/model 返回 spec 派生的属性/动作清单，给脚本生成命令用。
+     * arg 传 did（纯数字）或 model（含点的型号名），也接受 {"did":"..."} / {"model":"..."}。
+     */
+    public static final String CALL_DESCRIBE = "describe";
+    /**
+     * v458：广播控制入口。explicit 广播到本模块的 ControlReceiver，
+     * 单个 extras 装 did/op/key/value/mode/args，绕过 content call 的 --extra 冒号限制。
+     * 只接受 root / shell / system / 本模块自身发来的广播。
+     */
+    public static final String ACTION_CONTROL = "com.mijia.devicesim.CONTROL";
+    public static final String RECEIVER_CLASS = "com.mijia.devicesim.bridge.ControlReceiver";
+    public static final String CALL_PUT_CMD = "putCmd";
+    public static final String CALL_GET_CMD = "getCmd";
+    public static final String CALL_PUT_CMDACK = "putCmdAck";
+    public static final String CALL_GET_CMDACK = "getCmdAck";
 
     /* ---------- 假设备身份约定 ---------- */
     /**

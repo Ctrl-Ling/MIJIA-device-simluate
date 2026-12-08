@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 11:10:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -341,6 +341,70 @@ public final class ConfigChannel {
         // 上游版本一直只写 Provider，是唯一真实的来源；镜像只能反映「确实从 Provider 读到的值」，
         // 绝不能记录一个写失败、根本没生效的新值。
         return providerPut(ctx, Consts.CALL_PUT_STATE, null, json);
+    }
+
+    /* ---------- v457：shell 控制命令与回执 ---------- */
+
+    /** 下发一条控制命令（模块侧统一入口；Provider 负责补 seq + notify）。返回是否已收单。*/
+    public static boolean control(Context ctx, String cmdJson) {
+        return providerPut(ctx, Consts.CALL_CONTROL, null, cmdJson);
+    }
+
+    /**
+     * v458：等某条命令的回执（op=wait）。同步直调、不走 {@link #providerGet} 的 800ms 超时封装——
+     * 等待本身就可能比 800ms 长。timeout 由调用方给，Provider 侧上限 30s。
+     * 返回 JSON 字符串（含 ack），失败返回 null。
+     */
+    public static String controlWait(Context ctx, long seq, long timeoutMs) {
+        if (ctx == null || seq <= 0) return null;
+        try {
+            String payload = "{\"op\":\"wait\",\"seq\":" + seq + ",\"timeout\":" + timeoutMs + "}";
+            Bundle in = new Bundle();
+            in.putString(EXTRA_PAYLOAD, payload);
+            Bundle out = ctx.getContentResolver().call(
+                    uri(Consts.PATH_CONFIG), Consts.CALL_CONTROL, payload, in);
+            return out == null ? null : out.getString(EXTRA_PAYLOAD);
+        } catch (Throwable t) {
+            Log.w("controlWait 失败: " + t);
+            return null;
+        }
+    }
+
+    /** v458：按 did/model 拿 spec 派生的属性/动作清单（Provider describe）。*/
+    public static String describe(Context ctx, String didOrModel) {
+        return providerGet(ctx, Consts.CALL_DESCRIBE, didOrModel);
+    }
+
+    /** v458：下发命令并拿回收单结果（含 seq），给界面「发送并等回执」用。失败返回 null。*/
+    public static String controlResult(Context ctx, String cmdJson) {
+        if (ctx == null || cmdJson == null) return null;
+        try {
+            Bundle in = new Bundle();
+            in.putString(EXTRA_PAYLOAD, cmdJson);
+            Bundle out = ctx.getContentResolver().call(
+                    uri(Consts.PATH_CONFIG), Consts.CALL_CONTROL, cmdJson, in);
+            return out == null ? null : out.getString(EXTRA_PAYLOAD);
+        } catch (Throwable t) {
+            Log.w("controlResult 失败: " + t);
+            return null;
+        }
+    }
+
+    /** 当前排队中的命令（诊断用；正常执行由米家进程的 CmdExecutor 消费）。*/
+    public static String readCmd(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_CMD, null);
+    }
+    public static boolean writeCmd(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_CMD, null, json);
+    }
+
+    /** 最近一条命令的执行回执。*/
+    public static String readCmdAck(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_CMDACK, null);
+    }
+
+    public static boolean writeCmdAck(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_CMDACK, null, json);
     }
 
     /**

@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-11 18:55:10 +08:00
+  Last Modified At: 2026-12-08 14:32:36 +08:00
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -48,6 +48,20 @@
             android:directBootAware="false"
             android:exported="true"
             android:grantUriPermissions="false" />
+
+        <!--
+          v458：广播控制入口。exported 必须为 true 才能让 adb shell 发进来，
+          安全性由 DUMP 权限（只有 shell/system/privileged 持有）+ ControlReceiver 内的
+          发送者 uid 白名单共同保证。
+        -->
+        <receiver
+            android:name="com.mijia.devicesim.bridge.ControlReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.mijia.devicesim.CONTROL" />
+            </intent-filter>
+        </receiver>
 
         <!-- 主管理界面：桌面图标 + 设备列表 -->
         <activity
@@ -112,6 +126,14 @@
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:label="一键体检"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
+        <!-- v458：Shell 命令生成（模拟/真设备功能 → content call / am broadcast 一行命令） -->
+        <activity
+            android:name="com.mijia.devicesim.ui.ShellCommandActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="生成 Shell 命令"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
     </application>

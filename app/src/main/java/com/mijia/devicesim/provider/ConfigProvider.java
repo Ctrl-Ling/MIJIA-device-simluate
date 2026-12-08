@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 14:35:25 +08:00
  */
 package com.mijia.devicesim.provider;
 
@@ -17,6 +17,7 @@ import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HomeLaunch;
 import com.mijia.devicesim.core.Log;
 
 import java.io.File;
@@ -30,6 +31,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 配置的唯一落地点，跑在本模块进程里。所有数据都是 UTF-8 JSON 文件：
@@ -43,6 +46,8 @@ import java.util.List;
  *   files/homes.json           米家家庭+房间清单，按家庭分组（米家进程写，界面读）
  *   files/realdevs.json        米家真实已配设备清单 did/model/name（米家进程写，界面读）
  *   files/voicecmd.json        语音命中后的本地米家转发命令（小爱进程写，米家进程读并执行）
+ *   files/cmd.json             v457 shell 控制命令（模块侧写，米家进程 CmdExecutor 执行）
+ *   files/cmdack.json          v457 控制命令回执（米家进程写，界面/脚本读）
  *   files/removed.json         米家侧已删除的模拟设备 did 墓碑（米家写、界面读后清理）
  *   files/history.json         属性历史（按 did 分组的秒级采样，界面回放）
  * </pre>
@@ -60,6 +65,9 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_REALDEVS = "realdevs.json";
     private static final String FILE_VOICE = "voice.json";
     private static final String FILE_VOICECMD = "voicecmd.json";
+    /** v457：shell 控制命令与回执。*/
+    private static final String FILE_CMD = "cmd.json";
+    private static final String FILE_CMDACK = "cmdack.json";
     /** v407：小爱语音延时任务队列。*/
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
@@ -133,6 +141,15 @@ public class ConfigProvider extends ContentProvider {
         return cursor;
     }
 
+    /** 整段 JSON 就是载荷的方法：允许用 --arg 传入，绕开 content 命令按冒号切 --extra 的限制。*/
+    private static boolean isJsonArgMethod(String method) {
+        return Consts.CALL_PUT_CONFIG.equals(method)
+                || Consts.CALL_PUT_STATE.equals(method)
+                || Consts.CALL_PUT_CMD.equals(method)
+                || Consts.CALL_PUT_CMDACK.equals(method)
+                || Consts.CALL_CONTROL.equals(method);
+    }
+
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle reply = new Bundle();
@@ -142,6 +159,20 @@ public class ConfigProvider extends ContentProvider {
             return reply;
         }
         String payload = extras == null ? null : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
+        // v457：adb shell 的 `content` 命令用 ":" 切 --extra，JSON 里满屏冒号（含 "siid:piid"），
+        // 走 --extra 一律 Binding not well formed。这些「整段 JSON 就是载荷」的方法统一支持 --arg，
+        // 脚本里写 --arg '{"did":"...","key":"2:1"}' 即可。
+        if (payload == null && isJsonArgMethod(method)) payload = arg;
+        // v457：adb shell 里 JSON 的引号会被宿主 shell 吃掉，脚本最稳的写法是把整条命令
+        // Base64 编码后放 --arg（字母数字 +/= 不含引号冒号，一路不会被拆）。这里自动解码。
+        if (payload != null && isJsonArgMethod(method) && !payload.trim().startsWith("{")) {
+            try {
+                byte[] raw = android.util.Base64.decode(payload.trim(), android.util.Base64.DEFAULT);
+                payload = new String(raw, UTF8);
+            } catch (Throwable ignored) {
+                // 不是 Base64 就按原样交给下面校验，返回坏 JSON 错误
+            }
+        }
         try {
             switch (method == null ? "" : method) {
                 case Consts.CALL_PING:
@@ -245,6 +276,33 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, appendHistory(arg, payload));
                     notify(Consts.PATH_HISTORY);
                     break;
+                case Consts.CALL_CONTROL: {
+                    JSONObject r = control(payload);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, r.toString());
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, r.optBoolean("accepted", false));
+                    break;
+                }
+                case Consts.CALL_DESCRIBE: {
+                    JSONObject r = describe(arg != null ? arg : payload);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, r.toString());
+                    reply.putBoolean(ConfigChannel.EXTRA_OK,
+                            !r.has("error") || "no-spec".equals(r.optString("error")));
+                    break;
+                }
+                case Consts.CALL_GET_CMD:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CMD));
+                    break;
+                case Consts.CALL_PUT_CMD:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CMD, payload));
+                    notify(Consts.PATH_CMD);
+                    break;
+                case Consts.CALL_GET_CMDACK:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CMDACK));
+                    break;
+                case Consts.CALL_PUT_CMDACK:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CMDACK, payload));
+                    notify(Consts.PATH_CMDACK);
+                    break;
                 default:
                     Log.w("Provider 收到未知方法: " + method);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, false);
@@ -292,6 +350,8 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_REALDEVS.equals(path)) return FILE_REALDEVS;
         if (Consts.PATH_VOICECMD.equals(path)) return FILE_VOICECMD;
         if (Consts.PATH_DELAYTASKS.equals(path)) return FILE_DELAYTASKS;
+        if (Consts.PATH_CMD.equals(path)) return FILE_CMD;
+        if (Consts.PATH_CMDACK.equals(path)) return FILE_CMDACK;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
@@ -325,6 +385,323 @@ public class ConfigProvider extends ContentProvider {
         } catch (Throwable t) {
             Log.w("历史读取失败 did=" + did + ": " + t);
             return null;
+        }
+    }
+
+    /* ---------- v457：shell 控制命令 ---------- */
+
+    /** 命令序号必须单调：同毫秒连发两条时靠它保证不重复。*/
+    private static final AtomicLong S_CMD_SEQ = new AtomicLong(0L);
+
+    /**
+     * 统一控制入口：校验 + 补 seq + 落盘 + notify。
+     *
+     * <p>这里只做「收单」，不执行——真机控制必须借宿主 API，只有米家进程能调；
+     * 模拟设备的统一写通道（{@code DeviceStateStore.write}）也带着卡片/HA/历史副作用，
+     * 放在宿主进程执行才不会漏。执行结果由米家进程的 CmdExecutor 写回 cmdack.json。
+     */
+    private JSONObject control(String payload) {
+        JSONObject r = new JSONObject();
+        try {
+            if (payload == null || payload.trim().isEmpty()) return cmdErr(r, "empty");
+            JSONObject o;
+            try {
+                o = new JSONObject(payload);
+            } catch (Throwable t) {
+                return cmdErr(r, "bad-json");
+            }
+            String did = o.optString("did", "").trim();
+            String op = o.optString("op", "set").trim().toLowerCase(Locale.ROOT);
+            String key = o.optString("key", "").trim();
+            String mode = o.optString("mode", "local").trim().toLowerCase(Locale.ROOT);
+            // v458：op=wait 不是控制命令，是「等某条命令的回执」——它不落 cmd.json，
+            // 直接在 Provider 线程上盯 cmdack.json，最多等 timeout 毫秒。
+            if ("wait".equals(op)) return waitAck(o);
+            if (did.isEmpty()) return cmdErr(r, "no-did");
+            if (!"set".equals(op) && !"call".equals(op)
+                    && !"toggle".equals(op) && !"reset".equals(op)) {
+                return cmdErr(r, "bad-op");
+            }
+            if (!"reset".equals(op) && !key.matches("\\d+:\\d+")) return cmdErr(r, "bad-key");
+            if (!"local".equals(mode) && !"forward".equals(mode) && !"both".equals(mode)) {
+                return cmdErr(r, "bad-mode");
+            }
+            long seq = o.optLong("seq", 0L);
+            if (seq <= 0) seq = nextCmdSeq();
+            o.put("seq", seq);
+            o.put("mode", mode);
+            boolean ok = write(FILE_CMD, o.toString());
+            if (ok) {
+                notify(Consts.PATH_CMD);
+                // v463：米家被 MIUI 杀后台时没人来收单，命令就白写了。
+                // 配置开了 autoLaunchHome 就在这里兜一下：探活发现确实没进程才拉起，
+                // 拉起后 CmdExecutor 装钩子时会自己捡 cmd.json，不用再补发。
+                maybeLaunchHome();
+            }
+            r.put("accepted", ok);
+            r.put("seq", seq);
+            if (!ok) r.put("error", "write-failed");
+            return r;
+        } catch (Throwable t) {
+            Log.w("control 处理失败: " + t);
+            return cmdErr(r, "exception");
+        }
+    }
+
+    /** v463：并发守卫，防止一次连发多条命令时起一堆 su 进程。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean S_LAUNCHING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * 配置开关打开时，异步探一下米家进程：确实死透了才拉起。
+     *
+     * <p>为什么要探活而不是无脑 am start：米家活着时 am start 会把它切到前台，
+     * 用户正在别的界面操作就会被弹屏打断；而且活着的情况下 CmdExecutor 本来就在收单，
+     * 根本不需要拉。探活要用 root 的 pidof（应用 uid 读不到别的进程 /proc）。
+     * <p>探测结果 UNKNOWN（su 被拒、超时）一律当活着处理，绝不误拉起。
+     */
+    private void maybeLaunchHome() {
+        if (!autoLaunchHome()) return;
+        if (!S_LAUNCHING.compareAndSet(false, true)) return;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    HomeLaunch.State st = HomeLaunch.probe();
+                    if (st == HomeLaunch.State.DEAD) {
+                        boolean started = HomeLaunch.start();
+                        Log.d("自动拉起米家: " + started);
+                    }
+                } catch (Throwable e) {
+                    Log.w("自动拉起米家失败: " + e);
+                } finally {
+                    S_LAUNCHING.set(false);
+                }
+            }
+        }, "mijia-auto-launch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private boolean autoLaunchHome() {
+        try {
+            String raw = read(FILE_CONFIG);
+            if (raw == null) return false;
+            return new JSONObject(raw).optBoolean("autoLaunchHome", false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static JSONObject cmdErr(JSONObject r, String why) {
+        try {
+            r.put("accepted", false);
+            r.put("error", why);
+        } catch (Throwable ignored) {
+        }
+        return r;
+    }
+
+    private static long nextCmdSeq() {
+        long now = System.currentTimeMillis();
+        long prev = S_CMD_SEQ.get();
+        long next = Math.max(now, prev + 1);
+        S_CMD_SEQ.set(next);
+        return next;
+    }
+
+    /**
+     * v458：等回执。脚本里常见写法是「发一条命令，等它真的执行完再决定下一步」，
+     * 但执行在米家进程，Provider 只能盯 cmdack.json。
+     *
+     * <p>参数：{@code {"op":"wait","seq":123,"timeout":3000}}，seq 必填（就是 control 返回的那个），
+     * timeout 默认 3000ms、上限 30000ms。返回 {@code {"accepted":bool,"matched":bool,"ack":{...}}}。
+     * 这里阻塞的是 Provider 的 binder 线程，shell 的 `content call` 会同步等到返回，正好符合脚本语义。
+     */
+    private JSONObject waitAck(JSONObject q) {
+        JSONObject r = new JSONObject();
+        try {
+            long target = q.optLong("seq", 0L);
+            long timeout = Math.max(200L, Math.min(30000L, q.optLong("timeout", 3000L)));
+            if (target <= 0) return cmdErr(r, "no-seq");
+            long deadline = System.currentTimeMillis() + timeout;
+            JSONObject ack = null;
+            while (true) {
+                String raw = read(FILE_CMDACK);
+                if (raw != null && !raw.trim().isEmpty()) {
+                    try {
+                        JSONObject one = new JSONObject(raw);
+                        // 必须精确对上目标 seq：cmdack 只留最后一条，拿「>=」比会把
+                        // 别的命令（seq 更大）的回执当成自己的，脚本会读到别人的结果。
+                        if (one.optLong("seq", 0L) == target) {
+                            ack = one;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (System.currentTimeMillis() >= deadline) break;
+                try {
+                    Thread.sleep(40L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            r.put("seq", target);
+            r.put("accepted", ack != null);
+            r.put("matched", ack != null);
+            if (ack != null) {
+                r.put("ok", ack.optBoolean("ok", false));
+                r.put("ack", ack);
+            } else {
+                r.put("timedOut", true);
+            }
+            return r;
+        } catch (Throwable t) {
+            Log.w("waitAck 异常: " + t);
+            return cmdErr(r, "exception");
+        }
+    }
+
+    /**
+     * v458：把型号 spec 压成「脚本能直接用」的清单：属性 key/中文名/格式/取值范围/枚举，
+     * 动作 key/中文名/入参。did 与 model 二选一：只给 did 时按 config.json / realdevs.json 反查。
+     */
+    private JSONObject describe(String raw) {
+        JSONObject r = new JSONObject();
+        try {
+            String did = "";
+            String model = "";
+            String source = "";
+            if (raw != null) {
+                String a = raw.trim();
+                if (a.startsWith("{")) {
+                    JSONObject q = new JSONObject(a);
+                    did = q.optString("did", "").trim();
+                    model = q.optString("model", "").trim();
+                } else if (a.matches("\\d+")) {
+                    did = a;
+                } else if (!a.isEmpty()) {
+                    model = a;
+                }
+            }
+
+            if (model.isEmpty() && !did.isEmpty()) {
+                // 先找假设备：config.json 里 did 是唯一键
+                try {
+                    JSONObject cfg = new JSONObject(read(FILE_CONFIG) == null ? "{}" : read(FILE_CONFIG));
+                    JSONArray ds = cfg.optJSONArray("devices");
+                    for (int i = 0; ds != null && i < ds.length(); i++) {
+                        JSONObject d = ds.optJSONObject(i);
+                        if (d == null || !did.equals(d.optString("did", "").trim())) continue;
+                        model = d.optString("model", "").trim();
+                        source = "sim";
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+                // 再找真设备清单
+                if (model.isEmpty()) {
+                    try {
+                        String all = read(FILE_REALDEVS);
+                        JSONArray arr = all == null ? null : new JSONArray(all);
+                        for (int i = 0; arr != null && i < arr.length(); i++) {
+                            JSONObject o = arr.optJSONObject(i);
+                            if (o == null || !did.equals(o.optString("did", "").trim())) continue;
+                            model = o.optString("model", "").trim();
+                            source = "real";
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (model.isEmpty()) return cmdErr(r, "unknown-device");
+
+            r.put("did", did);
+            r.put("model", model);
+            if (!source.isEmpty()) r.put("source", source);
+
+            String specJson = readSpec(model);
+            if (specJson == null) {
+                r.put("spec", false);
+                r.put("hint", "本地没有该型号 spec：先在型号库导入，或等在线取到再试");
+                return r;
+            }
+            JSONObject spec = new JSONObject(specJson);
+            JSONArray services = spec.optJSONArray("services");
+            JSONArray props = new JSONArray();
+            JSONArray actions = new JSONArray();
+            for (int i = 0; services != null && i < services.length(); i++) {
+                JSONObject svc = services.optJSONObject(i);
+                if (svc == null) continue;
+                int siid = svc.optInt("iid", 0);
+                JSONArray ps = svc.optJSONArray("properties");
+                for (int j = 0; ps != null && j < ps.length(); j++) {
+                    JSONObject p = ps.optJSONObject(j);
+                    if (p == null) continue;
+                    JSONObject one = new JSONObject();
+                    one.put("key", siid + ":" + p.optInt("iid", 0));
+                    one.put("type", p.optString("type", ""));
+                    one.put("name", p.optString("description", ""));
+                    if (!p.optString("comment", "").isEmpty()) one.put("comment", p.optString("comment"));
+                    one.put("format", p.optString("format", ""));
+                    JSONArray acc = p.optJSONArray("access");
+                    StringBuilder sb = new StringBuilder();
+                    for (int k = 0; acc != null && k < acc.length(); k++) {
+                        String one2 = acc.optString(k);
+                        if ("read".equals(one2)) sb.append('r');
+                        else if ("write".equals(one2)) sb.append('w');
+                        else if ("notify".equals(one2)) sb.append('n');
+                    }
+                    one.put("access", sb.toString());
+                    JSONArray vr = p.optJSONArray("value-range");
+                    if (vr != null) one.put("range", vr);
+                    JSONArray vl = p.optJSONArray("value-list");
+                    if (vl != null) {
+                        JSONArray vals = new JSONArray();
+                        for (int k = 0; k < vl.length(); k++) {
+                            JSONObject v = vl.optJSONObject(k);
+                            if (v == null) continue;
+                            JSONObject vv = new JSONObject();
+                            vv.put("value", v.opt("value"));
+                            vv.put("desc", v.optString("description", ""));
+                            vals.put(vv);
+                        }
+                        one.put("values", vals);
+                    }
+                    props.put(one);
+                }
+                JSONArray as = svc.optJSONArray("actions");
+                for (int j = 0; as != null && j < as.length(); j++) {
+                    JSONObject a = as.optJSONObject(j);
+                    if (a == null) continue;
+                    JSONObject one = new JSONObject();
+                    one.put("key", siid + ":" + a.optInt("iid", 0));
+                    one.put("type", a.optString("type", ""));
+                    one.put("name", a.optString("description", ""));
+                    JSONArray ins = a.optJSONArray("in");
+                    JSONArray inList = new JSONArray();
+                    for (int k = 0; ins != null && k < ins.length(); k++) {
+                        JSONObject ip = ins.optJSONObject(k);
+                        if (ip == null) continue;
+                        JSONObject ipp = new JSONObject();
+                        ipp.put("name", ip.optString("description", ip.optString("type", "")));
+                        ipp.put("format", ip.optString("format", ""));
+                        inList.put(ipp);
+                    }
+                    if (inList.length() > 0) one.put("in", inList);
+                    actions.put(one);
+                }
+            }
+            r.put("spec", true);
+            r.put("props", props);
+            r.put("actions", actions);
+            return r;
+        } catch (Throwable t) {
+            Log.w("describe 异常: " + t);
+            return cmdErr(r, "exception");
         }
     }
 

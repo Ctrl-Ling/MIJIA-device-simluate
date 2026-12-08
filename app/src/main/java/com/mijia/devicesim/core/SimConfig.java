@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-08 14:32:36 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -76,6 +76,14 @@ public class SimConfig {
      * 默认关闭；只有明确要在模拟门锁场景里跳过的用户才打开（米家开关里也有同一个闸）。
      */
     public boolean passwordBypass = false;
+    /**
+     * v463：控制命令到达时，如果米家进程没在跑就自动拉起（root 下 {@code am start}）。
+     *
+     * <p>命令的执行者只能是米家进程（宿主 API / 卡片副作用），米家被 MIUI 杀掉后命令只能躺在
+     * cmd.json 里等。默认关——它需要 root（走 su）且会把米家带到前台；打开后由 Provider 收单时
+     * 先探活再决定是否拉起，米家在跑时什么也不做，不会抢屏幕。
+     */
+    public boolean autoLaunchHome = false;
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -134,6 +142,7 @@ public class SimConfig {
         o.put("verboseLog", verboseLog);
         o.put("probesEnabled", probesEnabled);
         o.put("passwordBypass", passwordBypass);
+        o.put("autoLaunchHome", autoLaunchHome);
         o.put("updatedAt", updatedAt);
         o.put("haEnabled", haEnabled);
         o.put("haBaseUrl", haBaseUrl == null ? "" : haBaseUrl);
@@ -164,6 +173,7 @@ public class SimConfig {
         // v411：老配置没有这个键时默认开，与当前诊断行为一致
         c.probesEnabled = o.optBoolean("probesEnabled", true);
         c.passwordBypass = o.optBoolean("passwordBypass", false);
+        c.autoLaunchHome = o.optBoolean("autoLaunchHome", false);
         c.updatedAt = o.optLong("updatedAt");
         c.haEnabled = o.optBoolean("haEnabled", false);
         c.haBaseUrl = o.optString("haBaseUrl", "");
