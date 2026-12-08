@@ -1,5 +1,14 @@
 [
   {
+    "label": "v454",
+    "date": "2026-12-08",
+    "items": [
+      "【测试】补齐映射器其余分支的单测（8 例）：灯的亮度区间要走 brightness_pct 直读直发、色温只暴露 mired 时必须拒绝（mired 与开尔文不是线性关系，硬映射会偏色）；风扇有 preset_modes 走 set_preset_mode 且低/中/高三挡裸对、无极风速与 HA 百分比 1:1 透传；窗帘开合度走 position、开关的三态（open/closed/opening/closing）靠 enumMap 归到 1/0；媒体音量 numScale 必须是 0.01（写成 1 就是音量放大 100 倍）；传感器只能只读同步、生成规则里不许带下发入口，实体 unavailable 时要提示；device_class 对不上时宁可不生成也不瞎猜。",
+      "【测试】给能力预筛 candidateDomains 补了 4 例（它决定「选 HA 实体」列表里能挑哪些域，筛少了用户找不到自己的实体）：纯开关应同时出现在 switch/light/climate/fan/cover/media_player 但绝不能出现在 sensor；有 fan-level 的设备要同时提供 climate 和 fan；只读温湿度进 sensor 也要能当 climate 回读；空 spec 返回空集不崩。",
+      "【文档】README 版本表把 v451–v453 三行移回正确位置（原来被插在 v432 之后，读起来像版本号倒挂）。"
+    ]
+  },
+  {
     "label": "v453",
     "date": "2026-12-08",
     "items": [
