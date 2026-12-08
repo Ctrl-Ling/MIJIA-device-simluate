@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 15:00:48 +08:00
+ * Last Modified At: 2026-12-08 15:18:45 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -17,6 +17,7 @@ import android.widget.ArrayAdapter;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
@@ -134,6 +135,12 @@ public class ShellCommandActivity extends AppCompatActivity {
 
         b.spMode.setAdapter(adapter("本地状态（只改假设备）", "仅真机（只下发）", "两边都做"));
         b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));
+        // 下拉弹出列表换成模块的白色玻璃弹窗，不再跟系统走默认样式
+        b.spDevice.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spMode.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spOp.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spKey.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spValue.setPopupBackgroundResource(R.drawable.bg_glass_popup);
 
         loadDevices();
         b.spDevice.setOnItemSelectedListener(new SimpleSelect() {
@@ -228,7 +235,7 @@ public class ShellCommandActivity extends AppCompatActivity {
             }
             b.etDid.setText(d.did);
             // 真设备没有本地 spec 时也允许选「动作」，只是列表为空、需要手填
-            b.spMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
+            b.wrapMode.setVisibility(d.sim ? View.VISIBLE : View.GONE);
             // v463：以前只认 forModelOnline 的返回值，可它是同步的——首次没有 spec 时永远给 null，
             // 页面也不会在异步补取完成后刷新，表现就是「功能列表一直是空的」。
             // 现在：本地有就用本地；没有就发起一次在线补取，回来后原地重填当前设备。
@@ -322,7 +329,7 @@ public class ShellCommandActivity extends AppCompatActivity {
     private void fillFunction(Fn f) {
         if (f == null) {
             b.etKey.setText("");
-            b.spValue.setVisibility(View.GONE);
+            b.wrapValue.setVisibility(View.GONE);
             b.etValue.setVisibility(View.VISIBLE);
             return;
         }
@@ -333,12 +340,12 @@ public class ShellCommandActivity extends AppCompatActivity {
             boolean enumerable = f.prop != null && (f.prop.isBool() || f.prop.hasValueList());
             List<ValOpt> opts = enumerable ? valueOptions(f.prop) : null;
             if (opts != null && !opts.isEmpty()) {
-                b.spValue.setVisibility(View.VISIBLE);
+                b.wrapValue.setVisibility(View.VISIBLE);
                 b.etValue.setVisibility(View.GONE);
                 b.spValue.setAdapter(adapter(opts.toArray()));
                 b.spValue.setSelection(defaultIndex(opts, defaultValue(f.prop)), false);
             } else {
-                b.spValue.setVisibility(View.GONE);
+                b.wrapValue.setVisibility(View.GONE);
                 b.etValue.setVisibility(View.VISIBLE);
                 if (f.prop != null) {
                     b.etValue.setHint(valueHint(f.prop));
@@ -435,7 +442,7 @@ public class ShellCommandActivity extends AppCompatActivity {
             if ("set".equals(op) || ("call".equals(op))) {
                 // v464：能枚举的功能值直接取下拉选中项（布尔/枚举保持原类型），
                 // 区间/文本没有可选项时走手填框解析。
-                if (b.spValue.getVisibility() == View.VISIBLE) {
+                if (b.wrapValue.getVisibility() == View.VISIBLE) {
                     Object sel = b.spValue.getSelectedItem();
                     if (sel instanceof ValOpt) o.put("value", ((ValOpt) sel).value);
                 } else {
@@ -560,9 +567,10 @@ public class ShellCommandActivity extends AppCompatActivity {
     /* ---------- 小工具 ---------- */
 
     private ArrayAdapter<Object> adapter(Object... items) {
+        // 与设备编辑页同一套 Spinner 皮肤：收起玻璃胶囊 13sp 墨色，展开白底列表
         ArrayAdapter<Object> a = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, items);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                R.layout.item_spinner_glass, items);
+        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
         return a;
     }
 
