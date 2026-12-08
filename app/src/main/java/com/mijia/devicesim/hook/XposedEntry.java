@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 10:34:01 +08:00
+ * Last Modified At: 2026-12-08 16:37:50 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -47,6 +47,12 @@ public class XposedEntry implements IXposedHookLoadPackage {
 
         if (Consts.MODULE_PACKAGE.equals(lpparam.packageName)) {
             hookSelf();
+            return;
+        }
+        // v469：万能遥控进程——只挂红外发射口，把按键波形抄给「生成红外shell命令」页。
+        // 和米家/小爱两条链路完全独立，只勾万能遥控也能单独工作。
+        if (Consts.IR_REMOTE_PACKAGE.equals(lpparam.packageName)) {
+            IrCaptureHook.install(lpparam);
             return;
         }
         // 手机小爱：只挂系统 TextView.setText，拿用户说的话 -> 口令表 -> HA。

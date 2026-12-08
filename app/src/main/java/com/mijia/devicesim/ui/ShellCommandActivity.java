@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 15:38:06 +08:00
+ * Last Modified At: 2026-12-08 16:47:32 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -160,7 +160,7 @@ public class ShellCommandActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         b = ActivityShellCommandBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
-        setTitle("生成 Shell 命令");
+        setTitle("生成米家Shell命令");
 
         b.spMode.setAdapter(modeAdapter());
         b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));

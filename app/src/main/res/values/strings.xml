@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-27 09:44:05 +08:00
+  Last Modified At: 2026-12-08 16:47:32 +08:00
 -->
 <resources>
 
@@ -14,7 +14,8 @@
     <!-- 推荐作用域（LSPosed 通过 AndroidManifest 的 xposedscope meta-data 读取并自动勾选）：
          1) 米家：注入入口，插件/工具子进程也要进，否则控制面板读不到假设备；
          2) 本模块自己：界面进程靠「自挂探针」判断框架是否真的启用；
-         3) 主小爱：v185 起有 XiaoaiTextHook，不勾它语音口令整条链路不生效。
+         3) 主小爱：v185 起有 XiaoaiTextHook，不勾它语音口令整条链路不生效；
+         4) 万能遥控：v469 红外抓码，勾了才能在「生成红外Shell命令」页看到抓到的波形。
          只列真机上确实存在的 com.miui.voiceassist；其余语音包名变体
          （voiceassistProxy / com.xiaomi.voiceassistant / mibrain.speech）由
          XposedEntry 遍历 Consts.VOICE_PACKAGES 兜底匹配，用户手动勾了照样生效，
@@ -23,6 +24,7 @@
         <item>com.xiaomi.smarthome</item>
         <item>com.mijia.devicesim</item>
         <item>com.miui.voiceassist</item>
+        <item>com.duokan.phone.remotecontroller</item>
     </string-array>
 
     <string name="title_edit_device">编辑模拟设备</string>

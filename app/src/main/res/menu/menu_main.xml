@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 14:32:36 +08:00
+  Last Modified At: 2026-12-08 16:47:32 +08:00
 -->
 <!--
   v342：按用户要求恢复 v334 之前更早的样式——⋮ 直接弹出系统菜单列表，逐行排列。
@@ -15,7 +15,10 @@
         android:title="语音指令表" />
     <item
         android:id="@+id/menu_shell_command"
-        android:title="生成 Shell 命令" />
+        android:title="生成米家Shell命令" />
+    <item
+        android:id="@+id/menu_ir_shell_command"
+        android:title="生成红外Shell命令" />
     <item
         android:id="@+id/menu_health"
         android:title="体检与调试" />
