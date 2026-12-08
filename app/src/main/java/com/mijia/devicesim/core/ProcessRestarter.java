@@ -6,7 +6,7 @@
 package com.mijia.devicesim.core;
 
 /**
- * 一键重启作用域内的宿主进程（root）：米家、小爱同学、万能遥控。
+ * 一键重启作用域内的宿主进程（root）。
  *
  * <p>LSPosed 改了作用域、或刚装完新版本后，宿主必须完全退出再进才会重新注入。
  * 以往只能在 LSPosed 里手动「强制停止」再开，这里把它做成一键：
@@ -59,7 +59,7 @@ public final class ProcessRestarter {
     private static final String DONE = "__DS_RESTART_DONE__";
 
     /**
-     * 重启作用域内的全部宿主（米家 / 小爱 / 万能遥控）。调用方应放到后台线程，本方法会阻塞几秒。
+     * 重启作用域。调用方应放到后台线程，本方法会阻塞几秒。
      */
     public static Result restartAll() {
         String su = findSu();
@@ -98,8 +98,7 @@ public final class ProcessRestarter {
                 if (detail.length() > 200) detail = detail.substring(detail.length() - 200);
                 return Result.fail("重启命令未执行完成。" + (detail.isEmpty() ? "" : "\n" + detail));
             }
-            return Result.success("已强制停止作用域内的应用（米家 / 小爱同学 / 万能遥控）。"
-                    + "下次打开它们时才加载新 Hook，不会自动弹窗。");
+            return Result.success("已重启作用域。下次打开应用时才加载新 Hook，不会自动弹窗。");
         } catch (Throwable t) {
             return Result.fail("执行失败：" + t);
         } finally {
@@ -112,6 +111,7 @@ public final class ProcessRestarter {
 
     /**
      * 要杀的进程：作用域里的全部宿主——米家、小爱各可能包名、万能遥控（v470 起抓红外码的是它）。
+     * 提示文案里不点具体应用名：作用域随时会扩，文案跟着列容易过期。
      * 不存在的包 force-stop 只是报错，无害。模块自身不在此列：重启界面进程等于自杀。
      */
     private static String[] allPackages() {

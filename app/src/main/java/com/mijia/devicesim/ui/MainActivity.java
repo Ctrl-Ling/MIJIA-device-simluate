@@ -807,7 +807,7 @@ public class MainActivity extends AppCompatActivity {
                 awaitHaSyncResult(syncResult);
             } else {
                 syncResult.setText("投递失败：模块 Provider 不可达，"
-                        + "请确认模块已在 LSPosed 启用作用域并重启米家");
+                        + "请确认模块已在 LSPosed 启用作用域并重启作用域");
                 syncResult.setTextColor(0xFFC62828);
             }
         });
@@ -1360,7 +1360,7 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     loadAndRefresh();
-                    toast("已恢复上一版（" + n + " 台），重启米家后生效");
+                    toast("已恢复上一版（" + n + " 台），重启作用域后生效");
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
@@ -1470,7 +1470,7 @@ public class MainActivity extends AppCompatActivity {
                 ProcessRestarter.Result r = ProcessRestarter.restartAll();
                 runOnUiThread(() -> {
                     toast(r.ok
-                            ? "已自动重启，下次打开米家/小爱即加载新版本"
+                            ? "已自动重启作用域，下次打开即加载新版本"
                             : "自动重启未完成：" + r.message);
                     if (r.ok) markRestarted();
                 });
@@ -1484,8 +1484,8 @@ public class MainActivity extends AppCompatActivity {
     private void confirmRestartApps() {
         new AlertDialog.Builder(this)
                 .setTitle("重启作用域")
-                .setMessage("会强制停止作用域内的全部宿主进程——米家、小爱同学（含各语音进程）、"
-                        + "万能遥控。不会自动打开任何应用；下次你打开它们时才加载新 Hook。\n\n"
+                .setMessage("会强制停止作用域内的全部宿主进程。不会自动打开任何应用；"
+                        + "下次你打开它们时才加载新 Hook。\n\n"
                         + "用于 LSPosed 改作用域、装新版本后让 Hook 生效；"
                         + "当前未保存的编辑不会丢失。\n\n"
                         + "需要本模块已获得 root 授权。继续？")
@@ -2056,8 +2056,8 @@ public class MainActivity extends AppCompatActivity {
         final boolean changed = r.added > 0 || r.replaced > 0;
         msg.append("\n全局设置（HA 令牌、开关）保持当前值不变。");
         if (changed) {
-            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启米家和小爱让配置立即生效"
-                    + "（下次打开米家即可，不会自动弹窗）；无权限则只导入，需你手动重启米家。");
+            msg.append("\n\n导入后会自动检测 root 权限：有权限则自动重启作用域让配置立即生效"
+                    + "（下次打开应用即可，不会自动弹窗）；无权限则只导入，需你手动重启作用域内的应用。");
         }
         new AlertDialog.Builder(this)
                 .setTitle("增量导入配置")
@@ -2091,16 +2091,16 @@ public class MainActivity extends AppCompatActivity {
             final ProcessRestarter.Result root = ProcessRestarter.hasRoot();
             if (!root.ok) {
                 runOnUiThread(() -> toast("配置已导入，但当前没有 root 权限，无法自动重启。"
-                        + "请手动重启米家（彻底杀掉米家进程后重开）让新配置生效。"
+                        + "请手动重启作用域内的应用（彻底杀掉进程后重开）让新配置生效。"
                         + "原因：" + root.message));
                 return;
             }
-            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启米家和小爱…"));
+            runOnUiThread(() -> toast("检测到 root 权限，正在自动重启作用域…"));
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> toast(r.ok
-                    ? "已重启，下次打开米家即加载新配置"
+                    ? "已重启作用域，下次打开即加载新配置"
                     : "配置已保存，但自动重启未完成：" + r.message
-                            + " 请手动重启米家"));
+                            + " 请手动重启作用域内的应用"));
         }, "restart-after-import").start();
     }
 
@@ -2184,7 +2184,7 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "「" + from + "」的 " + cnt + " 台已改到「" + to + "」，重启米家后生效"
+                    toast(ok ? "「" + from + "」的 " + cnt + " 台已改到「" + to + "」，重启作用域后生效"
                             : "保存失败，房间名没有改");
                 })
                 .setNegativeButton(R.string.action_cancel, null)
@@ -2261,7 +2261,7 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已把 " + list.size() + " 台改到「" + room + "」，重启米家后生效"
+                    toast(ok ? "已把 " + list.size() + " 台改到「" + room + "」，重启作用域后生效"
                             : "保存失败，房间没有改（检查存储权限）");
                     exitSelection();
                 })
@@ -2286,7 +2286,7 @@ public class MainActivity extends AppCompatActivity {
             lastUndo = undo;
             showUndoBar();
         }
-        toast(ok ? "已" + (on ? "启用" : "停用") + " " + list.size() + " 台，重启米家后生效"
+        toast(ok ? "已" + (on ? "启用" : "停用") + " " + list.size() + " 台，重启作用域后生效"
                 : "保存失败，启用状态没有改");
         exitSelection();
     }
@@ -2370,7 +2370,7 @@ public class MainActivity extends AppCompatActivity {
                         lastUndo = undo;
                         showUndoBar();
                     }
-                    toast(ok ? "已删除 " + undo.removed.size() + " 台，重启米家后生效"
+                    toast(ok ? "已删除 " + undo.removed.size() + " 台，重启作用域后生效"
                             : "保存失败，设备没有删（配置通道不可用）");
                     exitSelection();
                 })
@@ -2427,7 +2427,7 @@ public class MainActivity extends AppCompatActivity {
             toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
                     + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「生成语音指令表 → 只补齐缺失口令」重生成一次。");
         } else {
-            toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启米家后生效"
+            toast(ok ? "已撤销「" + u.label + "」（" + n + " 处改动），重启作用域后生效"
                     : "撤销没写进配置：存储读不到，改动会在重启后丢失");
         }
     }
