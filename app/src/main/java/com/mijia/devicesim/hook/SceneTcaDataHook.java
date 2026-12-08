@@ -155,10 +155,15 @@ public final class SceneTcaDataHook {
 
     /** 诊断行：只进调用流水和 Xposed 日志，不影响任何返回值。带进程名，才能分清哪个进程走的。*/
     private static void probe(String did, String model, String key, Object input, Object output, String note) {
-        String line = "TCA-PROBE " + HookReport.process() + " | " + key
-                + " did=" + did + " model=" + model
-                + " in=" + input + " out=" + output + " | " + note;
-        Log.d(line);
+        // v480：探针是诊断旁路，不能反客为主。
+        // ① Xposed 日志只在详细模式打——TCA 页一次渲染几十条 probe，每条都写盘；
+        // ② 调用流水同 (key,did) 1 秒只留一条，避免每条都触发一次跨进程合并落盘。
+        if (Log.verboseEnabled()) {
+            Log.d("TCA-PROBE " + HookReport.process() + " | " + key
+                    + " did=" + did + " model=" + model
+                    + " in=" + input + " out=" + output + " | " + note);
+        }
+        if (probeDedup(key, did)) return;
         try {
             Context ctx = context();
             if (ctx == null) return;
@@ -166,6 +171,22 @@ public final class SceneTcaDataHook {
                     "[probe " + HookReport.process() + "] " + note);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 探针流水的降采样表：key = did|挂点名，value = 上次记录时间。*/
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> sProbeLast =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long PROBE_DEDUP_MS = 1000L;
+
+    /** true = 这条 probe 刚记过，跳过。超过 256 个键就整表清掉，防设备多时无限增长。*/
+    private static boolean probeDedup(String key, String did) {
+        String k = (did == null ? "" : did) + "|" + (key == null ? "" : key);
+        long now = System.currentTimeMillis();
+        Long last = sProbeLast.get(k);
+        if (last != null && now - last < PROBE_DEDUP_MS) return true;
+        if (sProbeLast.size() > 256) sProbeLast.clear();
+        sProbeLast.put(k, now);
+        return false;
     }
 
     /* ---------- 0. 生效点 + 诊断：同一个挂点，before 接管、after 留证据 ---------- */
@@ -323,17 +344,24 @@ public final class SceneTcaDataHook {
         List<String> out = new ArrayList<>();
         if (asked == null || asked.isEmpty()) return out;
         List<SimDevice> known = enabledDevices();
+        Set<String> seen = new HashSet<>();
         for (String m : asked) {
             if (m == null || m.isEmpty()) continue;
             for (SimDevice d : known) {
-                if (m.equals(d.model) && !out.contains(m)) {
-                    out.add(m);
+                if (m.equals(d.model)) {
+                    // v480：原实现用 out.contains 去重，asked 多时是 O(n²)；Set 记一下即可
+                    if (seen.add(m)) out.add(m);
                     break;
                 }
             }
         }
         return out;
     }
+
+    /** v480：补数据读空的退避时间戳。配置真为空时，TCA 页每个挂点都会问一次，
+     *  每次都跨进程读太亏；1 秒内不再重复打 Provider，读到东西就清零。*/
+    private static volatile long sBackupMissMs;
+    private static final long BACKUP_MISS_BACKOFF_MS = 1000L;
 
     /**
      * 本进程认得出的启用设备。
@@ -349,12 +377,15 @@ public final class SceneTcaDataHook {
         if (!list.isEmpty()) return list;
         Context ctx = context();
         if (ctx == null) return list;
+        long now = System.currentTimeMillis();
+        if (sBackupMissMs > 0 && now - sBackupMissMs < BACKUP_MISS_BACKOFF_MS) return list;
         try {
             String json = ConfigChannel.readConfig(ctx);
             SimConfig raw = SimConfig.parse(json);
             if (raw != null) {
                 List<SimDevice> backup = raw.enabledDevices();
                 if (!backup.isEmpty()) {
+                    sBackupMissMs = 0;
                     Log.d("TCA 补数据：本进程配置为空，已从 Provider 现读 " + backup.size() + " 台");
                     return backup;
                 }
@@ -362,6 +393,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.v("TCA 补数据：现读配置失败 " + HookUtil.shortMsg(t));
         }
+        sBackupMissMs = now;
         return list;
     }
 

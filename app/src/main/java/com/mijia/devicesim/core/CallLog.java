@@ -130,7 +130,11 @@ public final class CallLog {
             sEntries.addFirst(e);
             while (sEntries.size() > CAP) sEntries.removeLast();
         }
-        Log.v(op + " " + did + " " + key + " in=" + e.input + " out=" + e.output + " " + costMs + "ms");
+        // v480：详细日志关闭时不再拼这一长串。热路径上每条注入都会走到这里，
+        // 参数先拼好再交给 Log.v 判断，等于白造一个 StringBuilder。
+        if (Log.verboseEnabled()) {
+            Log.v(op + " " + did + " " + key + " in=" + e.input + " out=" + e.output + " " + costMs + "ms");
+        }
         return e;
     }
 

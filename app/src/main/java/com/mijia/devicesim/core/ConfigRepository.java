@@ -229,6 +229,9 @@ public final class ConfigRepository {
         if (ctx == null || config == null) return false;
         config.version = SimConfig.CURRENT_VERSION;
         config.updatedAt = System.currentTimeMillis();
+        // v480：结构可能被原地改过（批量启停、改房间），显式让启用列表缓存失效；
+        // 即使某处漏掉 updatedAt 也会因为 stamp 变化重算，这里是双保险。
+        config.invalidateEnabledCache();
         String json = config.toJsonString();
         backupPrevious(ctx, json);
         boolean ok = ConfigChannel.writeConfig(ctx, json);
