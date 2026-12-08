@@ -94,11 +94,34 @@ public final class ConfigRepository {
         notifyListeners();
     }
 
-    /** 上一版配置的影子文件：每次成功保存前把旧内容留在私有目录，供「恢复上一版」用。*/
+    /** 老版本单文件备份名，新版本仍认它（老用户第一次升级时不会「没有上一版」）。*/
     public static final String BACKUP_FILE = "devices.bak.json";
 
-    private static java.io.File backupFile(Context ctx) {
+    /** v472 起保留 3 代：改错一轮能退一版，改错两三轮也还能捞回来。*/
+    public static final int BACKUP_GENERATIONS = 3;
+
+    private static java.io.File backupFile(Context ctx, int gen) {
+        String name = gen <= 1 ? "devices.bak.1.json" : "devices.bak." + gen + ".json";
+        return new java.io.File(ctx.getFilesDir(), name);
+    }
+
+    private static java.io.File legacyBackupFile(Context ctx) {
         return new java.io.File(ctx.getFilesDir(), BACKUP_FILE);
+    }
+
+    /** 现有备份，从新到旧；新格式一个都没有时退回老的单文件。*/
+    public static java.util.List<java.io.File> backupFiles(Context ctx) {
+        java.util.List<java.io.File> out = new java.util.ArrayList<>();
+        if (ctx == null) return out;
+        for (int g = 1; g <= BACKUP_GENERATIONS; g++) {
+            java.io.File f = backupFile(ctx, g);
+            if (f.isFile() && f.length() > 0) out.add(f);
+        }
+        if (out.isEmpty()) {
+            java.io.File legacy = legacyBackupFile(ctx);
+            if (legacy.isFile() && legacy.length() > 0) out.add(legacy);
+        }
+        return out;
     }
 
     /**
@@ -111,35 +134,65 @@ public final class ConfigRepository {
             ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(ctx);
             if (!p.loaded() || p.json == null || p.json.trim().isEmpty()) return;
             if (p.json.trim().equals(next.trim())) return;
-            java.io.File f = backupFile(ctx);
-            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
-            try {
-                fo.write(p.json.getBytes("UTF-8"));
-            } finally {
-                fo.close();
-            }
+            rotateThenWrite(ctx, p.json);
         } catch (Throwable t) {
             Log.w("备份上一版配置失败: " + t);
         }
     }
 
+    /** 把当前内容写进第 1 代，旧的往后挪：.1→.2、.2→.3、.3 丢掉。*/
+    private static void rotateThenWrite(Context ctx, String json) throws java.io.IOException {
+        // 老的单文件视作比 .1 更旧的一版，先并进 .2（.2 已有就直接丢）
+        java.io.File legacy = legacyBackupFile(ctx);
+        if (legacy.isFile()) {
+            java.io.File g2 = backupFile(ctx, 2);
+            if (g2.isFile() || !legacy.renameTo(g2)) legacy.delete();
+        }
+        backupFile(ctx, BACKUP_GENERATIONS).delete();
+        for (int g = BACKUP_GENERATIONS - 1; g >= 1; g--) {
+            java.io.File from = backupFile(ctx, g);
+            if (!from.isFile()) continue;
+            java.io.File to = backupFile(ctx, g + 1);
+            if (!from.renameTo(to)) {
+                // 改名失败（少见）：直接读出来覆盖写，别让轮转把备份弄丢
+                try {
+                    java.nio.file.Files.copy(from.toPath(), to.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (Throwable t) {
+                    Log.w("备份轮转失败: " + t);
+                }
+            }
+        }
+        java.io.FileOutputStream fo = new java.io.FileOutputStream(backupFile(ctx, 1));
+        try {
+            fo.write(json.getBytes("UTF-8"));
+        } finally {
+            fo.close();
+        }
+    }
+
     /** 有没有可恢复的上一版（界面用来置灰菜单）。*/
     public static boolean hasBackup(Context ctx) {
-        if (ctx == null) return false;
-        java.io.File f = backupFile(ctx);
-        return f.isFile() && f.length() > 0;
+        return !backupFiles(ctx).isEmpty();
     }
 
     public static long backupTime(Context ctx) {
-        if (ctx == null) return 0L;
-        return backupFile(ctx).lastModified();
+        java.util.List<java.io.File> files = backupFiles(ctx);
+        return files.isEmpty() ? 0L : files.get(0).lastModified();
     }
 
-    /** 恢复上一版：把影子文件写回配置通道，并让本进程立刻读到。返回设备数，-1 表示失败。*/
+    /** 恢复最新一版。*/
     public static int restoreBackup(Context ctx) {
-        if (ctx == null) return -1;
+        java.util.List<java.io.File> files = backupFiles(ctx);
+        if (files.isEmpty()) return -1;
+        return restoreBackupFile(ctx, files.get(0));
+    }
+
+    /** 恢复指定那一版：写回配置通道，并让本进程立刻读到。返回设备数，-1 表示失败。
+     *  恢复前先把当前配置留成新的一版，所以「恢复」这一步本身也能再撤回来。*/
+    public static int restoreBackupFile(Context ctx, java.io.File f) {
+        if (ctx == null || f == null) return -1;
         try {
-            java.io.File f = backupFile(ctx);
             if (!f.isFile() || f.length() == 0) return -1;
             byte[] buf = new byte[(int) f.length()];
             java.io.FileInputStream in = new java.io.FileInputStream(f);
@@ -156,6 +209,7 @@ public final class ConfigRepository {
             String json = new String(buf, "UTF-8");
             SimConfig parsed = SimConfig.parse(json);
             if (parsed == null) return -1;
+            backupPrevious(ctx, parsed.toJsonString());
             if (!ConfigChannel.writeConfig(ctx, parsed.toJsonString())) return -1;
             synchronized (LOCK) {
                 sConfig = parsed;

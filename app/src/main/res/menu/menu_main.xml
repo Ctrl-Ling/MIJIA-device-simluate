@@ -26,9 +26,6 @@
         android:id="@+id/menu_ha_settings"
         android:title="HA 连接设置" />
     <item
-        android:id="@+id/menu_ha_sync"
-        android:title="同步 HA 设备状态" />
-    <item
         android:id="@+id/menu_more_switches"
         android:title="@string/action_more_switches" />
     <item
@@ -43,12 +40,6 @@
     <item
         android:id="@+id/menu_export_config"
         android:title="@string/action_export" />
-    <item
-        android:id="@+id/menu_import_clipboard"
-        android:title="剪贴板导入" />
-    <item
-        android:id="@+id/menu_export_clipboard"
-        android:title="剪贴板导出" />
     <item
         android:id="@+id/menu_usage_about"
         android:title="使用说明与关于" />

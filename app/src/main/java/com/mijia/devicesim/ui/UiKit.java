@@ -1,8 +1,14 @@
 package com.mijia.devicesim.ui;
 
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.Toasts;
 
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.DrawableCompat;
@@ -53,5 +59,37 @@ public final class UiKit {
             DrawableCompat.setTint(d, 0xFFFFFFFF);
         }
         v.setCompoundDrawablesWithIntrinsicBounds(null, null, d, null);
+    }
+
+    /** Spinner 皮肤：收起玻璃胶囊 13sp 墨色，展开白底列表（设备编辑页与两个命令页共用）。*/
+    public static ArrayAdapter<Object> spinnerAdapter(Context ctx, Object... items) {
+        ArrayAdapter<Object> a = new ArrayAdapter<>(ctx, R.layout.item_spinner_glass, items);
+        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
+        return a;
+    }
+
+    /**
+     * 复制到剪贴板。
+     *
+     * @param emptyMsg  内容为空时的提示
+     * @param clipLabel 剪贴板条目标签
+     * @param okMsg     复制成功后的提示
+     * @return 是否真的写进了剪贴板
+     */
+    public static boolean copy(Activity act, String text, String emptyMsg,
+                               String clipLabel, String okMsg) {
+        if (text == null || text.trim().isEmpty()) {
+            Toasts.show(act, emptyMsg);
+            return false;
+        }
+        try {
+            ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(clipLabel, text));
+            Toasts.show(act, okMsg);
+            return true;
+        } catch (Throwable t) {
+            Toasts.show(act, "复制失败：" + t);
+            return false;
+        }
     }
 }

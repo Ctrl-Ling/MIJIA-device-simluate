@@ -1366,21 +1366,36 @@ public class MainActivity extends AppCompatActivity {
      * 这里把那份写回去。做的是整表回滚，所以要先把设备数报清楚再确认。
      */
     private void restorePreviousConfig() {
-        if (!com.mijia.devicesim.core.ConfigRepository.hasBackup(this)) {
+        final int now = cfg == null ? 0 : cfg.devices.size();
+        // v472：备份从 1 代改成 3 代，先让用户挑退回到哪一版
+        final java.util.List<java.io.File> files =
+                com.mijia.devicesim.core.ConfigRepository.backupFiles(this);
+        if (files.isEmpty()) {
             toast("还没有上一版：改过设备并保存一次之后就会留一份");
             return;
         }
-        long when = com.mijia.devicesim.core.ConfigRepository.backupTime(this);
-        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
-                .format(new java.util.Date(when));
-        int now = cfg == null ? 0 : cfg.devices.size();
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT);
+        String[] labels = new String[files.size()];
+        for (int i = 0; i < files.size(); i++) {
+            java.io.File f = files.get(i);
+            labels[i] = (i == 0 ? "最新一版" : "更早一版") + " · "
+                    + fmt.format(new java.util.Date(f.lastModified()))
+                    + " · " + Math.max(1, (int) (f.length() / 1024)) + " KB";
+        }
         new AlertDialog.Builder(this)
-                .setTitle("恢复上一版配置")
-                .setMessage("上一版备份于 " + time + "。\n\n"
-                        + "恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
+                .setTitle("恢复哪一版配置")
+                .setItems(labels, (d, which) -> confirmRestore(files.get(which), now))
+                .show();
+    }
+
+    private void confirmRestore(final java.io.File file, int now) {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复这版配置")
+                .setMessage("恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
                         + "当前这版会先被存成新的上一版，需要时还能再恢复回来。")
                 .setPositiveButton("恢复", (d, w) -> {
-                    int n = com.mijia.devicesim.core.ConfigRepository.restoreBackup(this);
+                    int n = com.mijia.devicesim.core.ConfigRepository.restoreBackupFile(this, file);
                     if (n < 0) {
                         toast("恢复失败：读不到备份或配置通道不可用");
                         return;
@@ -1424,10 +1439,6 @@ public class MainActivity extends AppCompatActivity {
             showHaSettings();
             return true;
         }
-        if (id == R.id.menu_ha_sync) {
-            syncHaNow();
-            return true;
-        }
         if (id == R.id.menu_more_switches) {
             showMoreSwitches();
             return true;
@@ -1437,7 +1448,14 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.menu_import_config) {
-            importLauncher.launch("application/json");
+            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
+            new AlertDialog.Builder(this)
+                    .setTitle("从哪里导入")
+                    .setItems(new String[]{"从文件", "从剪贴板"}, (d, which) -> {
+                        if (which == 0) importLauncher.launch("application/json");
+                        else importFromClipboard();
+                    })
+                    .show();
             return true;
         }
         if (id == R.id.menu_restore_previous) {
@@ -1445,19 +1463,23 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.menu_export_config) {
-            askRedaction(redact -> {
-                exportRedacted = redact;
-                exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
-                        + (redact ? "-shared" : "-backup") + ".json");
-            });
-            return true;
-        }
-        if (id == R.id.menu_import_clipboard) {
-            importFromClipboard();
-            return true;
-        }
-        if (id == R.id.menu_export_clipboard) {
-            exportToClipboard();
+            new AlertDialog.Builder(this)
+                    .setTitle("导出到哪里")
+                    .setItems(new String[]{
+                            "保存到文件 · 脱敏（分享用）",
+                            "保存到文件 · 完整（自己备份）",
+                            "复制到剪贴板 · 脱敏",
+                            "复制到剪贴板 · 完整"}, (d, which) -> {
+                        boolean redact = which < 2 ? which == 0 : which == 2;
+                        exportRedacted = redact;
+                        if (which < 2) {
+                            exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
+                                    + (redact ? "-shared" : "-backup") + ".json");
+                        } else {
+                            copyConfig(redact);
+                        }
+                    })
+                    .show();
             return true;
         }
         if (id == R.id.menu_usage_about) {
@@ -1645,6 +1667,8 @@ public class MainActivity extends AppCompatActivity {
      */
     private void doImport(Uri uri) {
         if (uri == null) return;
+        // 上一次导入没走完就取消时可能留着待还原的附属数据，别串到这一次
+        pendingExtras = null;
         String text = UiBackend.readText(this, uri);
         ClipCandidate c = text == null ? null : recognizeClipboard(text);
         if (c == null || c.kind == ClipCandidate.NONE) {
@@ -1671,14 +1695,15 @@ public class MainActivity extends AppCompatActivity {
 
     private void doExport(Uri uri) {
         if (uri == null) return;
-        String json = UiBackend.config().toJsonString();
-        if (exportRedacted) json = HealthCheck.redactConfig(json);
+        String json = exportJson(exportRedacted);
         boolean ok = UiBackend.writeText(this, uri, json);
         toast(getString(ok ? R.string.msg_exported : R.string.msg_export_failed)
                 + (exportRedacted ? "（令牌已脱敏，分享用）" : "（完整备份）"));
     }
 
     private boolean exportRedacted = true;
+    /** 待还原的附属数据，由 actOnCandidate 从导入的 JSON 里拿出来，applyMerge 落地后消费。*/
+    private JSONObject pendingExtras;
 
     /** 导出前问一句：脱敏（发给别人求助）/ 完整（自己留底）。默认脱敏，避免令牌泄露。*/
     private void askRedaction(java.util.function.Consumer<Boolean> then) {
@@ -1703,6 +1728,8 @@ public class MainActivity extends AppCompatActivity {
         String mapJson;
         String configRaw;
         String raw;
+        /** 完整备份里带的附属数据（语音指令表 / 房间 / 真设备绑定）；老备份没有这个键。*/
+        JSONObject extras;
     }
 
     private String readClipboardText() {
@@ -1753,6 +1780,7 @@ public class MainActivity extends AppCompatActivity {
                         c.kind = ClipCandidate.CONFIG;
                         c.config = parsed;
                         c.configRaw = json;
+                        c.extras = o.optJSONObject("extras");
                     }
                 } else if (o.has("did") && o.has("model")) {
                     c.kind = ClipCandidate.DEVICE;
@@ -1781,24 +1809,22 @@ public class MainActivity extends AppCompatActivity {
         return c;
     }
 
-    private void exportToClipboard() {
+    /** 直接复制到剪贴板：脱敏与否由调用方定（菜单里已经问过一遍，不再二次弹窗）。*/
+    private void copyConfig(boolean redact) {
         if (cfg == null) return;
-        askRedaction(redact -> {
-            try {
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm == null) {
-                    toast("复制失败：拿不到剪贴板");
-                    return;
-                }
-                String json = UiBackend.config().toJsonString();
-                if (redact) json = HealthCheck.redactConfig(json);
-                cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
-                toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
-                        + (redact ? "令牌已脱敏" : "完整备份") + "）");
-            } catch (Throwable t) {
-                toast("复制失败：" + t.getMessage());
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) {
+                toast("复制失败：拿不到剪贴板");
+                return;
             }
-        });
+            String json = exportJson(redact);
+            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
+            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
+                    + (redact ? "令牌已脱敏" : "完整备份") + "）");
+        } catch (Throwable t) {
+            toast("复制失败：" + t.getMessage());
+        }
     }
 
     /** 剪贴板导入：认出什么就直接按对应方式处理，省得用户先存文件。 */
@@ -1818,6 +1844,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void actOnCandidate(ClipCandidate c) {
         if (c.kind == ClipCandidate.CONFIG) {
+            pendingExtras = c.extras;
             confirmImport(c.config, HealthCheck.isRedacted(c.configRaw == null ? "" : c.configRaw));
         } else if (c.kind == ClipCandidate.DEVICE) {
             final SimDevice d = c.device;
@@ -1985,6 +2012,69 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /** 增量导入确认框：把新增/覆盖/跳过数量摆出来，用户确认后才落库。 */
+    /**
+     * 导出成整份 JSON。完整备份把语音指令表 / 房间 / 真设备绑定一起塞进 {@code extras}，
+     * 换机时一个文件就够；脱敏版（给别人看）不带 realdevs —— 那里面是真设备的 token。
+     * 老版本读到不认识的 extras 会直接忽略，所以格式是向后兼容的。
+     */
+    private String exportJson(boolean redact) {
+        JSONObject root;
+        try {
+            root = UiBackend.config().toJson();
+        } catch (Throwable t) {
+            return "{}";
+        }
+        JSONObject extras = bundleExtras(redact);
+        if (extras != null) {
+            try {
+                root.put("extras", extras);
+            } catch (Throwable ignored) {
+            }
+        }
+        String json;
+        try {
+            json = root.toString(2);
+        } catch (Throwable t) {
+            json = "{}";
+        }
+        return redact ? HealthCheck.redactConfig(json) : json;
+    }
+
+    private JSONObject bundleExtras(boolean redact) {
+        JSONObject ex = new JSONObject();
+        putExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
+        putExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
+        if (!redact) putExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
+        return ex.length() > 0 ? ex : null;
+    }
+
+    private void putExtra(JSONObject ex, String key, String getMethod) {
+        String payload = ConfigChannel.providerGet(this, getMethod, null);
+        if (payload == null || payload.trim().isEmpty() || "[]".equals(payload.trim())) return;
+        try {
+            ex.put(key, payload);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 导入完设备后还原附属数据；失败只提示不阻断（设备已经落地了）。*/
+    private void applyExtras() {
+        JSONObject ex = pendingExtras;
+        pendingExtras = null;
+        if (ex == null) return;
+        int n = 0;
+        n += restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
+        n += restoreExtra(ex, "rooms", Consts.CALL_PUT_ROOMS);
+        n += restoreExtra(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
+        if (n > 0) toast("同时替换了 " + n + " 份附属数据（语音指令表 / 房间 / 真设备绑定）");
+    }
+
+    private int restoreExtra(JSONObject ex, String key, String putMethod) {
+        String payload = ex.optString(key, "");
+        if (payload == null || payload.trim().isEmpty()) return 0;
+        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
+    }
+
     private void applyMerge(final MergeResult r, boolean redacted) {
         if (r == null || r.config == null) {
             toast(getString(R.string.msg_import_failed));
@@ -2015,6 +2105,7 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.action_import, (d, w) -> {
                     scrubRedactedTokens(r.config);
                     if (UiBackend.save(this, r.config)) {
+                        applyExtras();
                         loadAndRefresh();
                         toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced
                                 + " / 跳过 " + r.unchanged);
