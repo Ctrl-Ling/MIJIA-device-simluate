@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-02 19:35:13 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -122,8 +122,13 @@ public final class BleConnectStub {
                 "isBleConnectedByDid", "checkConnect", "getDeviceConnectState",
                 "isDeviceOnline", "getDeviceState", "getConnected", "connected"
         };
+        // 这批名字是「猜」出来的：不同插件版本只有其中一两个存在，全没有也很正常
+        // （页面改问 doIsBleOrMeshGatewayConnected 之类）。所以按可选挂点处理 ——
+        // 命中照常 OK，本类一个都没有就记 SKIP，不再把体检刷成失败。
+        // 注意 nameRegex 必须保留：名字全不在时形状兜底要靠它把候选限制成空集，
+        // 否则 anyArgs 形状会把整个类的方法都挂上 FORCE_CONNECTED。
         for (String cls : new String[]{CL_CORE, CL_TINY}) {
-            n += HookSniper.hook(lpparam.classLoader, GROUP, cls, stateNames,
+            n += HookSniper.hookOptional(lpparam.classLoader, GROUP, cls, stateNames,
                     HookSniper.Shape.anyArgs(null), "force-connected", FORCE_CONNECTED);
         }
 

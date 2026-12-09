@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 20:02:02 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -69,11 +69,13 @@ public final class SceneValidationHook {
     }
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
-        int item = HookSniper.hook(lpparam.classLoader, GROUP, CL_ITEM_VALIDATOR,
+        // 两个目标都是插件 dex 承载的（_m_j.a38$OooO00o / _m_j.who）：主 dex 可能只有空壳。
+        // 用 hookDeferred：本次没命中记 SKIP，同名类再次加载时自动补挂。
+        int item = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_ITEM_VALIDATOR,
                 new String[]{M_ITEM_VALIDATE},
                 HookSniper.Shape.of("int", "Oooo000", "BleRssiRepository"),
                 "[oO0]{6,9}", ITEM_ZERO);
-        int who = HookSniper.hook(lpparam.classLoader, GROUP, CL_WHO,
+        int who = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_WHO,
                 new String[]{M_WHO},
                 HookSniper.Shape.of("ArrayList", "BleRssiRepository",
                         "List", "List", "List", "List", "Pair"),
@@ -81,7 +83,8 @@ public final class SceneValidationHook {
         if (item > 0 || who > 0) {
             HookReport.ok(GROUP, "install", "单条校验=" + item + "，汇总校验=" + who);
         } else {
-            HookReport.fail(GROUP, "install", "两个校验挂点都没命中（类/方法可能又改名）");
+            // 汇总行：各目标已经写了 SKIP 原因（等插件类加载后自动补挂）。
+            HookReport.skip(GROUP, "install", "主 dex 两个校验挂点都没命中；已登记插件类加载后重试");
         }
     }
 

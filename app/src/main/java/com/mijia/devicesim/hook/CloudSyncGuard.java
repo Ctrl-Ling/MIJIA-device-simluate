@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:29:55 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -53,7 +53,9 @@ public final class CloudSyncGuard {
                 HookSniper.Shape.of(null, "List"), "setDids", STRIP_SIMULATED);
         HookSniper.hook(loader, GROUP, CL_ROOM, new String[]{"setDids"},
                 HookSniper.Shape.of(null, "List"), "setDids", STRIP_SIMULATED);
-        HookSniper.hook(loader, GROUP, CL_HOME, new String[]{"setAllDids"},
+        // 11.10.703 的 Home 改成 mergeDids/mergeDefaultDids 增量合并，setAllDids 这个整份写口没了；
+        // 按可选挂点处理（真没了就不该刷体检红线），老版本里仍在的照样挂上。
+        HookSniper.hookOptional(loader, GROUP, CL_HOME, new String[]{"setAllDids"},
                 HookSniper.Shape.of(null, "List"), "setAllDids", STRIP_SIMULATED);
     }
 

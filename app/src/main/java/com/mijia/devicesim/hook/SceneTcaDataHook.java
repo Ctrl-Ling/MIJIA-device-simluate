@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 23:41:05 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -132,7 +132,10 @@ public final class SceneTcaDataHook {
         boolean models = HookSniper.hook(loader, GROUP, CL_MODEL_DAO, new String[]{M_MODEL_QUERY},
                 HookSniper.Shape.of(null, "ArrayList", "Continuation"), M_MODEL_QUERY, AFTER_MODELS) > 0;
 
-        boolean hif = HookSniper.hook(loader, GROUP, CL_OSF, new String[]{M_BUILD_HIF},
+        // 11.10.703：_m_j.osf 这个混淆名在主 dex 里被复用到无关的工具类上，
+        // 真正的详情构建在插件 dex 里 —— 用 hookDeferred：主 dex 不命中就记 SKIP，
+        // 并登记「同名类再次加载时重试」，插件类到了自动补挂。
+        boolean hif = HookSniper.hookDeferred(loader, GROUP, CL_OSF, new String[]{M_BUILD_HIF},
                 HookSniper.Shape.of(null, "String", "String", "JSONObject"), M_BUILD_HIF, BEFORE_HIF) > 0;
 
         // 623 的 OooOo00 上已经没有 OooOoo0/OooOoo（旧触发缓存与远端追踪），这两条挂点在
@@ -149,7 +152,9 @@ public final class SceneTcaDataHook {
             HookReport.ok(GROUP, "install", "过期=" + expire + "，型号=" + models + "，详情=" + hif
                     + "，动作=" + action);
         } else {
-            HookReport.fail(GROUP, "install", "挂点一个都没上");
+            // 这里只是汇总行；各条目标已经各自按「可选/插件延迟」写了自己的 SKIP 原因，
+            // 别再额外刷一条失败，把体检指向错误的方向。
+            HookReport.skip(GROUP, "install", "主 dex 一个都没命中；各目标已分别记 SKIP / 等插件加载后补挂");
         }
     }
 

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:27:27 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -75,7 +75,9 @@ public final class SpecPanelHook {
         // v362：新版米家（11.11.501）面板/卡片还有一条「直接读 DeviceStat 字段」的路，
         // 不经过 DeviceController。之前只挂控制器，详情页电源开关会读到造 Bean 时的旧值，
         // 表现为「卡片开了、详情页还是关」。这里补上同一个状态机的同步单属性读。
-        HookSniper.hook(loader, GROUP, CL_DEVICE_STAT, new String[]{"getPropertyValue"},
+        // 11.10.703 的 DeviceStat 已经是纯 Parcelable（只剩 describeContents/equals 之类），
+        // 这条读口不存在了 —— 按可选挂点处理，别再把它算成体检失败。
+        HookSniper.hookOptional(loader, GROUP, CL_DEVICE_STAT, new String[]{"getPropertyValue"},
                 HookSniper.Shape.of(null, "int", "int"),
                 "getPropertyValue", STAT_GET_PROPERTY_VALUE);
         HookSniper.hook(loader, GROUP, CL_CONTROLLER, new String[]{"subscribeProperty"},
