@@ -1,15 +1,12 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 19:03:21 +08:00
+ * Last Modified At: 2026-12-08 21:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
 import com.mijia.devicesim.core.Toasts;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -31,7 +28,6 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -39,6 +35,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -99,9 +96,17 @@ import java.util.Set;
  * <p>行的交互：点整行 = 进编辑；按住左边 ≡ = 拖拽排序；长按整行 = 复制/删除/重置状态；
  * 行尾开关 = 启用/停用这一台（停用不删数据，随时开回来）。
  */
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     private ActivityMainBinding b;
+    /** 底部浮条：四个 tab 页都住在同一个窗口里，切页只切可见性。*/
+    private BottomTabs tabs;
+    /** 设备库页：第一次切到「设备库」才建，之后常驻复用。*/
+    private DeviceLibraryPage libraryPage;
+    /** 语音指令表页：第一次切到「语音指令表」才建，之后常驻复用。*/
+    private VoiceRulesPage voicePage;
+    /** 进程被回收后重建时留下的 bundle：懒建页面时转交，「全部导入」中断提示靠它。*/
+    private Bundle savedState;
     private DeviceAdapter adapter;
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
@@ -157,11 +162,6 @@ public class MainActivity extends AppCompatActivity {
     private static boolean catalogChecked;
     /** 首页搜索词：只在 reload 时过滤，空串表示不过滤。*/
     private String filter = "";
-    /** 顶部三块（状态 / 设备库 / 总开关）是否还摆着；往下翻列表就收起，往上翻再放回来。*/
-    private boolean topExpanded = true;
-    /** 顶部三块的收/放过渡；正在跑时再触发会先取消旧的，别让两次动画互相抢高度。*/
-    private ValueAnimator topAnim;
-    private static final long TOP_ANIM_MS = 220;
 
     private final ActivityResultLauncher<Intent> editorLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
@@ -173,15 +173,56 @@ public class MainActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.GetContent(), this::doImport);
     private final ActivityResultLauncher<String> exportLauncher =
             registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), this::doExport);
+    // 设备库页的 spec 导入/导出：launcher 必须挂在 Activity 上，页面通过构造注入使用
+    private final ActivityResultLauncher<String> libraryImport =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null && libraryPage != null) libraryPage.doImportSpecs(uri);
+            });
+    private final ActivityResultLauncher<String> libraryExport =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("application/json"), uri -> {
+                if (uri != null && libraryPage != null) libraryPage.doExportSpecs(uri);
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        savedState = savedInstanceState;
         b = ActivityMainBinding.inflate(getLayoutInflater());
-        setContentView(b.getRoot());
 
+        // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
+        // 浮条先从根里摘出来，留在外层不跟着滑：四页共用同一条，滑动时它应该纹丝不动
+        final View dock = b.bottomTabs.getRoot();
+        final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
+        ((ViewGroup) dock.getParent()).removeView(dock);
+        TabSwipeLayout swipe = new TabSwipeLayout(this);
+        swipe.addView(b.getRoot(), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        swipe.setListener(new TabSwipeLayout.Listener() {
+            @Override
+            public void onSwipeLeft() {
+                if (tabs == null) return;
+                int next = tabs.currentTab() + 1;
+                if (next <= BottomTabs.TAB_MORE) onTabSelected(next);
+            }
+
+            @Override
+            public void onSwipeRight() {
+                if (tabs == null) return;
+                int prev = tabs.currentTab() - 1;
+                if (prev >= BottomTabs.TAB_DEVICES) onTabSelected(prev);
+            }
+        });
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(swipe, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        shell.addView(dock, dockLp);
+        setContentView(shell);
+
+        // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
+        tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
         bindListAndGestures();
         bindActions();
+        applyTabIntent(getIntent());
 
         restartAt = getPreferences(MODE_PRIVATE).getLong(KEY_RESTART_AT, 0L);
         loadAndRefresh();
@@ -189,8 +230,198 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 列表与顶部三块的两个手势：往下翻收起、贴顶后再往下拽拉回来。
-     * 两个监听都不拦截事件（返回 false），点击 / 长按 / 拖拽排序照常。
+     * 从别的 tab 页点「模拟设备 / 更多」回来时复用本实例：
+     * 只切页，不重建列表、不重跑初始化。
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyTabIntent(intent);
+    }
+
+    /** 读 EXTRA_TAB 落到对应页；没带就留在「模拟设备」。*/
+    private void applyTabIntent(Intent intent) {
+        int tab = intent == null ? BottomTabs.TAB_DEVICES
+                : intent.getIntExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_DEVICES);
+        showPage(tab, true);
+    }
+
+    /**
+     * 四个 tab 页之间切换。四页同窗，只切可见性：
+     * animate=true 时新页从侧边滑入、旧页反向退一小段并淡出（序号大 = 往左切）；
+     * 目标页第一次出现时懒创建，创建完直接显示，不做位移动画。
+     */
+    private void showPage(int tab, boolean animate) {
+        if (tabs == null) return;
+        final int t = clampTab(tab);
+        final int old = tabs.currentTab();
+        final View in = pageView(t);
+        if (in == null) return;
+        final View prev = pageViewOrNull(old);
+        if (t == old && in.getVisibility() == View.VISIBLE) {
+            // 已经停在这一页：不重建，只把底部高亮摆好
+            tabs.select(t);
+            if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
+            return;
+        }
+        // 先清掉其余页，避免来回切之后叠在下面抢事件
+        View[] all = {b.pageDevices, b.pageMore, b.pageLibrary, b.pageVoice};
+        for (View v : all) {
+            if (v == null || v == in) continue;
+            v.animate().cancel();
+            v.setVisibility(View.GONE);
+            v.setTranslationX(0f);
+            v.setAlpha(1f);
+        }
+        in.animate().cancel();
+        if (!animate || in.getWidth() <= 0) {
+            in.setVisibility(View.VISIBLE);
+            in.setTranslationX(0f);
+            in.setAlpha(1f);
+        } else {
+            final float w = in.getWidth();
+            final boolean forward = t > old;
+            in.setVisibility(View.VISIBLE);
+            in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
+            in.setAlpha(0f);
+            in.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(280L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+            if (prev != null && prev != in) {
+                prev.animate()
+                        .translationX(forward ? -w * 0.25f : w * 0.25f)
+                        .alpha(0f)
+                        .setDuration(200L)
+                        .withEndAction(() -> {
+                            prev.setVisibility(View.GONE);
+                            prev.setTranslationX(0f);
+                            prev.setAlpha(1f);
+                        })
+                        .start();
+            }
+        }
+        if (old == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onHidden();
+        tabs.select(t);
+        if (t == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
+        else if (old == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
+        if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
+        tabs.show();
+    }
+
+    private static int clampTab(int tab) {
+        if (tab < BottomTabs.TAB_DEVICES || tab > BottomTabs.TAB_MORE) return BottomTabs.TAB_DEVICES;
+        return tab;
+    }
+
+    /** 目标页的容器视图；设备库/语音首次访问时在这里懒创建。*/
+    private View pageView(int tab) {
+        switch (tab) {
+            case BottomTabs.TAB_LIBRARY:
+                return ensureLibrary();
+            case BottomTabs.TAB_VOICE:
+                return ensureVoice();
+            case BottomTabs.TAB_MORE:
+                return b.pageMore;
+            default:
+                return b.pageDevices;
+        }
+    }
+
+    /** 只取已经建好的页视图，没建出来就返回 null（做退场动画用，不触发创建）。*/
+    private View pageViewOrNull(int tab) {
+        switch (tab) {
+            case BottomTabs.TAB_LIBRARY:
+                return libraryPage == null ? null : b.pageLibrary;
+            case BottomTabs.TAB_VOICE:
+                return voicePage == null ? null : b.pageVoice;
+            case BottomTabs.TAB_MORE:
+                return b.pageMore;
+            default:
+                return b.pageDevices;
+        }
+    }
+
+    private View ensureLibrary() {
+        if (libraryPage == null) {
+            libraryPage = new DeviceLibraryPage(this, false, libraryImport, libraryExport, null);
+            View v = libraryPage.create(savedState);
+            b.pageLibrary.addView(v, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            RecyclerView list = libraryPage.list();
+            if (list != null) tabs.bindHideOnScroll(list);
+            invalidateOptionsMenu();
+        }
+        return b.pageLibrary;
+    }
+
+    private View ensureVoice() {
+        if (voicePage == null) {
+            voicePage = new VoiceRulesPage(this);
+            View v = voicePage.create(savedState);
+            b.pageVoice.addView(v, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            ScrollView sc = voicePage.scroll();
+            if (sc != null) tabs.bindHideOnScroll(sc);
+        }
+        return b.pageVoice;
+    }
+
+    @Override
+    public void onTabSelected(int tab) {
+        showPage(tab, true);
+    }
+
+    /* ---------- 页面菜单：只有设备库页有自己的 ⋮ 菜单 ---------- */
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        if (tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY && libraryPage != null) {
+            return libraryPage.onCreateOptionsMenu(menu);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean onPrepareOptionsMenu(Menu menu) {
+        return tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY
+                && libraryPage != null && libraryPage.onPrepareOptionsMenu(menu);
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        return tabs != null && tabs.currentTab() == BottomTabs.TAB_LIBRARY
+                && libraryPage != null && libraryPage.onOptionsItemSelected(item);
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 不在设备页时，返回先回设备页，而不是直接退出模块
+        if (tabs != null && tabs.currentTab() != BottomTabs.TAB_DEVICES) {
+            showPage(BottomTabs.TAB_DEVICES, true);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (voicePage != null) voicePage.handleActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (voicePage != null) voicePage.saveState(outState);
+    }
+
+    /**
+     * 列表装配 + 底部浮条的滚动收放：往下翻滑走、往上翻回来。
+     * 点击 / 长按 / 拖拽排序照常，收放只动浮条自身，不拦事件。
      */
     private void bindListAndGestures() {
         adapter = new DeviceAdapter();
@@ -198,81 +429,13 @@ public class MainActivity extends AppCompatActivity {
         b.deviceList.setAdapter(adapter);
         touchHelper = new ItemTouchHelper(new ReorderCallback());
         touchHelper.attachToRecyclerView(b.deviceList);
-
-        // 顶部三块跟着翻页走：列表往下翻就整块收起，把高度让给设备列表。
-        // 收起的判定跟设备库筛选面板同一套：只认真正的向下滚动（列表还得有内容翻上去了），
-        // 回弹 / 布局变化带出来的 dy 不算；收放动画正跑着的时候也不理新的滚动事件。
-        // 往回收（dy<0）不在这里展开 —— 设备库那边只有「滑到顶以后再往下拽」才把面板拉回来，
-        // 不然列表离顶部还差一截、手指只是往上滑了一下，顶部就提前弹回来（之前就是这个毛病）。
-        // 真正的展开动作在下边的手势监听里：到顶后再往下拽超过 slop，松手才放回来。
-        b.deviceList.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                if (dy > 0 && topExpanded && topAnim == null && rv.canScrollVertically(-1)) {
-                    setTopExpanded(false);
-                }
-            }
-        });
-
-        // 已经贴顶、没得再往上翻时，往下拽那一下就是「把顶部三块拉回来」。
-        // 动作放在松手时做，拖动过程中不动列表高度，免得跟顶部回弹抢布局。
-        // 监听只观察不拦截（返回 false），点击 / 长按 / 拖拽排序都不受影响。
-        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        b.deviceList.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
-            /** 到达顶部那一刻的指位：从这之后继续往下拽超过 slop 才算「拉出」。*/
-            private float topY;
-            /** 本次手势里列表是否已经到顶（按下时就在顶部也算）。*/
-            private boolean reachedTop;
-            /** 本次手势有没有在到顶之后继续往下拽过。*/
-            private boolean pulledAtTop;
-
-            @Override
-            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
-                track(rv, e);
-                return false;
-            }
-
-            @Override
-            public void onTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
-                track(rv, e);
-            }
-
-            private void track(RecyclerView rv, MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        // 用屏幕坐标：顶部收起后列表整体上移，用视图内坐标会把「列表上移」误算成「手指下拽」
-                        topY = e.getRawY();
-                        reachedTop = !rv.canScrollVertically(-1);
-                        pulledAtTop = false;
-                        break;
-                    case MotionEvent.ACTION_MOVE:
-                        if (!reachedTop && !rv.canScrollVertically(-1)) {
-                            reachedTop = true;
-                            topY = e.getRawY();
-                        }
-                        if (!topExpanded && reachedTop && e.getRawY() - topY > touchSlop) {
-                            pulledAtTop = true;
-                        }
-                        break;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        // 松手那一刻列表还得在顶部，才说明这一下是「拉出」而不是顺手滑下去了
-                        if (pulledAtTop && !topExpanded && !rv.canScrollVertically(-1)) {
-                            setTopExpanded(true);
-                        }
-                        pulledAtTop = false;
-                        break;
-                }
-            }
-        });
+        tabs.bindHideOnScroll(b.deviceList);
     }
 
-    /** 功能栏、批量栏、搜索框、顶部开关的点击与文本监听。*/
+    /** 功能栏、批量栏、搜索框、「更多」页各行的点击与文本监听。*/
     private void bindActions() {
         b.btnAdd.setOnClickListener(v -> addBlank());
         b.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
-        b.btnOpenLibrary.setOnClickListener(v ->
-                startActivity(new Intent(MainActivity.this, ModelLibraryActivity.class)));
         checkCatalogQuietly();
         b.btnSortName.setOnClickListener(v -> toggleSort(1));
         b.btnSortTime.setOnClickListener(v -> toggleSort(2));
@@ -323,11 +486,48 @@ public class MainActivity extends AppCompatActivity {
         });
         updateSortButtons();   // 开局不排序：两颗都是空闲态，列表就是配置里存的原顺序
 
-        // 状态块固定展开、不可折叠（v371 起去掉折叠头与顶部留白），无需读展开偏好。
-        applyStatusExpanded();
-        // 顶部三块的手动收放：薄箭头条常驻，展开/收起只翻箭头方向，不换位置
-        syncTopToggle();
-        b.btnToggleTop.setOnClickListener(v -> setTopExpanded(!topExpanded));
+        // 「更多」页：状态块、总开关下面就是原来 ⋮ 菜单的逐行入口
+        b.rowShellCommand.setOnClickListener(v ->
+                startActivity(new Intent(this, ShellCommandActivity.class)));
+        b.rowIrShellCommand.setOnClickListener(v ->
+                startActivity(new Intent(this, IrShellCommandActivity.class)));
+        b.rowHealth.setOnClickListener(v ->
+                startActivity(new Intent(this, HealthActivity.class)));
+        b.rowHaSettings.setOnClickListener(v -> showHaSettings());
+        b.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
+        b.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
+        b.rowRestartVoice.setOnClickListener(v -> confirmRestartVoice());
+        b.rowRestartMijia.setOnClickListener(v -> confirmRestartMijia());
+        b.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
+        b.rowImportConfig.setOnClickListener(v -> {
+            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
+            new AlertDialog.Builder(this)
+                    .setTitle("从哪里导入")
+                    .setItems(new String[]{"从文件", "从剪贴板"}, (d, which) -> {
+                        if (which == 0) importLauncher.launch("application/json");
+                        else importFromClipboard();
+                    })
+                    .show();
+        });
+        b.rowExportConfig.setOnClickListener(v ->
+                new AlertDialog.Builder(this)
+                        .setTitle("导出到哪里")
+                        .setItems(new String[]{
+                                "保存到文件 · 脱敏（分享用）",
+                                "保存到文件 · 完整（自己备份）",
+                                "复制到剪贴板 · 脱敏",
+                                "复制到剪贴板 · 完整"}, (d, which) -> {
+                            boolean redact = which < 2 ? which == 0 : which == 2;
+                            exportRedacted = redact;
+                            if (which < 2) {
+                                exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
+                                        + (redact ? "-shared" : "-backup") + ".json");
+                            } else {
+                                copyConfig(redact);
+                            }
+                        })
+                        .show());
+
         b.switchInject.setOnCheckedChangeListener((v, checked) -> {
             if (cfg == null || cfg.injectEnabled == checked) return;
             cfg.injectEnabled = checked;
@@ -338,6 +538,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
+        // 语音页的回前台重画（含诊断轮询）；别的页不受影响
+        if (tabs != null && tabs.currentTab() == BottomTabs.TAB_VOICE && voicePage != null) {
+            voicePage.onShown();
+        }
         // 界面能显示 = 模块进程活着；趁这个窗口喊米家把配置重读一遍
         UiBackend.wakeHost(this);
         loadAndRefresh();
@@ -347,6 +552,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (voicePage != null) voicePage.onHidden();
         super.onPause();
         stopStatusPoll();
     }
@@ -507,92 +713,6 @@ public class MainActivity extends AppCompatActivity {
         if (!DeviceOrder.regroup(cfg.devices, orderLayout)) return;
         persistQuiet();
         orderMembership = DeviceOrder.membershipOf(cfg.devices);
-    }
-
-    /** 状态块固定展开：始终显示四行诊断 + 面板底。折叠头已随布局一起移除。*/
-    private void applyStatusExpanded() {
-        b.statusText.setVisibility(View.VISIBLE);
-        b.statusCard.setBackgroundResource(R.drawable.bg_glass_pill_panel);
-    }
-
-    /* ---------- 顶部三块的收放 ---------- */
-
-    /** 收起 / 放回顶部三块。跟设备库筛选面板一样只做高度过渡，内容不变形。*/
-    private void setTopExpanded(boolean expanded) {
-        if (topExpanded == expanded) return;
-        topExpanded = expanded;
-        syncTopToggle();
-        animateTop(expanded);
-    }
-
-    /** 收放箭头跟着状态翻：展开时朝上（点了收起），收起时朝下（点了放回来）。*/
-    private void syncTopToggle() {
-        b.btnToggleTop.setText(topExpanded ? R.string.glyph_arrow_up : R.string.glyph_arrow_down);
-        b.btnToggleTop.setContentDescription(getString(topExpanded
-                ? R.string.action_collapse_top : R.string.action_expand_top));
-    }
-
-    /**
-     * 顶部三块的高度过渡：收起时从当前高度缩到 0，展开时从 0 长回自然高度。
-     * 展开前必须现量：状态块可能正展开着，自然高度跟上次收起时不一样。
-     */
-    private void animateTop(final boolean expand) {
-        final View panel = b.topPanel;
-
-        // 先放掉旧动画：回调里 topAnim 已经换人，不会误收尾
-        if (topAnim != null) {
-            ValueAnimator old = topAnim;
-            topAnim = null;
-            old.cancel();
-        }
-
-        int from;
-        if (expand) {
-            from = 0;
-            // 先按 0 高摆出来，避免动画前闪一帧全高
-            panel.getLayoutParams().height = 0;
-            panel.setVisibility(View.VISIBLE);
-        } else {
-            from = panel.getHeight();
-        }
-        final int to = expand ? measureHeight(panel) : 0;
-        ((ViewGroup.MarginLayoutParams) panel.getLayoutParams()).height = from;
-
-        panel.setAlpha(expand ? 0f : 1f);
-
-        topAnim = ValueAnimator.ofFloat(0f, 1f);
-        topAnim.setDuration(TOP_ANIM_MS);
-        topAnim.setInterpolator(new DecelerateInterpolator());
-        topAnim.addUpdateListener(a -> {
-            float f = (float) a.getAnimatedValue();
-            panel.getLayoutParams().height = Math.max(0, Math.round(from + (to - from) * f));
-            panel.requestLayout();
-            panel.setAlpha(expand ? f : 1f - f);
-        });
-        topAnim.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator a) {
-                if (topAnim != a) return;
-                topAnim = null;
-                panel.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                panel.setAlpha(1f);
-                // 收到底就整个 GONE：不占位、不吃点击，展开时再按自然高度长回来
-                panel.setVisibility(expand ? View.VISIBLE : View.GONE);
-                panel.requestLayout();
-            }
-        });
-        topAnim.start();
-    }
-
-    /** 按父容器可用宽度量 view 的自然高度；GONE 状态下 getHeight() 是 0，只能现量。*/
-    private int measureHeight(View v) {
-        View parent = (View) v.getParent();
-        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
-        int avail = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight()
-                - lp.leftMargin - lp.rightMargin;
-        v.measure(View.MeasureSpec.makeMeasureSpec(Math.max(0, avail), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        return v.getMeasuredHeight();
     }
 
     /** 状态卡文本：纯计算，构造与轮询共用；不碰列表、不碰适配器。*/
@@ -1313,19 +1433,18 @@ public class MainActivity extends AppCompatActivity {
         showCatalogBadge();
     }
 
-    /** 有新版才显示；已经是最新就把提示收掉，不留一个假的「有新版」。*/
+    /** 有新版才挂标记；已经是最新就把标记摘掉，不留一个假的「有新版」。*/
     private void showCatalogBadge() {
-        if (b == null || isFinishing()) return;
+        if (b == null || isFinishing() || tabs == null) return;
         long remote = CatalogUpdater.knownRemoteTs(this);
         DeviceCatalog cur = DeviceCatalog.cached();
         long local = cur == null ? 0L : cur.stamp();
         if (remote <= 0 || local <= 0 || remote <= local) {
-            b.libraryBadge.setVisibility(View.GONE);
+            tabs.setLibraryBadge(null);
             return;
         }
         long days = (remote - local) / 86400L;
-        b.libraryBadge.setText(days <= 0 ? "有新版" : "新 " + days + " 天");
-        b.libraryBadge.setVisibility(View.VISIBLE);
+        tabs.setLibraryBadge(days <= 0 ? "有新版" : "新 " + days + " 天");
     }
 
     /**
@@ -1374,88 +1493,7 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    /* ---------- 菜单 ---------- */
-
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        getMenuInflater().inflate(R.menu.menu_main, menu);
-        return true;
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-        // v342：恢复 v334 之前更早的样式——⋮ 直接弹出逐行菜单。
-        int id = item.getItemId();
-        if (id == R.id.menu_view_voice) {
-            startActivity(new Intent(this, VoiceRulesActivity.class));
-            return true;
-        }
-        if (id == R.id.menu_shell_command) {
-            startActivity(new Intent(this, ShellCommandActivity.class));
-            return true;
-        }
-        if (id == R.id.menu_ir_shell_command) {
-            startActivity(new Intent(this, IrShellCommandActivity.class));
-            return true;
-        }
-        if (id == R.id.menu_health) {
-            startActivity(new Intent(this, HealthActivity.class));
-            return true;
-        }
-        if (id == R.id.menu_ha_settings) {
-            showHaSettings();
-            return true;
-        }
-        if (id == R.id.menu_more_switches) {
-            GlobalSwitches.show(this, this::refreshStatus);
-            return true;
-        }
-        if (id == R.id.menu_restart_apps) {
-            confirmRestartApps();
-            return true;
-        }
-        if (id == R.id.menu_import_config) {
-            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
-            new AlertDialog.Builder(this)
-                    .setTitle("从哪里导入")
-                    .setItems(new String[]{"从文件", "从剪贴板"}, (d, which) -> {
-                        if (which == 0) importLauncher.launch("application/json");
-                        else importFromClipboard();
-                    })
-                    .show();
-            return true;
-        }
-        if (id == R.id.menu_restore_previous) {
-            restorePreviousConfig();
-            return true;
-        }
-        if (id == R.id.menu_export_config) {
-            new AlertDialog.Builder(this)
-                    .setTitle("导出到哪里")
-                    .setItems(new String[]{
-                            "保存到文件 · 脱敏（分享用）",
-                            "保存到文件 · 完整（自己备份）",
-                            "复制到剪贴板 · 脱敏",
-                            "复制到剪贴板 · 完整"}, (d, which) -> {
-                        boolean redact = which < 2 ? which == 0 : which == 2;
-                        exportRedacted = redact;
-                        if (which < 2) {
-                            exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
-                                    + (redact ? "-shared" : "-backup") + ".json");
-                        } else {
-                            copyConfig(redact);
-                        }
-                    })
-                    .show();
-            return true;
-        }
-        if (id == R.id.menu_usage_about) {
-            showUsageAbout();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
-    }
-
+    /* ---------- 重启 ---------- */
 
     /**
      * 模块升级后自动「热重启」作用域：仅当版本号变化时强制执行一次，
@@ -1488,27 +1526,50 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /** 一键重启作用域：LSPosed 改作用域或装新版本后，让 Hook 立即生效。 */
-    private void confirmRestartApps() {
+    /** 只重启小爱：语音接管 / 语音指令改完后用，不连带停米家。 */
+    private void confirmRestartVoice() {
         new AlertDialog.Builder(this)
-                .setTitle("重启作用域")
-                .setMessage("会强制停止作用域内全部进程，不会自动打开应用；"
-                        + "下次打开才加载新 Hook。\n\n"
-                        + "改作用域或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
-                .setPositiveButton("重启", (d, w) -> restartApps())
+                .setTitle("重启小爱")
+                .setMessage("只强制停止小爱的语音进程，不碰米家，也不会自动打开应用；"
+                        + "下次打开小爱才加载新 Hook。\n\n"
+                        + "改语音相关配置或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
+                .setPositiveButton("重启", (d, w) -> restartVoice())
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 
-    private void restartApps() {
-        toast("正在重启作用域…");
+    private void restartVoice() {
+        toast("正在重启小爱…");
         new Thread(() -> {
-            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
+            final ProcessRestarter.Result r = ProcessRestarter.restartVoice();
             runOnUiThread(() -> {
-                toast(r.ok ? "已重启作用域，下次打开生效" : r.message);
+                toast(r.ok ? "已重启小爱，下次打开生效" : r.message);
                 if (r.ok) markRestarted();
             });
-        }, "restart-apps").start();
+        }, "restart-voice").start();
+    }
+
+    /** 只重启米家：设备清单 / 注入相关改完后用，米家起来会重扫真设备清单。 */
+    private void confirmRestartMijia() {
+        new AlertDialog.Builder(this)
+                .setTitle("重启米家")
+                .setMessage("只强制停止米家进程，不碰小爱，也不会自动打开应用；"
+                        + "下次打开米家才加载新 Hook，并重扫一遍真设备清单。\n\n"
+                        + "改设备清单或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
+                .setPositiveButton("重启", (d, w) -> restartMijia())
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void restartMijia() {
+        toast("正在重启米家…");
+        new Thread(() -> {
+            final ProcessRestarter.Result r = ProcessRestarter.restartMijia();
+            runOnUiThread(() -> {
+                toast(r.ok ? "已重启米家，下次打开生效" : r.message);
+                if (r.ok) markRestarted();
+            });
+        }, "restart-mijia").start();
     }
 
     /**
@@ -2433,7 +2494,7 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("删除 " + list.size() + " 台设备")
                 .setMessage("将删除：" + names + "\n\n"
                         + "删掉的只是模块里的模拟设备配置，米家那边重启后会跟着消失。"
-                        + "删错了可以点「撤销」，也可以到菜单「恢复上一版配置」。")
+                        + "删错了可以点「撤销」，也可以到底部「更多」→「恢复上一版配置」。")
                 .setPositiveButton("删除", (d, w) -> {
                     for (SimDevice dev : list) {
                         int idx = cfg.devices.indexOf(dev);

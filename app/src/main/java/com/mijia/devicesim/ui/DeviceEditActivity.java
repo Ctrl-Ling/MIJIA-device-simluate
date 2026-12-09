@@ -831,7 +831,7 @@ public class DeviceEditActivity extends AppCompatActivity {
     /**
      * 流程入口：
      * <ol>
-     *   <li>先确认「首页 ⋮ → HA 连接设置」里地址/令牌已配、桥接已启用，没配就提示去配；</li>
+     *   <li>先确认「更多 tab → HA 连接设置」里地址/令牌已配、桥接已启用，没配就提示去配；</li>
      *   <li>用那份配置直连本地 HA 拉 /api/states，失败弹「检查配置 + 重试」；</li>
      *   <li>实体优先：选一条 HA 实体，再按它的 attributes 生成候选米家属性映射；</li>
      *   <li>勾选后合并进 haMap 文本，点弹窗「保存」才落盘。</li>
@@ -848,7 +848,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
-            toast("先在 首页 ⋮ → HA 连接设置 里填好地址、令牌，并打开 HA 桥接");
+            toast("先在 底部「更多」tab → HA 连接设置 里填好地址、令牌，并打开 HA 桥接");
             return;
         }
         Toasts.show(this, "正在读取 HA 实体并自动匹配…");
@@ -891,7 +891,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             new AlertDialog.Builder(this)
                     .setTitle("还没配置 HA 连接")
                     .setMessage("从 HA 选实体需要先连上你的 Home Assistant。\n\n"
-                            + "打开 首页 → 右上角 ⋮ → HA 连接设置，填好 HA 地址"
+                            + "打开底部「更多」tab → HA 连接设置，填好 HA 地址"
                             + "（例如 http://192.168.1.10:8123）和长期访问令牌，保存后回来再试。")
                     .setPositiveButton("知道了", null)
                     .show();
@@ -901,7 +901,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             new AlertDialog.Builder(this)
                     .setTitle("HA 桥接未启用")
                     .setMessage("地址和令牌已经有了，但 HA 桥接总开关还关着。\n\n"
-                            + "打开 首页 → 右上角 ⋮ → HA 连接设置，打开「启用 HA 桥接」并保存，"
+                            + "打开底部「更多」tab → HA 连接设置，打开「启用 HA 桥接」并保存，"
                             + "再回来选实体。")
                     .setPositiveButton("知道了", null)
                     .show();
@@ -934,7 +934,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .setTitle("读取 HA 实体失败")
                 .setMessage(error + "\n\n请检查：\n"
                         + "· 手机和 HA 主机在同一局域网（HA 地址 " + url + "）\n"
-                        + "· 首页 ⋮ → HA 连接设置 里的地址和端口（默认 8123）\n"
+                        + "· 底部「更多」tab → HA 连接设置 里的地址和端口（默认 8123）\n"
                         + "· 长期访问令牌是否被删除或过期\n"
                         + "· HA 服务本身是否在运行")
                 .setPositiveButton("重试", (d, w) -> fetchHaEntities(field, spec, url, token, false))
