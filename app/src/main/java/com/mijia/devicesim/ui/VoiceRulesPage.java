@@ -1,7 +1,7 @@
 /*
  * Author: WorkBuddy
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 21:10:00 +08:00
+ * Last Modified At: 2026-12-08 22:05:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -161,7 +161,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         C_WARN = ContextCompat.getColor(this, R.color.call_set);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundResource(R.drawable.bg_liquid);
+        // 背景交给窗口统一画（themes.xml 的 windowBackground = bg_liquid）：
+        // 本页再铺一层会被按自身高度重新拉伸，色斑和渐变跟其他页对不上
         mScroll = sv;
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
