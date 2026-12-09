@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-09 10:43:32 +08:00
+  Last Modified At: 2026-12-09 10:47:43 +08:00
 
   自适应图标前景层：米家 m 标 + 虚影。
   轮廓不是手画的：把米家官方高清图标做白像素扫描 + 轮廓追踪，得到 256 格里的
@@ -11,10 +11,11 @@
   注意官方 m 标不是左右镜像对称，而是两条斜切口都朝 "/"（180° 点对称），
   照镜像描就会歪。
 
-  结构：右上角错开 8dp 先压一层 40% 的同形 m，再压实心 m。
+  结构：右上角错开 9.5dp 先压一层 40% 的同形 m，再压实心 m。
   一眼两份：前面是米家，后面那层就是「模拟出来的那一份」。
-  错位量受桌面放大裁切限制：108 画布实际只显示中央约 54.5dp，
-  标记上下左右各留 6.9dp 余量，8dp 是明显可见又不被裁掉的上限。
+  居中按「主标 + 虚影」的合并包围盒算：合并后 x 35.94..81.56、y 24.20..74.30，
+  中心偏到 (58.75,49.25)，所以整组再平移 (-4.75,+4.75) 拉回画布中心 (54,54)。
+  错位量受桌面放大裁切限制：实心 m 位置不动时左右各剩 9.2dp 余量。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -22,10 +23,15 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 虚影：同形 m 向右上错开 8dp，40% 白 -->
+    <!-- 整体居中：主标 + 虚影的合并包围盒中心从 (58.75,49.25) 拉回 (54,54) -->
     <group
-        android:translateX="8"
-        android:translateY="-8">
+        android:translateX="-4.75"
+        android:translateY="4.75">
+
+    <!-- 虚影：同形 m 向右上错开 9.5dp，40% 白 -->
+    <group
+        android:translateX="9.5"
+        android:translateY="-9.5">
         <path
             android:fillAlpha="0.40"
             android:fillColor="#FFFFFFFF"
@@ -45,4 +51,5 @@
     <path
         android:fillColor="#FFFFFFFF"
         android:pathData="M72.06,48.75L65.17,51.64L65.17,58.60L64.06,61.16L61.61,64.45L58.33,66.57L54.45,67.38L51.76,67.20L49.67,66.56L46.42,64.45L44.84,62.66L43.70,60.70L37.59,63.25L38.16,65.05L40.81,68.63L43.70,71.13L46.98,72.95L49.67,73.84L53.55,74.30L56.84,74.15L60.12,73.29L62.81,72.08L66.09,69.72L68.92,66.54L70.45,63.85L71.95,58.78Z" />
+    </group>
 </vector>
