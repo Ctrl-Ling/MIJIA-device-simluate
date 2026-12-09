@@ -241,7 +241,9 @@ public final class HaAutoMapper {
 
     private enum Kind {
         POWER, BRIGHTNESS, COLOR_TEMP, MODE, TARGET_TEMP, FAN, SWING,
-        POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, LOCK, OTHER
+        POSITION, VOLUME, TEMPERATURE, HUMIDITY, TARGET_HUMIDITY, BATTERY, PM25, CO2, LOCK,
+        /** v503：功率 / 累计电量。以前这两类属性被归成 OTHER，自动映射里永远取不到。*/
+        POWER_W, ENERGY, OTHER
     }
 
     /* ---------- 入口 ---------- */
@@ -900,6 +902,9 @@ public final class HaAutoMapper {
         else if ("battery".equals(dc)) kind = Kind.BATTERY;
         else if ("pm25".equals(dc) || "pm2.5".equals(dc)) kind = Kind.PM25;
         else if ("carbon_dioxide".equals(dc) || "co2".equals(dc)) kind = Kind.CO2;
+        else if ("power".equals(dc) || "w".equals(unit.toLowerCase(Locale.ROOT))
+                || "watt".equals(unit.toLowerCase(Locale.ROOT))) kind = Kind.POWER_W;
+        else if ("energy".equals(dc) || "kwh".equals(unit.toLowerCase(Locale.ROOT))) kind = Kind.ENERGY;
 
         MiotSpec.Prop prop = kind == Kind.OTHER ? null : take(spec, kind, false, used);
         if (prop == null) return;
@@ -1727,6 +1732,13 @@ public final class HaAutoMapper {
             return Kind.TARGET_HUMIDITY;
         }
         if (slug.contains("humidity") || text.contains("湿度")) return Kind.HUMIDITY;
+        // 功率与累计电量必须排在 BATTERY 之前：米家里「电量」既指电池百分比，
+        // 也指耗电量（power-consumption 的中文名就是「耗电量」），
+        // 先判耗电再判电池，否则耗电量会被当成电池剩余电量。
+        if (slug.contains("electric-power") || text.contains("功率")) return Kind.POWER_W;
+        if (slug.contains("power-consumption") || text.contains("耗电") || text.contains("用电量")) {
+            return Kind.ENERGY;
+        }
         if (slug.contains("battery") || text.contains("电量") || text.contains("电池")) return Kind.BATTERY;
         if (slug.contains("pm2") || text.contains("pm2")) return Kind.PM25;
         if (slug.contains("co2") || text.contains("二氧化碳")) return Kind.CO2;

@@ -1,5 +1,19 @@
 [
   {
+    "label": "v503",
+    "date": "2026-12-09",
+    "items": [
+      "新增「把状态上报到 HA」（设置 → 全局开关，默认关）：把假设备里有物理单位的数值写成 HA 实体 sensor.mijia_sim_<did>_<siid>_<piid>，带单位与 device_class（temperature / humidity / power / energy / voltage / pm25 / carbon_dioxide / battery），HA 里能画曲线、能进能源面板，也能被自动化引用。此前模块对 HA 是纯单向的：只拉状态、只调服务，模拟出来的温湿度与功率 HA 根本看不见",
+      "上报只覆盖数值属性，开关、模式、风速档位一律不上报——那些语义应该由映射规则（switch / select）表达，混进来只会多出一堆说不清意义的实体。实体名统一带 mijia_sim_ 前缀，一眼能认出是模块造的",
+      "上报走单线程串行 HTTP，1.2 秒合并窗口、同实体最小间隔 2 秒，写入路径里只做一次入队，米家主线程不碰网络；失败日志 30 秒一条防刷屏",
+      "全局开关弹窗加「清除已上报的 HA 实体」，按当前配置逐台反推实体名逐个 DELETE（重开开关会重新写回）",
+      "HA 自动映射支持功率与累计电量：新增 POWER_W / ENERGY 两个品类，接受 sensor 实体的 device_class=power / energy 与 W / kWh 单位，以前 electric-power、power-consumption 都归成 OTHER，取不到属性，自动映射永远给不出规则",
+      "修一处分类冲突：米家「耗电量」（power-consumption，中文名就叫耗电量）会被当成电池剩余电量，现在耗电判断排在电池之前",
+      "新增 PowerPublishTest 6 例（实体名拼装、device_class 与 state_class 映射、只报有单位的数值、耗电量不误判为电池、功率传感器能对上 electric-power），单测 155 → 161",
+      "另核实「导出配置脱敏」在上游早已实现（导出前弹窗选是否脱敏，默认脱敏），本次未改代码"
+    ]
+  },
+  {
     "label": "v502",
     "date": "2026-12-09",
     "items": [
