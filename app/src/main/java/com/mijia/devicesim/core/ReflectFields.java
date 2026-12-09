@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * v480：字段解析结果缓存（含「确定不存在」的否定结果）。
+ * v484：字段解析结果缓存（含「确定不存在」的否定结果）。
  *
  * <p>为什么需要它：设备列表出口、真设备采集、场景 TCA 补数据这些热路径，会对每个 bean
  * 探测 {@code did/model/name/homeId/roomId} 等一串字段名。米家的 bean 是混淆过的，

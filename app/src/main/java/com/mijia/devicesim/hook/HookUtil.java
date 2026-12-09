@@ -120,7 +120,7 @@ public final class HookUtil {
 
     public static Object readFieldQuiet(Object target, String name) {
         if (target == null || name == null) return null;
-        // v480：先查「这个类确定没有这个字段」的否定缓存。设备列表/真设备采集/TCA 补数据
+        // v484：先查「这个类确定没有这个字段」的否定缓存。设备列表/真设备采集/TCA 补数据
         // 会拿一串候选字段名挨个探测，旧实现每次都靠 NoSuchField 异常驱动，异常填栈很贵；
         // 第一次探测后把结论记住，之后直接返回 null，不再进异常路径。
         if (ReflectFields.isMissing(target.getClass(), name)) return null;

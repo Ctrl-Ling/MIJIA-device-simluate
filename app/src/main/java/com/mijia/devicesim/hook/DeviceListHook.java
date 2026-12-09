@@ -567,7 +567,7 @@ public final class DeviceListHook {
             List<SimDevice> targets = cfg.enabledDevices();
             Object result = param.getResult();
             if (result != null && !(result instanceof Collection)) return;
-            // v480：先算「返回集合里已经有哪些 did」，再只为缺的那几台造 bean。
+            // v484：先算「返回集合里已经有哪些 did」，再只为缺的那几台造 bean。
             // 设备多了以后 beanFor 是一次反射 new + 十几个字段写入，比读一个 did 贵得多；
             // 米家自己的列表通常已经包含上一轮注入的假设备，原来那部分构造纯属白做。
             Set<String> present = result == null
@@ -1016,7 +1016,7 @@ public final class DeviceListHook {
                 String wantRoom = normalizeRoom(roomName);
                 String roomId = strField(room, "id");
                 String homeId = HomeScope.homeIdOfRoom(room, roomId);
-                // v480：切房间/切家庭时 Room#getDids 会被连调，整份 did 名单按
+                // v484：切房间/切家庭时 Room#getDids 会被连调，整份 did 名单按
                 // (家庭, 房间, cfg 指纹) 缓存 2 秒，避免每次都全量扫 + 每台做字符串归一化
                 List<String> want = cachedRoomDids(cfg, homeId, wantRoom);
                 appendStrings(param, want, "room:" + roomName);
@@ -1026,7 +1026,7 @@ public final class DeviceListHook {
         }
     };
 
-    /* ---------- v480：房间 did 名单的短期缓存 ---------- */
+    /* ---------- v484：房间 did 名单的短期缓存 ---------- */
 
     /** 一份「这个房间要补哪些假 did」的结果：cfg 指纹 + 生成时间 + 名单。*/
     private static final class RoomWant {
@@ -1150,7 +1150,7 @@ public final class DeviceListHook {
                 if (result instanceof Collection) captureRealDevices((Collection<?>) result);
                 if (!cfg.injectEnabled) return;
                 if (result != null && !(result instanceof Collection)) return;
-                // v480：同 appendDevices —— 已经在返回集合里的假设备不再重复造 DeviceStat
+                // v484：同 appendDevices —— 已经在返回集合里的假设备不再重复造 DeviceStat
                 Set<String> present = result == null
                         ? java.util.Collections.<String>emptySet()
                         : didsIn((Collection<?>) result);

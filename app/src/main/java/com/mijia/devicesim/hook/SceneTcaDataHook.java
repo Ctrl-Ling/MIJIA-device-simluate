@@ -155,7 +155,7 @@ public final class SceneTcaDataHook {
 
     /** 诊断行：只进调用流水和 Xposed 日志，不影响任何返回值。带进程名，才能分清哪个进程走的。*/
     private static void probe(String did, String model, String key, Object input, Object output, String note) {
-        // v480：探针是诊断旁路，不能反客为主。
+        // v484：探针是诊断旁路，不能反客为主。
         // ① Xposed 日志只在详细模式打——TCA 页一次渲染几十条 probe，每条都写盘；
         // ② 调用流水同 (key,did) 1 秒只留一条，避免每条都触发一次跨进程合并落盘。
         if (Log.verboseEnabled()) {
@@ -349,7 +349,7 @@ public final class SceneTcaDataHook {
             if (m == null || m.isEmpty()) continue;
             for (SimDevice d : known) {
                 if (m.equals(d.model)) {
-                    // v480：原实现用 out.contains 去重，asked 多时是 O(n²)；Set 记一下即可
+                    // v484：原实现用 out.contains 去重，asked 多时是 O(n²)；Set 记一下即可
                     if (seen.add(m)) out.add(m);
                     break;
                 }
@@ -358,7 +358,7 @@ public final class SceneTcaDataHook {
         return out;
     }
 
-    /** v480：补数据读空的退避时间戳。配置真为空时，TCA 页每个挂点都会问一次，
+    /** v484：补数据读空的退避时间戳。配置真为空时，TCA 页每个挂点都会问一次，
      *  每次都跨进程读太亏；1 秒内不再重复打 Provider，读到东西就清零。*/
     private static volatile long sBackupMissMs;
     private static final long BACKUP_MISS_BACKOFF_MS = 1000L;

@@ -11,6 +11,7 @@
   · 四个 tab 自身背景透明，只负责图标 / 文字与点击；选中时图标做一次弹起吸附。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/tab_dock"
     android:layout_width="match_parent"
     android:layout_height="62dp"
@@ -50,7 +51,8 @@
                 android:contentDescription="@null"
                 android:duplicateParentState="true"
                 android:src="@drawable/ic_tab_devices"
-                android:tint="@color/tab_item_color" />
+                android:tint="@color/tab_item_color"
+                tools:ignore="UseAppTint" />
 
             <TextView
                 android:id="@+id/tab_label_devices"
@@ -82,7 +84,8 @@
                 android:contentDescription="@null"
                 android:duplicateParentState="true"
                 android:src="@drawable/ic_tab_library"
-                android:tint="@color/tab_item_color" />
+                android:tint="@color/tab_item_color"
+                tools:ignore="UseAppTint" />
 
             <TextView
                 android:id="@+id/tab_label_library"
@@ -114,7 +117,8 @@
                 android:contentDescription="@null"
                 android:duplicateParentState="true"
                 android:src="@drawable/ic_tab_voice"
-                android:tint="@color/tab_item_color" />
+                android:tint="@color/tab_item_color"
+                tools:ignore="UseAppTint" />
 
             <TextView
                 android:id="@+id/tab_label_voice"
@@ -146,7 +150,8 @@
                 android:contentDescription="@null"
                 android:duplicateParentState="true"
                 android:src="@drawable/ic_tab_more"
-                android:tint="@color/tab_item_color" />
+                android:tint="@color/tab_item_color"
+                tools:ignore="UseAppTint" />
 
             <TextView
                 android:id="@+id/tab_label_more"

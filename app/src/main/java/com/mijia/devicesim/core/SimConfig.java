@@ -111,7 +111,7 @@ public class SimConfig {
     }
 
     /**
-     * v480：{@link #enabledDevices()} 的结果缓存。
+     * v484：{@link #enabledDevices()} 的结果缓存。
      *
      * <p>设备列表出口、房间 did 名单、场景 TCA 补数据都会在热路径上反复要这份「排序后的启用设备」。
      * 2000 台规模下，一次调用就是一次全表遍历 + 一次排序 + 一次 ArrayList 分配；
