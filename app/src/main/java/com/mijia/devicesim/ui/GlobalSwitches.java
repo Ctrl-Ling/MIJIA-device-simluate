@@ -116,7 +116,7 @@ public final class GlobalSwitches {
             // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
             if (cfg.probesEnabled != oldProbes) {
                 Toasts.show(act, "诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭")
-                        + "，去底部「更多」重启小爱 / 米家后生效");
+                        + "，去底部「更多」重启作用域后生效");
             }
             dlg.dismiss();
             if (ok && onSaved != null) onSaved.run();

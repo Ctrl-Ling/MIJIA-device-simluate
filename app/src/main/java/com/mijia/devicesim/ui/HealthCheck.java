@@ -114,7 +114,7 @@ public final class HealthCheck {
                     null));
         } else {
             r.checks.add(new Check(FAIL, "模块未生效",
-                    "LSPosed 里启用本模块、勾选米家（和小爱同学），然后在底部「更多」中点「重启小爱」和「重启米家」。", "restart"));
+                    "LSPosed 里启用本模块、勾选要接管的作用域（米家 / 小爱 / 万能遥控），然后在底部「更多」点「重启作用域」。", "restart"));
         }
 
         // ② Provider：读写配置的总通道

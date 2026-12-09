@@ -497,8 +497,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.rowHaSettings.setOnClickListener(v -> showHaSettings());
         b.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
         b.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
-        b.rowRestartVoice.setOnClickListener(v -> confirmRestartVoice());
-        b.rowRestartMijia.setOnClickListener(v -> confirmRestartMijia());
+        b.rowRestartScope.setOnClickListener(v -> confirmRestartScope());
         b.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
         b.rowImportConfig.setOnClickListener(v -> {
             // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
@@ -1532,50 +1531,27 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
-    /** 只重启小爱：语音接管 / 语音指令改完后用，不连带停米家。 */
-    private void confirmRestartVoice() {
+    /** 重启作用域：不按应用拆分，LSPosed 里勾了哪些宿主就一次全停。 */
+    private void confirmRestartScope() {
         new AlertDialog.Builder(this)
-                .setTitle("重启小爱")
-                .setMessage("只强制停止小爱的语音进程，不碰米家，也不会自动打开应用；"
-                        + "下次打开小爱才加载新 Hook。\n\n"
-                        + "改语音相关配置或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
-                .setPositiveButton("重启", (d, w) -> restartVoice())
+                .setTitle("重启作用域")
+                .setMessage("强制停止你在 LSPosed 里勾选的作用域进程（米家、小爱、万能遥控），"
+                        + "不会自动打开应用；下次打开才加载新 Hook，米家还会重扫一遍真设备清单。\n\n"
+                        + "改完任意配置或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
+                .setPositiveButton("重启", (d, w) -> restartScope())
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 
-    private void restartVoice() {
-        toast("正在重启小爱…");
+    private void restartScope() {
+        toast("正在重启作用域…");
         new Thread(() -> {
-            final ProcessRestarter.Result r = ProcessRestarter.restartVoice();
+            final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> {
-                toast(r.ok ? "已重启小爱，下次打开生效" : r.message);
+                toast(r.ok ? "已重启作用域，下次打开生效" : r.message);
                 if (r.ok) markRestarted();
             });
-        }, "restart-voice").start();
-    }
-
-    /** 只重启米家：设备清单 / 注入相关改完后用，米家起来会重扫真设备清单。 */
-    private void confirmRestartMijia() {
-        new AlertDialog.Builder(this)
-                .setTitle("重启米家")
-                .setMessage("只强制停止米家进程，不碰小爱，也不会自动打开应用；"
-                        + "下次打开米家才加载新 Hook，并重扫一遍真设备清单。\n\n"
-                        + "改设备清单或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
-                .setPositiveButton("重启", (d, w) -> restartMijia())
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
-
-    private void restartMijia() {
-        toast("正在重启米家…");
-        new Thread(() -> {
-            final ProcessRestarter.Result r = ProcessRestarter.restartMijia();
-            runOnUiThread(() -> {
-                toast(r.ok ? "已重启米家，下次打开生效" : r.message);
-                if (r.ok) markRestarted();
-            });
-        }, "restart-mijia").start();
+        }, "restart-scope").start();
     }
 
     /**
