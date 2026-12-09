@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 20:02:02 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -67,24 +67,26 @@ public final class SceneDeviceStateHook {
     }
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
-        int lookup = HookSniper.hook(lpparam.classLoader, GROUP, CL_LOOKUP,
+        // _m_j.lhr$OooO0O0 是插件 dex 承载的场景类：主 dex 里可能是空壳/未加载。
+        // 统一用 hookDeferred —— 当前没命中先记 SKIP，同名类再次加载时自动重试挂载。
+        int lookup = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_LOOKUP,
                 new String[]{M_LOOKUP}, HookSniper.Shape.of("Device", "String"),
                 "[oO0]{5,9}", LOOKUP);
 
-        int invalid = HookSniper.hook(lpparam.classLoader, GROUP, CL_GUARD,
+        int invalid = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_GUARD,
                 new String[]{M_INVALID}, HookSniper.Shape.of("boolean", "Device"),
                 "[oO0]{6,9}", PREDICATE);
-        int notHome = HookSniper.hook(lpparam.classLoader, GROUP, CL_GUARD,
+        int notHome = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_GUARD,
                 new String[]{M_NOT_IN_HOME}, HookSniper.Shape.of("boolean", "Device", "String"),
                 "[oO0]{6,9}", PREDICATE);
-        int bridge = HookSniper.hook(lpparam.classLoader, GROUP, CL_GUARD,
+        int bridge = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_GUARD,
                 new String[]{M_NOT_IN_HOME_BRIDGE},
                 HookSniper.Shape.of("boolean", "Device", "String", "int", "Object"),
                 "[oO0]{7,10}", PREDICATE);
-        int ble = HookSniper.hook(lpparam.classLoader, GROUP, CL_GUARD,
+        int ble = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_GUARD,
                 new String[]{M_BLE_UNAVAILABLE}, HookSniper.Shape.of("boolean", "Device"),
                 "[oO0]{6,9}", PREDICATE);
-        int offline = HookSniper.hook(lpparam.classLoader, GROUP, CL_GUARD,
+        int offline = HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_GUARD,
                 new String[]{M_BLE_OFFLINE}, HookSniper.Shape.of("boolean", "Device"),
                 "[oO0]{5,9}", PREDICATE);
 
@@ -97,8 +99,9 @@ public final class SceneDeviceStateHook {
         } else if (guards > 0) {
             HookReport.ok(GROUP, "install", "放行谓词=" + guards + "，did查询未命中");
         } else {
-            HookReport.fail(GROUP, "install",
-                    "谓词一个都没命中（类/方法可能又改名，看上面各挂点报告）");
+            // 汇总行：各目标已经各自写了 SKIP（等插件类加载后自动补挂），
+            // 这里不再另刷一条失败。
+            HookReport.skip(GROUP, "install", "主 dex 谓词一个都没命中；已登记插件类加载后重试");
         }
     }
 

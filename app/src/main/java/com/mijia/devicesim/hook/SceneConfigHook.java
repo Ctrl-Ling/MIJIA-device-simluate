@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 16:51:19 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -127,8 +127,11 @@ public final class SceneConfigHook {
     /* ---------- 0. did → 设备（自动化选设备页的唯一解析口） ---------- */
 
     private static void hookSceneResolver(XC_LoadPackage.LoadPackageParam lpparam) {
-        // 单 String 入参 + 只认混淆名家族，避免在解析器里误挂别的 (String) 方法
-        HookSniper.hook(lpparam.classLoader, GROUP, CL_SCENE_RESOLVER,
+        // 单 String 入参 + 只认混淆名家族，避免在解析器里误挂别的 (String) 方法。
+        // 11.10.703：_m_j.dxe 这类场景类是插件 dex 承载的，主 dex 同名类可能只是空壳 ——
+        // 用 hookDeferred：主 dex 挂不上先记 SKIP 并登记「同名类再次加载时重试」，
+        // 插件类到了自动补挂，不再把体检刷成失败。
+        HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_SCENE_RESOLVER,
                 new String[]{M_RESOLVE}, HookSniper.Shape.of(null, "String"),
                 "OooO[Oo0]{2,3}", BEFORE_RESOLVE);
     }
@@ -160,7 +163,8 @@ public final class SceneConfigHook {
     /* ---------- 0.6 保存结果观测（只记录，不改流程） ---------- */
 
     private static void hookSaveResult(XC_LoadPackage.LoadPackageParam lpparam) {
-        HookSniper.hook(lpparam.classLoader, GROUP, CL_SAVE_RESULT, new String[]{"invoke"},
+        // 同上：awe 也是插件 dex 里的合成 lambda，主 dex 可能只有空壳。
+        HookSniper.hookDeferred(lpparam.classLoader, GROUP, CL_SAVE_RESULT, new String[]{"invoke"},
                 HookSniper.Shape.of(null, "Object"), "invoke", BEFORE_LOG_SAVE_RESULT);
     }
 

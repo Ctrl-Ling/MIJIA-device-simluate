@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 14:47:22 +08:00
+ * Last Modified At: 2026-12-09 12:12:31 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -210,6 +210,74 @@ public final class HookSniper {
     }
 
     /**
+     * 可选挂点：目标接口在某个版本被删掉、改名是正常演进（例如 11.10.703 把 OTA/百科
+     * 换成了 void + Callback，DeviceStat 也不再带 getPropertyValue），挂不上不该把「体检」
+     * 刷成红线。命中照常记 OK；没命中记 SKIP 并写明本类实际方法形状，方便下次照着改。
+     *
+     * <p>注意：仍然只在 nameRegex 允许的方法名里做形状兜底，不会因为「方法没了」就
+     * 把整个类的方法都挂一遍。
+     */
+    public static int hookOptional(ClassLoader loader, String group, String className, String[] names,
+                                   Shape shape, String nameRegex, XC_MethodHook callback) {
+        if (loader == null || className == null || callback == null) return 0;
+        Class<?> clazz = HookUtil.findClassQuiet(className, loader);
+        if (clazz == null) {
+            HookScout.await(className, c -> {
+                int n = mountOptional(group, c, names, shape, nameRegex, callback);
+                if (n > 0) Log.d("可选挂点延迟命中 " + className + " → " + n + " 个");
+            });
+            HookReport.skip(group, className, "类尚未加载，已交侦察兵（可选挂点，加载后再试）");
+            return 0;
+        }
+        return mountOptional(group, clazz, names, shape, nameRegex, callback);
+    }
+
+    /** {@link #hookOptional(ClassLoader, String, String, String[], Shape, String, XC_MethodHook)} 的无模式版。*/
+    public static int hookOptional(ClassLoader loader, String group, String className, String[] names,
+                                   Shape shape, XC_MethodHook callback) {
+        return hookOptional(loader, group, className, names, shape, null, callback);
+    }
+
+    /** 已拿到 {@link Class} 的可选挂点。*/
+    public static int hookOnClassOptional(Class<?> clazz, String group, String[] names, Shape shape,
+                                          String nameRegex, XC_MethodHook callback) {
+        if (clazz == null || callback == null) return 0;
+        return mountOptional(group, clazz, names, shape, nameRegex, callback);
+    }
+
+    /** {@link #hookOnClassOptional(Class, String, String[], Shape, String, XC_MethodHook)} 的无模式版。*/
+    public static int hookOnClassOptional(Class<?> clazz, String group, String[] names, Shape shape,
+                                          XC_MethodHook callback) {
+        return hookOnClassOptional(clazz, group, names, shape, null, callback);
+    }
+
+    /**
+     * 插件 dex 目标：主 dex 里的同名类常常只剩空壳（R8 占位、或混淆名被复用到无关类），
+     * 真正的方法体在运行期才加载的插件包里。这类挂点当前没命中不代表功能坏了 ——
+     * 先登记「同名类再次加载」再试一次，报告记 SKIP；插件类到了并命中会补一条 OK。
+     */
+    public static int hookDeferred(ClassLoader loader, String group, String className, String[] names,
+                                   Shape shape, String nameRegex, XC_MethodHook callback) {
+        if (loader == null || className == null || callback == null) return 0;
+        Class<?> clazz = HookUtil.findClassQuiet(className, loader);
+        if (clazz == null) {
+            HookScout.await(className, c -> {
+                int n = mountOptional(group, c, names, shape, nameRegex, callback);
+                if (n > 0) Log.d("插件挂点延迟命中 " + className + " → " + n + " 个");
+            });
+            HookReport.skip(group, className, "插件类尚未加载，已交侦察兵（加载后自动挂）");
+            return 0;
+        }
+        return mountDeferred(group, clazz, names, shape, nameRegex, callback);
+    }
+
+    /** {@link #hookDeferred(ClassLoader, String, String, String[], Shape, String, XC_MethodHook)} 的无模式版。*/
+    public static int hookDeferred(ClassLoader loader, String group, String className, String[] names,
+                                   Shape shape, XC_MethodHook callback) {
+        return hookDeferred(loader, group, className, names, shape, null, callback);
+    }
+
+    /**
      * 调用方已经按形状选好了 {@link Method}（比如设备管理器那种「一类的出口都扫一遍」）：
      * 统一走狙击手的去重/挂载口，报告由调用方按自己的节奏写，避免一条方法一条报告刷屏。
      */
@@ -217,61 +285,166 @@ public final class HookSniper {
         return m != null && callback != null && hookOnce(m, callback);
     }
 
+    /** 解析结果：命中列表 + 命中方式；problem 非空表示「根本没得挂」。*/
+    private static final class Resolution {
+        final List<Method> hits = new ArrayList<>();
+        String how = "";
+        String problem;
+    }
+
+    private static Resolution resolve(Class<?> clazz, String[] names, Shape shape, String nameRegex) {
+        Resolution r = new Resolution();
+        List<Method> byName = names == null ? new ArrayList<>() : byName(clazz, names);
+        if (!byName.isEmpty()) {
+            if (shape == null) {
+                r.hits.addAll(byName);
+                r.how = "名字";
+            } else {
+                for (Method m : byName) if (shape.matches(m)) r.hits.add(m);
+                if (!r.hits.isEmpty()) {
+                    r.how = r.hits.size() == byName.size() ? "名字+形状" : "名字+形状（部分重载）";
+                } else {
+                    // 名字在、形状全变（米家加参数了）——退回旧的「按名全挂」，由回调自己分派；
+                    // 实际形状写进报告，下次直接照它改 Shape 常量
+                    r.hits.addAll(byName);
+                    r.how = "名字（形状已变，全挂；实际 " + describe(byName) + "）";
+                }
+            }
+        } else if (shape != null) {
+            Pattern p = null;
+            if (nameRegex != null && !nameRegex.isEmpty()) {
+                try {
+                    p = Pattern.compile(nameRegex);
+                } catch (Throwable ignored) {
+                }
+            }
+            for (Method m : allDeclared(clazz)) {
+                if (p != null && !p.matcher(m.getName()).matches()) continue;
+                if (shape.matches(m)) r.hits.add(m);
+            }
+            r.how = p == null ? "形状" : "形状+模式";
+        } else {
+            r.problem = "方法名不存在且没有形状兜底；本类方法形状: " + describe(clazz);
+        }
+        return r;
+    }
+
     private static int mount(String group, Class<?> clazz, String[] names, Shape shape,
                              String nameRegex, XC_MethodHook callback) {
-        List<Method> hits = new ArrayList<>();
-        String how;
+        Resolution r;
         try {
-            List<Method> byName = names == null ? new ArrayList<>() : byName(clazz, names);
-            if (!byName.isEmpty()) {
-                if (shape == null) {
-                    hits.addAll(byName);
-                    how = "名字";
-                } else {
-                    for (Method m : byName) if (shape.matches(m)) hits.add(m);
-                    if (!hits.isEmpty()) {
-                        how = hits.size() == byName.size() ? "名字+形状" : "名字+形状（部分重载）";
-                    } else {
-                        // 名字在、形状全变（米家加参数了）——退回旧的「按名全挂」，由回调自己分派；
-                        // 实际形状写进报告，下次直接照它改 Shape 常量
-                        hits.addAll(byName);
-                        how = "名字（形状已变，全挂；实际 " + describe(byName) + "）";
-                    }
-                }
-            } else if (shape != null) {
-                Pattern p = null;
-                if (nameRegex != null && !nameRegex.isEmpty()) {
-                    try {
-                        p = Pattern.compile(nameRegex);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                for (Method m : allDeclared(clazz)) {
-                    if (p != null && !p.matcher(m.getName()).matches()) continue;
-                    if (shape.matches(m)) hits.add(m);
-                }
-                how = p == null ? "形状" : "形状+模式";
-            } else {
-                HookReport.fail(group, clazz.getName(), "方法名不存在且没有形状兜底；本类方法形状: "
-                        + describe(clazz));
-                return 0;
-            }
+            r = resolve(clazz, names, shape, nameRegex);
         } catch (Throwable t) {
             HookReport.fail(group, clazz.getName(), "解析异常: " + HookUtil.shortMsg(t));
             return 0;
         }
+        if (r.problem != null) {
+            HookReport.fail(group, clazz.getName(), r.problem);
+            return 0;
+        }
+        int n = hookHits(r.hits, callback);
+        if (n > 0) {
+            HookReport.ok(group, clazz.getName(), n + " 个方法（" + r.how + "）");
+            Log.d("狙击手命中 " + clazz.getName() + " → " + n + " 个（" + r.how + "）");
+        } else if (!r.hits.isEmpty()) {
+            HookReport.skip(group, clazz.getName(), "命中 " + r.hits.size() + " 个但都已经挂过");
+        } else {
+            HookReport.fail(group, clazz.getName(), "没有方法符合形状；本类方法形状: " + describe(clazz));
+        }
+        return n;
+    }
 
+    /** 可选挂点：没命中只记 SKIP，不刷 FAIL。*/
+    private static int mountOptional(String group, Class<?> clazz, String[] names, Shape shape,
+                                     String nameRegex, XC_MethodHook callback) {
+        Resolution r;
+        try {
+            r = resolve(clazz, names, shape, nameRegex);
+        } catch (Throwable t) {
+            HookReport.skip(group, clazz.getName(), "可选挂点解析异常: " + HookUtil.shortMsg(t));
+            return 0;
+        }
+        if (r.problem != null) {
+            HookReport.skip(group, clazz.getName(), "可选挂点跳过：" + r.problem);
+            return 0;
+        }
+        int n = hookHits(r.hits, callback);
+        if (n > 0) {
+            HookReport.ok(group, clazz.getName(), n + " 个方法（" + r.how + "）");
+            Log.d("可选挂点命中 " + clazz.getName() + " → " + n + " 个（" + r.how + "）");
+        } else if (!r.hits.isEmpty()) {
+            HookReport.skip(group, clazz.getName(), "命中 " + r.hits.size() + " 个但都已经挂过");
+        } else {
+            HookReport.skip(group, clazz.getName(),
+                    "可选挂点：本版本没有这个方法（接口已删/改名）；本类方法形状: " + describe(clazz));
+        }
+        return n;
+    }
+
+    /** 插件 dex 目标：主 dex 只有空壳时登记同名类再次加载后重试。*/
+    private static int mountDeferred(String group, Class<?> clazz, String[] names, Shape shape,
+                                     String nameRegex, XC_MethodHook callback) {
+        Resolution r;
+        try {
+            r = resolve(clazz, names, shape, nameRegex);
+        } catch (Throwable t) {
+            r = new Resolution();
+            r.problem = "解析异常: " + HookUtil.shortMsg(t);
+        }
+        if (r.problem != null || r.hits.isEmpty()) {
+            HookScout.await(clazz.getName(), new DeferredRetry(group, clazz, names, shape, nameRegex, callback));
+            HookReport.skip(group, clazz.getName(), "主 dex 同名类是空壳/已改名（插件 dex 承载），"
+                    + "已登记同名类再次加载时重试；本类方法形状: " + describe(clazz));
+            return 0;
+        }
+        int n = hookHits(r.hits, callback);
+        if (n > 0) {
+            HookReport.ok(group, clazz.getName(), n + " 个方法（" + r.how + "）");
+            Log.d("狙击手命中 " + clazz.getName() + " → " + n + " 个（" + r.how + "）");
+        } else {
+            HookReport.skip(group, clazz.getName(), "命中 " + r.hits.size() + " 个但都已经挂过");
+        }
+        return n;
+    }
+
+    /**
+     * 插件类再次加载时的重试。注意同名空壳被重复请求时侦察兵也会回调 ——
+     * 这时把登记补回去接着等，别把空壳当插件类又试一遍。
+     */
+    private static final class DeferredRetry implements HookScout.Watcher {
+        private final String group;
+        private final Class<?> shell;
+        private final String[] names;
+        private final Shape shape;
+        private final String nameRegex;
+        private final XC_MethodHook callback;
+
+        DeferredRetry(String group, Class<?> shell, String[] names, Shape shape, String nameRegex,
+                      XC_MethodHook callback) {
+            this.group = group;
+            this.shell = shell;
+            this.names = names;
+            this.shape = shape;
+            this.nameRegex = nameRegex;
+            this.callback = callback;
+        }
+
+        @Override
+        public void onLoaded(Class<?> clazz) {
+            if (clazz == null) return;
+            if (clazz == shell) {
+                HookScout.await(shell.getName(), this);
+                return;
+            }
+            int n = mountOptional(group, clazz, names, shape, nameRegex, callback);
+            if (n > 0) Log.d("插件挂点命中 " + clazz.getName() + " → " + n + " 个");
+        }
+    }
+
+    private static int hookHits(List<Method> hits, XC_MethodHook callback) {
         int n = 0;
         for (Method m : hits) {
             if (hookOnce(m, callback)) n++;
-        }
-        if (n > 0) {
-            HookReport.ok(group, clazz.getName(), n + " 个方法（" + how + "）");
-            Log.d("狙击手命中 " + clazz.getName() + " → " + n + " 个（" + how + "）");
-        } else if (!hits.isEmpty()) {
-            HookReport.skip(group, clazz.getName(), "命中 " + hits.size() + " 个但都已经挂过");
-        } else {
-            HookReport.fail(group, clazz.getName(), "没有方法符合形状；本类方法形状: " + describe(clazz));
         }
         return n;
     }

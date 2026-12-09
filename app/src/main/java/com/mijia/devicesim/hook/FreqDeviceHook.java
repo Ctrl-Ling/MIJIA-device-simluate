@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 21:29:55 +08:00
+ * Last Modified At: 2026-12-09 12:12:31 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -15,6 +15,7 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -45,6 +46,11 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * {@code aag.OooO0o} 造卡片模型）对真型号的假设备是通的；万一某版把它们丢掉，
  * {@link #installCardProbe(ClassLoader)} 会针对假 did 打一行「卡片模型为空」的日志。
  *
+ * <p>11.10.703 变更：{@code CommonRoomRepository} 整个类没了，频次出口搬到
+ * {@code _m_j.tv6#OooO00o(String)->ArrayList}（源码里打的就是 “getFreqDevice devices null”），
+ * 它从静态 LiveData 的 homeId→List 频次表里按 did 逐台 {@code getDeviceByDid} 解析，
+ * 解析不到的照旧丢弃 —— 所以注入仍然必须放在这个出口的 after 里。
+ *
  * <p>类名/方法名都是混淆名：优先从 {@code CommonRoomRepository} 的字段类型发现仓库类
  * （字段名 {@code OooO0oO}），字段改名时退回按类名加载。方法只认 {@code Oooo00o}
  * —— 同类里另外几个 {@code (String)->List} 是别的列表来源，挂错会串数据。
@@ -53,12 +59,22 @@ public final class FreqDeviceHook {
 
     private static final String GROUP = "home-freq-list";
     private static final String CL_REPO = "com.xiaomi.smarthome.feature.vm.repository.CommonRoomRepository";
-    /** CommonRoomRepository 里持有频次设备仓库的字段（当前未被改名）。*/
+    /** CommonRoomRepository 里持有频次设备仓库的字段（旧版 11.10.623）。*/
     private static final String F_STORE = "OooO0oO";
-    /** 兜底：直接按类名找频次设备仓库。*/
+    /** 旧版（11.10.623）：频次设备仓库 + 出口 {@code (String homeId) -> List}。*/
     private static final String CL_FREQ = "com.xiaomi.smarthome.homeroom.OooO0o";
-    /** 频次设备列表的出口：{@code (String homeId) -> List<Device>}。*/
     private static final String M_FREQ = "Oooo00o";
+    /**
+     * 11.10.703：全屋频次出口搬到了这里。
+     * <p>{@code _m_j.tv6#OooO00o(String)->ArrayList} 就是 {@code getFreqDevice}：
+     * 先读静态 LiveData（homeId → List<Device> 频次表），再逐台 {@code getDeviceByDid} 解析，
+     * 解析不到的直接丢弃 —— 假 did 只有在出口 after 里追加才进得来。
+     */
+    private static final String CL_FREQ_703 = "_m_j.tv6";
+    private static final String M_FREQ_703 = "OooO00o";
+    /** 兜底候选：11.10.703 的每家庭设备表 {@code o00Ooo#OooO0Oo(String)->List}。*/
+    private static final String CL_FREQ_703B = "com.xiaomi.smarthome.homeroom.o00Ooo";
+    private static final String M_FREQ_703B = "OooO0Oo";
 
     /** 卡片模型工厂（混淆名），只用来做诊断，挂不上不影响注入。*/
     private static final String CL_CARD_FACTORY = "_m_j.aag";
@@ -71,31 +87,61 @@ public final class FreqDeviceHook {
         ClassLoader loader = lpparam.classLoader;
         Class<?> store = resolveStore(loader);
         if (store == null) {
-            // 仓库实现类晚加载：侦察兵盯住两个候选类，类到了重新解析再挂
-            HookScout.await(CL_REPO, c -> hookStore(resolveStore(loader)));
+            // 仓库实现类晚加载：侦察兵盯住候选类，类到了重新解析再挂
+            HookScout.await(CL_FREQ_703, FreqDeviceHook::hookStore);
+            HookScout.await(CL_FREQ_703B, FreqDeviceHook::hookStore);
             HookScout.await(CL_FREQ, FreqDeviceHook::hookStore);
-            HookReport.skip(GROUP, CL_FREQ, "频次设备仓库尚未加载，已交侦察兵");
+            HookReport.skip(GROUP, CL_FREQ_703, "频次设备仓库尚未加载，已交侦察兵");
             return;
         }
         hookStore(store);
         installCardProbe(loader);
     }
 
-    /** 仓库实例的类优先从外层字段拿，字段改名就退回写死的候选类。*/
+    /** 优先认 11.10.703 的出口，旧版本的仓库类保留兜底。*/
     private static Class<?> resolveStore(ClassLoader loader) {
         Class<?> repo = HookUtil.findClassQuiet(CL_REPO, loader);
         if (repo != null) {
             Field f = HookUtil.findField(repo, F_STORE);
-            if (f != null && f.getType() != null) return f.getType();
+            if (f != null && f.getType() != null && hasMethod(f.getType(), M_FREQ)) {
+                return f.getType();
+            }
         }
-        return HookUtil.findClassQuiet(CL_FREQ, loader);
+        Class<?> c = HookUtil.findClassQuiet(CL_FREQ_703, loader);
+        if (c != null && hasMethod(c, M_FREQ_703)) return c;
+        c = HookUtil.findClassQuiet(CL_FREQ_703B, loader);
+        if (c != null && hasMethod(c, M_FREQ_703B)) return c;
+        c = HookUtil.findClassQuiet(CL_FREQ, loader);
+        if (c != null && hasMethod(c, M_FREQ)) return c;
+        return null;
     }
 
     private static void hookStore(Class<?> store) {
         if (store == null) return;
-        // 出口方法名每版都换：名字 + (String)->List 形状，改名后按混淆名模式兜底
-        HookSniper.hookOnClass(store, GROUP, new String[]{M_FREQ},
-                HookSniper.Shape.of(null, "String"), "[oO0]{6,9}", APPEND_FREQ);
+        // 出口名按版本/交付来源选；正则锁死同名，避免形状兜底误挂同类的另一个 (String)->ArrayList
+        String method = null;
+        for (String m : new String[]{M_FREQ_703, M_FREQ_703B, M_FREQ}) {
+            if (hasMethod(store, m)) {
+                method = m;
+                break;
+            }
+        }
+        if (method == null) return;
+        HookSniper.hookOnClass(store, GROUP, new String[]{method},
+                HookSniper.Shape.of(null, "String"), "^" + method + "$", APPEND_FREQ);
+    }
+
+    /** 类里（含继承链）有没有这个方法名；用来区分「空壳类」和真正的仓库实现。*/
+    private static boolean hasMethod(Class<?> c, String name) {
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            try {
+                for (Method m : k.getDeclaredMethods()) {
+                    if (m.getName().equals(name)) return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     /**
@@ -103,8 +149,9 @@ public final class FreqDeviceHook {
      * 如果假 did 得到 null，说明卡片层把它丢了 —— 只打日志，不改结果。
      */
     private static void installCardProbe(ClassLoader loader) {
-        // 诊断探针也走狙击手：类/方法改名时按 (Device,boolean,int,Object) 形状兜底
-        HookSniper.hook(loader, GROUP_CARD, CL_CARD_FACTORY, new String[]{"OooO0o"},
+        // 诊断探针：类/方法改名时按 (Device,boolean,int,Object) 形状兜底。
+        // 11.10.703 里 aag 只剩空壳，真正造卡的点换了地方 —— 探针挂不上只记 SKIP，不影响注入。
+        HookSniper.hookOptional(loader, GROUP_CARD, CL_CARD_FACTORY, new String[]{"OooO0o"},
                 HookSniper.Shape.of(null, "Device", "boolean", "int", "Object"),
                 "[oO0]{6,9}", CARD_PROBE);
     }

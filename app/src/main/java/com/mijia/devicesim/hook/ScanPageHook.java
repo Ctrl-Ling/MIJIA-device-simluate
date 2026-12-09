@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:42:25 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -123,8 +123,12 @@ public final class ScanPageHook {
                 HookSniper.Shape.of(null, "ScanResult"), "gotoWifiSettingPage", ON_GOTO_SETTING);
         HookSniper.hook(loader, GROUP, CLS_RESCAN, new String[]{"onTimeOut"},
                 HookSniper.Shape.noArgs(null), "onTimeOut", ON_TIMEOUT);
-        // 适配器两个扫描页共用；类/方法改名时按「List 入参」形状兜底
-        HookSniper.hook(loader, GROUP, CLS_ADAPTER, new String[]{"OooO0oo"},
+        // 适配器两个扫描页共用；类/方法改名时按「List 入参」形状兜底。
+        // 注意 11.10.703：真正的刷新入口搬去了 wificonfig.o000oOoO（BaseAdapter，
+        // 数据在 BaseWifiSetting.mScanResult/mUnconnectResult，条目是 k2h 包装而不是裸 ScanResult），
+        // 旧类 OooO0O0 只剩 onClick —— 所以这里按可选挂点处理：老版本命中就照常补条目，
+        // 新版本挂不到就记 SKIP。适配 703 的新适配器需要另做条目类型包装，见后续适配项。
+        HookSniper.hookOptional(loader, GROUP, CLS_ADAPTER, new String[]{"OooO0oo"},
                 HookSniper.Shape.of(null, "List"), "[oO0]{6,9}", ON_SET_DATA);
         // Wi-Fi 卡的标题是适配器拿 SSID 找这个解析器算出来的，名字带不带「#」全在这儿
         HookSniper.hook(loader, GROUP, CLS_DEVICE_FACTORY, new String[]{"Oooo00O"},

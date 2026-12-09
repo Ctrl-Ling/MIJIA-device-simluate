@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 21:45:30 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -122,10 +122,12 @@ public final class AddShortCircuit {
         for (String page : ROW_LIST_PAGES) {
             // 两种生命周期点都用形状描述：Fragment 走 onCreateView，Activity/View 走 onCreate。
             // 类没加载时由侦察兵等，加载后再挂，页面换位置也不会整条链失联。
-            HookSniper.hook(loader, GROUP, page, new String[]{"onCreateView"},
+            // 注意：列表里还有 ScanDeviceView 这种 View —— 既不是 Fragment 也没有 onCreate，
+            // 挂不上属于正常，所以两条都用可选挂点，别让它把体检刷成失败。
+            HookSniper.hookOptional(loader, GROUP, page, new String[]{"onCreateView"},
                     HookSniper.Shape.of(null, "LayoutInflater", "ViewGroup", "Bundle"),
                     "onCreateView", ATTACH_CLICK_GUARD);
-            HookSniper.hook(loader, GROUP, page, new String[]{"onCreate"},
+            HookSniper.hookOptional(loader, GROUP, page, new String[]{"onCreate"},
                     HookSniper.Shape.of(null, "Bundle"), "onCreate", ATTACH_CLICK_GUARD);
         }
     }

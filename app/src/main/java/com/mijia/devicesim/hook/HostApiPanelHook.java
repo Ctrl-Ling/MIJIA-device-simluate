@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-09 12:12:31 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -136,17 +136,20 @@ public final class HostApiPanelHook {
                 HookSniper.Shape.of(null, (String) null), "getDeviceProp", GET_DEVICE_PROP);
         n += HookSniper.hookOnClass(impl, GROUP, new String[]{"callMethod"},
                 HookSniper.Shape.of(null, null, null, null, null, null), "callMethod", CALL_METHOD);
-        // 固件升级：官方语义下云端不存在 → 统一回「无新固件」，避免详情页红点/升级入口
+        // 固件升级：官方语义下云端不存在 → 统一回「无新固件」，避免详情页红点/升级入口。
+        // 11.10.703 固件接口改成 void + Callback（getBleMeshFirmwareUpdateInfo 等），
+        // 旧的非空返回拦截已不适用；这里按可选挂点处理 —— 有就挂，没有只记 SKIP。
         for (String nm : new String[]{"checkFirmwareUpdate", "checkOTA", "getNewFirmware",
                 "getFirmwareUpdateInfo", "queryFirmwareUpdate"}) {
-            n += HookSniper.hookOnClass(impl, GROUP + "-ota", new String[]{nm},
+            n += HookSniper.hookOnClassOptional(impl, GROUP + "-ota", new String[]{nm},
                     HookSniper.Shape.anyArgs(null), nm, OTA_NONE);
         }
-        // 百科/详情：用本地 catalog 的详情字段回给页面，不走云端（离线也有介绍）
+        // 百科/详情：用本地 catalog 的详情字段回给页面，不走云端（离线也有介绍）。
+        // 同一版里这四个接口已经整体删掉（PluginHostApiImpl 上搜不到 desc/wiki），同样按可选挂点。
         int desc = 0;
         for (String nm : new String[]{"getDeviceDesc", "getDeviceDescription",
                 "getDeviceIntroduction", "getDeviceWiki"}) {
-            desc += HookSniper.hookOnClass(impl, GROUP + "-desc", new String[]{nm},
+            desc += HookSniper.hookOnClassOptional(impl, GROUP + "-desc", new String[]{nm},
                     HookSniper.Shape.anyArgs(null), nm, DESC);
         }
         HookReport.ok(GROUP, name, "属性/动作入口 " + n + " 个，百科 " + desc + " 个");
