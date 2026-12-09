@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 21:05:00 +08:00
+ * Last Modified At: 2026-12-09 10:30:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -33,7 +33,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
-import android.widget.CheckBox;
+
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -47,6 +47,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -842,9 +843,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         box.setPadding(dp(20), dp(6), dp(20), 0);
         scroll.addView(box);
 
-        CheckBox on = new CheckBox(this);
+        // v490：开关风格跟模块全局一致，用主题里的 SwitchCompat（浅灰关 / 主色绿开），
+        // 不再是一颗系统 CheckBox 的方框
+        SwitchCompat on = new SwitchCompat(this);
         on.setText("启用 HA 双向同步");
+        on.setTextSize(14f);
+        on.setTextColor(ContextCompat.getColor(this, R.color.ink));
         on.setChecked(cfg.haEnabled);
+        on.setPadding(0, dp(8), 0, dp(8));
         box.addView(on);
 
         EditText url = haField(box, "HA 地址", "http://192.168.1.10:8123",

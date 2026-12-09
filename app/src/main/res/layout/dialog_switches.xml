@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-09 10:15:00 +08:00
+  Last Modified At: 2026-12-09 10:30:00 +08:00
 -->
 <!--
   「更多开关」弹窗：跟「关于 / 导出配置」同一张皮——白玻璃卡 + 28dp 圆角 + 高光描边。
@@ -60,39 +60,43 @@
             android:layout_marginTop="14dp"
             android:background="@color/glass_divider" />
 
+        <!-- 底部动作区跟「HA 连接设置」弹窗一致：右下角两颗纯文字按钮，
+             不加药丸底色，文字走主题绿；取消在左、保存在右。 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="6dp"
+            android:gravity="end"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/switch_cancel"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_glass_pill"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="@string/action_cancel"
-                android:textColor="@color/ink"
+                android:textColor="@color/accent_deep"
                 android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/switch_save"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_glass_pill"
+                android:layout_marginStart="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="@string/action_save"
                 android:textColor="@color/accent_deep"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>
