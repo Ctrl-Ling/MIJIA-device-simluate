@@ -116,9 +116,9 @@ public final class CmdExecutor {
         }
 
         String did = cmd.optString("did", "").trim();
-        String op = cmd.optString("op", "set").trim().toLowerCase();
+        String op = cmd.optString("op", "set").trim().toLowerCase(java.util.Locale.ROOT);
         String key = cmd.optString("key", "").trim();
-        String mode = cmd.optString("mode", "local").trim().toLowerCase();
+        String mode = cmd.optString("mode", "local").trim().toLowerCase(java.util.Locale.ROOT);
 
         JSONObject ack = new JSONObject();
         try {

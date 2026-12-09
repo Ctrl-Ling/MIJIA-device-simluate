@@ -5,20 +5,20 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Mac;
+import com.mijia.devicesim.core.ModuleFlags;
 import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
-import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -399,22 +399,7 @@ public final class BleConnectStub {
 
     /** RN 模块实例 → 绑定设备的 did。*/
     private static String boundDid(Object module) {
-        if (module == null) return null;
-        try {
-            Object stat = XposedHelpers.callMethod(module, "getDevice");
-            return RnSpecHook.didOf(stat);
-        } catch (Throwable ignored) {
-            // 有些版本叫别的名字，逐个尝试
-        }
-        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
-            try {
-                Object stat = XposedHelpers.callMethod(module, name);
-                String did = RnSpecHook.didOf(stat);
-                if (did != null) return did;
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
+        return RnSpecHook.boundDid(module);
     }
 
     private static boolean isSimDid(String did) {
@@ -428,25 +413,11 @@ public final class BleConnectStub {
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/
     private static boolean isSimMac(String mac) {
-        String norm = normalizeMac(mac);
-        if (norm.isEmpty()) return false;
-        for (SimDevice d : ConfigRepository.current().devices) {
-            if (d == null || !d.enabled) continue;
-            if (norm.equals(normalizeMac(d.mac))) return true;
-        }
-        return false;
+        return Mac.isSimulated(mac);
     }
 
     private static String normalizeMac(String mac) {
-        if (mac == null) return "";
-        StringBuilder sb = new StringBuilder(mac.length());
-        for (int i = 0; i < mac.length(); i++) {
-            char c = mac.charAt(i);
-            if (c >= '0' && c <= '9') sb.append(c);
-            else if (c >= 'a' && c <= 'f') sb.append(c);
-            else if (c >= 'A' && c <= 'F') sb.append((char) (c + 32));
-        }
-        return sb.toString();
+        return Mac.normalize(mac);
     }
 
     /* ---------- RN 回包 ---------- */
@@ -521,13 +492,6 @@ public final class BleConnectStub {
     /* ---------- 开关 ---------- */
 
     private static boolean enabled() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method m = sp.getMethod("get", String.class);
-            Object v = m.invoke(null, "persist.mijia.bleconn");
-            return !"0".equals(v);
-        } catch (Throwable t) {
-            return true;
-        }
+        return ModuleFlags.bleConnect();
     }
 }

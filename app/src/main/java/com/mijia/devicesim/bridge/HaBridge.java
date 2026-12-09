@@ -42,6 +42,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicLong;
+import com.mijia.devicesim.logic.Values;
 
 /**
  * Two-way sync between simulated Mi Home devices and Home Assistant entities.
@@ -1156,19 +1157,7 @@ public final class HaBridge {
     }
 
     private static Boolean asBoolean(Object v) {
-        if (v instanceof Boolean) return (Boolean) v;
-        if (v instanceof Number) {
-            double n = ((Number) v).doubleValue();
-            if (n == 0d) return Boolean.FALSE;
-            if (n == 1d) return Boolean.TRUE;
-            return null;
-        }
-        if (v instanceof String) {
-            String s = ((String) v).trim();
-            if ("true".equalsIgnoreCase(s) || "on".equalsIgnoreCase(s) || "1".equals(s)) return Boolean.TRUE;
-            if ("false".equalsIgnoreCase(s) || "off".equalsIgnoreCase(s) || "0".equals(s)) return Boolean.FALSE;
-        }
-        return null;
+        return Values.asBool(v);
     }
 
     private static boolean isOnOffDomain(String domain) {

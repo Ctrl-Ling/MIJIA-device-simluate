@@ -470,7 +470,7 @@ public final class ForwardBridge {
                     return true;
                 }
             } catch (NoSuchFieldException ignored) {
-            } catch (Throwable t) {
+            } catch (Throwable ignored) {
             }
             c = c.getSuperclass();
         }

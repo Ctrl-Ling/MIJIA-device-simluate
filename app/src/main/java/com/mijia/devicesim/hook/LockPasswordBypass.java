@@ -16,7 +16,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -137,22 +136,7 @@ public final class LockPasswordBypass {
 
     /** RN 模块实例 → 绑定设备的 did。*/
     private static String boundDid(Object module) {
-        if (module == null) return null;
-        try {
-            Object stat = XposedHelpers.callMethod(module, "getDevice");
-            return RnSpecHook.didOf(stat);
-        } catch (Throwable ignored) {
-            // 有些版本叫别的名字，逐个尝试
-        }
-        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
-            try {
-                Object stat = XposedHelpers.callMethod(module, name);
-                String did = RnSpecHook.didOf(stat);
-                if (did != null) return did;
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
+        return RnSpecHook.boundDid(module);
     }
 
     private static boolean isSim(String did) {

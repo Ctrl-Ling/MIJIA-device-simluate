@@ -28,4 +28,15 @@ public final class Ui {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
+    /** 统一的小标题/说明文字工厂：字号（sp）、是否加粗、颜色。*/
+    public static android.widget.TextView text(Context ctx, String s, int sp, boolean bold, int color) {
+        android.widget.TextView tv = new android.widget.TextView(ctx);
+        tv.setText(s);
+        tv.setTextSize(sp);
+        tv.setTextColor(color);
+        tv.getPaint().setFakeBoldText(bold);
+        tv.setGravity(android.view.Gravity.START);
+        return tv;
+    }
+
 }

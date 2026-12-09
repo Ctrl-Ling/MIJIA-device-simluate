@@ -74,4 +74,16 @@ public final class Reflect {
         int mod = m.getModifiers();
         return Modifier.isPublic(mod) && !Modifier.isAbstract(mod) && !m.isSynthetic();
     }
+    /** 有没有同名、同参数个数的 public 方法（探针判断宿主版本走哪条分支用）。*/
+    public static boolean hasMethod(Class<?> c, String name, int argc) {
+        if (c == null) return false;
+        try {
+            for (Method m : c.getMethods()) {
+                if (m.getName().equals(name) && m.getParameterCount() == argc) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
 }

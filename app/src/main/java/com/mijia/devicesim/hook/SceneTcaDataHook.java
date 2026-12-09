@@ -17,6 +17,7 @@ import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotLabels;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.Quiet;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
@@ -597,14 +598,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.e("TCA 整段兜底查 detail 失败", t);
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         return out;
     }
@@ -860,14 +854,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.v("TCA 读 detail 原型失败: " + HookUtil.shortMsg(t));
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         return null;
     }
@@ -1178,14 +1165,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.e("TCA 执行动作查 detail 失败", t);
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         return out;
     }
@@ -1575,14 +1555,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.w("TCA 读 action detail 原型失败: " + HookUtil.shortMsg(t));
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         return null;
     }
@@ -1624,14 +1597,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.w("读取 TCA 库失败: " + HookUtil.shortMsg(t));
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         if (!out.isEmpty()) sCatalog = out;
         return out;
@@ -1733,14 +1699,7 @@ public final class SceneTcaDataHook {
         } catch (Throwable t) {
             Log.w("读取动作目录失败: " + HookUtil.shortMsg(t));
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         if (!out.isEmpty()) sActionCatalog = out;
         return out;

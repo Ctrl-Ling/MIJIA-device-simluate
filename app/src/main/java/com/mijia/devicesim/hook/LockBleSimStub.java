@@ -14,6 +14,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.mijia.devicesim.core.Mac;
+import com.mijia.devicesim.core.ModuleFlags;
 import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
@@ -1488,13 +1490,7 @@ public final class LockBleSimStub {
     }
 
     private static boolean isSimMac(String mac) {
-        String norm = normalizeMac(mac);
-        if (norm.isEmpty()) return false;
-        for (SimDevice d : ConfigRepository.current().devices) {
-            if (d == null || !d.enabled) continue;
-            if (norm.equals(normalizeMac(d.mac))) return true;
-        }
-        return false;
+        return Mac.isSimulated(mac);
     }
 
     private static String boundDid(Object module) {
@@ -1534,15 +1530,7 @@ public final class LockBleSimStub {
     }
 
     private static String normalizeMac(String mac) {
-        if (mac == null) return "";
-        StringBuilder sb = new StringBuilder(mac.length());
-        for (int i = 0; i < mac.length(); i++) {
-            char c = mac.charAt(i);
-            if (c >= '0' && c <= '9') sb.append(c);
-            else if (c >= 'a' && c <= 'f') sb.append(c);
-            else if (c >= 'A' && c <= 'F') sb.append((char) (c + 32));
-        }
-        return sb.toString();
+        return Mac.normalize(mac);
     }
 
     /* ---------- RN 回调 ---------- */
@@ -1559,13 +1547,6 @@ public final class LockBleSimStub {
     /* ---------- 开关 ---------- */
 
     private static boolean enabled() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method m = sp.getMethod("get", String.class);
-            Object v = m.invoke(null, "persist.mijia.lockble");
-            return !"0".equals(v);
-        } catch (Throwable t) {
-            return true;
-        }
+        return ModuleFlags.lockBle();
     }
 }

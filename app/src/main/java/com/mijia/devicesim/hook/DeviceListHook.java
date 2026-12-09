@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
@@ -1343,13 +1344,7 @@ public final class DeviceListHook {
 
     /** 手机 / 平板 / 手环手表等个人设备：不是可控转发目标，不进真设备清单。*/
     private static boolean isPersonalDevice(String did, String model) {
-        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
-        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
-        if (d.startsWith("phone.")) return true;
-        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
-                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
-        for (String p : prefixes) if (m.startsWith(p)) return true;
-        return false;
+        return Devices.isPersonal(did, model);
     }
 
     /**

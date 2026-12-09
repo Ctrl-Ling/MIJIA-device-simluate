@@ -15,9 +15,9 @@ import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.SimDevice;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -194,13 +194,7 @@ public final class SpecCardReadStub {
     /* ---------- 小工具 ---------- */
 
     private static boolean hasMethod(Class<?> c, String name, int argc) {
-        try {
-            for (Method m : c.getMethods()) {
-                if (m.getName().equals(name) && m.getParameterCount() == argc) return true;
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
+        return Reflect.hasMethod(c, name, argc);
     }
 
     private static Object call(Object target, String name, Object... args) {

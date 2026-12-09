@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -29,6 +30,7 @@ import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mijia.devicesim.logic.Values;
 
 /**
  * 设备详情页的数据层：插件 Host API（{@code XmPluginHostApi}）这一层。
@@ -483,12 +485,7 @@ public final class HostApiPanelHook {
     /* ---------- 小工具 ---------- */
 
     private static boolean isOurDevice(String did) {
-        if (!Consts.isSimulatedDid(did)) return false;
-        try {
-            return ConfigRepository.current().findEnabledByDid(did) != null;
-        } catch (Throwable t) {
-            return false;
-        }
+        return Devices.isEnabledOwnDid(did);
     }
 
     private static String didOfParams(List<?> params) {
@@ -537,8 +534,6 @@ public final class HostApiPanelHook {
     }
 
     private static String brief(Object v) {
-        if (v == null) return "null";
-        String s = String.valueOf(v);
-        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+        return Values.brief(v);
     }
 }

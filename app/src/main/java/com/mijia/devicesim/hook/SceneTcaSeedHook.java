@@ -12,6 +12,7 @@ import android.database.sqlite.SQLiteDatabase;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.Quiet;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -353,14 +354,7 @@ public final class SceneTcaSeedHook {
         } catch (Throwable t) {
             Log.w("读取 TCA 本地配置失败: " + HookUtil.shortMsg(t));
         } finally {
-            if (c != null) try {
-                c.close();
-            } catch (Throwable ignored) {
-            }
-            if (sql != null) try {
-                sql.close();
-            } catch (Throwable ignored) {
-            }
+            Quiet.close(c, sql);
         }
         Log.d("TCA 本地配置型号=" + configured.size() + " 库=" + db);
         if (db != null) sConfigured = configured;

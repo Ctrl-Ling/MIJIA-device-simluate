@@ -469,7 +469,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             else for (SimDevice d : cfg.devices) selected.add(d.did);
             if (selected.isEmpty()) selectionMode = false;
             refreshBatchBar();
-            adapter.notifyDataSetChanged();
+            adapter.notifyItemRangeChanged(0, adapter.getItemCount());
         });
         b.batchRoom.setOnClickListener(v -> batchChangeRoom());
         b.batchOn.setOnClickListener(v -> batchEnable(true));
@@ -557,6 +557,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     @Override
     protected void onDestroy() {
         stopStatusPoll();
+        // 页面销毁后不该再有回调落进来：refreshStatusSoon() 的两个复位检查（2s/6s）、
+        // 设备库静默检查（4s）都还在队列里，按 token=null 一次清空这个 Handler。
+        if (statusTickHandler != null) statusTickHandler.removeCallbacksAndMessages(null);
+        searchUi.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -1971,7 +1975,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             selected.add(d.did);
         }
         refreshBatchBar();
-        adapter.notifyDataSetChanged();
+        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
         toast("已选中「" + roomLabel(homeId, room) + "」" + selected.size() + " 台");
     }
 
@@ -2049,14 +2053,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         selected.clear();
         if (did != null) selected.add(did);
         refreshBatchBar();
-        adapter.notifyDataSetChanged();
+        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
     }
 
     private void exitSelection() {
         selectionMode = false;
         selected.clear();
         refreshBatchBar();
-        adapter.notifyDataSetChanged();
+        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
     }
 
     private void toggleSelect(String did) {
@@ -2064,7 +2068,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (!selected.remove(did)) selected.add(did);
         if (selected.isEmpty()) selectionMode = false;
         refreshBatchBar();
-        adapter.notifyDataSetChanged();
+        adapter.notifyItemRangeChanged(0, adapter.getItemCount());
     }
 
     private void refreshBatchBar() {

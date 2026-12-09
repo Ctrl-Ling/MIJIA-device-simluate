@@ -1,5 +1,22 @@
 [
   {
+    "label": "v509",
+    "date": "2026-12-09",
+    "items": [
+      "跨类重复方法收口：全仓扫了一遍「同名同体」的辅助函数，把 10 组各写一份的实现合并到一处（新文件 core/Mac、core/ModuleFlags、core/Quiet、logic/Values，方法补进 core/Reflect、core/Devices、ui/Ui、hook/RnSpecHook）",
+      "MAC 归一与「是不是我的模拟设备」：三个 BLE stub 各有一份 normalizeMac / isSimMac，现在只有 core/Mac 一份。归属判断只有一种口径，不会再出现「连接拦得住、网关拦不住」",
+      "值转换 asBool（HaBridge 与 EchoGate）与日志短值 brief（卡片同步 / 宿主 API / spec 面板三个 hook）合并到 logic/Values；asBool 认不出时返回 null 的约定保留——HA 的 unknown 不能当成关闭",
+      "读 SystemProperties 的 8 行反射样板合并成 core/ModuleFlags；顺带确认两个开关的 key 本来就不同（连接 persist.mijia.bleconn、门锁 persist.mijia.lockble），各保留各自语义，只合并管道",
+      "finally 里静默关闭 Cursor / SQLiteDatabase 的样板在场景 hook 里重复了 7 次，收成 core/Quiet.close(...)",
+      "hasMethod（两个 spec stub）、TextView 工厂 text（体检页与语音页）、isPersonal 个人设备判定（首页与编辑页）、isEnabledOwnDid（两个面板 hook）、boundDid（BLE 与门锁旁路）同样改为单点实现",
+      "CmdExecutor 两处 toLowerCase() 补 Locale.ROOT：这两个值要跟 \"set\" / \"local\" 比，土耳其语环境下 i 会变成 ı，判断会失准",
+      "新增 ValuesTest 9 例钉住 asBool 与 normalize 的边界（含「认不出返回 null」）；清掉 9 条因方法搬家变孤立的 import。本次 22 个文件 +118/−251 行",
+      "销毁后不再有回调落到已销毁的页面：refreshStatusSoon() 的 2 秒 / 6 秒复位检查与设备库 4 秒静默检查此前都没法取消，onDestroy 里对该 Handler 统一 removeCallbacksAndMessages(null)",
+      "批量选择态刷新从整表 notifyDataSetChanged 改成 notifyItemRangeChanged(0, itemCount)：全选 / 反选 / 切房间不再要求 RecyclerView 全量重绑，设备多时少一次 layout pass；排序与整体换数据处保持整表刷新（换序没法用范围通知表达）",
+      "补 MiotSpecTest 14 例，钉住 spec 解析与取值归一的边界：只读数值默认取最小值（故障码 0..999999999 取中位会被插件拆成「6 个故障」）、remote-control 布尔默认允许、枚举未命中回落第一项、浮点先夹进 range 再按步进就近取整、整型四舍五入而非截断"
+    ]
+  },
+  {
     "label": "v508",
     "date": "2026-12-09",
     "items": [

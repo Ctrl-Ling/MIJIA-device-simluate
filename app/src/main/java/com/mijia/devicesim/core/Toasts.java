@@ -65,7 +65,7 @@ public final class Toasts {
                 }
                 sLast = Toast.makeText(app, msg, Toast.LENGTH_SHORT);
                 sLast.show();
-            } catch (Throwable ignore) {
+            } catch (Throwable ignored) {
                 // 提示失败不影响主流程
             }
         };

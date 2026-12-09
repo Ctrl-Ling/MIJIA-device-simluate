@@ -2307,13 +2307,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     private TextView text(String s, int sp, boolean bold, int color) {
-        TextView tv = new TextView(this);
-        tv.setText(s);
-        tv.setTextSize(sp);
-        tv.setTextColor(color);
-        tv.getPaint().setFakeBoldText(bold);
-        tv.setGravity(Gravity.START);
-        return tv;
+        return Ui.text(this, s, sp, bold, color);
     }
 
     /** 药丸按钮：跟编辑页保存/取消/选房间同一套玻璃皮肤。手动设背景与字色，避免不同机型 defStyle 差异。 */

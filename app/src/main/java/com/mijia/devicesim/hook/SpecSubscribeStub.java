@@ -15,12 +15,12 @@ import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.SimDevice;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.lang.reflect.Method;
 import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -217,12 +217,6 @@ public final class SpecSubscribeStub {
     }
 
     private static boolean hasMethod(Class<?> c, String name, int argc) {
-        try {
-            for (Method m : c.getMethods()) {
-                if (m.getName().equals(name) && m.getParameterCount() == argc) return true;
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
+        return Reflect.hasMethod(c, name, argc);
     }
 }

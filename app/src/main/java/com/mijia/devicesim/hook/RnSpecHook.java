@@ -378,4 +378,29 @@ public final class RnSpecHook {
     }
 
     /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回两个值；回不去就返回 false 让原方法继续跑。*/
+    /**
+     * RN 模块实例 → 绑定设备的 did。
+     *
+     * <p>v509 从 {@code BleConnectStub} 与 {@code LockPasswordBypass} 里收过来的：两处各写一份，
+     * 连「先试 getDevice，再试 getDeviceStat / getCurrentDevice」这几个别名都一致。
+     */
+    static String boundDid(Object module) {
+        if (module == null) return null;
+        try {
+            Object stat = XposedHelpers.callMethod(module, "getDevice");
+            return didOf(stat);
+        } catch (Throwable ignored) {
+            // 有些版本叫别的名字，逐个尝试
+        }
+        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
+            try {
+                Object stat = XposedHelpers.callMethod(module, name);
+                String did = didOf(stat);
+                if (did != null) return did;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
 }

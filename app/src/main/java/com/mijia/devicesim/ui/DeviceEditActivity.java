@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Toasts;
 
 import android.content.Intent;
@@ -1801,13 +1802,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     /** 手机 / 平板 / 手环手表等个人设备不作为转发目标（与采集层同规则）。*/
     private static boolean isPersonalDevice(String did, String model) {
-        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
-        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
-        if (d.startsWith("phone.")) return true;
-        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
-                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
-        for (String p : prefixes) if (m.startsWith(p)) return true;
-        return false;
+        return Devices.isPersonal(did, model);
     }
 
     /** 读真实设备清单（跨家庭累积），解析成 RealRow 列表。*/
@@ -1847,7 +1842,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (catalog == null) {
             try {
                 catalog = DeviceCatalog.load(this);
-            } catch (Throwable t) {
+            } catch (Throwable ignored) {
                 // 目录不可用时仍可绑定，只是没有图片
             }
         }

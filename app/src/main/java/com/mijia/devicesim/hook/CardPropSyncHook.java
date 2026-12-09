@@ -10,8 +10,8 @@ import android.content.Context;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -26,6 +26,7 @@ import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mijia.devicesim.logic.Values;
 
 /**
  * 首页卡片快捷按钮 ↔ 详情页面板：双向同步。
@@ -513,12 +514,7 @@ public final class CardPropSyncHook {
     }
 
     private static boolean isOurDevice(String did) {
-        if (!Consts.isSimulatedDid(did)) return false;
-        try {
-            return ConfigRepository.current().findEnabledByDid(did) != null;
-        } catch (Throwable t) {
-            return false;
-        }
+        return Devices.isEnabledOwnDid(did);
     }
 
     private static boolean sameValue(Object a, Object b) {
@@ -584,8 +580,6 @@ public final class CardPropSyncHook {
     }
 
     private static String brief(Object v) {
-        if (v == null) return "null";
-        String s = String.valueOf(v);
-        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+        return Values.brief(v);
     }
 }
