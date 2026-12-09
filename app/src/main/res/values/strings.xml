@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-09 09:53:00 +08:00
+  Last Modified At: 2026-12-09 10:06:00 +08:00
 -->
 <resources>
 
@@ -118,11 +118,24 @@
     <string name="msg_upstream_copied">主分支地址已复制</string>
 
     <string name="title_more_switches">更多开关</string>
-    <string name="label_real_device_binding">绑定真实设备（开启后设备详情页显示转发选项）</string>
-    <string name="label_cloud_guard">云同步隔离（下发列表不冲掉假设备）</string>
-    <string name="label_scan_injection">扫描结果注入（在米家添加设备时显示模拟设备）</string>
-    <string name="label_persist_state">面板控制回写并持久化状态</string>
-    <string name="label_verbose">详细日志（钩子失效定位用）</string>
+    <!-- 名字不带括号，功能说明换成下一行的浅色小字 -->
+    <string name="label_real_device_binding">绑定真实设备</string>
+    <string name="label_cloud_guard">云同步隔离</string>
+    <string name="label_scan_injection">扫描结果注入</string>
+    <string name="label_persist_state">状态持久化</string>
+    <string name="label_verbose">详细日志</string>
+    <string name="label_probes">诊断探针</string>
+    <string name="label_password_bypass">安全密码绕过</string>
+    <string name="label_auto_launch">米家未运行时自动拉起</string>
+
+    <string name="desc_real_device_binding">默认关，开启后采集账号里的真实设备清单，模拟设备的详情页多出「转发给真实设备」；不转发时保持关闭，省掉首页反复扫描。</string>
+    <string name="desc_cloud_guard">默认开，开启后云端下发的设备列表不会把模拟设备冲掉；关掉就完全跟着云端走。</string>
+    <string name="desc_scan_injection">默认开，开启后在米家「添加设备」的扫描结果里直接显示模拟设备，不用回模块界面手动添加。</string>
+    <string name="desc_persist_state">默认开，开启后从面板、语音改过的模拟设备状态会写回配置，重启不丢。</string>
+    <string name="desc_verbose">默认关，开启后把每条 hook 判断都写进日志，排查新版米家失效时用；平时关着省性能。</string>
+    <string name="desc_probes">默认关，开启后在米家启动时额外铺开 HostApi / RnProvider / RnBridge 三组探针并采集诊断包数据；改完需重启米家才生效。</string>
+    <string name="desc_password_bypass">默认关，开启后模拟门锁弹「验证安全密码」时直接通过，只对模拟设备生效；真设备的账号安全校验不受影响。</string>
+    <string name="desc_auto_launch">默认关，开启后收到控制命令而米家没在跑时，用 root 自动把米家拉起来执行；需要授予 su。</string>
 
     <string name="action_search_online">搜索</string>
     <string name="action_import_spec_file">从文件导入</string>
