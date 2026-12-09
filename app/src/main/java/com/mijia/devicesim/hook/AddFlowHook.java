@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 14:42:25 +08:00
+ * Last Modified At: 2026-12-09 09:53:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -58,8 +58,8 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * 所以优先叫米家自己的工厂造：结构一定合法，而且<b>不要求那个型号在本机装过插件</b>
  * （force 传 true）。工厂找不到才退回「照现有元素克隆」。两条都不行 → 放行不注入。
  *
- * <p>独立开关 {@link SimConfig#scanInjection}，默认关：显示这一步做完还要看「完成添加」
- * 那一下米家怎么绑设备，所以先把条目做进扫描列表、开关留着验证。
+ * <p>独立开关 {@link SimConfig#scanInjection}，v485 起默认开：在米家「添加设备」扫描时
+ * 直接显示模拟设备，加设备不用回模块界面走一遍。
  * 主路径仍然是「模块界面添加 → 列表读取处注入」，不开扫描注入也能把设备加出来。
  *
  * <p><b>11-10 12:28 补：按需合成（他真正要的那件事）。</b>

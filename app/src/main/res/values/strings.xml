@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 19:45:00 +08:00
+  Last Modified At: 2026-12-09 09:53:00 +08:00
 -->
 <resources>
 
@@ -120,7 +120,7 @@
     <string name="title_more_switches">更多开关</string>
     <string name="label_real_device_binding">绑定真实设备（开启后设备详情页显示转发选项）</string>
     <string name="label_cloud_guard">云同步隔离（下发列表不冲掉假设备）</string>
-    <string name="label_scan_injection">扫描结果注入（实验，默认关）</string>
+    <string name="label_scan_injection">扫描结果注入（在米家添加设备时显示模拟设备）</string>
     <string name="label_persist_state">面板控制回写并持久化状态</string>
     <string name="label_verbose">详细日志（钩子失效定位用）</string>
 

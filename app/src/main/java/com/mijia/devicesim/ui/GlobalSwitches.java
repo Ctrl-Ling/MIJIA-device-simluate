@@ -1,3 +1,8 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-09 09:53:00 +08:00
+ */
 package com.mijia.devicesim.ui;
 
 import android.app.Activity;
@@ -36,7 +41,7 @@ public final class GlobalSwitches {
                 act.getString(R.string.label_scan_injection),
                 act.getString(R.string.label_persist_state),
                 act.getString(R.string.label_verbose),
-                "诊断探针（排障用，默认开）",
+                "诊断探针（排障用，默认关）",
                 "安全密码绕过（账号级，默认关）",
                 "米家未运行时自动拉起（收到控制命令）",
         };
