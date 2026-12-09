@@ -310,6 +310,25 @@ public final class HealthCheck {
             }
         }
 
+        // ⑫ HA 上报（v504）：开关开着、但连接没配好，是最容易「以为生效了其实没有」的配置。
+        if (cfg.haPublish) {
+            if (!cfg.haEnabled) {
+                r.checks.add(new Check(WARN, "HA 上报",
+                        "上报开关开着，但 HA 桥接没启用，状态发不出去。到「HA 连接设置」启用后重开上报。", "ha"));
+            } else if ((cfg.haBaseUrl == null || cfg.haBaseUrl.trim().isEmpty())
+                    || (cfg.haToken == null || cfg.haToken.trim().isEmpty())) {
+                r.checks.add(new Check(WARN, "HA 上报",
+                        "HA 地址或令牌为空，状态报不出去。", "ha"));
+            } else {
+                r.checks.add(new Check(OK, "HA 上报",
+                        cfg.enabledDevices().size() + " 台启用设备参与上报，实体名 sensor.mijia_sim_*；"
+                                + "改完开关要重启作用域，米家进程才会按新配置上报。", "ha"));
+            }
+        } else {
+            r.checks.add(new Check(OK, "HA 上报",
+                    "未开启，假设备状态只在米家里可见；需要统计/能源面板时到「全局开关」打开。", "ha"));
+        }
+
         return r;
     }
 

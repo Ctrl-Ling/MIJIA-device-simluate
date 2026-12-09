@@ -14,49 +14,49 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:padding="@dimen/space_14">
 
         <!-- 作用说明：为什么万能遥控的按键能用 shell 复刻 -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:lineSpacingExtra="2dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
+            android:paddingStart="@dimen/space_4"
+            android:paddingEnd="@dimen/space_4"
             android:text="作用：万能遥控里按一下已配对设备的键，模块就把这一下真实发射的红外波形（载波频率 + 整段脉冲）抄下来，拼成一条 adb shell service call 命令。拿去就能直接发射，不需要 root、不需要再进万能遥控。"
             android:textColor="@color/ink_muted"
-            android:textSize="12sp" />
+            android:textSize="@dimen/text_12" />
 
         <!-- 卡片 1：抓码前提与步骤 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/space_8"
             android:background="@drawable/bg_glass_card_soft"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="@dimen/space_14">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="1. 先抓一段码"
                 android:textColor="@color/ink"
-                android:textSize="15sp"
+                android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="@dimen/space_8"
                 android:lineSpacingExtra="3dp"
                 android:text="① LSPosed 作用域里勾选「万能遥控」，再强制停止并重开万能遥控（只做一次）。\n② 点「打开万能遥控」，进空调/电视等已配对设备，按一下想复刻的键。\n③ 回到本页点「刷新」，刚按的那一段就会出现在下面。\n\n原理：模块挂在万能遥控进程的红外发射口上，按键时把频率和脉冲抄一份存进模块；不联网、不上传，只在本机。"
                 android:textColor="@color/ink_muted"
-                android:textSize="12sp" />
+                android:textSize="@dimen/text_12" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="@dimen/space_10"
                 android:orientation="horizontal">
 
                 <Button
@@ -71,7 +71,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="@dimen/space_8"
                     android:text="刷新抓码" />
             </LinearLayout>
 
@@ -79,42 +79,42 @@
                 android:id="@+id/tv_scope"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="@dimen/space_8"
                 android:lineSpacingExtra="2dp"
                 android:textColor="@color/ink_muted"
-                android:textSize="11sp" />
+                android:textSize="@dimen/text_11" />
         </LinearLayout>
 
         <!-- 卡片 2：抓到的码列表 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/space_8"
             android:background="@drawable/bg_glass_card_soft"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="@dimen/space_14">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="2. 选一段抓到的码"
                 android:textColor="@color/ink"
-                android:textSize="15sp"
+                android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="@dimen/space_8"
                 android:text="抓到的码"
                 android:textColor="@color/ink_muted"
-                android:textSize="12sp" />
+                android:textSize="@dimen/text_12" />
 
             <FrameLayout
                 android:id="@+id/wrap_cap"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:background="@drawable/bg_glass_pill_input">
 
                 <Spinner
@@ -132,24 +132,24 @@
                     android:gravity="center"
                     android:text="@string/status_arrow_open"
                     android:textColor="@color/ink_muted"
-                    android:textSize="14sp" />
+                    android:textSize="@dimen/text_14" />
             </FrameLayout>
 
             <TextView
                 android:id="@+id/tv_detail"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="@dimen/space_8"
                 android:fontFamily="monospace"
                 android:lineSpacingExtra="2dp"
                 android:textColor="@color/ink_muted"
                 android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:textSize="@dimen/text_11" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="@dimen/space_10"
                 android:orientation="horizontal">
 
                 <Button
@@ -165,41 +165,41 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="@dimen/space_8"
             android:background="@drawable/bg_glass_card_soft"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="@dimen/space_14">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="3. 生成命令"
                 android:textColor="@color/ink"
-                android:textSize="15sp"
+                android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="@dimen/space_6"
                 android:text="service call consumer_ir（按本机安卓版本生成参数）"
                 android:textColor="@color/ink_muted"
-                android:textSize="11sp" />
+                android:textSize="@dimen/text_11" />
 
             <TextView
                 android:id="@+id/tv_cmd"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:fontFamily="monospace"
                 android:textColor="@color/ink"
                 android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:textSize="@dimen/text_11" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="@dimen/space_10"
                 android:orientation="horizontal">
 
                 <Button
@@ -214,7 +214,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="@dimen/space_8"
                     android:text="本机试发" />
             </LinearLayout>
 
@@ -222,12 +222,12 @@
                 android:id="@+id/tv_result"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="@dimen/space_8"
                 android:fontFamily="monospace"
                 android:lineSpacingExtra="2dp"
                 android:textColor="@color/ink_muted"
                 android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:textSize="@dimen/text_11" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

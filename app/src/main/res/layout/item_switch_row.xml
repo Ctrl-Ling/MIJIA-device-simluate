@@ -13,9 +13,9 @@
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="4dp"
+    android:paddingStart="@dimen/space_4"
     android:paddingTop="9dp"
-    android:paddingEnd="4dp"
+    android:paddingEnd="@dimen/space_4"
     android:paddingBottom="9dp">
 
     <LinearLayout
@@ -29,23 +29,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="@dimen/text_14" />
 
         <TextView
             android:id="@+id/switch_desc"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="@dimen/space_2"
             android:lineSpacingExtra="2dp"
             android:textColor="@color/ink_muted"
-            android:textSize="11sp" />
+            android:textSize="@dimen/text_11" />
     </LinearLayout>
 
     <androidx.appcompat.widget.SwitchCompat
         android:id="@+id/switch_toggle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
+        android:layout_marginStart="@dimen/space_12"
         android:clickable="false"
         android:focusable="false" />
 </LinearLayout>

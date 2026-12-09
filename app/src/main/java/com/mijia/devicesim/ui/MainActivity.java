@@ -494,7 +494,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 startActivity(new Intent(this, IrShellCommandActivity.class)));
         b.rowHealth.setOnClickListener(v ->
                 startActivity(new Intent(this, HealthActivity.class)));
-        b.rowHaSettings.setOnClickListener(v -> showHaSettings());
+        b.rowHaSettings.setOnClickListener(v ->
+                HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
         b.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
         b.rowRestartScope.setOnClickListener(v -> confirmRestartScope());
@@ -819,13 +820,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             toast("已通知米家进程同步 HA 设备状态");
             refreshStatus();
             // 结果回读共用等待函数；菜单入口只补一句 Toast，超时静默（理由见等待函数注释）
-            awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
-                @Override
-                public void onDone(String hit) {
-                    if (hit != null) {
-                        toast("同步完成：" + hit);
-                        refreshStatus();
-                    }
+            HaSettingsSheet.awaitHaSync(this, System.currentTimeMillis(), hit -> {
+                if (hit != null) {
+                    toast("同步完成：" + hit);
+                    refreshStatus();
                 }
             });
         } else {
@@ -834,236 +832,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
-    private void showHaSettings() {
-        if (cfg == null) return;
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(6), dp(20), 0);
-        scroll.addView(box);
-
-        // v490：开关风格跟模块全局一致，用主题里的 SwitchCompat（浅灰关 / 主色绿开），
-        // 不再是一颗系统 CheckBox 的方框
-        SwitchCompat on = new SwitchCompat(this);
-        on.setText("启用 HA 双向同步");
-        on.setTextSize(14f);
-        on.setTextColor(ContextCompat.getColor(this, R.color.ink));
-        on.setChecked(cfg.haEnabled);
-        on.setPadding(0, dp(8), 0, dp(8));
-        box.addView(on);
-
-        EditText url = haField(box, "HA 地址", "http://192.168.1.10:8123",
-                cfg.haBaseUrl, InputType.TYPE_TEXT_VARIATION_URI);
-        EditText token = haField(box, "长期访问令牌", "HA → 个人资料 → 安全 → 长期访问令牌",
-                cfg.haToken, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText poll = haField(box, "轮询间隔（毫秒）", "1500",
-                String.valueOf(cfg.haPollMs > 0 ? cfg.haPollMs : 1500L), InputType.TYPE_CLASS_NUMBER);
-
-        // 测试连接：用输入框当前值直测，不依赖米家进程里的全局 token；结果显示在下方，不关闭对话框
-        TextView testHint = new TextView(this);
-        testHint.setText("测试连接（用上方地址与令牌，无需先保存）");
-        testHint.setTextSize(13f);
-        testHint.setTextColor(0xFF666666);
-        testHint.setPadding(0, dp(12), 0, dp(2));
-        box.addView(testHint);
-        Button btnTest = new Button(this);
-        btnTest.setText("测试连接");
-        btnTest.setBackgroundResource(R.drawable.bg_glass_pill);
-        btnTest.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
-        btnTest.setAllCaps(false);
-        box.addView(btnTest);
-        TextView testResult = new TextView(this);
-        testResult.setText("200=通 · 401=令牌错 · 连不上=地址/网络问题");
-        testResult.setTextSize(12f);
-        testResult.setTextColor(0xFF888888);
-        testResult.setPadding(0, dp(4), 0, dp(4));
-        box.addView(testResult);
-        btnTest.setOnClickListener(v -> {
-            btnTest.setEnabled(false);
-            final String u = url.getText().toString().trim();
-            final String t = token.getText().toString().trim();
-            testResult.setText("正在测试…");
-            testResult.setTextColor(0xFF888888);
-            new Thread(() -> {
-                final HaBridge.TestResult r = HaBridge.testConnection(u, t);
-                runOnUiThread(() -> {
-                    btnTest.setEnabled(true);
-                    testResult.setText(r.detail);
-                    testResult.setTextColor(r.ok ? 0xFF2E7D32 : 0xFFC62828);
-                });
-            }, "ha-state-sync").start();
-        });
-
-        // v374：手动同步所有 HA 映射设备的状态。
-        // 真正的拉取必须在米家进程里做（回写要落那份内存状态机），这里只投递请求号。
-        TextView syncHint = new TextView(this);
-        syncHint.setText("同步 HA 设备状态（把所有已映射设备从 HA 拉一遍当前值，用于 HA 侧改过状态后立即对齐）");
-        syncHint.setTextSize(13f);
-        syncHint.setTextColor(0xFF666666);
-        syncHint.setPadding(0, dp(16), 0, dp(2));
-        box.addView(syncHint);
-        Button btnSync = new Button(this);
-        btnSync.setText("立即同步 HA 设备状态");
-        btnSync.setBackgroundResource(R.drawable.bg_glass_pill);
-        btnSync.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
-        btnSync.setAllCaps(false);
-        box.addView(btnSync);
-        TextView syncResult = new TextView(this);
-        syncResult.setText("点一次即让米家进程拉取 /api/states，并把变化写回对应假设备");
-        syncResult.setTextSize(12f);
-        syncResult.setTextColor(0xFF888888);
-        syncResult.setPadding(0, dp(4), 0, dp(4));
-        box.addView(syncResult);
-        btnSync.setOnClickListener(v -> {
-            if (!on.isChecked()) {
-                syncResult.setText("请先勾选上方「启用 HA 双向同步」并保存");
-                syncResult.setTextColor(0xFFC62828);
-                return;
-            }
-            // 先把输入框里的地址/令牌落盘，否则米家进程还在用旧配置拉取
-            cfg.haEnabled = on.isChecked();
-            cfg.haBaseUrl = url.getText().toString().trim();
-            cfg.haToken = token.getText().toString().trim();
-            try {
-                cfg.haPollMs = Math.max(500L, Long.parseLong(poll.getText().toString().trim()));
-            } catch (Exception ignored) {
-                cfg.haPollMs = 1500L;
-            }
-            resequence();
-            UiBackend.save(this, cfg);
-
-            boolean ok = com.mijia.devicesim.core.ConfigRepository.requestHaSync(this);
-            if (ok) {
-                syncResult.setText("已通知米家进程同步，正在等待结果…");
-                syncResult.setTextColor(0xFF888888);
-                refreshStatus();
-                awaitHaSyncResult(syncResult);
-            } else {
-                syncResult.setText("投递失败：模块 Provider 不可达，"
-                        + "请确认模块已在 LSPosed 启用作用域并重启作用域");
-                syncResult.setTextColor(0xFFC62828);
-            }
-        });
-
-        new AlertDialog.Builder(this)
-                .setTitle("Home Assistant 连接")
-                .setView(scroll)
-                .setPositiveButton(R.string.action_save, (d, w) -> {
-                    cfg.haEnabled = on.isChecked();
-                    cfg.haBaseUrl = url.getText().toString().trim();
-                    cfg.haToken = token.getText().toString().trim();
-                    try {
-                        cfg.haPollMs = Math.max(500L, Long.parseLong(poll.getText().toString().trim()));
-                    } catch (Exception ignored) {
-                        cfg.haPollMs = 1500L;
-                    }
-                    persist();
-                })
-                .setNeutralButton("清空", (d, w) -> {
-                    cfg.haEnabled = false;
-                    cfg.haBaseUrl = "";
-                    cfg.haToken = "";
-                    cfg.haPollMs = 1500L;
-                    persist();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
-    }
-
-    /** 弹窗里的一行标签 + 输入框。*/
-    private EditText haField(LinearLayout box, String label, String hint, String value, int inputType) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(13f);
-        t.setPadding(0, dp(10), 0, dp(2));
-        box.addView(t);
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setInputType(inputType);
-        if (value != null) e.setText(value);
-        box.addView(e);
-        return e;
-    }
-
-    /**
-     * v374：投递手动同步后回读结果。
-     *
-     * <p>米家进程执行完会往调用流水写一条 {@code REFRESH/ui-manual}（成功写
-     * {@code changed=N 项}，失败写原因）。这里每 800ms 读一次流水，最多等 8 次（约 6 秒），
-     * 找到就停。读不到也不报错 —— 米家进程没在跑时请求只会躺在 config 里，
-     * 等它下次起来由 HaSyncWatchdog 消费（那时这句提示就过期了，所以超时文案要中性）。
-     */
-    private void awaitHaSyncResult(final TextView out) {
-        awaitHaSync(System.currentTimeMillis(), new HaSyncResultCallback() {
-            @Override
-            public void onDone(String hit) {
-                if (hit != null) {
-                    out.setText("同步完成：" + hit);
-                    out.setTextColor(0xFF2E7D32);
-                    refreshStatus();
-                } else {
-                    out.setText("已投递请求，但没等到米家进程的回应。"
-                            + "确认米家正在运行（可点首页「打开米家」），"
-                            + "它会在这之后自动完成这次同步。");
-                    out.setTextColor(0xFFB26A00);
-                }
-            }
-        });
-    }
-
-    /** 手动同步结果回调：hit 为结果文案，null 表示超时未等到回应。 */
-    private interface HaSyncResultCallback {
-        void onDone(String hit);
-    }
-
-    /**
-     * v410 / T5：两处手动同步（菜单 Toast 入口 + 对话框 TextView 入口）共用的等待函数。
-     * 每 800ms 读一次流水，最多 8 次（约 6 秒），找到结果或超时都只回调一次。
-     * 轮询与回调都在主线程 Handler 上（findRefreshEntry 是轻量的 Provider 读），
-     * UI 回写留在主线程；两个入口超时行为不同——菜单静默、对话框显示提示——由回调各自决定。
-     */
-    private void awaitHaSync(final long issuedAt, final HaSyncResultCallback cb) {
-        final int[] tries = {0};
-        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        h.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                tries[0]++;
-                String hit = findRefreshEntry(issuedAt);
-                if (hit != null) {
-                    cb.onDone(hit);
-                    return;
-                }
-                if (tries[0] >= 8) {
-                    cb.onDone(null);
-                    return;
-                }
-                h.postDelayed(this, 800L);
-            }
-        }, 800L);
-    }
-
-    /** 在调用流水里找一条不早于 issuedAt-2s 的 REFRESH/ui-manual，返回可读结果。*/
-    private String findRefreshEntry(long issuedAt) {
-        try {
-            String raw = ConfigChannel.readCallLog(this);
-            if (raw == null || raw.isEmpty()) return null;
-            org.json.JSONArray arr = new org.json.JSONArray(raw);
-            long floor = issuedAt - 2000L;
-            for (int i = 0; i < arr.length(); i++) {
-                org.json.JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                if (!"REFRESH/ui-manual".equals(o.optString("key"))) continue;
-                if (o.optLong("ts") < floor) continue;
-                String outVal = o.optString("out", "");
-                long ms = o.optLong("ms", 0L);
-                return outVal + (ms > 0 ? "（" + ms + "ms）" : "");
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
     private int dp(int v) {
         return Math.round(android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));

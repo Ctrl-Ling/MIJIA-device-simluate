@@ -15,7 +15,14 @@ import com.mijia.devicesim.core.SpecRepository;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -80,6 +87,10 @@ public final class HaPublish {
     private static final Map<String, Meta> sMeta = new ConcurrentHashMap<>();
     /** 上次成功推送的值：值没变就不重推，免得 HA 历史被同一条平线刷满。*/
     private static final Map<String, Object> sLastValue = new ConcurrentHashMap<>();
+    /** 本模块写过哪些实体（进程内 + 文件），删设备后也能清干净。*/
+    private static final Map<String, Boolean> sRemembered = new ConcurrentHashMap<>();
+    private static final String IDS_FILE = "ha_published.txt";
+
     /** 全量推送一次最多写多少实体：200 台设备 × 多属性可能几 k 条，串行发要跑好几分钟。*/
     private static final int PUSH_ALL_MAX = 800;
 
@@ -169,6 +180,7 @@ public final class HaPublish {
                 return;
             }
             sLastValue.put(entityId, value);
+            remember(ctx, entityId);
         } catch (Throwable t) {
             fail("上报 " + entityId + " 失败: " + t.getClass().getSimpleName());
         } finally {
@@ -232,6 +244,41 @@ public final class HaPublish {
         });
     }
 
+    /** 记下「这个实体是我写的」，清理时连配置里已删掉的设备也能一并删。*/
+    private static void remember(Context ctx, String entityId) {
+        // 本进程已记过就不再写盘；put 返回旧值即「首次」
+        if (sRemembered.put(entityId, Boolean.TRUE) != null) return;
+        try {
+            File f = new File(ctx.getFilesDir(), IDS_FILE);
+            if (f.length() > 512L * 1024) return;   // 极端膨胀就不再追加
+            FileOutputStream out = new FileOutputStream(f, true);
+            out.write((entityId + "\n").getBytes(StandardCharsets.UTF_8));
+            out.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 读回历史清单：一行一个 id，非法行与重复行丢掉。*/
+    private static List<String> rememberedIds(Context ctx) {
+        List<String> out = new ArrayList<>();
+        try {
+            File f = new File(ctx.getFilesDir(), IDS_FILE);
+            if (!f.isFile()) return out;
+            BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+            String line;
+            HashSet<String> seen = new HashSet<>();
+            while ((line = r.readLine()) != null) {
+                line = line.trim();
+                if (!line.startsWith(ENTITY_PREFIX)) continue;
+                if (seen.add(line)) out.add(line);
+            }
+            r.close();
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     /** 删除本模块创建过的实体：按当前配置里每台启用设备的数值属性反推实体名。*/
     public static void clearAll(Context ctx) {
         SimConfig cfg = ConfigRepository.current();
@@ -240,12 +287,15 @@ public final class HaPublish {
         String token = cfg.haToken == null ? "" : cfg.haToken.trim();
         if (base.isEmpty() || token.isEmpty()) return;
         List<String> ids = new ArrayList<>();
+        for (String id : rememberedIds(ctx)) ids.add(id);   // 已删设备留下的实体
+        HashSet<String> seen = new HashSet<>(ids);
         for (SimDevice d : cfg.enabledDevices()) {
             MiotSpec spec = SpecRepository.forModelOnline(ctx, d.model);
             if (spec == null) continue;
             for (MiotSpec.Prop p : spec.allProps()) {
                 if (!publishable(p)) continue;
-                ids.add(entityId(d.did, p.siid, p.iid));
+                String id = entityId(d.did, p.siid, p.iid);
+                if (seen.add(id)) ids.add(id);
             }
         }
         sMeta.clear();
@@ -257,6 +307,12 @@ public final class HaPublish {
                 if (delete(base, token, id)) gone++;
             }
             Log.d(TAG + " 已清除 " + gone + "/" + ids.size() + " 个上报实体");
+            sRemembered.clear();
+            try {
+                File f = new File(ctx.getFilesDir(), IDS_FILE);
+                if (f.isFile() && !f.delete()) f.deleteOnExit();
+            } catch (Throwable ignored) {
+            }
         });
     }
 
@@ -265,7 +321,7 @@ public final class HaPublish {
         try {
             c = HaHttp.open(base, token, "DELETE", "/api/states/" + entityId, null);
             int code = c.getResponseCode();
-            return code == 200 || code == 204;
+            return code == 200 || code == 204 || code == 404;   // 404 = 本来就没有，也算清掉
         } catch (Throwable t) {
             return false;
         } finally {
