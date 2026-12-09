@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 12:17:22 +08:00
+ * Last Modified At: 2026-12-09 14:24:37 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -47,16 +47,22 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 /**
  * 「设备已重置 → 扫描中…」这一页（{@code RescanWifiV2Activity}）的注入。
  *
- * <p><b>11.10.623 的页面结构</b>（jadx 全量反编译 + 真机核对）：
+ * <p><b>11.10.703 的页面结构</b>（apkanalyzer 反编译 + 真机核对）：
  * <ul>
- *   <li>「发现设备」网格用的适配器是 {@code com.xiaomi.smarthome.wificonfig.OooO0O0}
- *       （{@code extends BaseAdapter}，11.9 时代的 {@code _m_j.iza} 已经不存在）；</li>
- *   <li>页面持有两个这种适配器的字段（一个给主网格、一个给超时兜底网格），
- *       刷新时都用同一个 {@code OooO0oo(List)}（clear + addAll + notifyDataSetChanged）灌数据；</li>
- *   <li>适配器的数据列表是它自己的 public final {@code List}，条目按类型分三支渲染：
- *       {@code android.net.wifi.ScanResult} / {@code BleDeviceGroup} / {@code _m_j.d08}；</li>
- *   <li>点击 Wi-Fi 卡最终只落到一句 {@code RescanWifiV2Activity.gotoWifiSettingPage(ScanResult)}。</li>
+ *   <li>「发现设备」和 Wi-Fi 列表都换成 {@code _m_j.u2b}（{@code extends BaseAdapter}），
+ *       页面和蓝牙扫描页各挂两个实例；数据在它自己的 public final {@code ArrayList} 里，
+ *       刷新入口是 {@code OooO00o(ArrayList)} = clear + addAll + notifyDataSetChanged；</li>
+ *   <li>条目按运行时类型分三支渲染：裸 {@code android.net.wifi.ScanResult} /
+ *       {@code BleDeviceGroup} / {@code _m_j.un4}（按型号聚合的发现卡片）；</li>
+ *   <li>点击 Wi-Fi 卡走 {@code _m_j.q2b} → 页面注入的 {@code t2b} 回调（{@code _m_j.pv}/{@code _m_j.yd}），
+ *       最终仍然只落到一句 {@code RescanWifiV2Activity.gotoWifiSettingPage(ScanResult)}；</li>
+ *   <li>卡片标题在 703 里由 {@code _m_j.ud4#o00000oO(ScanResult)} 算（623 是
+ *       {@code DeviceFactory#Oooo00O(String, ScanResult)}）。</li>
  * </ul>
+ *
+ * <p><b>11.10.623 及更早</b>：适配器是 {@code wificonfig.OooO0O0}，刷新入口
+ * {@code OooO0oo(List)}（同样是 clear + addAll + notifyDataSetChanged），条目类型相同。
+ * 两条链都挂着，按版本各走各的。
  *
  * <p>所以这里不去猜混淆字段名，改成<b>按形状</b>干活：往「字段类型就是这个适配器类」的实例里
  * 塞一个合成出来的 {@code ScanResult}，再按 View 树把 {@code getAdapter()} 指向它的网格
@@ -76,10 +82,16 @@ public final class ScanPageHook {
 
     /** 扫描页。类名未混淆（R8 只改 _m_j 下的类）。*/
     static final String CLS_RESCAN = "com.xiaomi.smarthome.wificonfig.RescanWifiV2Activity";
-    /** 「发现设备」网格的适配器（两个扫描页共用这一个类，11.10.623 实测）。*/
-    static final String CLS_ADAPTER = "com.xiaomi.smarthome.wificonfig.OooO0O0";
-    /** 扫描卡标题的解析器：{@code Oooo00O(ScanResult)} → 可读中文名。*/
+    /** 11.10.703 的网格适配器：{@code _m_j.u2b}，Wi-Fi 扫描页和蓝牙扫描页共用。*/
+    static final String CLS_ADAPTER_703 = "_m_j.u2b";
+    /** 11.10.623 及更早的网格适配器。*/
+    static final String CLS_ADAPTER_623 = "com.xiaomi.smarthome.wificonfig.OooO0O0";
+    /** 按字段类型找页面上的适配器实例时认的全部候选。*/
+    static final String[] ADAPTER_CLASSES = {CLS_ADAPTER_703, CLS_ADAPTER_623};
+    /** 623 的扫描卡标题：{@code Oooo00O(String, ScanResult)} → 可读中文名。*/
     private static final String CLS_DEVICE_FACTORY = "com.xiaomi.smarthome.device.DeviceFactory";
+    /** 703 的扫描卡标题：{@code o00000oO(ScanResult)} → 可读中文名。*/
+    private static final String CLS_SCAN_TITLE_703 = "_m_j.ud4";
 
     /**
      * 11.10.623 的可选字段：读不到就只靠 View 树兜底，不崩。
@@ -123,15 +135,18 @@ public final class ScanPageHook {
                 HookSniper.Shape.of(null, "ScanResult"), "gotoWifiSettingPage", ON_GOTO_SETTING);
         HookSniper.hook(loader, GROUP, CLS_RESCAN, new String[]{"onTimeOut"},
                 HookSniper.Shape.noArgs(null), "onTimeOut", ON_TIMEOUT);
-        // 适配器两个扫描页共用；类/方法改名时按「List 入参」形状兜底。
-        // 注意 11.10.703：真正的刷新入口搬去了 wificonfig.o000oOoO（BaseAdapter，
-        // 数据在 BaseWifiSetting.mScanResult/mUnconnectResult，条目是 k2h 包装而不是裸 ScanResult），
-        // 旧类 OooO0O0 只剩 onClick —— 所以这里按可选挂点处理：老版本命中就照常补条目，
-        // 新版本挂不到就记 SKIP。适配 703 的新适配器需要另做条目类型包装，见后续适配项。
-        HookSniper.hookOptional(loader, GROUP, CLS_ADAPTER, new String[]{"OooO0oo"},
+        // 刷新出口按版本各挂一条：703 是 u2b#OooO00o(ArrayList)，623 是 OooO0O0#OooO0oo(List)。
+        // 两条都走可选挂点：在「另一个版本」上类还在但方法没了是正常演进，记 SKIP 不刷 FAIL。
+        HookSniper.hookOptional(loader, GROUP, CLS_ADAPTER_703, new String[]{"OooO00o"},
+                HookSniper.Shape.of(null, "ArrayList"), "[oO0]{6,9}", ON_SET_DATA);
+        HookSniper.hookOptional(loader, GROUP, CLS_ADAPTER_623, new String[]{"OooO0oo"},
                 HookSniper.Shape.of(null, "List"), "[oO0]{6,9}", ON_SET_DATA);
-        // Wi-Fi 卡的标题是适配器拿 SSID 找这个解析器算出来的，名字带不带「#」全在这儿
-        HookSniper.hook(loader, GROUP, CLS_DEVICE_FACTORY, new String[]{"Oooo00O"},
+        // 卡片标题：703 的 u2b getView 走 _m_j.ud4#o00000oO(ScanResult) 算显示名；
+        // 623 走 DeviceFactory#Oooo00O(String, ScanResult)。两条都挂，谁在谁生效，
+        // 只对我们登记过的那条 SSID 加「#」，真实热点一个字符都不动。
+        HookSniper.hookOptional(loader, GROUP, CLS_SCAN_TITLE_703, new String[]{"o00000oO"},
+                HookSniper.Shape.of("String", "ScanResult"), "[oO0]{6,9}", ON_SCAN_TITLE);
+        HookSniper.hookOptional(loader, GROUP, CLS_DEVICE_FACTORY, new String[]{"Oooo00O"},
                 HookSniper.Shape.of("String", "ScanResult"), "Oooo00O", ON_SCAN_TITLE);
     }
 
@@ -376,8 +391,9 @@ public final class ScanPageHook {
     /* ---------- 米家自己刷新网格时，把条目补回去 ---------- */
 
     /**
-     * {@code OooO0oo(List)} = clear + addAll + notifyDataSetChanged：米家每次刷新都会把我们的条目
-     * 一起冲掉，所以这里在它刷完之后补回同一张列表。适配器上只挂着 {@code Context}，宿主页按它分流。
+     * 刷新出口：703 是 {@code _m_j.u2b#OooO00o(ArrayList)}，623 是 {@code OooO0O0#OooO0oo(List)}，
+     * 两者都是 clear + addAll + notifyDataSetChanged。米家每次刷新都会把我们的条目一起冲掉，
+     * 所以这里在它刷完之后补回同一张列表。适配器上挂着宿主 Activity，按它分流。
      */
     private static final XC_MethodHook ON_SET_DATA = new XC_MethodHook() {
         @Override
@@ -536,7 +552,8 @@ public final class ScanPageHook {
      * 页面里所有「声明类型就是这个扫描适配器」的实例。
      *
      * <p>为什么按字段类型而不是按字段名：11.9 → 11.10 字段名整批重排过，
-     * 但「页面上挂着 {@code wificonfig.OooO0O0} 类型的适配器」这个事实没变。
+     * 但「页面上挂着网格适配器（703 是 {@code _m_j.u2b}，623 是
+     * {@code wificonfig.OooO0O0}）」这个事实没变。
      */
     static List<Object> adaptersIn(Object host) {
         List<Object> out = new ArrayList<>();
@@ -551,7 +568,7 @@ public final class ScanPageHook {
             }
             for (Field f : fields) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
-                if (!CLS_ADAPTER.equals(f.getType().getName())) continue;
+                if (!isAdapterType(f.getType())) continue;
                 Object v = HookUtil.readFieldQuiet(host, f.getName());
                 if (v == null) continue;
                 boolean dup = false;
@@ -564,8 +581,18 @@ public final class ScanPageHook {
     }
 
     /**
-     * 适配器自己的数据列表：它只有一个 {@code List} 字段（11.10.623 实测），
-     * 按类型找比按名字找稳。
+     * 这个类型是不是扫描网格适配器（703 的 {@code _m_j.u2b} / 623 的 {@code OooO0O0}）。
+     */
+    private static boolean isAdapterType(Class<?> type) {
+        if (type == null) return false;
+        String n = type.getName();
+        for (String c : ADAPTER_CLASSES) if (c.equals(n)) return true;
+        return false;
+    }
+
+    /**
+     * 适配器自己的数据列表：它只有一个 {@code List}/{@code ArrayList} 字段
+     * （623 的 {@code OooO0O0} 和 703 的 {@code _m_j.u2b} 都是），按类型找比按名字找稳。
      */
     static List dataListOf(Object adapter) {
         if (adapter == null) return null;
