@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-25 16:07:10 +08:00
+ * Last Modified At: 2026-12-09 10:53:54 +08:00
  *
  * 把米家 APK 自带的型号目录（assets/device_config/plugin_config_cn-zh_cn）
  * 抽成「型号 → 中文名」两列文本，gzip 后给运行时用：
@@ -20,7 +20,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 
-const APK = process.argv[2] || 'hookapk/mijia_11.10.623.apk';
+const APK = process.argv[2] || 'hookapk/mijia_11.10.703.apk';
 const OUT = 'app/src/main/assets/catalog/names.bin';
 
 const raw = execFileSync('unzip', ['-p', APK, 'assets/device_config/plugin_config_cn-zh_cn'],

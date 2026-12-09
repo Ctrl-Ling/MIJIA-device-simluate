@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:32:36 +08:00
+ * Last Modified At: 2026-12-09 09:53:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -51,10 +51,10 @@ public class SimConfig {
     public boolean cloudGuard = true;
     /**
      * 实验项：在米家「添加设备 → 扫描」结果里也塞一条假记录。
-     * 扫描结果 bean 的结构只能真机抓（见 docs/HOOKS.md 待实测清单），所以默认关；
+     * v485 起默认开——要在米家「添加设备」里直接看到模拟设备，靠的就是这个开关；
      * 关掉时添加走模块界面写配置这条路，一样能出现在首页列表。
      */
-    public boolean scanInjection = false;
+    public boolean scanInjection = true;
     /**
      * 「完成添加」短路：点开模拟条目时不进入米家的真实配网（热点检查 + smartconfig + 云端绑定），
      * 而是就地把它落进本模块清单，由首页列表注入显示。
@@ -66,12 +66,11 @@ public class SimConfig {
     /** 详细日志（定位新版米家钩子失效时打开）。*/
     public boolean verboseLog = false;
     /**
-     * v411：诊断探针总开关（更多 → 更多开关）。默认开——诊断包里的
-     * hookReport 依赖 HostApiProbe / RnProviderProbe / RnBridgeProbe 这三个探针采集的
-     * 「类加载了吗、铺开几个方法」；关掉后探针不安装，hookReport 会少这些分组。
-     * 平时排障需要诊断数据，所以默认开；只在确认不需要诊断、想少挂几层钩子时关掉。
+     * v411：诊断探针总开关（更多 → 更多开关）。v485 起默认关——
+     * 三个探针要反射铺开几百个方法，首帧后还要再扫一遍，平时用不上；
+     * 只有要导出诊断包、查 hook 铺开情况时才在「更多开关」里打开，重启米家生效。
      */
-    public boolean probesEnabled = true;
+    public boolean probesEnabled = false;
     /**
      * 门锁/账号安全密码绕过。官方语义：这是账号级支付密码校验，不是设备能力，
      * 默认关闭；只有明确要在模拟门锁场景里跳过的用户才打开（米家开关里也有同一个闸）。
@@ -198,12 +197,12 @@ public class SimConfig {
         // v353：新增开关默认关——老配置没有这个键时不会突然开始高频采集真设备
         c.realDeviceBinding = o.optBoolean("realDeviceBinding", false);
         c.cloudGuard = o.optBoolean("cloudGuard", true);
-        c.scanInjection = o.optBoolean("scanInjection", false);
+        c.scanInjection = o.optBoolean("scanInjection", true);
         c.acceptShortCircuit = o.optBoolean("acceptShortCircuit", true);
         c.persistState = o.optBoolean("persistState", true);
         c.verboseLog = o.optBoolean("verboseLog", false);
-        // v411：老配置没有这个键时默认开，与当前诊断行为一致
-        c.probesEnabled = o.optBoolean("probesEnabled", true);
+        // v485：老配置没有这个键时默认关——探针只排障时用，平时不挂
+        c.probesEnabled = o.optBoolean("probesEnabled", false);
         c.passwordBypass = o.optBoolean("passwordBypass", false);
         c.autoLaunchHome = o.optBoolean("autoLaunchHome", false);
         c.updatedAt = o.optLong("updatedAt");
@@ -241,8 +240,10 @@ public class SimConfig {
             if (!o.has("haPollMs")) putQuiet(o, "haPollMs", 1500L);
             if (!o.has("updatedAt")) putQuiet(o, "updatedAt", 0L);
         }
-        // v411：诊断探针开关缺省即开，无条件补齐让 Provider/镜像/导出三份形状一致
-        if (!o.has("probesEnabled")) putQuiet(o, "probesEnabled", true);
+        // v485：诊断探针缺省即关，无条件补齐让 Provider/镜像/导出三份形状一致
+        if (!o.has("probesEnabled")) putQuiet(o, "probesEnabled", false);
+        // v485：扫描结果注入缺省即开（老配置里没有这个键说明从没手动关过）
+        if (!o.has("scanInjection")) putQuiet(o, "scanInjection", true);
         putQuiet(o, "version", CURRENT_VERSION);
         putQuiet(o, "schemaVersion", CURRENT_VERSION);
         return from;

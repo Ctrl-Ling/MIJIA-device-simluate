@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-09 10:39:55 +08:00
+
+  主题图标（Android 13 单色层）：只留实心米家 m，不叠虚影。
+  系统只取 alpha 上色，虚影那层 35% 会变成一块浅色，反而糊，所以这里单独给一张。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35.94,33.70L43.10,33.70L53.85,38.33L64.60,33.70L71.76,33.70L71.76,43.97L65.19,46.75L65.19,41.43L53.85,45.88L42.86,41.46L42.86,56.09L35.94,59.13Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M72.06,48.75L65.17,51.64L65.17,58.60L64.06,61.16L61.61,64.45L58.33,66.57L54.45,67.38L51.76,67.20L49.67,66.56L46.42,64.45L44.84,62.66L43.70,60.70L37.59,63.25L38.16,65.05L40.81,68.63L43.70,71.13L46.98,72.95L49.67,73.84L53.55,74.30L56.84,74.15L60.12,73.29L62.81,72.08L66.09,69.72L68.92,66.54L70.45,63.85L71.95,58.78Z" />
+</vector>

@@ -1,7 +1,7 @@
 /*
  * Author: WorkBuddy
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 21:10:00 +08:00
+ * Last Modified At: 2026-12-09 11:03:16 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -161,7 +161,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         C_WARN = ContextCompat.getColor(this, R.color.call_set);
 
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundResource(R.drawable.bg_liquid);
+        // 背景交给窗口统一画（themes.xml 的 windowBackground = bg_liquid）：
+        // 本页再铺一层会被按自身高度重新拉伸，色斑和渐变跟其他页对不上
         mScroll = sv;
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
@@ -192,6 +193,19 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         mList.removeAllViews();
         mFilterViews.clear();
         mFilterTexts.clear();
+
+        // 页面开头一段功能说明：先讲清这一页是「说什么 → 控制什么」的对照表，
+        // 再放生成 / 导出这些动作，第一次进来的人不用靠猜
+        TextView intro = text("这一页把模拟设备整理成一张「说什么 → 控制什么」的语音表："
+                + "按设备自动生成开 / 关、亮度、挡位、温度这类口令，小爱听到表里的说法就直接控制对应假设备。"
+                + "生成后可分组核对、改别名和默认指令；表能导出备份、导入或回退到上一版，"
+                + "下面「诊断」区用来看最近一次喊话为什么没命中。", 13, false, C_SUB);
+        intro.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        introLp.bottomMargin = dp(10);
+        intro.setLayoutParams(introLp);
+        mList.addView(intro);
 
         buildActionBar();
         VoiceRuleStore.Config cfg = VoiceRuleStore.read(this);

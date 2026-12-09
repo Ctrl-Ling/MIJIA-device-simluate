@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-07 11:20:00 +08:00
+ * Last Modified At: 2026-12-09 11:03:16 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -31,7 +31,7 @@ public final class CatalogUpdater {
 
     /** 默认取 fork 的 main 分支资产；换了仓库只改这一行。*/
     public static final String DEFAULT_URL =
-            "https://raw.githubusercontent.com/shinnaluo/MIJIA-device-simluate/main/app/src/main/assets/catalog/catalog.bin";
+            "https://raw.githubusercontent.com/Ctrl-Ling/MIJIA-device-simluate/main/app/src/main/assets/catalog/catalog.bin";
 
     private static final int MAX_REDIRECT = 5;
     private static final int CONNECT_TIMEOUT_MS = 15000;
