@@ -9,6 +9,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -99,10 +100,23 @@ public class MiotSpec {
         return null;
     }
 
+    /**
+     * v497：摊平后的属性列表缓存。
+     *
+     * <p>状态机写属性、卡片批量读、面板构建都会遍历全量属性；spec 解析完就不再变，
+     * 没必要每次调用都新建一个 ArrayList 再把各 service 的属性 addAll 一遍。
+     * 返回只读视图，调用方只遍历（已核实全部调用点都不修改返回值）。
+     */
+    private transient volatile List<Prop> sAllProps;
+
     public List<Prop> allProps() {
+        List<Prop> cached = sAllProps;
+        if (cached != null) return cached;
         List<Prop> out = new ArrayList<>();
         for (Service s : services) out.addAll(s.properties);
-        return out;
+        List<Prop> frozen = Collections.unmodifiableList(out);
+        sAllProps = frozen;
+        return frozen;
     }
 
     /**
