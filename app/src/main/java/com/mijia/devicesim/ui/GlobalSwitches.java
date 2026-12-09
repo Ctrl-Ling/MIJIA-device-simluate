@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 10:12:00 +08:00
+ * Last Modified At: 2026-12-09 10:20:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -47,6 +47,9 @@ public final class GlobalSwitches {
      * @param onSaved 保存成功后的收尾（主界面刷新状态栏、体检页重跑检查）
      */
     public static void show(final Activity act, final Runnable onSaved) {
+        // 打开前先按数据源重新读一遍：进程里缓存的旧值会把开关显示歪，
+        // 用户照着歪的界面点保存就会把错值写回去
+        UiBackend.revert(act);
         final SimConfig cfg = UiBackend.config();
         if (cfg == null) {
             Toasts.show(act, "配置还没加载完，稍后再试");
