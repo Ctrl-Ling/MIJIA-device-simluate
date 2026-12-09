@@ -6,7 +6,6 @@ import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.util.TypedValue;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -103,13 +102,13 @@ public final class HaSettingsSheet {
             final String u = url.getText().toString().trim();
             final String t = token.getText().toString().trim();
             testResult.setText("正在测试…");
-            testResult.setTextColor(0xFF888888);
+            testResult.setTextColor(Ui.DIM_COLOR);
             new Thread(() -> {
                 final HaBridge.TestResult r = HaBridge.testConnection(u, t);
                 act.runOnUiThread(() -> {
                     btnTest.setEnabled(true);
                     testResult.setText(r.detail);
-                    testResult.setTextColor(r.ok ? 0xFF2E7D32 : 0xFFC62828);
+                    testResult.setTextColor(r.ok ? Ui.OK_COLOR : Ui.ERR_COLOR);
                 });
             }, "ha-state-sync").start();
         });
@@ -127,7 +126,7 @@ public final class HaSettingsSheet {
         btnSync.setOnClickListener(v -> {
             if (!on.isChecked()) {
                 syncResult.setText("请先勾选上方「启用 HA 双向同步」并保存");
-                syncResult.setTextColor(0xFFC62828);
+                syncResult.setTextColor(Ui.ERR_COLOR);
                 return;
             }
             // 先把输入框里的地址/令牌落盘，否则米家进程还在用旧配置拉取
@@ -137,13 +136,13 @@ public final class HaSettingsSheet {
             boolean ok = ConfigRepository.requestHaSync(act);
             if (ok) {
                 syncResult.setText("已通知米家进程同步，正在等待结果…");
-                syncResult.setTextColor(0xFF888888);
+                syncResult.setTextColor(Ui.DIM_COLOR);
                 refresh.run();
                 awaitHaSyncResult(syncResult);
             } else {
                 syncResult.setText("投递失败：模块 Provider 不可达，"
                         + "请确认模块已在 LSPosed 启用作用域并重启作用域");
-                syncResult.setTextColor(0xFFC62828);
+                syncResult.setTextColor(Ui.ERR_COLOR);
             }
         });
 
@@ -180,13 +179,13 @@ public final class HaSettingsSheet {
         awaitHaSync(act, System.currentTimeMillis(), hit -> {
             if (hit != null) {
                 out.setText("同步完成：" + hit);
-                out.setTextColor(0xFF2E7D32);
+                out.setTextColor(Ui.OK_COLOR);
                 refresh.run();
             } else {
                 out.setText("已投递请求，但没等到米家进程的回应。"
                         + "确认米家正在运行（可点首页「打开米家」），"
                         + "它会在这之后自动完成这次同步。");
-                out.setTextColor(0xFFB26A00);
+                out.setTextColor(Ui.WARN_COLOR);
             }
         });
     }
@@ -230,7 +229,7 @@ public final class HaSettingsSheet {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                if (!"REFRESH/ui-manual".equals(o.optString("key"))) continue;
+                if (!HaBridge.REFRESH_KEY_UI_MANUAL.equals(o.optString("key"))) continue;
                 if (o.optLong("ts") < floor) continue;
                 String outVal = o.optString("out", "");
                 long ms = o.optLong("ms", 0L);
@@ -259,7 +258,7 @@ public final class HaSettingsSheet {
         TextView t = new TextView(act);
         t.setText(text);
         t.setTextSize(size);
-        t.setTextColor(0xFF666666);
+        t.setTextColor(Ui.NOTE_COLOR);
         t.setPadding(0, pt, 0, pb);
         return t;
     }
@@ -275,7 +274,6 @@ public final class HaSettingsSheet {
     }
 
     private int dp(int v) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, v, act.getResources().getDisplayMetrics()));
+        return Ui.dp(act, v);
     }
 }

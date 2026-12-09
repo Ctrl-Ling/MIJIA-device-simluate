@@ -799,8 +799,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     private int dp(int v) {
-        return Math.round(android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Ui.dp(this, v);
     }
 
     /**

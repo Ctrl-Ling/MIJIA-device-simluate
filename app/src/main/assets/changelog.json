@@ -1,5 +1,17 @@
 [
   {
+    "label": "v508",
+    "date": "2026-12-09",
+    "items": [
+      "新增 core/Reflect：8 个 hook 类里逐字相同的「getMethod(\"invoke\") → setAccessible → invoke」样板（各 8 行）收成一处 invoke()，另有 hasInvoke() 供判断回调、hookable() 供枚举可挂方法；3 处探针各自抄的 public/非抽象/非合成筛选也一并收口",
+      "新增 ui/Ui：dp() 曾在 8 个类里各写一份、算法还有三种变体（density*v、TypedValue.applyDimension、v*density+0.5f），统一到一处换算。各页面保留 dp() 方法名只为不动 273 个调用点，实现体统一改为委托",
+      "弹窗提示色收成 5 个常量（成功绿 / 失败红 / 警告橙 / 次要灰 / 说明灰），替掉 10 处 0xFF 字面量",
+      "手动同步的流水键收口：写入方（HaSyncWatchdog → refreshNow）与读取方（界面等待结果）以前各拼一份 REFRESH/ui-manual，改名必然漏一处；现在只在 HaBridge 定义一次",
+      "删 10 个从未被引用的常量：MiotSpec 里 6 个没在用的 format 值、MiioCode.ACCEPTED、Consts.RECEIVER_CLASS、BottomTabs.DOCK_HEIGHT_DP；Consts.UPSTREAM_AUTHOR 保留（署名用途，不是残留）",
+      "顺带清掉 4 条因上述改动变孤立的 import；本次 24 个文件 +73/−215 行，全部为收敛与删除"
+    ]
+  },
+  {
     "label": "v507",
     "date": "2026-12-09",
     "items": [

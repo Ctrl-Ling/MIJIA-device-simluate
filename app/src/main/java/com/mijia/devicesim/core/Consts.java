@@ -146,7 +146,6 @@ public final class Consts {
      * 只接受 root / shell / system / 本模块自身发来的广播。
      */
     public static final String ACTION_CONTROL = "com.mijia.devicesim.CONTROL";
-    public static final String RECEIVER_CLASS = "com.mijia.devicesim.bridge.ControlReceiver";
     public static final String CALL_PUT_CMD = "putCmd";
     public static final String CALL_GET_CMD = "getCmd";
     public static final String CALL_PUT_CMDACK = "putCmdAck";

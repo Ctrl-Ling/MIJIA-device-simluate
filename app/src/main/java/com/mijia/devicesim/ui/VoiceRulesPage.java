@@ -2338,6 +2338,6 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Ui.dp(host, v);
     }
 }

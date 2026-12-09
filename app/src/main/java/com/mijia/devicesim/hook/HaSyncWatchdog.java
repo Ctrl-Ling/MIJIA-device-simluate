@@ -64,7 +64,7 @@ public final class HaSyncWatchdog {
             @Override
             public void run() {
                 try {
-                    HaBridge.refreshNow(ctx, "ui-manual");
+                    HaBridge.refreshNow(ctx, HaBridge.REASON_UI_MANUAL);
                     // 抹掉请求号：写入会再触发一次配置重载，那时 req 已归零不会再进这里
                     ConfigRepository.consumeHaSyncRequest(ctx, req);
                 } catch (Throwable t) {

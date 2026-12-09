@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
@@ -17,7 +18,6 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecFetcher;
 
-import java.lang.reflect.Method;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -91,7 +91,7 @@ public final class RnSpecHook {
                     holdThenFetch(param, did);
                     return;
                 }
-                if (!invokeCallback(param.args[1], Boolean.TRUE, json)) {
+                if (!Reflect.invoke(param.args[1], Boolean.TRUE, json)) {
                     Log.w("RN 拿 spec 失败：回调回不去");
                     return;
                 }
@@ -125,7 +125,7 @@ public final class RnSpecHook {
                 HaBridge.pollThrottled(ctx);
                 Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
                 String text = value == null ? "" : String.valueOf(value);
-                if (!invokeCallback(param.args[3], Boolean.TRUE, text)) return;
+                if (!Reflect.invoke(param.args[3], Boolean.TRUE, text)) return;
                 param.setResult(null);
                 Log.d("详情页读属性(RN): " + dev.model + " " + siid + "." + piid + "=" + text);
                 CallLog.record(ctx, CallLog.OP_GET, did, dev.model, Consts.propKey(siid, piid),
@@ -314,12 +314,12 @@ public final class RnSpecHook {
         if (cb == null) return;
         String json = did == null ? null : specJsonOf(did);
         if (json != null) {
-            if (invokeCallback(cb, Boolean.TRUE, json)) {
+            if (Reflect.invoke(cb, Boolean.TRUE, json)) {
                 Log.d("详情页拿 spec(RN·补发): " + json.length() + " 字节");
                 return;
             }
         }
-        invokeCallback(cb, Boolean.FALSE, "not find device");
+        Reflect.invoke(cb, Boolean.FALSE, "not find device");
     }
 
     /** did → 本地 spec 的 miot-spec JSON；找不到返回 null。*/
@@ -377,17 +377,5 @@ public final class RnSpecHook {
         Log.w("RN spec 认不出当前设备: stat=" + (stat == null ? "null" : stat.getClass().getName()));
     }
 
-    /** 按 RN 回调约定 {@code invoke(Object[])} 回两个值；回不去就返回 false 让原方法继续跑。*/
-    private static boolean invokeCallback(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, new Object[]{values});
-            return true;
-        } catch (Throwable t) {
-            Log.v("回 RN 回调失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
+    /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回两个值；回不去就返回 false 让原方法继续跑。*/
 }

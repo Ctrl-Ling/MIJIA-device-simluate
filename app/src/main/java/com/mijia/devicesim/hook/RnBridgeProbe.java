@@ -5,13 +5,14 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Reflect;
+
 import android.content.Intent;
 
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -123,17 +124,7 @@ public final class RnBridgeProbe {
 
     private static void hookHierarchy(Class<?> top, String className) {
         int n = 0;
-        for (Class<?> c = top; c != null && c != Object.class; c = c.getSuperclass()) {
-            Method[] methods;
-            try {
-                methods = c.getDeclaredMethods();
-            } catch (Throwable t) {
-                break;
-            }
-            for (Method m : methods) {
-                if (!Modifier.isPublic(m.getModifiers())) continue;
-                if (Modifier.isAbstract(m.getModifiers())) continue;
-                if (m.isSynthetic()) continue;
+        for (Class<?> c = top; c != null && c != Object.class; c = c.getSuperclass()) {            for (Method m : Reflect.hookable(c)) {
                 // 基类（ReactContextBaseJavaModule）的访问器每帧都被调，日志会被刷爆，
                 // 跟详情页数据也无关，整段跳过；getConstants 另有 doGetConstants 专门打点
                 if (c.getName().startsWith("com.facebook.react")) continue;

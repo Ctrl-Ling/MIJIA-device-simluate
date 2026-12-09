@@ -23,13 +23,7 @@ import java.util.Locale;
 public class MiotSpec {
 
     public static final String FORMAT_BOOL = "bool";
-    public static final String FORMAT_INT8 = "int8";
-    public static final String FORMAT_INT16 = "int16";
     public static final String FORMAT_INT32 = "int32";
-    public static final String FORMAT_INT64 = "int64";
-    public static final String FORMAT_UINT8 = "uint8";
-    public static final String FORMAT_UINT16 = "uint16";
-    public static final String FORMAT_UINT32 = "uint32";
     public static final String FORMAT_FLOAT = "float";
     public static final String FORMAT_STRING = "string";
 

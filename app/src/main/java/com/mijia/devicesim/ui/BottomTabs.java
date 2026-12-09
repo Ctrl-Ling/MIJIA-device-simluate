@@ -40,8 +40,6 @@ public final class BottomTabs {
     public static final int TAB_VOICE = 2;
     public static final int TAB_MORE = 3;
 
-    /** 浮条高度（include 与代码包边都用这个数）。*/
-    public static final int DOCK_HEIGHT_DP = 62;
 
     /** MainActivity 用它把「切到第几页」接回自己的两页容器。*/
     public interface Host {
@@ -246,6 +244,6 @@ public final class BottomTabs {
     }
 
     private int dp(int v) {
-        return Math.round(dock.getResources().getDisplayMetrics().density * v);
+        return Ui.dp(act, v);
     }
 }

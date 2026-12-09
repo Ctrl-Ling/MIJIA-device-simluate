@@ -5,11 +5,12 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Reflect;
+
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -81,17 +82,7 @@ public final class RnProviderProbe {
 
     private static int hookAll(Class<?> top, String label) {
         int n = 0;
-        for (Class<?> c = top; c != null && c != Object.class; c = c.getSuperclass()) {
-            Method[] methods;
-            try {
-                methods = c.getDeclaredMethods();
-            } catch (Throwable t) {
-                break;
-            }
-            for (Method m : methods) {
-                if (!Modifier.isPublic(m.getModifiers())) continue;
-                if (Modifier.isAbstract(m.getModifiers())) continue;
-                if (m.isSynthetic()) continue;
+        for (Class<?> c = top; c != null && c != Object.class; c = c.getSuperclass()) {            for (Method m : Reflect.hookable(c)) {
                 if ("getName".equals(m.getName())) continue;
                 if (c.getName().startsWith("java.") || c.getName().startsWith("com.facebook.react")) continue;
                 if (HookSniper.hookResolved(m, PROBE)) n++;

@@ -59,6 +59,13 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class HaBridge {
 
+    /**
+     * 手动同步在调用流水里留下的键。写入方（{@link #refreshNow}）与读取方
+     * （界面等待结果）以前各自硬拼字符串，改名必然漏一处，v508 起只留这一份定义。
+     */
+    public static final String REASON_UI_MANUAL = "ui-manual";
+    public static final String REFRESH_KEY_UI_MANUAL = "REFRESH/" + REASON_UI_MANUAL;
+
     private HaBridge() {
     }
 

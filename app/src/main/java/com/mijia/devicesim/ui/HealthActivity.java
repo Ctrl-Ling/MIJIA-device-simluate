@@ -668,7 +668,7 @@ public class HealthActivity extends AppCompatActivity {
     }
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+        return Ui.dp(this, v);
     }
 
     private void toast(String s) {

@@ -361,8 +361,7 @@ public class DeviceEditActivity extends AppCompatActivity {
     /* ---------- 米家三方设备转发映射卡片 ---------- */
 
     private int dp(int v) {
-        return Math.round(android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Ui.dp(this, v);
     }
 
     /** 药丸形胶囊：模块里可点的筛选/开关小按钮都用它，不再出现系统 Spinner 的湖蓝大方块。*/
@@ -1461,7 +1460,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 TextView warn = new TextView(this);
                 warn.setText("⚠ " + p.warning);
                 warn.setTextSize(11f);
-                warn.setTextColor(0xFFB26A00);
+                warn.setTextColor(Ui.WARN_COLOR);
                 warn.setPadding(dp(30), 0, 0, dp(4));
                 wrap.addView(warn);
             }

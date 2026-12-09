@@ -145,6 +145,6 @@ public final class GlobalSwitches {
     }
 
     private static int dp(Activity act, int value) {
-        return Math.round(value * act.getResources().getDisplayMetrics().density);
+        return Ui.dp(act, value);
     }
 }

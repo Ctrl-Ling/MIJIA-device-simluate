@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -127,7 +128,7 @@ public final class RnDeviceCallStub {
                     Log.w("RN 设备应答转 WritableMap 失败: " + method);
                     return;
                 }
-                if (!invokeCallback(cb, Boolean.TRUE, map)) {
+                if (!Reflect.invoke(cb, Boolean.TRUE, map)) {
                     Log.w("RN 设备应答回不去: " + method);
                     return;
                 }
@@ -335,20 +336,7 @@ public final class RnDeviceCallStub {
         return text.length() <= 220 ? text : text.substring(0, 220) + "…";
     }
 
-    /** RN 回调约定 {@code invoke(Object[])}；回不去返回 false。*/
-    private static boolean invokeCallback(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, new Object[]{values});
-            return true;
-        } catch (Throwable t) {
-            Log.w("RN 设备应答 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
-
+    /** RN 回调约定 {@code Reflect.invoke(Object[])}；回不去返回 false。*/
     /**
      * org.json → RN {@code WritableMap} 的转换。
      *

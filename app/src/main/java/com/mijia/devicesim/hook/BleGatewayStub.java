@@ -5,13 +5,13 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimDevice;
 
-import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -134,7 +134,7 @@ public final class BleGatewayStub {
                 }
                 Object body = connectedMap(param);
                 if (body == null) return;
-                if (invoke(cb, Boolean.TRUE, body)) {
+                if (Reflect.invoke(cb, Boolean.TRUE, body)) {
                     param.setResult(null);
                     logOnce("isBleOrMeshGatewayConnected", mac);
                 }
@@ -155,7 +155,7 @@ public final class BleGatewayStub {
                 if (!isSimDid(did)) return;
                 Object body = connectedMap(param);
                 if (body == null) return;
-                if (invoke(cb, Boolean.TRUE, body)) {
+                if (Reflect.invoke(cb, Boolean.TRUE, body)) {
                     param.setResult(null);
                     logOnce("isBleOrMeshGatewayConnectedByDid", did);
                 }
@@ -177,7 +177,7 @@ public final class BleGatewayStub {
                     logQuery("isBleGatewayConnected", mac);
                     return;
                 }
-                if (invoke(cb, Integer.valueOf(0))) {
+                if (Reflect.invoke(cb, Integer.valueOf(0))) {
                     param.setResult(null);
                     logOnce("isBleGatewayConnected", mac);
                 }
@@ -256,20 +256,7 @@ public final class BleGatewayStub {
         }
     }
 
-    /** 按 RN 回调约定 {@code invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, (Object) values);
-            return true;
-        } catch (Throwable t) {
-            Log.w("蓝牙网关应答 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
-
+    /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
     private static String asString(Object o) {
         return o instanceof String ? (String) o : null;
     }

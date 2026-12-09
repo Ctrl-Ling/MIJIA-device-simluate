@@ -295,6 +295,6 @@ public class DeviceDetailActivity extends AppCompatActivity {
     }
 
     private int dp(int v) {
-        return Math.round(getResources().getDisplayMetrics().density * v);
+        return Ui.dp(this, v);
     }
 }

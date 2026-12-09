@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
@@ -300,7 +301,7 @@ public final class LockBleSimStub {
                 if (!isSimCall(param.args, param.thisObject)) return;
                 Object cb = lastArg(param.args);
                 if (cb == null) return;
-                if (invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
+                if (Reflect.invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
                     param.setResult(null);
                     // 参数顺序 (mac, enable, serviceId, charId, cb)：把 charId 打出来。
                     // BleConnectManager 只有在「特征值收齐 > 3 个」后才会对 FF64（OTA notify）
@@ -389,7 +390,7 @@ public final class LockBleSimStub {
                 if (!enabled()) return;
                 if (!isSimCall(param.args, param.thisObject)) return;
                 Object cb = lastArg(param.args);
-                if (cb == null || !invoke(cb, Boolean.TRUE, Boolean.TRUE)) {
+                if (cb == null || !Reflect.invoke(cb, Boolean.TRUE, Boolean.TRUE)) {
                     Log.w("假外设 toggleLock: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -434,7 +435,7 @@ public final class LockBleSimStub {
                 Object cb = lastArg(args);
                 List<String> replies = buildReplies(hex);
 
-                if (cb == null || !invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
+                if (cb == null || !Reflect.invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
                     Log.w("假外设 write: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -469,7 +470,7 @@ public final class LockBleSimStub {
                 if (cb == null) return;
                 logOnce("wblock:" + cmdOf(hex), simKey(args, param.thisObject),
                         "假外设 writeBlock 入参 mac=" + mac + " hex=" + hex);
-                if (!invoke(cb, Integer.valueOf(0))) {
+                if (!Reflect.invoke(cb, Integer.valueOf(0))) {
                     Log.w("假外设 writeBlock: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -506,7 +507,7 @@ public final class LockBleSimStub {
                 String mac = macArg(param.args);
                 if (mac != null) sLastFrame.put(normalizeMac(mac), payload);
 
-                if (invoke(cb, Boolean.TRUE, payload)) {
+                if (Reflect.invoke(cb, Boolean.TRUE, payload)) {
                     param.setResult(null);
                 }
             } catch (Throwable t) {
@@ -536,7 +537,7 @@ public final class LockBleSimStub {
                 if (cb == null || !path.contains("getsettingv2")) return;
                 if (!params.contains("\"sn\"")) return;
                 if (!BleConnectStub.isSimModule(param.thisObject) && !isSimCall(args, param.thisObject)) return;
-                if (!invoke(cb, Boolean.TRUE, "{\"code\":0,\"result\":{\"settings\":{}}}")) {
+                if (!Reflect.invoke(cb, Boolean.TRUE, "{\"code\":0,\"result\":{\"settings\":{}}}")) {
                     Log.w("假设备 RPC: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -1548,19 +1549,6 @@ public final class LockBleSimStub {
 
     private static Object lastArg(Object[] args) {
         return args == null || args.length == 0 ? null : args[args.length - 1];
-    }
-
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, (Object) values);
-            return true;
-        } catch (Throwable t) {
-            Log.w("假外设 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
     }
 
     private static void logOnce(String api, String key, String msg) {
