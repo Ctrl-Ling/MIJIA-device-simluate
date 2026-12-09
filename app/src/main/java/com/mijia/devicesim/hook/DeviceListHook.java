@@ -565,30 +565,28 @@ public final class DeviceListHook {
             com.mijia.devicesim.bridge.HaBridge.pollThrottled(context());
             if (!cfg.injectEnabled || cfg.devices.isEmpty()) return;
             List<SimDevice> targets = cfg.enabledDevices();
+            Object result = param.getResult();
+            if (result != null && !(result instanceof Collection)) return;
+            // v484：先算「返回集合里已经有哪些 did」，再只为缺的那几台造 bean。
+            // 设备多了以后 beanFor 是一次反射 new + 十几个字段写入，比读一个 did 贵得多；
+            // 米家自己的列表通常已经包含上一轮注入的假设备，原来那部分构造纯属白做。
+            Set<String> present = result == null
+                    ? java.util.Collections.<String>emptySet()
+                    : didsIn((Collection<?>) result);
             List<Object> fakes = new ArrayList<>();
-            List<String> fakeDids = new ArrayList<>();
             for (SimDevice d : targets) {
+                if (present.contains(d.did)) continue;
                 Object bean = beanFor(returnType(param), d, cfg);
-                if (bean != null) {
-                    fakes.add(bean);
-                    fakeDids.add(d.did);
-                }
+                if (bean != null) fakes.add(bean);
             }
             if (fakes.isEmpty()) return;
-            Object result = param.getResult();
             if (result == null) {
                 param.setResult(new ArrayList<>(fakes));
                 return;
             }
-            if (!(result instanceof Collection)) return;
             Collection<Object> list = (Collection<Object>) result;
-            Set<String> present = didsIn(list);
             int before = list.size();
-            List<Object> missing = new ArrayList<>();
-            for (int i = 0; i < fakes.size(); i++) {
-                if (!present.contains(fakeDids.get(i))) missing.add(fakes.get(i));
-            }
-            if (missing.isEmpty()) return;
+            List<Object> missing = fakes;
             Class<?> rt = returnType(param);
             if (rt == Collection.class || rt == Iterable.class || List.class.isAssignableFrom(rt)) {
                 // 复制返回，不把假对象塞进米家自己的缓存列表：
@@ -1018,17 +1016,60 @@ public final class DeviceListHook {
                 String wantRoom = normalizeRoom(roomName);
                 String roomId = strField(room, "id");
                 String homeId = HomeScope.homeIdOfRoom(room, roomId);
-                List<String> want = new ArrayList<>();
-                for (SimDevice d : cfg.enabledDevices()) {
-                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    if (wantRoom.equals(normalizeRoom(Consts.effectiveRoom(d.roomName)))) want.add(d.did);
-                }
+                // v484：切房间/切家庭时 Room#getDids 会被连调，整份 did 名单按
+                // (家庭, 房间, cfg 指纹) 缓存 2 秒，避免每次都全量扫 + 每台做字符串归一化
+                List<String> want = cachedRoomDids(cfg, homeId, wantRoom);
                 appendStrings(param, want, "room:" + roomName);
             } catch (Throwable t) {
                 Log.v("房间 did 名单注入跳过: " + HookUtil.shortMsg(t));
             }
         }
     };
+
+    /* ---------- v484：房间 did 名单的短期缓存 ---------- */
+
+    /** 一份「这个房间要补哪些假 did」的结果：cfg 指纹 + 生成时间 + 名单。*/
+    private static final class RoomWant {
+        final int stamp;
+        final long ts;
+        final List<String> dids;
+
+        RoomWant(int stamp, long ts, List<String> dids) {
+            this.stamp = stamp;
+            this.ts = ts;
+            this.dids = dids;
+        }
+    }
+
+    /** LRU 16 个键（家庭 × 房间），够覆盖来回切的场景又不常驻内存。*/
+    private static final java.util.Map<String, RoomWant> sRoomWant =
+            new java.util.LinkedHashMap<String, RoomWant>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<String, RoomWant> eldest) {
+                    return size() > 16;
+                }
+            };
+    /** 与房间名缓存同档：归属映射晚到的情况靠 2 秒 TTL 自然纠正，不用事件驱动。*/
+    private static final long ROOM_WANT_TTL_MS = 2000L;
+
+    private static List<String> cachedRoomDids(SimConfig cfg, String homeId, String wantRoom) {
+        String key = (homeId == null ? "" : homeId) + "|" + wantRoom;
+        int stamp = stamp(cfg);
+        long now = System.currentTimeMillis();
+        synchronized (sRoomWant) {
+            RoomWant hit = sRoomWant.get(key);
+            if (hit != null && hit.stamp == stamp && now - hit.ts < ROOM_WANT_TTL_MS) return hit.dids;
+        }
+        List<String> want = new ArrayList<>();
+        for (SimDevice d : cfg.enabledDevices()) {
+            if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
+            if (wantRoom.equals(normalizeRoom(Consts.effectiveRoom(d.roomName)))) want.add(d.did);
+        }
+        synchronized (sRoomWant) {
+            sRoomWant.put(key, new RoomWant(stamp, now, want));
+        }
+        return want;
+    }
 
     @SuppressWarnings("unchecked")
     private static void appendStrings(XC_MethodHook.MethodHookParam param, List<String> want, String where) {
@@ -1108,26 +1149,20 @@ public final class DeviceListHook {
                 Object result = param.getResult();
                 if (result instanceof Collection) captureRealDevices((Collection<?>) result);
                 if (!cfg.injectEnabled) return;
+                if (result != null && !(result instanceof Collection)) return;
+                // v484：同 appendDevices —— 已经在返回集合里的假设备不再重复造 DeviceStat
+                Set<String> present = result == null
+                        ? java.util.Collections.<String>emptySet()
+                        : didsIn((Collection<?>) result);
                 List<Object> stats = new ArrayList<>();
-                List<String> statsDids = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
+                    if (present.contains(d.did)) continue;
                     Object s = DeviceBeanFactory.deviceStatFor(context(), d, stamp(cfg));
-                    if (s != null) {
-                        stats.add(s);
-                        statsDids.add(d.did);
-                    }
+                    if (s != null) stats.add(s);
                 }
                 if (stats.isEmpty()) return;
-                if (result == null) {
-                    param.setResult(stats);
-                } else if (result instanceof Collection) {
-                    Set<String> present = didsIn((Collection<?>) result);
-                    for (int i = 0; i < stats.size(); i++) {
-                        if (!present.contains(statsDids.get(i))) {
-                            ((Collection<Object>) result).add(stats.get(i));
-                        }
-                    }
-                }
+                if (result == null) param.setResult(stats);
+                else ((Collection<Object>) result).addAll(stats);
             } catch (Throwable t) {
                 Log.e("插件列表注入异常", t);
             }
