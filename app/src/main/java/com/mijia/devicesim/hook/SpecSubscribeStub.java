@@ -10,7 +10,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HookReport;

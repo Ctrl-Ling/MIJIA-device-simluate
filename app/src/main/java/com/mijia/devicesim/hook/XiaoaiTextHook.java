@@ -11,7 +11,6 @@ import android.widget.TextView;
 
 import com.mijia.devicesim.bridge.LocalForwardDispatcher;
 import com.mijia.devicesim.core.CallLog;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.voice.DelayedVoiceTasks;
 import com.mijia.devicesim.voice.VoiceBridge;

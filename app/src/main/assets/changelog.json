@@ -1,5 +1,15 @@
 [
   {
+    "label": "v507",
+    "date": "2026-12-09",
+    "items": [
+      "死代码清理：MainActivity 里的 syncHaNow（v479 把主界面改成四个 tab 后，菜单入口已经不存在，方法一直留到现在没删）",
+      "死资源清理：drawable/bg_tab_item、menu/menu_main（主界面菜单全部由各页面自己 inflate，这份 xml 早已无人引用）、7 条建了但没被任何布局使用的 dimen 语义名（space_xs/s/m/l、radius_card/inner/pill）、6 条退役的字符串（label_model_library_entry、三个 glyph、展开/收起顶部）",
+      "35 个文件里 53 条未使用的 import 一并去掉（XposedBridge、Toast、Locale 这类在改写过程中失去引用的）",
+      "lint 272 → 250，其中 UnusedResources 从 15 条降到 0；本次全部是删除，没有一行新增"
+    ]
+  },
+  {
     "label": "v506",
     "date": "2026-12-09",
     "items": [

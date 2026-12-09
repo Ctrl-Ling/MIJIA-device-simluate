@@ -8,7 +8,6 @@ package com.mijia.devicesim.bridge;
 import android.content.Context;
 import android.annotation.SuppressLint;
 import android.database.ContentObserver;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 

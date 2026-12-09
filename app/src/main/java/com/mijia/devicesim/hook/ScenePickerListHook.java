@@ -8,7 +8,6 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;

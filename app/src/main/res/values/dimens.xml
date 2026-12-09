@@ -2,13 +2,6 @@
 <resources>
     <!-- v502 起：间距/圆角/字号的公共刻度。刻意不一次性替换全部硬编码，
          只在新改的布局与本次批量对齐处使用，避免无意义的巨量 diff。 -->
-    <dimen name="space_xs">4dp</dimen>
-    <dimen name="space_s">8dp</dimen>
-    <dimen name="space_m">14dp</dimen>
-    <dimen name="space_l">18dp</dimen>
-    <dimen name="radius_card">26dp</dimen>
-    <dimen name="radius_inner">22dp</dimen>
-    <dimen name="radius_pill">99dp</dimen>
     <dimen name="text_tab">11sp</dimen>
 
     <!-- v505：布局里按值批量对齐用的数字刻度（值等价替换，观感不变） -->

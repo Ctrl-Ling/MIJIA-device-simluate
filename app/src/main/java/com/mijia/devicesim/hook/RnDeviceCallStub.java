@@ -10,7 +10,6 @@ import android.content.Context;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Log;

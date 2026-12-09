@@ -5,8 +5,6 @@
  */
 package com.mijia.devicesim.ui;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.ConsumerIrManager;

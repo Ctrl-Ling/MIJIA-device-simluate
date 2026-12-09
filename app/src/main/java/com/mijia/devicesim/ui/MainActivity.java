@@ -18,7 +18,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -32,7 +31,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
-import android.widget.Button;
 
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -47,7 +45,6 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
-import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -55,7 +52,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
-import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.Consts;
@@ -802,36 +798,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 || UiBackend.voiceCaptures(this) > 0;
     }
 
-    /* ---------- 全局开关 ---------- */
-
-    /* ---------- HA 桥接配置（写进 config.json，notifyChange 后米家进程热生效） ---------- */
-
-    /**
-     * v374：菜单「同步 HA 设备状态」——直接把请求投递给米家进程，不弹框。
-     * 对话框里那颗按钮走同一条路（带结果回显），这里只给个 Toast。
-     */
-    private void syncHaNow() {
-        if (cfg == null) return;
-        if (!cfg.haEnabled || cfg.haBaseUrl == null || cfg.haBaseUrl.trim().isEmpty()) {
-            toast("还没启用 HA 同步：先到「HA 连接设置」填地址和令牌并勾选启用");
-            return;
-        }
-        if (com.mijia.devicesim.core.ConfigRepository.requestHaSync(this)) {
-            toast("已通知米家进程同步 HA 设备状态");
-            refreshStatus();
-            // 结果回读共用等待函数；菜单入口只补一句 Toast，超时静默（理由见等待函数注释）
-            HaSettingsSheet.awaitHaSync(this, System.currentTimeMillis(), hit -> {
-                if (hit != null) {
-                    toast("同步完成：" + hit);
-                    refreshStatus();
-                }
-            });
-        } else {
-            toast("投递失败：模块 Provider 不可达");
-        }
-    }
-
-    /** HA 连接设置：地址 / 令牌 / 间隔全部落在 config.json，不再需要 adb push 文件。 */
     private int dp(int v) {
         return Math.round(android.util.TypedValue.applyDimension(
                 android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));

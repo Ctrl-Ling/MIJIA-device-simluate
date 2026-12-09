@@ -8,7 +8,6 @@ import android.content.Context;
 
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
 
 import org.json.JSONObject;
