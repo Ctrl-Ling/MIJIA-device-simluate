@@ -59,14 +59,6 @@ public final class HookScout {
             "com.xiaomi.smarthome.scene.",
     };
 
-    /** 系统/三方库直接跳过，别给 ClassLoader 添堵。*/
-    private static final String[] SKIP = {
-            "java.", "javax.", "android.", "androidx.", "dalvik.", "sun.", "libcore.",
-            "kotlin.", "kotlinx.", "org.", "okhttp3.", "okio.", "retrofit2.",
-            "com.google.", "com.facebook.", "com.bumptech.", "com.squareup.",
-            "io.reactivex.", "rx.", "net.", "cn.",
-    };
-
     /** 名字最多记这么多个，超出就不再统计（防内存被刷爆）。*/
     private static final int MAX_PROBE = 20000;
     /** 反射形状侦察最多看这么多个类。*/
@@ -196,8 +188,15 @@ public final class HookScout {
                 + "（累计 " + sDelivered + "）");
     }
 
+    /**
+     * v500：只做「是否在关注包里」这一步。
+     *
+     * <p>原来的实现先扫 21 个「系统/三方库」前缀、再扫 4 个关注包，等于每个新加载的类
+     * 都要跑 25 次 startsWith。米家启动一次要加载几千个类，绝大多数根本不在关注包里，
+     * 先扫拒列全是白工 —— 直接拿 4 个关注包做判断，不匹配就是「不关心」，
+     * 语义与原来完全一致（SKIP 里的包本来也不在 WATCH 里）。
+     */
     private static boolean watched(String name) {
-        for (String s : SKIP) if (name.startsWith(s)) return false;
         for (String w : WATCH) if (name.startsWith(w)) return true;
         return false;
     }

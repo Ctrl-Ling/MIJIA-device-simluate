@@ -195,24 +195,25 @@ public final class FreqDeviceHook {
                 SimConfig cfg = ConfigRepository.current();
                 if (!cfg.injectEnabled) return;
 
-                List<Object> want = new ArrayList<>();
-                for (SimDevice d : cfg.enabledDevices()) {
-                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
-                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d, DeviceListHook.stamp(cfg));
-                    if (bean != null) want.add(bean);
-                }
-                if (want.isEmpty()) return;
-
                 List<Object> list = result == null ? new ArrayList<>() : (List<Object>) result;
                 Set<String> present = new HashSet<>();
                 for (Object o : list) {
                     String did = DeviceListHook.strField(o, "did");
                     if (did != null) present.add(did);
                 }
+
+                // v500：先判后造。米家自己有频次缓存时，列表里可能已经带着上一轮注入的假设备，
+                // 这时连工厂都不必进（工厂命中缓存也要加锁 + 两次 map 查 + 图标补检查）。
+                // did 直接用配置里的值，不再为取 did 反射一遍刚造好的 bean（每台省一次反射）。
+                final android.content.Context ctx = DeviceListHook.context();
+                final int stamp = DeviceListHook.stamp(cfg);
                 List<Object> extra = new ArrayList<>();
-                for (Object bean : want) {
-                    String did = DeviceListHook.strField(bean, "did");
-                    if (did == null || !present.add(did)) continue;
+                for (SimDevice d : cfg.enabledDevices()) {
+                    if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
+                    if (present.contains(d.did)) continue;
+                    Object bean = DeviceBeanFactory.deviceFor(ctx, d, stamp);
+                    if (bean == null) continue;
+                    present.add(d.did);
                     extra.add(bean);
                 }
                 if (extra.isEmpty()) return;
