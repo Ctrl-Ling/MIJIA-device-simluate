@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.ReflectFields;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -118,50 +119,32 @@ public final class HookUtil {
     }
 
     public static Object readFieldQuiet(Object target, String name) {
-        if (target == null) return null;
+        if (target == null || name == null) return null;
+        // v484：先查「这个类确定没有这个字段」的否定缓存。设备列表/真设备采集/TCA 补数据
+        // 会拿一串候选字段名挨个探测，旧实现每次都靠 NoSuchField 异常驱动，异常填栈很贵；
+        // 第一次探测后把结论记住，之后直接返回 null，不再进异常路径。
+        if (ReflectFields.isMissing(target.getClass(), name)) return null;
         try {
             return XposedHelpers.getObjectField(target, name);
         } catch (Throwable t) {
-            Field f = findField(target.getClass(), name);
-            if (f == null) return null;
-            try {
-                f.setAccessible(true);
-                return f.get(target);
-            } catch (Throwable t2) {
-                return null;
-            }
+            // 首次探测或字段解析失败：交给带缓存的解析器，顺便把「有没有」的结论记下来
+            return ReflectFields.get(target, name);
         }
     }
 
     public static boolean setFieldQuiet(Object target, String name, Object value) {
-        if (target == null) return false;
+        if (target == null || name == null) return false;
+        if (ReflectFields.isMissing(target.getClass(), name)) return false;
         try {
             XposedHelpers.setObjectField(target, name, value);
             return true;
         } catch (Throwable t) {
-            Field f = findField(target.getClass(), name);
-            if (f == null) return false;
-            try {
-                f.setAccessible(true);
-                f.set(target, value);
-                return true;
-            } catch (Throwable t2) {
-                return false;
-            }
+            return ReflectFields.set(target, name, value);
         }
     }
 
     public static Field findField(Class<?> c, String name) {
-        while (c != null && c != Object.class) {
-            try {
-                return c.getDeclaredField(name);
-            } catch (NoSuchFieldException e) {
-                c = c.getSuperclass();
-            } catch (Throwable t) {
-                return null;
-            }
-        }
-        return null;
+        return ReflectFields.find(c, name);
     }
 
     public static Integer readIntField(Object target, String name, Integer fallback) {

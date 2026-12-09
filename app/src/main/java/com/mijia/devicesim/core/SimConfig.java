@@ -10,6 +10,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -108,12 +109,43 @@ public class SimConfig {
         return new SimConfig();
     }
 
+    /**
+     * v484：{@link #enabledDevices()} 的结果缓存。
+     *
+     * <p>设备列表出口、房间 did 名单、场景 TCA 补数据都会在热路径上反复要这份「排序后的启用设备」。
+     * 2000 台规模下，一次调用就是一次全表遍历 + 一次排序 + 一次 ArrayList 分配；
+     * 切家庭/切房间时 getDids 会被连调上千次，这份重复劳动占了大头。
+     *
+     * <p>失效口径：{@code devices.size()} + {@code updatedAt} + {@code injectEnabled} 任一变化即失效；
+     * 界面保存配置走 {@link ConfigRepository#save} 会刷新 {@code updatedAt} 并显式
+     * {@link #invalidateEnabledCache()}，Hook 侧增删设备会让 size 变化，两条路径都覆盖到。
+     */
+    private transient volatile List<SimDevice> sEnabledCache;
+    private transient volatile long sEnabledStamp;
+
     public List<SimDevice> enabledDevices() {
+        long stamp = enabledStamp();
+        List<SimDevice> cached = sEnabledCache;
+        if (cached != null && sEnabledStamp == stamp) return cached;
         List<SimDevice> out = new ArrayList<>();
-        if (!injectEnabled) return out;
-        for (SimDevice d : devices) if (d.enabled && d.isValid()) out.add(d);
-        out.sort((a, b) -> a.sort != b.sort ? Integer.compare(a.sort, b.sort) : a.did.compareTo(b.did));
-        return out;
+        if (injectEnabled) {
+            for (SimDevice d : devices) if (d.enabled && d.isValid()) out.add(d);
+            out.sort((a, b) -> a.sort != b.sort ? Integer.compare(a.sort, b.sort) : a.did.compareTo(b.did));
+        }
+        // 缓存对外只读：调用方只有 for-each / size() 两种用法，冻结后误改会立刻暴露而不是悄悄污染缓存
+        List<SimDevice> frozen = Collections.unmodifiableList(out);
+        sEnabledCache = frozen;
+        sEnabledStamp = stamp;
+        return frozen;
+    }
+
+    /** 显式失效（配置保存、批量操作、导入等结构化修改后调用）。*/
+    public void invalidateEnabledCache() {
+        sEnabledCache = null;
+    }
+
+    private long enabledStamp() {
+        return devices.size() * 1315423911L + updatedAt * 31L + (injectEnabled ? 7L : 0L);
     }
 
     public SimDevice findByDid(String did) {
