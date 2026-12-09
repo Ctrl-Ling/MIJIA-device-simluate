@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  尺寸刻度：v502 起新增的布局一律引用这里，老布局按「碰到就顺手换」迁移。
+
+  现状（迁移前）：全工程 675 处 dp 直接写在布局里，字号 11 档（10–24sp）、
+  卡片圆角 6 档（18/20/22/26/28/99dp）。这里先把事实上的主值固化下来，
+  不追求一次性替换 —— 那会把 20 个布局全变成 diff，回归风险远大于收益。
+-->
+<resources>
+
+    <!-- 间距：14dp 是正文卡片左右缘的事实标准（出现 68 次） -->
+    <dimen name="space_xs">4dp</dimen>
+    <dimen name="space_s">8dp</dimen>
+    <dimen name="space_m">14dp</dimen>
+    <dimen name="space_l">18dp</dimen>
+
+    <!-- 圆角：主卡 26dp、内层卡 22dp、药丸 99dp 三档足够 -->
+    <dimen name="radius_card">26dp</dimen>
+    <dimen name="radius_inner">22dp</dimen>
+    <dimen name="radius_pill">99dp</dimen>
+
+    <!-- 字号：底部 tab 标签原来 10sp，在 6.7 寸屏上偏小（lint SmallSp 已报） -->
+    <dimen name="text_tab">11sp</dimen>
+</resources>

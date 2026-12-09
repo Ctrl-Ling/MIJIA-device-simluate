@@ -197,7 +197,12 @@ public final class LockBleSimStub {
 
     /** 当前插件页的 RNEventReceiver（mm8 不通时的直接投递目标），字段按类型在 Activity 上找。*/
     private static volatile BroadcastReceiver sRnReceiver;
-    private static volatile Activity sRnReceiverCtx;
+    /**
+     * v502：找 RNEventReceiver 时命中的 Activity 只留弱引用。
+     * 原来直接存 Activity，页面销毁后整棵 View 树还挂在静态字段上，要等下一次
+     * currentRnReceiver() 才被清掉 —— 中间这段时间就是一次真实的 Activity 泄漏。
+     */
+    private static volatile java.lang.ref.WeakReference<Activity> sRnReceiverCtx;
 
     private LockBleSimStub() {
     }
@@ -1226,7 +1231,8 @@ public final class LockBleSimStub {
 
     /** 顶层 Activity 字段里的 RNEventReceiver（字段名混淆，按类型找）。*/
     private static BroadcastReceiver currentRnReceiver() {
-        Activity cachedCtx = sRnReceiverCtx;
+        java.lang.ref.WeakReference<Activity> ctxRef = sRnReceiverCtx;
+        Activity cachedCtx = ctxRef == null ? null : ctxRef.get();
         if (sRnReceiver != null && cachedCtx != null && !cachedCtx.isFinishing()
                 && !cachedCtx.isDestroyed()) {
             return sRnReceiver;
@@ -1259,7 +1265,7 @@ public final class LockBleSimStub {
                     Object rr = rf.get(a);
                     if (rr instanceof BroadcastReceiver) {
                         sRnReceiver = (BroadcastReceiver) rr;
-                        sRnReceiverCtx = a;
+                        sRnReceiverCtx = new java.lang.ref.WeakReference<Activity>(a);
                         return sRnReceiver;
                     }
                 }

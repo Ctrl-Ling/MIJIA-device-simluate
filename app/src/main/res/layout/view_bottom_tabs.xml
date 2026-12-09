@@ -63,7 +63,7 @@
                 android:includeFontPadding="false"
                 android:text="模拟设备"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -96,7 +96,7 @@
                 android:includeFontPadding="false"
                 android:text="设备库"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -129,7 +129,7 @@
                 android:includeFontPadding="false"
                 android:text="语音指令表"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -162,7 +162,7 @@
                 android:includeFontPadding="false"
                 android:text="更多"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

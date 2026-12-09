@@ -1,5 +1,16 @@
 [
   {
+    "label": "v502",
+    "date": "2026-12-09",
+    "items": [
+      "HA 自动映射补齐三个品类：扫地机（清扫模式 ↔ vacuum.set_fan_speed）、加湿器（开关 + humidifier.set_humidity）、热水器（开关 + water_heater.set_temperature）。这三类设备的实体以前在「选择 HA 实体」里根本筛不出来，只能落到开关一条规则",
+      "扫地机的工作状态（清扫中 / 回充中）没有硬接：米家是 1–8 数值表、HA 是字符串枚举，档位不一一对应，界面上会显示一条「工作状态（未接）」并说明可手工写 enumMap，避免把状态机写坏",
+      "新增尺寸刻度 dimens.xml（间距 4/8/14/18dp、圆角 26/22/99dp），底部 tab 标签字号 10sp → 11sp（lint 报 SmallSp 可读性）；老布局不强行替换，按碰到才改",
+      "修一处真实的 Activity 泄漏：找 RNEventReceiver 时把整个 Activity 存进了静态字段，页面销毁后整棵 View 树要等下次调用才松手，现改为弱引用",
+      "另外 7 处静态 Context（CmdExecutor / VoiceCmdExecutor / DelayedVoiceRunner / ModuleContext / IrCaptureHook / SimContextHolder / XiaoaiTextHook）确认存的都是 Application Context，按 lint 口径标注理由，StaticFieldLeak 由 8 条降到 0"
+    ]
+  },
+  {
     "label": "v501",
     "date": "2026-12-09",
     "items": [

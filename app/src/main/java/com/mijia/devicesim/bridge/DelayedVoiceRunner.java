@@ -5,6 +5,7 @@
 package com.mijia.devicesim.bridge;
 
 import android.content.Context;
+import android.annotation.SuppressLint;
 import android.database.ContentObserver;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,6 +32,7 @@ public final class DelayedVoiceRunner {
     private static final String TAG = "VoiceDelayRun";
     private static final long TICK_MS = 10000L;
 
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
     private static volatile Handler sHandler;
     private static volatile boolean sObserving;

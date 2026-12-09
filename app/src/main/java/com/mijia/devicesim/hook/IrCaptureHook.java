@@ -6,6 +6,7 @@
 package com.mijia.devicesim.hook;
 
 import android.content.Context;
+import android.annotation.SuppressLint;
 
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
@@ -49,6 +50,7 @@ public final class IrCaptureHook {
     private static final long DEDUPE_MS = 1200L;
 
     private static volatile boolean sInstalled;
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
     private static volatile boolean sLoggedContext;
     private static volatile boolean sLoggedFirst;

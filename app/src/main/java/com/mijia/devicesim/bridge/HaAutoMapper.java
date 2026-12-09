@@ -215,7 +215,28 @@ public final class HaAutoMapper {
             out.add("cover");
             out.add("media_player");
         }
+        // 扫地机 / 加湿器 / 热水器按「服务类型」认，比猜属性名稳：
+        // 这三种品类在属性上跟开关、风扇重合太多，只看属性会把它们的实体筛进 switch/fan 里。
+        if (hasService(spec, "vacuum")) out.add("vacuum");
+        if (hasService(spec, "humidifier")) {
+            out.add("humidifier");
+            out.add("climate");    // 目标湿度的会落在 climate 的 set_humidity 上
+        }
+        if (hasService(spec, "water-heater") || hasService(spec, "waterheater")
+                || hasService(spec, "water_heater")) {
+            out.add("water_heater");
+        }
         return out;
+    }
+
+    /** 服务 URN 的语义段里是否出现某段：urn:miot-spec-v2:service:vacuum:00007810:demo:1 → vacuum。*/
+    private static boolean hasService(MiotSpec spec, String seg) {
+        if (spec == null) return false;
+        for (MiotSpec.Service s : spec.services) {
+            String t = s.type == null ? "" : s.type.toLowerCase(Locale.ROOT);
+            if (t.contains(":service:" + seg)) return true;
+        }
+        return false;
     }
 
     private enum Kind {
@@ -263,6 +284,15 @@ public final class HaAutoMapper {
                 break;
             case "number":
                 proposeNumber(spec, entity, used, out);
+                break;
+            case "vacuum":
+                proposeVacuum(spec, entity, used, out);
+                break;
+            case "humidifier":
+                proposeHumidifier(spec, entity, used, out);
+                break;
+            case "water_heater":
+                proposeWaterHeater(spec, entity, used, out);
                 break;
             default:
                 // 未知 domain 只在实体确实有 on/off 语义时给电源规则，别乱拼 xxx.set_value
@@ -475,6 +505,131 @@ public final class HaAutoMapper {
             p.attr = "current_humidity";
             p.readOnly = true;
             p.detail = "只把 HA 的 current_humidity 回写到米家湿度属性";
+            out.add(p);
+        }
+    }
+
+    /* ---------- 扫地机 / 加湿器 / 热水器 ---------- */
+
+    /**
+     * 扫地机：HA 的 vacuum 只有 turn_on/turn_off、start/stop、return_to_base、
+     * set_fan_speed 这几类服务，能跟米家属性对上号的只有「清扫模式 ↔ fan_speed」。
+     *
+     * <p>主状态（docked / cleaning / returning）故意不做双向：HA 侧是字符串枚举、
+     * 米家是 uint8 值表，而且米家的 1–8 是工作状态、101–106 才是档位，
+     * 硬拼一张 enumMap 会在「回充中」「清扫中」这类中间态上把状态机写坏。
+     * 这里留一条 supported=false 的说明项，界面能看见「主状态未接」，比静默少一条规则安全。
+     */
+    private static void proposeVacuum(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        MiotSpec.Prop power = take(spec, Kind.POWER, true, used);
+        if (power != null) {
+            Proposal p = powerRule(power, e, "vacuum.turn_on", "vacuum.turn_off");
+            p.title = "开关";
+            p.detail = "HA 主状态 on/off ↔ 米家开关（多数扫地机没有总开关，spec 里有时才生成）";
+            out.add(p);
+        }
+
+        MiotSpec.Prop status = takeSlug(spec, "status", false, used);
+        MiotSpec.Prop mode = takeSlug(spec, "mode", true, used);
+        if (mode == null) mode = take(spec, Kind.MODE, true, used);
+        if (mode == null) {
+            if (status != null) {
+                Proposal p = new Proposal(status.key(), e.id, nameOf(status));
+                p.title = "工作状态（未接）";
+                p.supported = false;
+                p.status = Status.UNSUPPORTED;
+                p.warning = "米家扫地机的工作状态（清扫中 / 回充中）是数值表，HA 的 state 是字符串枚举，"
+                        + "两边档位不一一对应；要同步请在 haMap 里手工写 enumMap";
+                out.add(p);
+            }
+            return;
+        }
+
+        JSONArray speeds = e.attrs.optJSONArray("fan_speed_list");
+        Proposal p = new Proposal(mode.key(), e.id, nameOf(mode));
+        p.title = "清扫模式";
+        if (mode.hasValueList() && speeds != null && speeds.length() > 0) {
+            p.numService = "vacuum.set_fan_speed";
+            p.numAttr = "fan_speed";
+            p.detail = "读 attributes.fan_speed，下发 vacuum.set_fan_speed(fan_speed)";
+            fillSlots(p, mode, speeds, Kind.MODE);
+        } else {
+            p.supported = false;
+            p.status = Status.UNSUPPORTED;
+            p.warning = "HA 扫地机没给出 fan_speed_list，米家的清扫档位对不上；"
+                    + "如果它确实能换挡，就选一个带 fan_speed 的实体，或在 haMap 里手工填 enumMap";
+        }
+        out.add(p);
+    }
+
+    /**
+     * 加湿器：HA 的 humidifier 是「开关 + 目标湿度」两件套，米家侧同样是
+     * 开关属性 + 设定湿度属性（0–100），两边的百分比口径一致，直接 1:1。
+     */
+    private static void proposeHumidifier(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        MiotSpec.Prop power = take(spec, Kind.POWER, true, used);
+        if (power != null) {
+            Proposal p = powerRule(power, e, "humidifier.turn_on", "humidifier.turn_off");
+            p.title = "开关";
+            p.detail = "HA 主状态 on/off ↔ 米家开关";
+            out.add(p);
+        }
+
+        MiotSpec.Prop target = take(spec, Kind.TARGET_HUMIDITY, true, used);
+        if (target == null) target = take(spec, Kind.HUMIDITY, true, used);
+        if (target != null) {
+            Proposal p = new Proposal(target.key(), e.id, nameOf(target));
+            p.title = "设定湿度";
+            p.attr = "humidity";
+            p.numService = "humidifier.set_humidity";
+            p.numAttr = "humidity";
+            p.detail = "读 attributes.humidity（目标湿度），下发 humidifier.set_humidity(humidity)";
+            p.warning = "确认这是「目标湿度」而不是「当前湿度」属性，否则设定值会跟着实测跑";
+            out.add(p);
+        }
+
+        MiotSpec.Prop cur = take(spec, Kind.HUMIDITY, false, used);
+        if (cur != null && e.attrs.has("current_humidity")) {
+            Proposal p = new Proposal(cur.key(), e.id, nameOf(cur));
+            p.title = "当前湿度（仅同步）";
+            p.attr = "current_humidity";
+            p.readOnly = true;
+            p.detail = "只把 HA 的 current_humidity 回写到米家湿度属性";
+            out.add(p);
+        }
+    }
+
+    /**
+     * 热水器：HA 的 water_heater 用 turn_on/turn_off + set_temperature，
+     * 温度走 attributes.temperature，与米家设定温度属性的单位一致（摄氏）。
+     */
+    private static void proposeWaterHeater(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        MiotSpec.Prop power = take(spec, Kind.POWER, true, used);
+        if (power != null) {
+            Proposal p = powerRule(power, e, "water_heater.turn_on", "water_heater.turn_off");
+            p.title = "开关";
+            p.detail = "HA 主状态 on/off ↔ 米家开关";
+            out.add(p);
+        }
+
+        MiotSpec.Prop target = take(spec, Kind.TARGET_TEMP, true, used);
+        if (target != null) {
+            Proposal p = new Proposal(target.key(), e.id, nameOf(target));
+            p.title = "设定温度";
+            p.attr = "temperature";
+            p.numService = "water_heater.set_temperature";
+            p.numAttr = "temperature";
+            p.detail = "读 attributes.temperature，下发 water_heater.set_temperature(temperature)";
+            out.add(p);
+        }
+
+        MiotSpec.Prop cur = take(spec, Kind.TEMPERATURE, false, used);
+        if (cur != null && e.attrs.has("current_temperature")) {
+            Proposal p = new Proposal(cur.key(), e.id, nameOf(cur));
+            p.title = "当前温度（仅同步）";
+            p.attr = "current_temperature";
+            p.readOnly = true;
+            p.detail = "只把 HA 的 current_temperature 回写到米家只读温度属性";
             out.add(p);
         }
     }
@@ -1531,6 +1686,24 @@ public final class HaAutoMapper {
         }
         if (fallback != null) used.add(fallback.key());
         return fallback;
+    }
+
+    /**
+     * 按 property URN 的语义段精确取属性（{@code urn:miot-spec-v2:property:status:...} → status）。
+     *
+     * <p>只为扫地机这类「属性名可预期」的品类准备：它们的 spec 里 status / mode 一定是这两个 slug，
+     * 而 {@link #take} 按 Kind 只能拿到「第一个同类属性」，会抓到固件版本、房间 ID 这类误报。
+     */
+    private static MiotSpec.Prop takeSlug(MiotSpec spec, String slug, boolean writableOnly, Set<String> used) {
+        if (spec == null) return null;
+        for (MiotSpec.Prop p : spec.allProps()) {
+            if (!slug.equals(slugOf(p))) continue;
+            if (writableOnly && !p.writable()) continue;
+            if (used.contains(p.key())) continue;
+            used.add(p.key());
+            return p;
+        }
+        return null;
     }
 
     private static Kind kindOf(MiotSpec.Prop p) {

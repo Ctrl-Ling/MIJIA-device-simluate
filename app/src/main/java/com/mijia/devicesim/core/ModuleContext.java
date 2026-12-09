@@ -6,6 +6,7 @@
 package com.mijia.devicesim.core;
 
 import android.content.Context;
+import android.annotation.SuppressLint;
 
 /**
  * 在米家进程里取「本模块的 Context」，用来读模块 apk 自带的 assets（内置型号 spec 库）。
@@ -17,6 +18,7 @@ public final class ModuleContext {
     private ModuleContext() {
     }
 
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCached;
 
     public static Context of(Context host) {
