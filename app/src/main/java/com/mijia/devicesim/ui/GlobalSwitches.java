@@ -113,6 +113,7 @@ public final class GlobalSwitches {
             cfg.probesEnabled = state[5];
             cfg.passwordBypass = state[6];
             cfg.autoLaunchHome = state[7];
+            boolean publishWasOn = cfg.haPublish;
             cfg.haPublish = state[8];
             Log.setVerbose(state[4]);
             boolean ok = UiBackend.save(act, cfg);
@@ -120,6 +121,10 @@ public final class GlobalSwitches {
             // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
             if (cfg.haPublish && !cfg.haEnabled) {
                 Toasts.show(act, "先把「HA 连接」配好并启用，状态才上报得出去");
+            } else if (ok && cfg.haPublish && !publishWasOn) {
+                // 刚打开：当场把现有值灌一次，HA 里马上能看到实体，不用等属性再变
+                HaPublish.pushAll(act);
+                Toasts.show(act, "正在把现有状态推到 HA，稍等几秒去 HA 里看 sensor.mijia_sim_*");
             }
             if (cfg.probesEnabled != oldProbes) {
                 Toasts.show(act, "诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭")

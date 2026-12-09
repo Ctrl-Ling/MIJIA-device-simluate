@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -77,6 +78,10 @@ public final class HaPublish {
     });
 
     private static final Map<String, Meta> sMeta = new ConcurrentHashMap<>();
+    /** 上次成功推送的值：值没变就不重推，免得 HA 历史被同一条平线刷满。*/
+    private static final Map<String, Object> sLastValue = new ConcurrentHashMap<>();
+    /** 全量推送一次最多写多少实体：200 台设备 × 多属性可能几 k 条，串行发要跑好几分钟。*/
+    private static final int PUSH_ALL_MAX = 800;
 
     private static volatile long sLastFailMs;
     private static volatile String sLastFail = "";
@@ -131,6 +136,8 @@ public final class HaPublish {
                 Object value = en.getValue();
                 Long last = sLastPush.get(entityId);
                 if (last != null && now - last < MIN_GAP_MS) continue;
+                Object prev = sLastValue.get(entityId);
+                if (prev != null && prev.equals(value)) continue;   // 值没变，HA 那边不变
                 sLastPush.put(entityId, now);
                 push(ctx, base, token, entityId, value);
             }
@@ -157,7 +164,11 @@ public final class HaPublish {
         try {
             c = HaHttp.open(base, token, "POST", "/api/states/" + entityId, body.toString());
             int code = c.getResponseCode();
-            if (code < 200 || code >= 300) fail("上报 " + entityId + " HTTP " + code);
+            if (code < 200 || code >= 300) {
+                fail("上报 " + entityId + " HTTP " + code);
+                return;
+            }
+            sLastValue.put(entityId, value);
         } catch (Throwable t) {
             fail("上报 " + entityId + " 失败: " + t.getClass().getSimpleName());
         } finally {
@@ -171,6 +182,54 @@ public final class HaPublish {
         sLastFailMs = now;
         sLastFail = msg;
         Log.w(TAG + " " + msg);
+    }
+
+    /**
+     * 把所有启用设备的可上报属性当前值推一遍。
+     *
+     * <p>为什么需要：打开开关那一刻 HA 里还是空的，而不少属性（温度、湿度、功率）只在变化时才写，
+     * 用户会以为功能没生效。另外 {@code ConfigRepository} 在米家进程里是「读一次不再重读」，
+     * 开关改完米家那边要重启作用域才看到——这里在主进程直接推，绕开这段延迟。
+     *
+     * <p>强制推送：不受 2 秒最小间隔与「值没变」限制（首次本来就没有历史值）。
+     */
+    public static void pushAll(Context ctx) {
+        SimConfig cfg = ConfigRepository.current();
+        if (ctx == null || cfg == null) return;
+        if (!cfg.haEnabled || !cfg.haPublish) return;
+        String base = cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (base.isEmpty() || token.isEmpty()) return;
+        sPool.execute(() -> {
+            int sent = 0;
+            int skipped = 0;
+            long now = System.currentTimeMillis();
+            for (SimDevice d : cfg.enabledDevices()) {
+                MiotSpec spec = SpecRepository.forModelOnline(ctx, d.model);
+                if (spec == null) continue;
+                Map<String, Object> snap;
+                try {
+                    snap = DeviceStateStore.snapshot(ctx, d, spec);
+                } catch (Throwable t) {
+                    continue;
+                }
+                for (MiotSpec.Prop p : spec.allProps()) {
+                    if (!publishable(p)) continue;
+                    Object v = snap.get(p.key());
+                    if (!(v instanceof Number)) continue;
+                    if (sent >= PUSH_ALL_MAX) {
+                        skipped++;
+                        continue;
+                    }
+                    String id = entityId(d.did, p.siid, p.iid);
+                    sLastPush.put(id, now);
+                    push(ctx, base, token, id, v);
+                    sent++;
+                }
+            }
+            Log.d(TAG + " 全量推送 " + sent + " 个实体"
+                    + (skipped > 0 ? "，超上限跳过 " + skipped + " 个" : ""));
+        });
     }
 
     /** 删除本模块创建过的实体：按当前配置里每台启用设备的数值属性反推实体名。*/
@@ -190,6 +249,8 @@ public final class HaPublish {
             }
         }
         sMeta.clear();
+        sLastValue.clear();
+        sLastPush.clear();
         sPool.execute(() -> {
             int gone = 0;
             for (String id : ids) {
@@ -284,6 +345,7 @@ public final class HaPublish {
                 m.name = dev + " " + title;
                 m.unit = p.unit == null ? "" : p.unit.trim();
                 m.deviceClass = deviceClassOf(m.unit, slugOf(p));
+                if (m.name.isEmpty()) m.name = entityId;
                 if (sMeta.size() < 4096) sMeta.put(entityId, m);   // 防极端情况下无限增长
                 return m;
             }
