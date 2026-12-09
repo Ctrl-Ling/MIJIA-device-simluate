@@ -381,13 +381,6 @@ public final class DeviceStateStore {
         DeviceBeanMirror.scheduleRefresh(ctx, dev.did, dev, spec);
         // 上游 v367：把刚落下的值推给米家共享属性服务（StateHolderImpl），卡片图标即时刷新。
         // 监听方自己带 PUBLISHING / IN_NOTIFY 重入保护，这里只管叫一声。
-        // v503：把数值属性上报成 HA 实体。开关关着时 offer() 第一行就返回，无额外开销；
-        // 真正发 HTTP 在它自己的单线程 worker 上，不占这条写入路径。
-        try {
-            com.mijia.devicesim.bridge.HaPublish.offer(ctx, dev.did, siid, piid, applied);
-        } catch (Throwable t) {
-            Log.v("state.write 上报 HA 失败: " + t);
-        }
         WriteListener wl = sWriteListener;
         if (wl != null) {
             try {

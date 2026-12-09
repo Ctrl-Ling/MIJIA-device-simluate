@@ -60,22 +60,6 @@
             android:layout_marginTop="@dimen/space_14"
             android:background="@color/glass_divider" />
 
-        <!-- v503：上报实体由开关控制，删除入口放在同一弹窗里，
-             避免「能创建、不能清理」——清了之后重开开关会重新写回去。 -->
-        <TextView
-            android:id="@+id/switch_clear_publish"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackground"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:paddingStart="@dimen/space_14"
-            android:paddingEnd="@dimen/space_14"
-            android:text="@string/action_clear_publish"
-            android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_13" />
-
         <!-- 底部动作区跟「HA 连接设置」弹窗一致：右下角两颗纯文字按钮，
              不加药丸底色，文字走主题绿；取消在左、保存在右。 -->
         <LinearLayout

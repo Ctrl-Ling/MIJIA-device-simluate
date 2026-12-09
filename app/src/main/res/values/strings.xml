@@ -135,9 +135,6 @@
     <string name="desc_verbose">默认关，开启后把每条 hook 判断都写进日志，排查新版米家失效时用；平时关着省性能。</string>
     <string name="desc_probes">默认关，开启后在米家启动时额外铺开 HostApi / RnProvider / RnBridge 三组探针并采集诊断包数据；改完需重启米家才生效。</string>
     <string name="desc_password_bypass">默认关，开启后模拟门锁弹「验证安全密码」时直接通过，只对模拟设备生效；真设备的账号安全校验不受影响。</string>
-    <string name="action_clear_publish">清除已上报的 HA 实体</string>
-    <string name="label_ha_publish">把状态上报到 HA</string>
-    <string name="desc_ha_publish">默认关。开启后把假设备里有物理单位的值（温度、湿度、功率、耗电量等）写成 HA 实体 sensor.mijia_sim_xxx，HA 里能看曲线、能进能源面板；只报数值，不碰开关与档位。</string>
     <string name="desc_auto_launch">默认关，开启后收到控制命令而米家没在跑时，用 root 自动把米家拉起来执行；需要授予 su。</string>
 
     <string name="action_search_online">搜索</string>

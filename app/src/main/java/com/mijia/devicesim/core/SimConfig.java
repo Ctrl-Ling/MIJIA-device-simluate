@@ -99,11 +99,6 @@ public class SimConfig {
     /** 状态轮询间隔，毫秒，最小 500。*/
     public long haPollMs = 1500L;
     /**
-     * v503：把假设备的数值属性上报成 HA 实体（{@code POST /api/states}）。
-     * 默认关——打开等于往用户的 HA 里写实体，必须是用户显式选择。
-     */
-    public boolean haPublish = false;
-    /**
      * v374：界面「同步 HA 设备状态」的跨进程请求号（毫秒时间戳）。
      *
      * <p>界面进程自己不拉 HA —— 回写要落 {@code DeviceStateStore} 的内存状态机，
@@ -213,7 +208,6 @@ public class SimConfig {
         o.put("haBaseUrl", haBaseUrl == null ? "" : haBaseUrl);
         o.put("haToken", haToken == null ? "" : haToken);
         o.put("haPollMs", haPollMs);
-        o.put("haPublish", haPublish);
         // 只在有请求时才写，平时保持配置干净（避免每次保存都多一行 diff 噪音）
         if (haSyncReq > 0L) o.put("haSyncReq", haSyncReq);
         return o;
@@ -245,7 +239,6 @@ public class SimConfig {
         c.haBaseUrl = o.optString("haBaseUrl", "");
         c.haToken = o.optString("haToken", "");
         c.haPollMs = o.optLong("haPollMs", 1500L);
-        c.haPublish = o.optBoolean("haPublish", false);
         c.haSyncReq = o.optLong("haSyncReq", 0L);
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
@@ -274,7 +267,6 @@ public class SimConfig {
             if (!o.has("haBaseUrl")) putQuiet(o, "haBaseUrl", "");
             if (!o.has("haToken")) putQuiet(o, "haToken", "");
             if (!o.has("haPollMs")) putQuiet(o, "haPollMs", 1500L);
-            if (!o.has("haPublish")) putQuiet(o, "haPublish", false);
             if (!o.has("updatedAt")) putQuiet(o, "updatedAt", 0L);
         }
         // v485：诊断探针缺省即关，无条件补齐让 Provider/镜像/导出三份形状一致
