@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-09 10:53:54 +08:00
+  Last Modified At: 2026-12-09 11:03:16 +08:00
 -->
 <resources>
 
@@ -234,7 +234,7 @@
     <string name="msg_catalog_syncing">正在读米家自带的型号目录（约 17MB，几秒）…</string>
     <string name="msg_catalog_synced">已同步 %1$d 个型号（米家 %2$s）</string>
     <string name="msg_catalog_sync_failed">同步失败：%1$s</string>
-    <string name="msg_catalog_restored">已恢复内置目录</string>
+    <string name="msg_catalog_restored">已恢复内置设备库</string>
     <string name="msg_catalog_builtin_already">当前就是内置目录，没有同步快照要恢复</string>
     <string name="action_create_with_model">用这个型号新建设备</string>
 
