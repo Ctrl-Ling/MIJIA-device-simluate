@@ -7,15 +7,13 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_ui_and_voice
-      reason: UI 层的配置读写桥接通过 bridge 层访问 HA/真机/语音通道，使模拟器管理界面可驱动跨进程同步与属性回写。
-    - path: app_android/core
-      reason: core 的 DeviceSpecLibrary、设备清单与属性状态持久化是 bridge 层映射实体、转发命令的数据来源（bridge 按 did 查询 core 中的模拟设备状态）。
+      reason: UI 与语音层的 voice/forward 逻辑经配置桥接调用 bridge 的跨进程通道，向 Home Assistant 下发小爱归一化后的指令。
+    - path: tests
+      reason: tests 中的桥接层自动映射、风扇档位分配等 JUnit 用例直接验证 bridge 的映射算法与 logic 纯函数的输出契约。
     - path: app_android/hook/homeassistant_sync
-      reason: HaSyncWatchdog 和 HaUiSyncTrigger 拦截米家 Home 对象生命周期后调用 bridge 层的 HA 回写接口，触发设备状态同步。
-    - path: app_android/logic
-      reason: bridge 在把 Home Assistant 指令转成米家协议时调用 logic 的红外拼接、风速档位分组、脏键合并等纯函数完成协议转换。
+      reason: HA 状态同步 Hook（HaSyncWatchdog/HomeAutoScanHook）在米家进程内读取设备属性后调用 bridge 层实体映射与命令转发，把属性写入 HA。
     - path: docs_and_skill
-      reason: bridge 的 haMap/forwardMap 属性映射表正是 docs_and_skill 中 HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 所面向使用的映射契约。
+      reason: HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 文档描述的是 bridge 模块实现的 haMap/forwardMap 双向同步能力及其对外暴露的使用方式。
 kk_module_id: 16a2f876-53c1-47df-bb69-1270ee6cbb93
 kk_cards:
     architecture_design:

@@ -9,9 +9,10 @@
 
 - `app/src/main/res/values/themes.xml`：`Theme.MijiaSim`（继承 `Theme.AppCompat.Light`）集中注入 `colorPrimary` / `windowBackground` / `textColorPrimary` / `switchStyle` / `actionBarStyle` / `popupMenuStyle` / `alertDialogTheme`；并派生 `Widget.MijiaSim.Switch`、`Widget.MijiaSim.ActionBar`、`TextAppearance.MijiaSim.*`、`ThemeOverlay.MijiaSim.Dialog`、`Widget.MijiaSim.PopupMenu.*`、`Widget.MijiaSim.Button.Pill`、`Widget.MijiaSim.Button.Primary`。
 - `app/src/main/res/values/colors.xml`：按语义分组——`accent` / `accent_deep` 主色绿；`type_wifi|ble|mesh|zigbee|gateway|offline|call_set` 接入类型色；`liquid_sky|liquid_mist|liquid_depth`、`blob_*` 背景与色斑；`glass_top/bottom/soft/stroke`、`pill_fill/pressed/disabled`、`glass_input_fill`、`row_fill`、`dialog_fill`、`popup_top/bottom` 各层透明级；`ink` / `ink_muted` / `button_text_disabled` / `glass_divider` 文字与分割级；`switch_track_off/on` / `switch_thumb_off/on` 开关皮肤。
-- `app/src/main/res/drawable/`：`bg_liquid.xml`（windowBackground，雾白渐变 + 四团径向色斑 + 底部 45% 渐隐），其余 `bg_glass_card*` / `bg_glass_pill*` / `bg_row_*` / `bg_tab_*` / `bg_seg_*` / `bg_glass_popup` / `bg_glass_dialog` / `bg_glass_input*` / `bg_pill_ripple` 统一实现半透白 + 1dp 白描边 + 99dp 圆角或分段圆角的 shape / selector 组合。
+- `app/src/main/res/drawable/`：`bg_liquid.xml`（windowBackground，雾白渐变 + 四团径向色斑 + 底部 45% 渐隐），其余 `bg_glass_card*` / `bg_glass_pill*` / `bg_row_*` / `bg_tab_*` / `bg_seg_*` / `bg_glass_popup` / `bg_glass_dialog` / `bg_glass_input*` / `bg_pill_ripple` 统一实现半透白 + 1dp 白描边 + 99dp 圆角的 shape / selector 组合。
 - `app/src/main/res/color/button_text.xml`、`switch_thumb.xml`、`switch_track.xml`、`tab_item_color.xml`：状态列表色。
 - `app/src/main/res/layout/`：全部使用 Android XML Layout（`FrameLayout` + `LinearLayout` + 控件 + style 引用）。
+- `app/src/main/res/values/dimens.xml`（v502+ 起新增）：公共间距与字号刻度，分为两组命名——`space_2` ~ `space_24`（2dp 步进，单位 dp）、`text_10` ~ `text_24`（1sp 步进，单位 sp）。文件内注释刻意说明：**不一次性替换全部硬编码，只在新改的布局与本次批量对齐处使用，避免无意义的巨量 diff**——这是一种渐进式对齐策略而非硬性迁移约定。
 
 ## 架构约定
 
@@ -23,3 +24,4 @@
 6. **Switch 全局换肤**：在 Theme 里挂一次 `switchStyle=@style/Widget.MijiaSim.Switch`，四个页面的 `SwitchCompat` 自动替换为「浅灰轨道 (`#9ED2D8DD`) + 近白圆点 (`#FFFDFEFE`)」，打开态才亮成主色绿。
 7. **药丸按钮需显式清空 tint**：`Widget.MijiaSim.Button.Pill` 中 `backgroundTint/@null` 显式置空，否则父样式 `Widget.AppCompat.Button` 自带的 `?attr/colorButtonNormal` 会把半透白玻璃整个染成实心绿（themes.xml 中有对应中文注释解释这一坑）。
 8. **弹出层行为约定**：`Widget.MijiaSim.PopupMenu.Overflow` 设置 `overlapAnchor=false` 与 `dropDownVerticalOffset=6dp`，使三点菜单从 ⋮ 按钮下浮出而非覆盖它。
+9. **间距与字号刻度的增量采用约定而非强制约束**：dimens.xml 的注释表明新资源按需引入刻度，历史布局中的硬编码数值保留不动，因此新增布局应优先引用 `@dimen/space_*` 与 `@dimen/text_*`，但现有布局不受此要求驱动去改写。

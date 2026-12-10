@@ -5,7 +5,9 @@ scope:
     - app/src/main/java/com/mijia/devicesim/core/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: app_android/hook/ble_hooks
+      reason: BLE 桩（BleConnectStub/BleGatewayStub/LockBleSimStub）通过 core 提供的模型规格库与设备清单持久化来伪造门锁/传感器连接态与特征值数据。
 kk_module_id: 49abc587-5328-4276-b663-30dbef2a133c
 kk_ordinal: 1
 kk_cards:

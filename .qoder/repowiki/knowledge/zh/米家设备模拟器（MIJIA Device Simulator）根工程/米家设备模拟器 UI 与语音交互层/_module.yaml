@@ -7,9 +7,7 @@ scope:
     - app/src/main/java/com/mijia/devicesim/provider/
 source_files: []
 depends_on: []
-related_to:
-    - path: tests
-      reason: tests 覆盖语音口令 CSV 往返与逻辑自测，测试用例直接消费 voice 归一化与规则存储模块。
+related_to: []
 kk_module_id: 25d5e0e3-5700-44fe-8c6b-9033fc799212
 kk_ordinal: 1
 kk_cards:

@@ -5,10 +5,10 @@
     "progress_status": "completed",
     "wiki_present_status": "COMPLETED",
     "recovery_checkpoint": "wiki_generation_completed",
-    "last_commit_id": "ba9275b455cea0e547d76d8c00ffd0a3e6875f71",
-    "last_commit_update": "2026-12-10T01:06:33Z",
-    "gmt_create": "2026-12-10T01:06:33Z",
-    "gmt_modified": "2026-12-10T01:06:33Z",
+    "last_commit_id": "358cf9a8d97009038cef226a056816ce62a18c6f",
+    "last_commit_update": "2026-12-10T02:23:14Z",
+    "gmt_create": "2026-12-10T02:23:14Z",
+    "gmt_modified": "2026-12-10T02:23:14Z",
     "extend_info": "{\"language\":\"zh\",\"active\":true,\"branch\":\"main\"}"
   },
   "wiki_catalogs": [
@@ -20,8 +20,8 @@
       "prompt": "创建 MIJIA Device Simulator（米家设备模拟）项目的总体概览章节。内容需涵盖：项目定位——LSPosed Xposed 模块，把任意认证型号伪装成米家假设备塞进 `com.xiaomi.smarthome`；三条互斥执行路线（HA 双向桥接、真设备转发/夺舍、本地状态机）的对比表与排查思路；六个新增能力清单（HA 桥接、小爱语音控制、真设备转发、门锁模拟、红外抓码、体检诊断包）以及各能力的适用场景；支持的运行环境（Android 9.0 / API 28+、HyperOS、米家 11.11.501、11.10.623、11.9.705）与版本命名约定（`versionCode` + `versionName = 1.<年两位>.<月日时分>-v<code>-<suffix>`）；用户从安装到第一台设备可见的端到端流程图；面向初学者（无需 Android 开发背景也能配置使用）和资深开发者（Hook 位置、配置字段、扩展点）的双重说明视角。最后给出与本仓库其它文档的导航索引。",
       "progress_status": "completed",
       "dependent_files": "README.md,app/version.properties,settings.gradle",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "kk_dependent_files": [
         "README.md",
         "app/version.properties",
@@ -36,8 +36,8 @@
       "prompt": "编写「HookRegistry：加速路径与指纹探针注册中心」子章节。详细说明 `HookRegistry` 作为 Hooks 层入口的两级定位设计：1）**加速路径**——`install()` 遍历 `KNOWN_MANAGERS`，对每个候选先 `HookUtil.findClassQuiet` 取类，若不是 `EXPLICIT_ANCHORS`（如 `com.xiaomi.smarthome.device.impl.DeviceManagerImpl`）则必须通过 `DeviceListHook.looksLikeDeviceManager(c)` 的形状校验才挂；命中走 `DeviceListHook.hookDeviceManager(c)` 统计挂上方法数，最后写一条 `ok(known-managers, ...)` 报告并调用 `startFingerprinting()`。2）**指纹路径**——`startFingerprinting()` 在 `ENOUGH=3` 已挂满时直接返回、跳过 `loadClass` 钩子安装；否则用 `XposedBridge.hookAllMethods(ClassLoader.class, \"loadClass\", FINGERPRINT)` 建立观察，失败记 `fail(ClassLoader#loadClass, 框架未返回任何挂点)`，成功后把 `unhooks` 存入 `sLoaderUnhooks` 以便后续卸载。`FINGERPRINT.afterHookedMethod` 里做 `worthChecking(name)` 字符串粗筛、`sChecked` 去重、`sBusy` 递归防护，命中设备管理器就 `sManagersHooked += n` 并在达到 `ENOUGH` 后 `stopFingerprinting()` 逐条 `unhook()`。3）**性能开关**——解释为什么要在挂满即摘掉指纹探针（常驻 `loadClass` 回调会扫描全部类加载，是主要性能风险）。4）**接口**——列出 `install(XC_LoadPackage.LoadPackageParam)`、`managersHooked()`、`fingerprinting()` 的语义与返回值。5）**常见问题**——`KNOWN_MANAGERS` 里的旧锚点（`_m_j.zxf`、`_m_j.ob7` 等）在新版会被形状不匹配跳过并走 `skip(可能已改名，交给指纹路径)`，不要删；新增 Hook 点时应优先登记 `KNOWN_MANAGERS`，只在名字不稳定时才依赖指纹路径；`EXPLICIT_ANCHORS` 用于那些形状校验会误判但确实要挂的目标。给出一个从 README/HOOKS 查到新版本类名后补进 `KNOWN_MANAGERS` 的完整示例代码。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java,app/src/main/java/com/mijia/devicesim/hook/AddFlowHook.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "a3e78f80-6b93-4177-b472-d18935d8c187",
       "layer_level": 2,
       "kk_dependent_files": [
@@ -55,8 +55,8 @@
       "prompt": "编写「四层架构与进程模型」章节，从全局视角描述系统的边界与分层关系。内容包括：1）Hook 层（`XposedEntry.handleLoadPackage` 按进程名分流到模块自身、万能遥控、超级小爱、米家四个分支；各 `*Hook` 类负责把假设备注入到列表、房间、详情页、自动化等入口）→ Bridge/Logic 层（`HaBridge`、`ForwardBridge`、`LocalForwardDispatcher`、`VoiceCmdExecutor`、`EchoGate`、`DirtyKeyMerger`、`FanLevelPlan` 等桥接与纯函数逻辑）→ Core 层（`ModuleContext` 门面容器、`SimConfig` 单例配置、`DeviceStateStore` 状态持久化、`MiotSpec`、`DeviceCatalog`、`DeviceHistory`、`CallLog`、`HookReport`、`Consts`）→ Provider 层（`ConfigProvider` ContentProvider JSON 总线）→ UI 层（`MainActivity`、`DeviceDetailActivity`、`DeviceEditActivity`、`ModelLibraryActivity`、`DebugActivity`、`HealthActivity`、`VoiceRulesActivity`、`DeviceLibraryPage`、`GlobalSwitches` 等）。2）进程分工——`com.xiaomi.smarthome`（米家注入与数据上报）、`com.miui.voiceassist`/`com.miui.voiceassistProxy`/`com.xiaomi.voiceassistant`/`com.xiaomi.mibrain.speech`（小爱口令表读取与 HA service 执行）、`com.xiaomi.mi_connect_service`（万能遥控红外抓码）、`com.android.shell`（adb shell 调试通道）、模块自身 `com.mijia.devicesim`（UI + ConfigProvider + CatalogUpdater），说明它们各自只挂载最小钩子集的原因。3）跨进程通信范式——ContentProvider + JSON 文件 + `notifyChange` + `ContentObserver`，以及 HTTP POST 到 Home Assistant、`ControlReceiver` 回调、Host API 回传。4）给出关键组件间的调用时序图（新增设备保存 → Provider write → notifyChange → 米家观察者重载；语音命中 → voicecmd.json → 米家 CmdExecutor 执行；属性读写 → state.json 本地应答）并解释技术决策与权衡（为什么用文件而非 SQLite：跨进程零序列化依赖、可手动备份/导入、兜底目录直接编辑）。5）列出该层的常见故障点与排障线索（Hook 未生效、Provider 拒绝调用、跨进程消息丢失）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java,app/src/main/java/com/mijia/devicesim/core/ModuleContext.java,app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "e8079fcb-2e9a-4e63-bcd9-568dc85edcb6",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -73,8 +73,8 @@
       "prompt": "编写「新增 Hook 点标准流程」文档，面向希望给米家 App 添加新 Hook 位置（HookPoint）的开发者。内容需覆盖：1) Hook 注册机制——`XposedEntry` 如何分发到 `HookRegistry.register(...)`，以及各 Hook 实现类的命名与入口约定；2) 「形状指纹」定位法——如何用方法签名 + 参数类型 + 调用上下文锁定目标方法，`HookScout` 与 `HookSniper` 的职责划分（侦察 vs 狙击），以及为何要用 shape fingerprint 而非硬编码字节码偏移；3) defer 延迟挂点——当目标方法在 Class 初始化后才加载时，如何通过 `defer` 机制保证挂载时机；4) 单测要求——纯逻辑部分必须落到 `app/src/test/java/...`，Hook 相关逻辑通过单元测试验证其返回值与边界条件；5) UI 接入——如何把新能力暴露到 `UiBackend` / `GlobalSwitches` / 菜单中。给出从创建 Hook 类、注册、到运行校验的完整步骤模板，并说明常见失败原因（作用域未勾选、目标类未加载、反射失败）。术语须与代码保持一致（HookPoint、shape、defer、HookRegistry）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -92,8 +92,8 @@
       "prompt": "编写「ContentProvider 通道全表」章节，作为本项目的进程间通信契约文档。内容需包含：\n\n1. **通道总览图**：说明 `ContentProvider` 在本模块中的角色——它是「配置的唯一落地点」，运行在模块自身进程中；米家进程、超级小爱、万能遥控、shell 都通过它读写 JSON 文件。列出 URI 基准 `content://com.mijia.devicesim.provider/...`（`Consts.PROVIDER_BASE + path`）与所有 path：`/config`、`/state`、`/report`、`/calllog`、`/rooms`、`/homes`、`/realdevs`、`/voicecmd`、`/delaytasks`、`/removed`、`/history`、`/ircap`、`/spec/{model}.json`。\n\n2. **两种读路径对比表**：`query()` 整段 JSON 载荷 vs `call()` 方法式调用。`query()` 返回 `MatrixCursor`，列 `{\"path\", \"payload\"}`，适用于一次性拉取；`call()` 是真正的主通道，入参为 method + arg + Bundle extra（含 `extra` key）。列出 `TYPE` 固定返回 `application/json`。\n\n3. **`call()` 方法全表**：逐行记录每个 method 常量（`ping`、`getConfig`、`putConfig`、`getState`、`putState`、`getSpec`、`putSpec`、`listSpec`、`deleteSpec`、`getReport`、`putReport`、`getCallLog`、`putCallLog`、`getRooms`、`putRooms`、`getHomes`、`putHomes`、`getRealDevs`、`putRealDevs`、`getVoiceCmd`、`putVoiceCmd`、`getDelayTasks`、`putDelayTasks`、`getRemoved`、`putRemoved`、`getHistory`、`appendHistory`、`control`、`describe`、`getCmd`、`putCmd`、`getCmdAck`、`putCmdAck`、`getIrCapture`、`putIrCapture`、`clearIrCapture`），以及硬编码的 `getVoice` / `putVoice`（走 `/voice`）。每个条目的表格字段包括：method 名、是否需要鉴权、参数（arg 语义）、请求体（Bundle extra 键）、返回值（EXTRA_PAYLOAD / EXTRA_OK 取值）、是否触发 `notifyChange`。\n\n4. **鉴权机制**：说明 `callerTrusted()` 白名单逻辑——同进程放行；system uid（1000）放行以兼容 MIUI 语音服务；否则反查 `UID→包名` 比对 `TRUSTED_PACKAGES`。拒绝时不写 payload 只回 `ok=false`。列出完整白名单包名及其用途（模块自身、`com.xiaomi.smarthome`、4 个语音包、`com.duokan.phone.remotecontroller`、`com.android.shell`）。\n\n5. **Payload 格式与限制**：`maxBytes = 2 * 1024 * 1024` 硬上限；JSON 非法则抛异常被上层 catch 并返回 `ok=false`；`--arg` 支持 Base64 自动解码（绕开 shell 冒号切分问题）；`providerGet` 的 800ms 超时 + daemon 线程池 + ThreadLocal 标记。\n\n6. **`control` 命令协议**：详细展开 `{\"did\",\"op\":\"set|call|toggle|reset\",\"key\":\"siid:piid|siid:aiid\",\"value\",\"args\":[],\"mode\":\"local|forward|both\",\"seq\"}` 各字段含义、错误码枚举（`empty/bad-json/no-did/bad-key/bad-op/bad-mode/write-failed/exception/no-spec`）、`accepted` 语义、`wait` 子操作 `timeout`（默认 3000、上限 30000）与 cmdack 回执等待流程、自动拉起米家 (`maybeLaunchHome`) 的幂等守卫。\n\n7. **`describe` 协议**：按 did/model 返回 spec 派生的属性/动作清单，供脚本生成命令；`no-spec` 是正常分支而非错误。\n\n8. **兜底读取顺序与镜像**：root 目录 `/data/local/tmp/mijia_devicesim/` 优先于 Provider；Provider 失败后回本地 last-known-good 镜像；每次读取成功都在进程内 files 目录留一份缓存。\n\n9. **典型客户端示例**：给出 adb shell 用 `content call --uri content://... --method getConfiguration --arg ...` 与 Android 端 `ConfigChannel.providerGet / providerPut` 的代码片段。\n\n以表格为主，辅以时序图说明「调用方 → ConfigChannel → ContentResolver.call → ConfigProvider.call → 写文件 → notifyChange → 其他进程 Observer 热重载」的完整链路。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,app/src/main/java/com/mijia/devicesim/core/ConfigChannel.java,app/src/main/java/com/mijia/devicesim/core/Consts.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "1a182ee7-4d3d-4450-b2bf-cd47c3217432",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -110,8 +110,8 @@
       "prompt": "编写「门锁模拟」章节，详细记录 `LockBleSimStub` 这一完整的假智能门锁实现。内容需包含：\n\n1. **定位与设计目标**：只对已启用中的模拟设备生效；解决米家锁添加流程中 JS 侧 `_notifyState` 永远 `notifyError`、`writeDataToBle` 直接 return、`addUserWithPw` 静默失败导致页面纹丝不动的问题；全部在 native 模块出口完成，不碰 JS、不加延迟/定时器。\n2. **Hook 入口**：安装时机、开关常量（`GROUP=\"lock-ble-sim\"`、`persist.mijia.lockble`）、以及 `CL_CORE` / `CL_TINY`（MIOTBluetoothModuleCore、MIOTBluetoothModuleTiny）两个原生模块变体与 RN 服务桥 `CL_SVC_CORE/TINY`（`getsettingv2` SN 回发）的差别。\n3. **服务族与特征值**：小米锁 `00000100` 家族（0100 服务、0101 LED、0102 notify）与 Lumi 直连 `0000FF60` 家族（FF61/FF62/FF63/FF64），`DISCOVERY_PROFILES` 表结构、双播互不干扰的原因、真设备不进此路径的判据。\n4. **setNotify → writeHexString → CRC 应答链路**：`setNotifyWithCallback` 回 `(TRUE,0)`、写帧解析 `f1 + cmd + args + crc16`、batteryInfo `0b`（state/doorState/battery/workDays/lockState/usbState/lithiumBattery/lithiumDay）与 addPassword `03`（state+自增 uid）的字节顺序、CRC16 多项式表与 JS `getCrc16` 一致的保证方式。\n5. **加密直通与发现事件 Context 锚定**：`encryptLockMessage/encryptMessageXiaoMiBLE/decryptMessageXiaoMiBLE/miotBleEncrypt/miotBleDecrypt` 参数原样透传（签名 `(mac, data, cb)`，必须回 data）、由 `BleConnectStub` 通知 `onSimConnected` 后按 SDK discover 时机广播、应用级 Context 如何绑定到本次添加会话以避免跨会话串扰。\n6. **凭证与验收页推进**：指纹/密码/蓝牙凭据类型的回发格式、添加密码跳转、验收页 7 步舌位帧自动推进节奏、默认用户云端语义应答配合点。\n7. **触发方式与现象判断**：`persist.mijia.lockble=0` 关闭后的预期表现、日志关键字 `useBleSim=true`、`_notifyState=notifyOk`、`directConnectFlag` 置位标志。\n8. **排错清单**：`writeHexStringWithCallback` 未回调导致 toast「蓝牙未连接」、服务族 UUID 不匹配、帧 CRC 校验失败、凭证类型字段错位等问题定位方法。\n\n面向初学者解释「为什么要虚拟 BLE 而不是只改 UI」，面向有经验开发者给出 `protocolCode` 帧构造参考与扩展新品牌门锁服务的步骤。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/LockBleSimStub.java,app/src/main/java/com/mijia/devicesim/hook/BleConnectStub.java,app/src/main/java/com/mijia/devicesim/hook/AddShortCircuit.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "0bb2f1dd-3f46-499b-84e7-c771bb90e7e1",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -128,8 +128,8 @@
       "prompt": "编写「设备注入与列表/房间视图」章节，聚焦假设备在米家首页和房间内展示的两条必经链路。内容包括：1) `DeviceListHook` 的双通道注入原理——对象列表注入（按 `getDeviceList/getAllDevices/getDevices/getDeviceListV2/getSmartHomeDevices` 等 Collection getter 做 Hook 形状匹配，不写死混淆类名）与 did 列表注入（追加到 `Home.getDids/getAllDids/getDidsExcludeStatus/getDefDids`），以及两者缺一不可的根因；2) v424 延迟真设备恢复与防抖：`sRealDevWorker` 单线程串行、`REALDEV_STARTUP_DELAY_MS=3000ms`、`REALDEV_REFRESH_DEBOUNCE_MS=1500ms`、首帧后重算并只跑一次；3) `HomeAutoScanHook` 自动抓取多家庭归属——拦截 `Home.parse(JSONObject)` 与 `mergeDids/mergeDefaultDids/mergeRoomDids(Home)`，用 `IdentityHashMap` 去重，双调度（快扫 + 兜底）覆盖异步 merge 时序差，以及 `sScanning` 对 lastHomeId 的保护；4) `FreqDeviceHook` 对高频读取设备的拦截策略（避免无谓状态回写与性能抖动）；5) 房间维度注入——`RoomDidsHook` 对房间 DID 集合的追加、`HomeRoomDeviceHook` 与 `NormalRoomDeviceHook` 对两种房间设备遍历路径的兼容（区分普通房间与 HomeRoom 场景），以及按房间分组计数行的呈现规则；6) 批量操作语义：计数行按房间分组、组头批量态、长按改名即合并、搜索过滤包含 DID、批量改房间/启用/停用/导出/删除带级联清理与撤销；7) 全局开关对这一链路的控制点：云同步隔离、扫描注入、绑定真实设备、详细日志对注入结果的可见性影响。提供最小可复现 JSON 片段说明 `did`、`model`、`name`、`type`、`props`、`extra`、`roomId`、`homeId`、`sort`、`addedAt` 各字段如何影响显示位置与顺序，并给出钩子挂不上时常见的 5 个排查方向（方法名被 R8 改名、did 不在 Home 名单、cloudGuard 开启导致跳过、room/home 为 null、扫描注入关闭）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java,app/src/main/java/com/mijia/devicesim/hook/HomeAutoScanHook.java,app/src/main/java/com/mijia/devicesim/hook/FreqDeviceHook.java,app/src/main/java/com/mijia/devicesim/hook/RoomDidsHook.java,app/src/main/java/com/mijia/devicesim/hook/HomeRoomDeviceHook.java,app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "46717c6f-4706-4a5c-8627-f9feca27f972",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -149,8 +149,8 @@
       "prompt": "编写「Provider 总线与配置文件全表」章节，作为「配置与数据存储」的技术根基。内容包括：ConfigProvider 作为唯一落地点的定位——`onCreate()` 仅返回 true、不提供数据库表结构，所有数据以 UTF-8 JSON 文件落地到模块私有 files 目录（`config.json` / `state.json` / `report.json` / `calllog.json` / `rooms.json` / `homes.json` / `realdevs.json` / `voice.json` / `voicecmd.json` / `cmd.json` / `cmdack.json` / `delaytasks.json` / `removed.json` / `history.json` / `ircap.json`），以及 `DIR_SPECS = \"specs\"` 下按 `<model>.json` 命名的型号 spec；每个文件的读写方与用途对照表（Hook 层写/界面读、米家进程写、小爱进程写、adb shell 写等）；`CALL_PING`、`CALL_GET_CONFIG` / `CALL_PUT_CONFIG`、`CALL_GET_STATE` / `CALL_PUT_STATE`、`CALL_DESCRIBE`、`CALL_CONTROL`、`CALL_GET_SPEC` / `CALL_PUT_SPEC` / `CALL_LIST_SPEC` / `CALL_DELETE_SPEC`、`CALL_GET_REPORT` / `CALL_PUT_REPORT`、`CALL_GET_CALLLOG` / `CALL_PUT_CALLLOG`、`CALL_GET_ROOMS` / `CALL_PUT_ROOMS`、`CALL_GET_HOMES` / `CALL_PUT_HOMES`、`CALL_GET_REALDEVS` / `CALL_PUT_REALDEVS`、`getVoice` / `putVoice`、`CALL_GET_VOICECMD` / `CALL_PUT_VOICECMD`、`CALL_GET_DELAYTASKS` / `CALL_PUT_DELAYTASKS`、`CALL_GET_REMOVED` / `CALL_PUT_REMOVED`、`CALL_GET_HISTORY` / `CALL_APPEND_HISTORY`、`CALL_GET_CMD` / `CALL_PUT_CMD`、`CALL_GET_CMDACK` / `CALL_PUT_CMDACK`、`CALL_PUT_IRCAP` 等方法语义，返回体统一为 `ContentValues`（GET）或 `Bundle`（`EXTRA_OK` + `EXTRA_PAYLOAD`）。鉴权部分需详细说明 `callerTrusted()`：同进程放行、uid=1000（MIUI system）放行、跨进程按 `Binder.getCallingUid()` → `getPackagesForUid()` → 与 `TRUSTED_PACKAGES` 白名单比对；白名单包含模块自身、`com.xiaomi.smarthome`、`com.miui.voiceassist`、`com.miui.voiceassistProxy`、`com.xiaomi.voiceassistant`、`com.xiaomi.mibrain.speech`、`Consts.IR_REMOTE_PACKAGE`、`com.android.shell`，未授权调用返回 `ok=false` 且不抛异常，读取方据此走 adb/root 兜底。JSON 载荷通过 `--extra payload` 传入，整段 JSON 方法还额外支持 `--arg` 并自动 Base64 解码；`isJsonArgMethod` 列表决定了哪些调用可绕过冒号切分。写入成功后统一调用 `notify(Consts.PATH_*)`，注册了对应 URI 的 ContentObserver 的进程立刻重载。此外需说明 `getType()` 返回 `application/json`、`query(Uri)` 对 `Consts.PATH_SPEC` 返回型号清单行 `{path, payload}`、`read(file)/write(file, payload)/readSpec/descibe/control` 等内部辅助函数的工作方式，以及 `MAX_BYTES = 2MB` 的文件大小上限与解析失败时的降级策略（`parse` 返回空配置而不是抛异常）。提供 `config.json` 最小可用 JSON 样例（`version`、`injectEnabled`、`devices:[]`）与关键字段说明。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,app/src/main/java/com/mijia/devicesim/core/ConfigChannel.java,app/src/main/java/com/mijia/devicesim/core/Consts.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "8e65647c-9f29-45d9-bd80-5331c621c24b",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -167,8 +167,8 @@
       "prompt": "编写「语音入口与执行 Broker」子节，覆盖 ASR 文本捕获到 HA REST 下发的完整链路。内容包括：XiaoaiTextHook 的 hook 策略——只挂 `TextView.setText`/`append`，不依赖小爱任何混淆类；安装时机、进程判断、防重入（`sRewriting`）以及以 `✓` 开头的文本过滤，避免反馈文本二次命中；hook 成功日志与失败降级处理。文本进入流程：`onText` → 去抖（`dedupMs`）→ 取当前 VoiceRuleStore.Config → 交给 VoiceMatcher 匹配 → 命中后记录 `sLastHitPhrase/sLastHitTs`，等待最多 REWRITE_WINDOW_MS 内若收到「暂不支持这个操作」等拒绝话术则弹 toast 提示模块真实状态，并调用 `maybeRewriteReject`。多设备消歧窗口 v407：候选卡片按钮文本也走 setText，在 `DISAMBIG_WINDOW_MS` 内把形如「除醛仪母婴模式」的候选识别为 UI 选项而非用户口令，并按序号（正则 ORDINAL）或默认口令选定目标，避免两个同名设备同时动作；已执行指令签名去重（`sLastFiredSig/sLastDelaySig`）防止默认指令与消歧自动选定重复下发。Toast 收敛 v408：复用单例 + TOAST_DEDUP_MS 内同文案跳过。VoiceBridge：HA 配置三级兜底（ConfigChannel.Provider → root ha.json → 本进程镜像 `/data/local/tmp/mijia_devicesim/ha.json`），`reloadIfChanged` 用 sig 比较避免热重载抖动，`fire` 组装 `entity_id`+payload，`fireRaw` 供延时任务复用同一套服务路径转换（点号换斜杠）和线程池 POST，所有结果经 `record` 写入 CallLog。DelayedVoiceTasks 作为延迟任务的定时触发器，调用 `FireRaw` 并附带 phrase 用于诊断。给出完整的 ASR 输入 → 归一化 → 命中规则 → fire → HTTP 2xx 的成功用例与「未配置 HA」「HTTP 401」「网络异常」三条失败用例，说明每个阶段输出到 CallLog 的 outcome 含义，并解释其与面板控制路由（HaBridge）的区别。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java,app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java,app/src/main/java/com/mijia/devicesim/voice/DelayedVoiceTasks.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -185,8 +185,8 @@
       "prompt": "编写「HA 双向桥接」章节，聚焦一次操作从米家面板落到 Home Assistant 实体的完整链路。内容包括：连接初始化（`HaBridge.init()` 由 `XposedEntry` bootstrap 调用、`ha.json` 兜底读取、`config.json` 中的 `haEnabled` / `haBaseUrl` / `haToken` / `haPollMs` 优先级）；`onPropertyWritten()` 与 `onAction()` 如何从 `HostApiPanelHook` 接收属性写/动作触发起点，解析 `SimDevice.extra.haMap` 数组逐项匹配 `siid:piid` → `Rule`；每条 Rule 的字段语义与默认值（prop、entity、attr、on/off、numService/numAttr、actionService/actionPayload、enumMap、caseMap、read、numOffset/numScale、modeResetFan、modeResetFanValue、enumRound），以及 enumMap 里「第一条 = on 对应值」这条关键约定；从 HA 选实体生成服务名、整数↔字符串枚举转换、`select.*` / `input_select.*` / `lock.*` 特殊 domain 处理、caseMap 互斥组的多实体开关编排；整机自动识别器 `HaAutoMapper` 的工作原理（按 spec type + comment 识别米家属性，按 domain + attributes 识别能力，枚举通过 value-list 对表并中英文同义词归一，数值按 range 折算，候选带 OK/NEEDS_CHOICE/UNSUPPORTED 状态）；180ms 去抖合并下发与轮询节流（`pollThrottled()` 挂在 `DeviceListHook`，最小 500ms、默认 1500ms）；回环防护（`EchoGate` 防回声 + `applyRemote()` 不回写 HA）。给出 HA→米家 与 米家→HA 两条路径的请求示例 JSON（如 `climate.set_hvac_mode`、`fan.turn_on`、`select.select_option(option=智能)`）、错误码（401 未授权/404 无 service/400 参数无效）与排查手段，并强调「配置优先用 `haMap` 数组，旧版 `haEntityId/haProp/haOn` 仅兼容读取」这一迁移要点。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java,app/src/main/java/com/mijia/devicesim/core/HaHttp.java,app/src/main/java/com/mijia/devicesim/logic/EchoGate.java,app/src/main/java/com/mijia/devicesim/logic/HaTimestamp.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "959be74f-0494-463e-a465-ddc375edb344",
       "layer_level": 1,
       "kk_dependent_files": [
@@ -206,8 +206,8 @@
       "prompt": "编写「口令表结构与配置读取」子节，覆盖 voice.json 的全部字段、格式约定与三通道读取优先级。内容包括：顶层结构——`enabled`、`minLen`、`maxLen`、`dedupMs`、`rules`、`aliases`、`defaults` 的含义与取值范围；Rule 字段——`phrase`、`service`、`entityId`、`payload`、`localForward`（`did`/`key`/`kind`/`value`）的语义与作用域；`valid()` 的判定：HA 三要素齐全算有效，仅有 localForward 的口令也能独立成立；Config.source 标注来源以便排查。读取顺序严格遵循根文件 → Provider → 本进程镜像（mijia_devicesim_voice.json），镜像写入发生在读到 root/Provider 时（写前先判已有则不覆盖），冷启动且被 MIUI 拦掉 Provider 时仍能工作；解析异常降级为 disabled Config。别名与默认指令的解析：`aliases` 兼容数组与单个字符串，`defaults` 是「喊的口令 → 实际执行的另一条口令」；对外暴露 `readAliases(ctx)` 与 `defaults(ctx)` 只读接口供设备编辑页做冲突检测与显示。Provider 通信常量（PATH_VOICE=VOICE、CALL_GET_VOICE=GET、CALL_PUT_VOICE=PUT、FILE_VOICE=voice.json、MIRROR_VOICE=mijia_devicesim_voice.json）。给出最小可用 voice.json、带 payload 的温度示例、带 localForward 的本地米家转发示例，以及与 HA_BRIDGE.md 中 haMap 生成物的对照。说明当 voice.json 损坏时的降级行为与用户可观察日志。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "order": 1,
@@ -223,8 +223,8 @@
       "prompt": "编写「HookScout：延迟挂点的侦察兵与 TCA 形状侦察」子章节。说明为什么需要它：页面级类（如 `TcaDetailSelectViewModel`、`scene/detail` 相关 ViewModel）在安装阶段根本不存在，`findClassQuiet` 拿不到，过去只能 `SKIP` 导致升级后能力页静默变空。内容包含：1）**等待名单机制**——`await(className, watcher)` 把 `(类名 -> Watcher 列表)` 加入 `sPending`；`install()` 同时 hook `ClassLoader.loadClass` 和 `BaseDexClassLoader.findClass`（后者处理部分 dex 直达反射路径），把两个源的 `unhooks` 合并入 `sUnhooks`，失败只记一次 `fail(ClassLoader, 一个挂点都没拿到，延迟挂载不可用)`。2)**PROBE 回调顺序**——先解出待挂名单 `deliver(clazz, waiters)` 并移除 key（同名可多次 await 各自独立），再判断 `watched(name)`、`sSeen` 去重、`MAX_PROBE=20000` 上限，每 200 个打一条进度日志。3)**深度形状侦察**——`DEEP=[specscene, scene]` 包下，`deepWanted` 命中时设 `IN_PROBE` 保护位做 `deepProbe`，只做顶层类反射、限制 `DEEP_MAX=600`，寻找同时具备 `(String, Continuation)` 与 `(String, String, Continuation)` 签名的方法，视为「疑似 TCA 仓库」并上报 `HookReport`，用 `sRepoReported` 防重复刷。4)**生命周期与统计**——`probes()`、`pendingCount()`、`seen(String)`、`delivered` 计数，`sDelivered` 累计交付次数。5)**与狙击手协作流程**——给出 `HookSniper.hook(...)` 内部 `if (clazz==null) HookScout.await(...)` 的标准写法与 `onLoaded` 重新调 `mount` 的重放语义。6)**常见问题**——`await` 后一直 pending（类从未加载或包前缀不匹配）；探测数量触顶后不再记录；`IN_PROBE` 未清理导致的漏报；R8 改了 TCA 出口包名时的排查方式。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/hook/HookUtil.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "a3e78f80-6b93-4177-b472-d18935d8c187",
       "layer_level": 2,
       "order": 1,
@@ -243,8 +243,8 @@
       "prompt": "编写「读取优先级与兜底机制」章节，说明模块如何保证即使 MIUI 拦截 Provider 或 `/data/local/tmp` 被限流也能正确工作。核心是三条互斥读取路径及其优先级：1) 运行时内存状态（`DeviceStateStore` 中的 `sState` Map<did, Map<siid:piid,value>>）——由 `ensureLoaded` 初始化后作为最高优先级的热值来源；2) ConfigProvider 实时文件（`state.json`）——`readStateWithSource(ctx)` 返回 `ConfigChannel.Payload(json, source)`，source 标识真实来源；3) 镜像文件（`Consts.MIRROR_STATE`，即 `<dir>/mirror_state.json`）——冷启动或自启动被拦时从它恢复上次面板值；4) adb/root 兜底文件——当 `ConfigChannel.readStateWithSource` 无法读到任何有效 JSON 时回退到 root 用户目录下对应的 state/config 文件。需要解释 `DeviceStateStore` 中 `sLoaded`、`sDirty`、`sDirtyKeys`、`sFullPersist`、`sWriteSeq` 这些标记在“先落盘、再重载”流程中的协作：`scheduleReload(ctx)` 每 250ms 合并多次 notify 为一次重载（`RELOAD_DEBOUNCE_MS`），`reloadFromSource(ctx)` 内先用 `persistNow(ctx)` 把脏键同步落盘再重建 `sState`，若落盘失败则跳过替换以保留本进程新值；重载完成后通过 `sWriteSeq` 比较判断是否有更新写入进来，避免被更早的旧快照覆盖。同时说明 `mijia-state-io` 单线程后台调度器（daemon、NORM_PRIORITY-1）如何串行执行 persist 与 reload，保证顺序不变；`sObserving` 防止重复注册 `getContentResolver().registerContentObserver(ConfigChannel.uri(PATH_STATE), ...)`；主线程 `Handler` 回调里调用 `DeviceBeanMirror.refreshAll(ctx)` 刷新卡片 Bean。最后给出三源优先级决策流程图（内存 → Provider → 镜像 → adb/root → 配置初值）以及各通道的故障表现与定位方式。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/DeviceStateStore.java,app/src/main/java/com/mijia/devicesim/core/ConfigChannel.java,app/src/main/java/com/mijia/devicesim/core/Consts.java,app/src/main/java/com/mijia/devicesim/hook/SimContextHolder.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "8e65647c-9f29-45d9-bd80-5331c621c24b",
       "layer_level": 1,
       "order": 1,
@@ -263,8 +263,8 @@
       "prompt": "撰写「快速上手」章节，目标是在不依赖源码阅读的前提下让新用户完成部署并看到一台能工作的模拟设备。内容须包括：环境准备清单（Android 9.0+ 机型、已解锁可装第三方 APK、安装 LSPosed 框架并按需开启 Magisk/EdXposed）、下载与安装 APK、在 LSPosed 中勾选作用域为 `com.xiaomi.smarthome` 并重启生效；首次进入模块主界面后新建一台假设备的完整步骤（选择品牌/型号 → 接入类型 → 房间 → 属性初值 → 保存 → 回米家首页查看）；如何验证 Hook 生效（真实卡片出现、开关能动、详情页无 \"数据获取异常\"）；「常见问题速查」清单——未勾选作用域、米家版本不匹配、设备库离线导致找不到型号、云同步隔离关闭导致被冲掉、钩子失效降级但不报错等；快速排障三步（先判断走哪条路线、再进实时调试看命中/失败统计、最后导出诊断包）。提供可复制的命令或截图路径引用，并指向「核心功能详解」继续深入。",
       "progress_status": "completed",
       "dependent_files": "docs/USAGE.md,README.md,app/build.gradle",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 1,
       "kk_dependent_files": [
         "docs/USAGE.md",
@@ -280,8 +280,8 @@
       "prompt": "编写「红外抓码与 Shell 命令生成」章节，说明如何让万能遥控（Mi Remote）抓取真实红外波形并一键产出 service call 指令。\n\n内容需包含：\n\n1. **为什么选这个 Hook 位置**：`ConsumerIrManager.transmit(int carrierFrequency, int[] pattern)` 是唯一能拿到「完整未经压缩、云端不可解密」波形的位置，系统 native `libmiir` 同样走这条 JNI 回调；库内编码包无法本地还原。\n2. **双重 Hook 兜底**：主挂 `ConsumerIrManager.transmit`，备挂 `IConsumerIrService$Stub$Proxy#transmit` 处理个别 ROM 绕过 Manager 走 Binder 的场景；Provider 层按「1.5 秒内同波形」去重（`DEDUPE_MS=1200L`），长按连发不会重复入列。\n3. **保护与线程模型**：`MAX_PULSES=4096` 截断超长非按键码、`dedupeMs` 去抖窗口、`mijia-ir-cap-*` 低优先级 daemon 线程池、捕获逻辑不阻塞发射线程；同时记录 `ircap.json`。\n4. **数据形态与持久化**：`carrierFrequency`、`pattern[]`、时间戳写入 `/data/data/com.mijia.devicesim/files/ircap.json`（经 ConfigChannel）的结构，导出与诊断包共享该文件。\n5. **从界面到 service call 命令**：`IrShellCommandActivity` 如何读取最新 capture 条目、拼出可粘贴到 ADB shell 或自动化动作里的 MIUI 万能遥控 service call 命令，含频率/占空比/模式参数的映射规则。\n6. **触发方式与验证**：打开万能遥控录制键→确认 capture 落盘→回到调试页执行命令→观察对应设备是否被命中；常见问题（无波形落盘、波形过短被丢弃、命令执行后设备无响应）排查要点。\n\n提供一段真实的 JSON 片段与对应的命令行示例，帮助零基础用户一次跑通闭环。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/IrCaptureHook.java,app/src/main/java/com/mijia/devicesim/ui/IrShellCommandActivity.java,app/src/main/java/com/mijia/devicesim/core/ConfigChannel.java,app/src/main/java/com/mijia/devicesim/core/Consts.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "0bb2f1dd-3f46-499b-84e7-c771bb90e7e1",
       "layer_level": 1,
       "order": 1,
@@ -300,8 +300,8 @@
       "prompt": "编写「Hook 挂点定位与形状指纹机制」章节，详细说明本项目如何在 R8 混淆 + 米家频繁升级的环境下让 Hook 保持鲁棒性。内容包括：1）两级定位方案——`HookRegistry` 的加速路径（`KNOWN_MANAGERS` 直接按已知类名查找并挂，命中即零开销）与指纹路径（`ClassLoader.loadClass` 全量观察，`worthChecking` 做字符串前缀/包长度粗筛，再交给 `DeviceListHook.looksLikeDeviceManager` 做方法形状匹配）；达到 `ENOUGH = 3` 个管理器被挂满后主动 `stopFingerprinting()` 摘掉 `loadClass` 钩子，避免常驻性能损耗。2）延迟挂点——`HookScout` 作为「侦察兵」在 `loadClass`/`findClass` after 回调里维护 `sPending` 待挂名单，类加载时整批 `deliver` 给 `HookSniper`，解决页面级类（如 `TcaDetailSelectViewModel`）安装时不可见的问题；同时为 `specscene/scene` 两个包做轻量反射形状侦察，统计疑似 TCA 仓库并写进 `HookReport`。3）三级解析链——`HookSniper.hook` 依次尝试「名字+形状」「仅名字」「形状+nameRegex 混淆模式」，对 Kotlin 协程参数特殊处理（`isContinuation` 走 `resumeWith` 接口检测而非类名比对）；`hookOnClass` 提供已持有 `Class` 时的直挂版本；候选类数组支持多目标去重（`sHooked` 去重键为「声明类#方法/参数数」）。4）递归防护——`sBusy` / `IN_PROBE` `ThreadLocal` 防止反射触发新的类加载又进入回调形成死循环；`MAX_PROBE=20000`、`DEEP_MAX=600` 控制内存与扫描范围。5）配合代码示例展示如何新增一个 Hook 点（先在 `KNOWN_MANAGERS` 或显式锚点登记，再用 `HookSniper.hook` 以 `Shape` 描述目标方法，失败时由侦察兵兜底），并说明失败时在界面「钩子命中」页如何看报告（`HookReport.ok/skip/fail` 的 group/class/method 字段）。6）常见问题：Hook 全部白/黄、类名被 R8 改名、协程参数类型被混淆、延迟挂点一直 pending。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/hook/HookUtil.java,app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "e8079fcb-2e9a-4e63-bcd9-568dc85edcb6",
       "layer_level": 1,
       "order": 1,
@@ -321,8 +321,8 @@
       "prompt": "编写「设备库更新源替换与镜像搭建」文档。重点说明：1) 在线更新链路——`CatalogUpdater` 如何拼装更新 URL、发起请求、写入本地 catalog/specs 目录，以及如何回退到 `assets/catalog` 离线兜底；2) 64KB 头部时间戳校验——为什么用头部前 64KB 做快速新鲜度校验，校验失败的降级策略；3) 自定义更新源——在 UI 中切换镜像地址的配置项与数据格式契约（catalog 索引 + specs 包的目录结构）；4) 自搭镜像——用 `tools/gen_catalog.mjs` 从上游或自有 spec 生成 catalog，并用 `tools/gen_names.mjs` 生成设备名映射，部署到 HTTP 服务器后接入的方式；5) 版本兼容问题——下游更新源字段变化时的容错处理。提供可粘贴的配置示例，说明网络异常与证书错误的排查路径。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/CatalogUpdater.java,app/src/main/java/com/mijia/devicesim/core/DeviceCatalog.java,app/src/main/java/com/mijia/devicesim/ui/DeviceLibraryPage.java,tools/gen_catalog.mjs",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
       "layer_level": 1,
       "order": 1,
@@ -341,8 +341,8 @@
       "prompt": "编写「设备库管理与在线更新」章节，完整说明「手动添加设备」型号树的来源、缓存与增量维护机制。内容包括：1) 离线兜底目录结构——`assets/catalog/devices.json.gz`（`ASSET`）、`assets/catalog/subs.json`（子类 ID→中文名映射）、`assets/catalog/details.bin`（全字段快照，不参与列表加载，供详情页按型号查询）以及各自 `.bin` 后缀避开 aapt2 解压的设计动机；2) `DeviceCatalog` 的核心能力：品牌推断表 `PREFIX_BRAND`（含 xiaomi/mijia/yeelink/viomi/zhimi/luimi/dreame/roborock/dooya/opple/bull/philips/honyar/loock/linp 等前缀中文映射）、中文拼音排序 Collator（`Locale.CHINA`、SEEDCONDARY 强度）、近似叫法同义词表 `SYNONYMS`（扫地机器人/洗地机/吸尘器/空气净化器/风扇/空调等词族归一化检索）；3) 在线更新管线——`CatalogUpdater` 的请求构造、校验流程（默认只拉头部 HEAD 做版本对比）、失败降级到离线目录与 `CACHE_FILE=catalog-synced.bin`、从手机上的 `com.xiaomi.smarthome/assets/device_config/plugin_config_cn-zh_cn` 解析快照并存入 `details_synced.bin` 的流程；4) `DeviceNames` 的名称解析与本地名称优先级（配置名称 > catalog 显示名 > model 推导名）；5) `DeviceLibraryPage` UI 侧的分页/搜索（同义词+品牌+设备名+型号前缀）、品牌筛选下拉、排序开关（ASC/DESC/IDLE）、以及「同步米家目录」「恢复内置」两个入口；6) 构建期生成链路——`tools/gen_catalog.mjs` 把 APK assets 压缩进 `catalog.bin`，`app/build.gradle` 中的版本提升 task 与资源生成任务关系。提供 catalog JSON 条目结构示例（model、cn_name、imageUrl、brand），并列出更新失败的常见原因（网络不可达、HEAD 校验失败、gzip 流异常、磁盘写入权限不足、镜像源不可用）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/DeviceCatalog.java,app/src/main/java/com/mijia/devicesim/core/CatalogUpdater.java,app/src/main/java/com/mijia/devicesim/core/DeviceNames.java,app/src/main/java/com/mijia/devicesim/ui/DeviceLibraryPage.java,app/build.gradle,tools/gen_catalog.mjs",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "46717c6f-4706-4a5c-8627-f9feca27f972",
       "layer_level": 1,
       "order": 1,
@@ -363,8 +363,8 @@
       "prompt": "编写「真设备转发与夺舍」章节，讲解假设备如何通过把 did 换成真设备 did 来放行米家原生下发链路。内容包括：用户场景说明——米家里已有射频控制器 / mesh 开关 / 智能插座等真设备，再建一台假设备拿更贴切的界面，操作假设备时命令转发给真设备执行；与 HA 桥接的本质区别（一条请求只能落一个终点，互斥总闸，v382 起 HA 侧开着则转发一律视为关）；`forwardDid` 必填字段与 `forwardMap` 草稿的配置结构（`from` = 假设备 `siid:编号`、`to` = 真设备 `siid:编号`、`toDid` = 目标真 did、`kind` = property|action），缺省时的整台透传行为；`isOn()` / `enabled()` / `setOn()` 的状态机，老配置缺失 `forwardOn` 键时按「配了 forwardDid 即为开」推断；`ForwardAligner` 自动对齐动作编号的逻辑（property 侧 subId 是 piid、action 侧是 aiid；跨型号时根据 name / index 对齐；无法对齐项标注 note）；预检流程（did 是否存在、是否属于本家庭或已共享、是否被其它占用），did 漂移后的迁移策略与 `.did` 后缀字段；跨家庭与共享判定规则；所有异常吞掉保证不阻断米家的保障设计。给出 `forwardMap` JSON 片段示例（含 from/to/toDid/kind 四字段）、常见失败场景（did 漂移、跨家庭、kind 写错、编号不存在）及定位方式，并提示调试时可查看 CallLog 中 IS OUR DEVICE 为 false 的那条命中。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/bridge/ForwardBridge.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java,app/src/main/java/com/mijia/devicesim/bridge/LocalForwardDispatcher.java,app/src/main/java/com/mijia/devicesim/core/SimDevice.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "959be74f-0494-463e-a465-ddc375edb344",
       "layer_level": 1,
       "order": 1,
@@ -383,8 +383,8 @@
       "prompt": "编写「HA HTTP 接口与认证」章节，作为 Home Assistant 双向桥接的对外协议契约。内容需包含：\n\n1. **连接总览**：说明 `HaBridge` 负责假设备 ↔ HA 实体状态同步（不是语音入口），语音走独立的 `XiaoaiTextHook` + `VoiceBridge`；统一出站 HTTP 出口只有 `HaHttp.open(...)` 一处，避免超时/鉴权分散。\n\n2. **`HaHttp.open()` 方法契约**：完整签名 `(baseUrl, token, method, path, body)` 与重载 `(..., connectTimeoutMs, readTimeoutMs)`；说明参数约束——`body == null` 时按 GET 语义处理（不 setDoOutput 也不设 Content-Type），覆盖 `GET /api/states` 与 testConnection 的 `GET /api/`。列出请求头常量 `Authorization: Bearer <token>`、`Accept: application/json`、`Content-Type: application/json; charset=utf-8`。\n\n3. **超时常量表**：`CONNECT_TIMEOUT_MS = 2000`、`READ_TIMEOUT_MS = 2500`（常规请求）、`TEST_TIMEOUT_MS = 3500`（连接测试），并解释收敛前三个位置行为一致的原因。\n\n4. **请求-响应判定规则表**：逐条说明如何区分 401（token 无效）、404（entity 不存在或 domain 错误）、网络异常（超时 / 主机不可达），并说明这些异常一律被吞掉不抛给上游 Hook（避免宿主崩溃）。\n\n5. **轮询与去抖约束**：`haPollMs` 最小值 500ms，默认 1500ms；`pollThrottled` 挂到米家进程的轮询节奏；属性写入合并窗口（`HaBridge.onPropertyWritten` 约 180ms 合并、状态 400ms 落盘、历史 1s 采样）；并发写同一 entity 时的顺序与幂等假设。\n\n6. **连接检测接口**：`testConnection()` 发 `GET /api/`，仅校验可达性与令牌有效性，不影响已建立的心跳任务；页面保存即时生效（write config.json → notifyChange → 米家热重载）。\n\n7. **认证安全要点**：`haToken` 以明文保存在 `config.json` 中，Provider 的 `callerTrusted()` 白名单是外部 App 访问的主要防护；导出诊断包时需脱敏；不建议把 token 推入仓库。\n\n8. **典型调用链示例**：从米家面板写属性 → `HostApiPanelHook` → `HaBridge.onPropertyWritten` → `HaHttp.open` POST `http://{baseUrl}/api/services/{domain}/{service}` 的完整请求体，以及反向 `GET /api/states/{entityId}` 解析后的写入流程。附上 curl 等价命令与常见报错对照表。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/HaHttp.java,app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java,app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java,HA_BRIDGE.md",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "1a182ee7-4d3d-4450-b2bf-cd47c3217432",
       "layer_level": 1,
       "order": 1,
@@ -403,8 +403,8 @@
       "prompt": "编写「口令自动生成与增量维护」子节，覆盖从 SimDevice → voice.json 的逆向生成流程。内容包括：生成入口 `generate(ctx, merge)` 的两种模式——普通全量生成与 merge 补齐模式（保留手工条目只追加不同目标的新条目）；对每条 SimDevice 的筛选：`skipDevice`（含门锁/lock 的全机跳过，高危）、`skipEntity`（含童锁 child_lock/tong_suo 的属性跳过）、`nickOf` 简称映射（次卧空调/客厅空调/扫地机/油烟机/除醛仪 等）、`ENTITY_FIX` 旧实体名到新实体的替换表、`isPower` 区分电源开关与普通实体从而决定短语前缀。按枚举类型逐类展开：caseMap 互斥模式 → 生成 `{简称}{模式名}`；enumMap+numService 档位 → 生成 `{简称}{档位名}`；HVAC_CN（制冷/除湿/送风/制热/自动/关机/开机）与 FAN_SPEED_CN（静音/标准/强力/低速/中速/高速/自动）中文映射；ACTION_CN（vacuum.start/stop/return_to_base/button.press → 开始清扫/停止清扫/回充/定位）；电源/开关 → `打开{简称}`/`关闭{简称}`。生成结果 Result（json/count/notes/ok）与 notes 里包含跳过的设备、解析失败的 haMap 等提示；merge 模式的 notes 还包含「跳过重复实体」。与桌面脚本 gen_voice.py 保持逻辑一致，因此升级时应同步修改 Java 版。给出「客厅空调设为制冷」的 HaEntity → 口令片段 → 最终 voice.json rules 的三段对照，以及「合并模式下人工改了空调温度但其他设备仍被覆盖」的注意事项和解决方案（使用 merge=true）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/voice/VoiceAutoGen.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "order": 2,
@@ -420,8 +420,8 @@
       "prompt": "编写「宿主与 MIoT 协议对照」章节，汇总官方能力、宿主实现与本模块 Hook 的映射关系，以及三方拥有的补充契约。\n\n1. **《OFFICIAL_API_MAP.md》整体结构解读**：说明该表的列约定——「官方能力 / 宿主实现（已知） / 模块 Hook / 说明」，以及「本地替代」的含义（云端无实时能力的功能由 state.json 本地应答）；逐列解释官方 API 名称、所属进程（米家宿主、RN 层、云网关）、本模块注入点与对应文件。\n\n2. **`MiioCode` 协议字对照**：列出 miIO 常用字段（`miotDID`、`code`、`dps`、`manufacturer/product/key/version`、`siid/piid/aiid`）在本模块中的解析位置与用途，说明其如何驱动设备库离线 catalog/specs 匹配与 spec 下发。\n\n3. **`HaAutoMapper` 到宿主属性的映射面**：说明 `caseMap`（实体 → did/model 规则，含 `matchModel` / `matchName` / `matchRoom` / `matchHome` 等条件）如何落地为宿主侧 Hook；`enumMap` 如何处理枚举类型属性；`autoDetectFromEntities` 整机识别流程与 `syncGuard` 限流。\n\n4. **《THIRD_PARTY_POSSESSION.md》的权限补充**：梳理第三方应用持有权限（如 `android.permission.INTERACT_ACROSS_USERS_FULL`、语音相关广播、无障碍辅助类能力）与本模块的关系，说明哪些 Hook 依赖这些权限，以及移除或降级后的影响。\n\n5. **对照表形式输出**：以「宿主 API / 所属进程 / 本模块 Hook 位置 / 数据流向 / 备注」五列表格呈现关键条目，每条标注是否稳定、是否需要 root、是否与云端冲突。\n\n6. **迁移与兼容性提示**：当米家升级导致某宿主 API 变更时，如何通过 Hook 位置偏移定位与打补丁；官方 API 与三方拥有者之间的取舍原则。",
       "progress_status": "completed",
       "dependent_files": "docs/OFFICIAL_API_MAP.md,docs/THIRD_PARTY_POSSESSION.md,app/src/main/java/com/mijia/devicesim/core/MiioCode.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "1a182ee7-4d3d-4450-b2bf-cd47c3217432",
       "layer_level": 1,
       "order": 2,
@@ -440,8 +440,8 @@
       "prompt": "编写「一键体检与健康分级」章节，说明把「配了但没生效」的常见原因固化成一次自动检查的设计与使用方式。\n\n内容需包含：\n\n1. **设计原则**：只读、不写配置、不联网（HA 那项由界面后台线程单独测完传进来），每条结果给「人话结论 + 怎么修」，红色项可直接点击跳到修复入口。\n2. **分级体系**：`OK(0)` / `WARN(1)` / `FAIL(2)` 三级含义，`Result.checks`、`Result.drifts`、`okCount()`/`warnCount()` 聚合接口，`Drift` 结构的 did 漂移记录。\n3. **检查项全集**：模块是否生效（进程/包名匹配）、配置通道是否可用、设备清单完整性、Home Assistant 连接（含 401/超时）、转发目标可达性、语音别名冲突（`AliasUtil` 查重）、动作映射格式正确性、`HookReport` 报告中的失败计数、语音口令失效项、设备库版本落后项。逐项说明判定条件、失败原因与点击跳转的 `action` 字符串约定（`ha` / `forward:<did>` / `voice` / `debug` / `restart`）。\n4. **界面交互**：`HealthActivity` 的统计标题、绿黄红三色渲染、`CheckBox` 选择后才执行 did 迁移等破坏性操作、结果列表展开收起。\n5. **与诊断包的协作**：体检结果与 drift 一并写入诊断包、供导出与脱敏导入复用。\n6. **使用指南与排错**：如何从菜单入口进入、如何解读黄色告警、何时需要重启宿主、以及某一项反复出现时的根因分析思路。\n\n为每种检查项给出“问题 → 现象 → 修复入口”的速查表。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/ui/HealthActivity.java,app/src/main/java/com/mijia/devicesim/ui/HealthCheck.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/voice/AliasUtil.java,app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardBridge.java,app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "0bb2f1dd-3f46-499b-84e7-c771bb90e7e1",
       "layer_level": 1,
       "order": 2,
@@ -464,8 +464,8 @@
       "prompt": "编写「属性编辑器与详情控制面板」章节，说明假设备创建与编辑时的属性表生成与交互闭环。内容包括：1) `DeviceDetailActivity` 的页面职责——选择型号后进入 spec 解析、按 `siid/piid/aiid` 自动生成属性行、保存后通过 ConfigChannel 写回 Provider 并触发宿主进程热重载；2) `PropRows` 的三类属性行渲染：开关型（`EnumOnOff` 映射为布尔/枚举开关）、数值型（数值范围滑块，含单位、步进、最大最小值）、枚举型（下拉选项列表），以及 `PropRows` 如何根据 MiotSpec 判定属性类别；3) RN 插件与 MIoT Spec 对接层——`RnPropInfoHook` 向米家 RN 层回传属性元数据、`SpecCardReadStub` 与 `SpecOverBleStub` 模拟 BLE 上 spec 拉取返回值（避免真设备上云）、`SpecSubscribeStub` 订阅属性的占位实现，使详情页在断开网络或禁网环境下仍可工作；4) `MiotSpec` 数据结构与 `SpecRepository` 的本地 spec 文件加载、spec 与 catalog 型号的对应关系、未命中 spec 时的降级行为；5) 属性初值与 `props` 字段的填充规则（默认值、取值范围、枚举项来源），以及 `extra` 中保留的厂商私有键；6) 编辑过程中的容错与回滚（未保存前的预览对比、保存失败提示、保存成功后的状态刷新）。提供一页完整的属性行 JSON 片段示例（siid、piid、name、type、description、value、min/max/valueSet），说明每项在编辑器与运行时分别如何使用。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/ui/DeviceDetailActivity.java,app/src/main/java/com/mijia/devicesim/ui/PropRows.java,app/src/main/java/com/mijia/devicesim/ui/UiBackend.java,app/src/main/java/com/mijia/devicesim/hook/RnPropInfoHook.java,app/src/main/java/com/mijia/devicesim/hook/SpecCardReadStub.java,app/src/main/java/com/mijia/devicesim/hook/SpecOverBleStub.java,app/src/main/java/com/mijia/devicesim/hook/SpecSubscribeStub.java,app/src/main/java/com/mijia/devicesim/core/MiotSpec.java,app/src/main/java/com/mijia/devicesim/core/SpecRepository.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "46717c6f-4706-4a5c-8627-f9feca27f972",
       "layer_level": 1,
       "order": 2,
@@ -489,8 +489,8 @@
       "prompt": "编写「技术栈与依赖」章节，面向需要理解构建产物来源的开发者与维护者。内容包括：核心技术栈（Java 8 源码兼容、Android Gradle Plugin 8.2.0 / AGP 8.2、Gradle Groovy 脚本、LSPosed/Xposed API、Node.js 工具脚本、GitHub Actions CI）；依赖分类——编译期依赖（`libs/*.jar` 通过 `compileOnly` 注入、绝不打包进 APK）、运行时系统依赖（Home Assistant HTTP API 8123、小米米家 App 内部反射、超级小爱进程、ConsumerIrManager、ContentProvider 跨进程通道、小米设备库在线源及 Google/Aliyun Maven 仓库）、测试期依赖（JUnit 4.13.2、org.json 20231013 用于 JVM 纯逻辑测试）；版本号与发布物命名约定（`version.properties` 集中管理，`bumpVersion` 任务自动生成 `versionName`，APK 输出命名为 `米家设备模拟-<versionName>-<variant>.apk`）；仓库源与离线兜底机制（catalog/specs 内嵌 APK + `/data/local/tmp/mijia_devicesim/` 兜底目录）；CI 门禁链 (`verifyLogic → testDebugUnitTest → lintDebug → assembleDebug`) 与 `check` 自动触发关系。",
       "progress_status": "completed",
       "dependent_files": "app/build.gradle,settings.gradle,gradle.properties,.github/workflows/build-apk.yml",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 2,
       "kk_dependent_files": [
         "app/build.gradle",
@@ -506,9 +506,9 @@
       "description": "design-patterns",
       "prompt": "编写「核心设计模式汇总」章节，归纳本代码库复用的若干关键模式，并逐一给出源码对应位置与使用理由。内容包括：1）工厂 + 注册表——`HookRegistry.install` 统一分发、`HookSniper` 作为解析器/挂载器、`HookUtil` 提供 `findClassQuiet` 等工具，使新增 Hook 点只需登记而不必改分发逻辑。2）侦察兵 + 狙击手——`HookScout` 只做发现与等待、`HookSniper` 负责把抽象目标解析成真实 `Method` 并挂上，职责清晰、解耦生命周期。3）延迟挂点（`defer`）——`XposedEntry` 中对 Scene 相关钩子统一用延迟安装推迟到首帧之后，避免冷启动阻塞和类加载时机问题。4）门面容器——`ModuleContext.of(ctx)` 封装 `createPackageContext`，对外暴露 `readAsset/openAsset/listAssetDir`，失败返回空结果而不是抛异常，保证内置 spec 不可用时仍降级到 Provider/兜底目录。5）单例 + stamp 引用比较——`SimConfig`、`HomeScope`、`DeviceBeanMirror` 通过版本号字段比较决定是否重建对象，避免无谓的全量重建。6）纯函数隔离——`logic/*`（`GearSlots`、`FanLevelPlan`、`CaseParams`、`IrCommand`、`TcaSeq` 等）不引用 Android 环境，可直接在 JVM 单元测试中运行，这是所有行为可测的前提。7）策略映射——`HaAutoMapper`（按 MIoT 类型分派 HA domain/entity/service）、`ForwardAligner`（forwardDid/forwardMap 对齐）、`GearSlots`（档位槽映射）、`EnumOnOff`（枚举开关语义）、`FanResetRule` 等，把“协议差异”收敛为单一查表函数。8）策略模式之外的补充——`HookReport` 打点聚合诊断信息、`ConfigChannel`/`ConfigProvider` 的事件通知总线。9）每个模式的优缺点对比与适用场景，并指出在米家反编译/混淆约束下的取舍（例如为何不用注解或 AOP 框架而手写 `XC_MethodHook`）。",
       "progress_status": "completed",
-      "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/core/ModuleContext.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java,app/src/main/java/com/mijia/devicesim/logic/GearSlots.java,app/src/main/java/com/mijia/devicesim/logic/FanLevelPlan.java,app/src/main/java/com/mijia/devicesim/logic/EchoGate.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/core/ModuleContext.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java,app/src/main/java/com/mijia/devicesim/logic/GearSlots.java,app/src/main/java/com/mijia/devicesim/logic/FanLevelPlan.java,app/src/main/java/com/mijia/devicesim/logic/EchoGate.java,app/src/main/java/com/mijia/devicesim/core/Mac.java,app/src/main/java/com/mijia/devicesim/core/ModuleFlags.java,app/src/main/java/com/mijia/devicesim/core/Quiet.java,app/src/main/java/com/mijia/devicesim/logic/Values.java,app/src/main/java/com/mijia/devicesim/core/Reflect.java,app/src/main/java/com/mijia/devicesim/ui/Ui.java",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "e8079fcb-2e9a-4e63-bcd9-568dc85edcb6",
       "layer_level": 1,
       "order": 2,
@@ -522,7 +522,13 @@
         "app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java",
         "app/src/main/java/com/mijia/devicesim/logic/GearSlots.java",
         "app/src/main/java/com/mijia/devicesim/logic/FanLevelPlan.java",
-        "app/src/main/java/com/mijia/devicesim/logic/EchoGate.java"
+        "app/src/main/java/com/mijia/devicesim/logic/EchoGate.java",
+        "app/src/main/java/com/mijia/devicesim/core/Mac.java",
+        "app/src/main/java/com/mijia/devicesim/core/ModuleFlags.java",
+        "app/src/main/java/com/mijia/devicesim/core/Quiet.java",
+        "app/src/main/java/com/mijia/devicesim/logic/Values.java",
+        "app/src/main/java/com/mijia/devicesim/core/Reflect.java",
+        "app/src/main/java/com/mijia/devicesim/ui/Ui.java"
       ]
     },
     {
@@ -533,8 +539,8 @@
       "prompt": "编写「本地状态机与 CallLog 追踪」章节，解释当请求既不走 HA 也不走真设备转发时，命令如何写入 state.json 并成为最终状态源。内容包括：`CallLog.Entry` 数据模型（ts、op、did、model、key、in、out、ms、note）与常量 OP_GET/SET/ACTION/SUBSCRIBE/INJECT/EVENT/ACCEPT；`record()` 入参约定、GET 读流水降采样（同 did|key 1s 内只留一条，`GET_DEDUP_MS = 1000L`，超过 512 项自动清理防止无限增长）；异步 flush 机制（独立 Handler 线程、`FLUSH_DELAY_MS = 800L`，v423 前用 Looper.myLooper() 会导致主线程掉帧的问题及修复）；内存流水 vs 持久化流水的区分（`sFlushHandler` 与 v422 起「只进本进程内存、不触发跨进程 flush」的设计意图——避免超时 → flush → 读超时 → 再 record 的自我循环，诊断包导出时由 HealthCheck 主动合并）；`DeviceStateStore.persistState()` 写出 state.json 的顺序（先写临时文件再 rename）与回读顺序（adb/root 兜底文件 > Provider 实时 > last-known-good 镜像）；`DirtyKeyMerger` 合并去重逻辑（同一 key 多段脏标记合成单条，减少重复写盘）；`EchoGate` 在本地写完后阻止回调再发一次，避免面板闪烁；与 `DebugActivity` 联动——调试页直接读这份流水，显示每条记录的 op/key/in/out/ms/note，并按 INJECT 行做特殊着色。给出记录调用的代码示例（`CallLog.record(ctx, SET, did, model, key, input, output, costMs, note)`）、典型日志输出样例与耗时分析用法。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/CallLog.java,app/src/main/java/com/mijia/devicesim/core/DeviceStateStore.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/logic/DirtyKeyMerger.java,app/src/main/java/com/mijia/devicesim/logic/EchoGate.java,app/src/main/java/com/mijia/devicesim/ui/DebugActivity.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "959be74f-0494-463e-a465-ddc375edb344",
       "layer_level": 1,
       "order": 2,
@@ -555,8 +561,8 @@
       "prompt": "编写「备份回滚与 ha.json 兼容」章节，覆盖配置的容灾与格式迁移两条线。第一部分：备份与回滚。说明保存配置时把原 `config.json` 重命名为 `devices.bak.1.json`，已有的 1~2 向前滚动成 2~3，形成最多 3 代保留；若新内容与已有备份完全一致则不刷写（减少无效 I/O 与 UI 抖动）；菜单“恢复到最近备份”读取 `devices.bak.1.json` 并在写入前另存当前档为新 `.bak`，确保回滚不是破坏式 overwrite；同时说明恢复流程对 `schemaVersion`、`updatedAt`、`devices` 数组的影响，以及回滚后必须重新生效（Provider notify）才能触达其他进程。第二部分：`SimConfig` 版本迁移。说明 `CURRENT_VERSION = 2` 与 `version` / `schemaVersion` 双字段含义，`fromJson` 会调用 `migrate(JSONObject)` 原地补齐缺失字段（`haEnabled=false`、`haBaseUrl=\"\"`、`haToken=\"\"`、`haPollMs=1500L`、`updatedAt=0L`、`probesEnabled=false`、`scanInjection=true`）并删除 `DEPRECATED_KEYS = {tencentAccessToken, tencentEventsPath, voiceScreenEnabled}`；迁移只补不存在键，绝不覆盖用户已有值，解析失败返回空配置而不是崩溃；`toJson()` 输出稳定字段顺序，`fromJson` 中还会对 `d.sort == 0` 的项用 `i+1` 回填排序。第三部分：旧版 `ha.json` 兜底兼容。说明老版本 push 格式 `ha.json.example` 顶层键 `enabled`、`baseUrl`、`token`、`pollMs` 与新版 `config.json` 中 `haEnabled`、`haBaseUrl`、`haToken`、`haPollMs` 的映射关系，提示升级到新版本时要把 HA 配置搬到 `config.json`，否则 HA 桥接保持静默；同时列出 `sim_devices_example.json` 完整样例中 `haMap` 字符串化 JSON 的写法与 `props` 中 `\"2:1\"` 键的命名规范。补充迁移 Checklist：升级后检查 `schemaVersion`、确认 `probesEnabled` 默认关闭、验证 `haToken` 不被遗漏为空。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/ui/GlobalSwitches.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,sim_devices_example.json,ha.json.example",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "8e65647c-9f29-45d9-bd80-5331c621c24b",
       "layer_level": 1,
       "order": 2,
@@ -575,8 +581,8 @@
       "prompt": "编写「voice.json 自定义规则与 CSV 进阶写法」文档。内容包含：1) 语音入口——`XiaoaiTextHook` 如何捕获小爱文本、`VoiceBridge` 与 `VoiceCmdExecutor` 的执行链；2) `voice.json` 完整字段表——每条规则的口令、动作（callService/callMethod/sendCommand）、目标 did/name/model 匹配方式、附加参数；3) CSV 导入规范——`ImportKind` 定义的增量合并语义（新增、跳过、差异预览）、与语音命令表的差异对比展示；4) 别名与歧义消解——`AliasUtil` 与 `PhraseDisambiguator` 的配合用法，多同名设备时的消解策略；5) 高级匹配——模糊匹配与保护闸（防止误触发）；6) 诊断页中的命中统计解读。给出可直接使用的 voice.json 片段与 CSV 样例，逐行解释关键字段，并说明语音未命中的排查清单。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/voice/VoiceAutoGen.java,app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java,app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java,app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java,app/src/main/assets/voice.example.json,sim_devices_example.json",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
       "layer_level": 1,
       "order": 2,
@@ -597,8 +603,8 @@
       "prompt": "编写「HookSniper：三级解析链与方法形状匹配」子章节。这是 Hook 定位的核心决策引擎，需详细展开：1）**Shape 模型**——`Shape.of(ret, params...)`、`anyArgs(ret)`、`noArgs(ret)` 的参数数组约定（`null` 表示任意参数、`\"Continuation\"` 特殊处理）；`matches(Method)` 先比参数个数，再用 `getSimpleName()` 比较参数类型，返回类型仅当 `ret!=null` 且不是 `Object` 时才严格比对。2）**协程参数检测**——重点讲 `isContinuation` → `shapeWalk` → `hasResumeWith` 这一链路：实测 11.10.623 中协程实现类被混淆成 `cy5`，无法按类名校验，因此改为沿接口与父类向上回溯，只要找到声明了 `resumeWith(Object)` 的类型就算命中，`shapeWalk` 递归深度上限为 6 防止死环。3）**三级解析链**——`hook(ClassLoader, group, className, names[], shape, nameRegex, callback)` 的实现顺序：第一级「名字+形状」精确匹配（含 `names` 为空时退化为纯形状扫）；第二级「名字」——方法名仍在但参数变了时全挂重载，让回调按运行时参数分派；第三级「形状+nameRegex」——方法名也换了，用正则（如 `[oO0]{6,9}`）过滤混淆名，避免误挂整个仓库的查询方法。4)**三类公开 API**——单目标 `hook(...)`（找不到类则交由 `HookScout.await`）、便捷重载（不带 `nameRegex`）、多候选类 `hook(ClassLoader, group, String[] classNames, ...)` 逐个尝试并以「声明类#方法/参数数」去重。5)**`hookOnClass`**——针对 `className` 运行时才得知的场景（从字段/单例反出来的实现类），直接以已持有 `Class<?>` 跑同一套三级解析，不走延迟等待。6)**去重与幂等**——`sHooked` 使用 `声明类#方法名(参数个数)` 作键，`HookUtil.install` 侧还有 `sInstalled` 双重保险；延迟命中与安装期命中可能撞车，由狙击手兜底。7)**示例**——给一段标准用法：先尝试已知名 + Shape，带上 nameRegex 兜底，失败时报告里会显示 `名字+形状 / 名字 / 形状+模式` 之一，帮助判断这次靠什么活下来。8)**排障**——参数个数变化、返回类型变化、Continuation 仍匹配失败、多个候选类都未加载时的 skip 文案区分。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/hook/HookUtil.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "a3e78f80-6b93-4177-b472-d18935d8c187",
       "layer_level": 2,
       "order": 2,
@@ -616,8 +622,8 @@
       "prompt": "编写「文本归一化、别名与歧义消解」子节，覆盖 ASR 原始文本变成可比较串的每一道处理。内容包括：VoiceText.normalize——全角转半角、零宽空格转普通空格、只保留字母数字、中文数字转阿拉伯（支持「二十六度」「二六度」「十」等组合，`chineseToArabic` 的分位计算），再按 HOMOPHONE 组映射到统一字形（覆盖醛/全/泉/权、除/厨/楚、卧/握/窝、主/住、智/至、效/校/笑、净/静、化/花、扫/嫂、开/凯、关/观、停/婷、止/只/指、强/墙/抢、模/膜 等 ASR 高频听错）；VoiceText.digits 仅抽数字串供保护闸做数值一致性判断；canonicalActions 把「关掉」「关了」「开启」「开了」「开动」「停下」等规范为「关闭」「打开」「启动」「停止」「开始」「暂停」，长词优先避免子串误替换；applyAliases 按别名长度降序替换，避免「净化器」先于「空气净化器」截断。AliasUtil.splitAliases 支持英文逗号、中文逗号、顿号、中英文分号、回车分隔，trim+LinkedHashSet 保序去重；joinAliases 用英文逗号回显；findConflicts 三类检测（别名等于其它设备名称、别名等于其它设备的别名、别名等于本机名称），返回 Conflict(alias/withDevice/kind/detail) 并在保存前提示；norm 去空白加 lowercase(Locale.ROOT)。结合 XiaoaiTextHook 的多设备消歧窗口：候选卡片按钮文本（如「除醛仪母婴模式」）在 DISAMBIG_WINDOW_MS 内被识别为 UI 选项，随后以默认指令或「第 N 个」序号自动选定目标，避免两条规则同时触发。给出「除全仪开了两档 / 厨房的除醛仪关了 / 除醛仪智能模式」分别走到 normalize、applyAliases、canonicalActions、别名冲突告警的逐步演示。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/voice/VoiceText.java,app/src/main/java/com/mijia/devicesim/voice/AliasUtil.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "order": 3,
@@ -634,8 +640,8 @@
       "prompt": "编写「诊断包、实时调试与添加短路」章节，覆盖三个互补的诊断手段。\n\n内容需包含：\n\n1. **AddShortCircuit 的作用与两道闸**：假设备被点开时不进入真实配网而就地落成正式设备的意义；第一道点击闸 `ACCEPT_CLICK` 挂在适配层 `_m_j.ol2` 的 7 参出口、`setResult(null)` 让米家不发起配网；第二道页面闸 `ACCEPT_AT_PROVISION_PAGE` 挂 `PushBindConfigActivity` 与 `SmartConfigMainActivity.onCreate`，即使入口形状变化仍能 `finish()` 避免报错弹窗；说明 `RESULT_CODE_SUCCESS` 与 `REQUEST_CODE_BIND` 的配合、`RequestedModel` 与 `DeviceAcceptor` 的数据传递。\n2. **实时调试页 DebugActivity**：钩子命中/跳过/失败三类统计展示（来自 `HookReport`）、属性值就地改值、控制调用流水（`CallLog`）查看、开关全局调试选项，以及如何从体检页的 debug 入口直达对应设备详情。\n3. **HookReport 统计模型**：每个 Hook 点的 hit/skip/fail 计数、累计周期、导出结构与阈值告警。\n4. **诊断包导出与脱敏导入导出**：打包范围（配置快照、`ircap.json`、`calllog`、`hook-report`、体检结果 drift）、脱敏规则（token 替换为 `***REDACTED***` 占位符）、导出时提示补录 token、导入时仅合并指定 key 的策略，以及分享/保存路径与权限注意事项。\n5. **排查工作流**：从“按钮点了报错”出发，依次观察 AddShortCircuit 是否命中、调试页统计、CallLog 最后一条，再到诊断包截图提交；列出高频误判点（真设备走了真实配网、端口占用、网络不可达）的快速排除步骤。\n\n提供一份诊断包目录树示例与一份脱敏前后的对照片段。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/ui/DebugActivity.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java,app/src/main/java/com/mijia/devicesim/hook/AddShortCircuit.java,app/src/main/java/com/mijia/devicesim/core/CallLog.java,app/src/main/java/com/mijia/devicesim/core/Toasts.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "0bb2f1dd-3f46-499b-84e7-c771bb90e7e1",
       "layer_level": 1,
       "order": 3,
@@ -655,8 +661,8 @@
       "prompt": "绘制并讲解项目的顶层目录结构与分包职责，帮助新加入的开发者快速定位源码。内容包括：顶层目录逐一分解——`app/`（Android 模块与 Hook 实现）、`app/libs/`（LSPosed compileOnly 依赖）、`app/src/main/assets/catalog/` 与 `specs/`（离线兜底设备库与规格）、`app/src/test/java/...`（JVM 纯逻辑单测）、`docs/`（用户文档与截图）、`skill/mijia-sim-ha-bridge/`（HA 桥参考文档）、`keystore/`（签名 p12）、`tools/`（catalog/names 生成脚本）、`.github/workflows/`、根级配置与示例（`ha.json.example`、`sim_devices_example.json`）；`app/src/main/java/com/mijia/devicesim/` 分包——`hook/`（Hook 层）、`bridge/`（桥控路由层）、`logic/`（纯函数逻辑层）、`core/`（上下文与存储）、`provider/ConfigProvider.java`（ContentProvider 总线）、`ui/`（模块自带页面）、`voice/`（语音规则）；资源与 assets 组织方式；测试目录布局与各包的单测约束（`logic` 包零 Android 依赖必须能在本机离线 `verifyLogic` 通过）。",
       "progress_status": "completed",
       "dependent_files": "app/build.gradle,settings.gradle,tools/gen_catalog.mjs,tools/gen_names.mjs",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 3,
       "kk_dependent_files": [
         "app/build.gradle",
@@ -673,8 +679,8 @@
       "prompt": "编写「导入导出数据模式」章节，作为可直接导入的配置文件的权威 schema 说明。\n\n1. **`sim_devices_example.json` 双设备示例全量字段**：逐个字段说明 `dids`（数组）、`models`、`names`、`types`、`props`（`si:pi` → 值）、`extras`、`sort`、`addedAt`、`roomId`、`homeId`、`enabled`、`isLocalDevice`、`forceEnabled`、`forwardDid`、`forwardMap`、`haMap` 等；说明必填项、默认值、类型约束（`String`/`Number`/`Boolean`/`Array`）、以及哪些字段仅在编辑态生效。\n\n2. **`ha.json.example` 兜底兼容格式**：说明旧版 push 格式（`devices[].model` / `services` / `switches`）与新式 `haMap` 的共存关系、字段优先级与废弃警告；给出新旧格式的转换对照表。\n\n3. **版本与校验规则**：说明版本字段（`version`/`buildDate`）的来源、导入时校验失败的回退策略、`SimConfig.readJson` 的宽松解析与严格解析两档。\\n\n4. **字段级 Schema 表格**：以 `字段名 | 类型 | 必填 | 默认值 | 说明` 的行表给出完整字段字典。\n\n5. **导入导出流程图**：说明 UI 上「导出 / 导入 / 恢复到内置 / 撤销」四入口分别执行的步骤（读文件 → 校验 → 写 config.json → notifyChange → 重启观察器），以及失败时的 toast 与日志落点。\n\n6. **脱敏与安全注意**：说明导出时哪些字段会被过滤（token、IP、手机号、密码等），以及导入前需要人工复核的位置。",
       "progress_status": "completed",
       "dependent_files": "sim_devices_example.json,ha.json.example,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/ui/UiBackend.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "1a182ee7-4d3d-4450-b2bf-cd47c3217432",
       "layer_level": 1,
       "order": 3,
@@ -693,8 +699,8 @@
       "prompt": "编写「形状匹配与鲁棒性设计细节」子章节，聚焦「如何用结构特征对抗 R8 随机混淆」。内容涵盖：1)**什么是「形状」**——对比「类名/方法名硬编码」与「方法签名结构」两类匹配策略；说明本项目为何选择 Shape：米家升级会把实现类名改成一串 `oO0...`，但 `getDeviceList()` / `getDeviceByDid(String)` / `(String, Continuation)` 这类方法的保留名相对稳定，于是用形状做兜底。2)**`looksLikeDeviceManager` 的结构判定**——列举 `DeviceListHook` 中的关键校验条件（集合 getter 白名单 `COLLECTION_GETTERS`、by-did 查询方法形参、是否带 `Home` 风格 did 列表访问器等），解释为何它是「双条件守卫」——只有同时满足「能回 Collection」和「能以 did 查设备」才是设备管理器本体，从而把附属查询表（辅助表）挡在外面。3)**混淆名正则模式的使用规范**——`nameRegex` 应如何写成 `[a-zA-Z]{6,9}` 或 `[oO0]{6,9}` 这类短标识符模式，为什么不能写 `.*`（会误挂大量方法造成重复回调与性能雪崩），以及 `HookSniper` 如何在第三级解析时用该正则过滤候选 Method。4)**协程 Continuation 的两种身份**——接口名匹配 vs `resumeWith(Object)` 结构匹配，以及 `shapeWalk` 的深度限制与终止条件（`Object.class`、深度 > 6、`null`）。5)**安全壳与失败降级**——`HookUtil.hookMethod` 先走精确签名，失败自动退回到 `hookAllByName`，再失败才 `fail`；所有异常都被捕获并转化为 `HookReport` 记录，绝不向米家抛错；`shortMsg(t)` 截断到 200 字符。6)**延迟挂点与形状匹配的衔接**——狙击手拿到类之后再跑同一套 Shape 解析，所以「类名来自侦察兵」不改变匹配逻辑，只是多了一层类尚未加载的分支。7)**典型失败模式对照表**——Hook 全白（连 loadClass 都没挂上）、类名全黄（`skip(类尚未加载，已交侦察兵等待)`）、形状不匹配（`skip(形状不匹配)`）、协程参数混了（`Fail: ...Continuation`）各自的根因与修复动作。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java,app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "a3e78f80-6b93-4177-b472-d18935d8c187",
       "layer_level": 2,
       "order": 3,
@@ -713,8 +719,8 @@
       "prompt": "编写「Home Assistant 深度对接指南」文档，面向需要让模拟设备与 HA 精准联动的使用者。内容需覆盖：1) 连接设置与鉴权——HA 的地址、端口、token 配置，HTTP 请求与认证失败的处理；2) haMap 字段全集——实体匹配与属性映射语法，`attr` 与 `kind` 的协同关系；3) 值不一致场景——使用 `caseMap` / `enumMap` 处理 Home Assistant entity 的布尔/枚举值与模拟设备的数值模型之间的转换；4) 无标准 action 的实体适配——通过 `numService`+`numAttr` 表示读取属性、`actionService`+`actionPayload` 表示调用 action，以及 `ForwardAligner` 的对齐策略；5) 设备匹配——`device-matching` 中按 name/model/type/family 定位拟真设备的方法；6) 整机自动识别与去抖合并——`HaAutoMapper` 的批量识别、重复上报过滤与限制；7) 回读与双向同步——从 HA 侧改状态如何落回 state.json。提供三段可粘贴示例：一段 `haMap`（含 caseMap/enumMap）、一段 `forwardMap`（含 forwardDid 与 precheck）、一段 voice.json（语音触发 HA service），并逐字段解释。最后给出 HA 侧报 401/404、entity 未出现、状态不同步等问题的排障步骤。",
       "progress_status": "completed",
       "dependent_files": "HA_BRIDGE.md,skill/mijia-sim-ha-bridge/README.md,skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md,skill/mijia-sim-ha-bridge/references/device-matching.md,app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java,sim_devices_example.json,ha.json.example",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
       "layer_level": 1,
       "order": 3,
@@ -738,8 +744,8 @@
       "prompt": "编写「向后兼容与 Breaking Change 注意事项」文档。内容聚焦配置格式的演进与兼容策略：1) `haMap` 字段演进历程——旧版 `ha.json` push 格式与新式 `haMap` 的区别与取舍，`ha.json.example` 的作用与何时迁移；2) `forwardMap` 格式变更——`forwardDid` 与 map 结构的升级影响，已有配置文件在升级后的行为；3) 读取优先级——ContentProvider 实时配置 > 文件 last-known-good > adb/root 兜底文件的顺序对兼容性的意义；4) Provider 鉴权与最小权限建议——跨进程总线（config/state/report/calllog/rooms/homes/realdevs/voice/cmd/history/ircap/removed）的安全性约束与第三方占有风险；5) breaking change 发布检查清单——版本号、字段废弃标记、默认值收敛、用户可见行为差异；6) 与上游同步时的补丁重打注意事项。提供新旧格式对照表与迁移指引，并列出因版本不匹配导致无法启动的常见报错及恢复方案。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/core/DeviceStateStore.java,ha.json.example,sim_devices_example.json,app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,docs/THIRD_PARTY_POSSESSION.md",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
       "layer_level": 1,
       "order": 4,
@@ -760,8 +766,8 @@
       "prompt": "编写「本地米家转发命令执行器」子节，覆盖 `localForward` 命中小爱口令后跨进程驱动真设备的路径。内容包括：VoiceRuleStore.Rule.localForward 字段格式（did/key/kind/value）及其与 HaBridge/面板转发共用同一 forwardMap 主动下发规则的设计意图；小爱进程侧 LocalForwardDispatcher 把规则序列化为 voicecmd.json 并写入 root 文件或通过 ConfigProvider notifyChange；VoiceCmdExecutor.install(Context) 在米家进程注册 ContentObserver 监听 PATH_VOICECMD，启动时用 `onCommand` 读一次历史命令以避免「小爱先写、米家后起」丢命令。命令格式与去抖：seq > 0 且不同于 sLastSeq；did 必须对应启用中的 SimDevice；`ForwardBridge.enabled(dev)` 预检 forwardDid；ForwardTargets.parseKey(key) 解析 siid:编号；kind 为 action 调 ForwardTargets.action，property 调 property，均通过 ForwardBridge.fire 走宿主 API，实现与 shell/广播通道完全一致的规则与兜底映射。失败分支逐一记录 calllog note：no-device、no-forward、bad-key、forwarded、FAIL。给出 did/key/kind=value 的一体化 example JSON，展示「小爱喊『除醛仪智能模式』→ 本地 mifan.set_mode 动作」的端到端时序图，并说明为何语音不走「改 did 放行」路线而是走主动下发（语音没有面板参数对象）。补充故障排查：did 漂移后命中不到设备、key 写错导致兜底下发失败、voicecmd.json 残留旧 seq 造成的重复执行等。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java,app/src/main/java/com/mijia/devicesim/bridge/LocalForwardDispatcher.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "order": 4,
@@ -778,8 +784,8 @@
       "prompt": "编写「架构与设计模式」章节，描述系统的分层边界与交互范式。内容包括：四层架构图——Hook 层（`XposedEntry` 分流进程 → 各 `*Hook` 挂点）→ Bridge/Logic 层（`HaBridge`、`ForwardBridge`、`LocalForwardDispatcher`、`EchoGate`）→ Core 层（`ModuleContext`、`SimConfig`、`DeviceStateStore`、`MiotSpec`）→ Provider 层（`ConfigProvider` ContentProvider 总线）→ UI 层（`MainActivity` 及各 Activity/Page）；进程分工——米家进程、超级小爱进程、万能遥控进程、模块自身进程之间的通信方式；设计模式汇总——工厂+注册表（`HookRegistry`）、侦察兵+狙击手（`HookScout`/`HookSniper`）、延迟挂点（`defer`）、门面容器（`ModuleContext`）、单例+stamp 引用比较、纯函数隔离（`logic/*`）、策略映射（`HaAutoMapper`/`ForwardAligner`/`GearSlots`/`FanLevelPlan`）；Hook 形状指纹机制与鲁棒性设计（不按混淆类名硬绑定，按特征组合定位，以便应对米家小版本升级）。给出关键组件间调用时序图，并解释技术决策与权衡。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java,app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java,app/src/main/java/com/mijia/devicesim/hook/HookScout.java,app/src/main/java/com/mijia/devicesim/hook/HookSniper.java,app/src/main/java/com/mijia/devicesim/core/ModuleContext.java,app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 4,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java",
@@ -798,8 +804,8 @@
       "prompt": "编写「语音指令表编辑页与诊断」子节，覆盖语音功能的用户面与诊断能力。内容包括：VoiceRulesActivity 作为薄壳 Activity，生命周期转发给 VoiceRulesPage（onCreate/setContentView/onResume/onPause/onSaveInstanceState/onActivityResult），外壳只保留老入口兼容，页面本身常驻主界面 tab；VoiceRulesPage 负责渲染 voice.json 列表、别名编辑器、默认指令编辑器、CSV 导入导出、差异预览与冲突告警。别名编辑器调用 AliasUtil.splitAliases 解析、findConflicts 实时校验并列出 Conflict.detail，阻止无效保存；CSV 导入采用 ImportKind 增量策略，预览 diff 后再落盘；导出可读表后由用户人工整理再导入。诊断页结论三档：没抓到（无 setText 命中日志）→ 检查 LSPosed 作用域是否勾选「小爱同学」、是否非手机小爱、小爱是否走 Compose 自绘文本；抓到但没命中（命中日志存在但 no-match）→ 检查 minLen/maxLen/dedupMs、别名与 entity_id 是否正确、语音是否在 dedup 窗口内重复；HTTP 2xx 已下发（CallLog outcome 为 `HTTP 200` 等 2xx）→ 检查 HA 地址/token/域名端口、`/api/services/<domain>/<service>` 路径与权限。模糊命中统计：按 phrase 聚合命中次数、区分 HA 与 localForward 来源、统计 reject-toast 数量、对比 dedup 丢弃次数，帮助用户发现「某条口令被频繁挡掉」的问题。给出从详情页或体检页跳转到语音页面的入口关系图，以及一条典型排障流水（Hook install → onText → normalize → match → record → CallLog 查询）。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/ui/VoiceRulesActivity.java,app/src/main/java/com/mijia/devicesim/ui/VoiceRulesPage.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "parent_id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
       "layer_level": 1,
       "order": 5,
@@ -816,8 +822,8 @@
       "prompt": "编写「配置与数据存储」章节，全面梳理模块的数据持久化方案与写入顺序。内容包括：ContentProvider 总线及其鉴权——`config/state/report/calllog/rooms/homes/realdevs/voice/cmd/cmdack/removed/history/ircap` 等各通道 JSON 文件的读写语义与 `notifyChange` 通知；三通道读取顺序与优先级（adb/root 兜底文件 > Provider 实时数据 > 本地 last-known-good 镜像）；兜底目录 `/data/local/tmp/mijia_devicesim/` 的作用与恢复流程；`ha.json` 兜底兼容格式（老版本 push 格式）与迁移注意；配置备份与回滚机制——`devices.bak.1.json`~`devices.bak.3.json` 保留 3 代、内容不变不刷写、菜单整表回滚、恢复前另存新档；`SimConfig` 与 `DeviceStateStore` 的字段、单例 stamp 引用比较带来的热重载语义。提供每个配置文件的最小可用 JSON 样例与关键字段说明。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,app/src/main/java/com/mijia/devicesim/core/SimConfig.java,app/src/main/java/com/mijia/devicesim/core/DeviceStateStore.java,sim_devices_example.json,ha.json.example",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 5,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java",
@@ -835,8 +841,8 @@
       "prompt": "编写「核心功能——设备注入与展示」章节，详细说明假设备在米家中的呈现与控制链路。内容包括：首页列表注入（`DeviceListHook`）、首页房间视图与批量操作（计数行按房间分组、组头批量态、长按改名即合并、搜索过滤含 DID、批量改房间/启用/停用/导出/删除带级联清理与撤销）、房间跟随（`RoomDidsHook`、`HomeRoomDeviceHook`）、频率设备拦截（`FreqDeviceHook`）、添加流程注入（扫描页合成结果、Wi-Fi/BLE 注入、`AddShortCircuit`、`AddFlowHook`）；设备库管理——离线兜底 catalog、`DeviceCatalog`/`CatalogUpdater` 在线更新、更新源镜像切换与只拉头部校验、恢复内置目录、`DeviceNames` 名称解析；属性编辑器与 spec 拉取（`DeviceDetailActivity` 按 `siid/piid` 自动生成开关/数值/枚举）；云端同步隔离（假 did 用 `9` 开头保留段 + `mijiaSimulated` 标记）；全局开关（`GlobalSwitches`：云同步隔离、扫描注入、回写持久化、绑定真实设备、详细日志）。提供典型设备 JSON 片段（did、model、name、type、props、extra、roomId、homeId、sort、addedAt）与逐项对照说明。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java,app/src/main/java/com/mijia/devicesim/hook/RoomDidsHook.java,app/src/main/java/com/mijia/devicesim/hook/FreqDeviceHook.java,app/src/main/java/com/mijia/devicesim/hook/HomeAutoScanHook.java,app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java,app/src/main/java/com/mijia/devicesim/hook/HomeRoomDeviceHook.java,app/src/main/java/com/mijia/devicesim/ui/DeviceLibraryPage.java,app/src/main/java/com/mijia/devicesim/ui/DeviceDetailActivity.java,app/src/main/java/com/mijia/devicesim/ui/GlobalSwitches.java,app/src/main/java/com/mijia/devicesim/core/DeviceCatalog.java,app/src/main/java/com/mijia/devicesim/core/CatalogUpdater.java,app/src/main/java/com/mijia/devicesim/core/DeviceNames.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 6,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java",
@@ -861,8 +867,8 @@
       "prompt": "编写「控制路由子系统」章节，重点讲解一次设备操作如何落到三个互斥终点。内容包括：HA 双向桥接（连接设置、`haMap` 规则数组逐项解析、从 HA 选实体生成 `entity`/`turn_on/off`/`set_temperature` 等服务名、整机自动识别、180ms 去抖合并下发、限制条件与 401/404 诊断）；真设备转发/夺舍（`extra.forwardDid` 必填 + `forwardMap` 草稿、自动对齐动作编号、异构设备主动下发、跨家庭与共享判定、预检与 did 漂移迁移、全局总闸）、本地状态机（`state.json` 持久化、`persistState`、`EchoGate` 防回声、`DirtyKeyMerger` 合并去重）；`CallLog` 调用流水追踪（INJECT/GET/SET/ACTION 入参出参耗时）与实时调试页联动。给出每条路径的请求示例（JSON 片段）、错误码与排查手段，并强调「一条请求只能落一个终点」的排障原则。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java,app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardBridge.java,app/src/main/java/com/mijia/devicesim/bridge/ForwardAligner.java,app/src/main/java/com/mijia/devicesim/bridge/LocalForwardDispatcher.java,app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java,app/src/main/java/com/mijia/devicesim/core/CallLog.java,HA_BRIDGE.md",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 7,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java",
@@ -883,8 +889,8 @@
       "prompt": "编写「小爱语音控制子系统」章节，覆盖从 ASR 文本到最终执行的完整链路。内容包括：语音入口——`XiaoaiTextHook` 抓 `TextView.setText`/`append` 文本经 `VoiceBridge` 分发；口令表结构（`voice.json` 与 `voice.cmd.json`）与 `VoiceRuleStore` 读取；口令生成与增量维护（`VoiceAutoGen`、`ImportKind`、CSV 差异预览、导出可读表再导入）；歧义消解与别名（`PhraseDisambiguator` 全名补足→实体功能词→序号，`AliasUtil` 设备别名，同类设备归并显示）；模糊匹配规则（同音近音、中文数字、全角数字、空格标点、动词前后置、反义词区分）与保护闸（温度一致性、疑问/否定丢弃、互斥动作整句放弃、歧义候选放弃）；本地米家路线（跨进程命令队列借宿主 API 驱动真设备）；诊断页三档结论（没抓到/抓到没命中/HTTP 2xx 已下发）与模糊命中统计。给出完整的 `voice.json` 片段、ASR 输入与命中结果的对应用例。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java,app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java,app/src/main/java/com/mijia/devicesim/voice/VoiceAutoGen.java,app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java,app/src/main/java/com/mijia/devicesim/voice/AliasUtil.java,app/src/main/java/com/mijia/devicesim/voice/DeviceOrder.java,app/src/main/java/com/mijia/devicesim/voice/DelayedVoiceTasks.java,app/src/main/java/com/mijia/devicesim/voice/VoiceText.java,app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java,app/src/main/java/com/mijia/devicesim/ui/VoiceRulesActivity.java,app/src/main/java/com/mijia/devicesim/ui/VoiceRulesPage.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 8,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java",
@@ -908,8 +914,8 @@
       "prompt": "编写「高级特性」章节，介绍非默认打开但极具价值的六项能力。内容包括：门锁模拟——`LockBleSimStub` 虚拟 BLE 外设应答层（`setNotify`、写帧、发现事件、加解密直通）、双服务族 `FF6x`/`010x`、添加密码跳转、指纹凭证类型回发、验收页 7 步舌位帧自动推进、默认用户云端语义应答、发现事件应用级 Context 锚定 SDK discover 时机；红外抓码——`IrCaptureHook` hook `ConsumerIrManager.transmit` 取真实波形，`IrShellCommandActivity` 转 service call 命令；一键体检与健康分级（绿/黄/红，红色项直达修复入口，检查项含模块生效/配置通道/设备清单/HA 连接/转发目标/别名冲突/动作映射格式/钩子报告/语音口令失效/设备库落后）；诊断包导出与脱敏导入导出（`***REDACTED***` 占位符与 token 补录提示）；实时调试页（钩子命中/跳过/失败统计、属性值改值、控制调用流水）；`AddShortCircuit` 与添加流程短路配合的场景说明。每项均给出触发方式、现象判断与排错要点。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/hook/LockBleSimStub.java,app/src/main/java/com/mijia/devicesim/hook/IrCaptureHook.java,app/src/main/java/com/mijia/devicesim/hook/AddShortCircuit.java,app/src/main/java/com/mijia/devicesim/ui/HealthActivity.java,app/src/main/java/com/mijia/devicesim/ui/HealthCheck.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java,app/src/main/java/com/mijia/devicesim/ui/DebugActivity.java,app/src/main/java/com/mijia/devicesim/ui/IrShellCommandActivity.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 9,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/hook/LockBleSimStub.java",
@@ -930,8 +936,8 @@
       "prompt": "编写「构建、CI 与部署」章节，覆盖从本地编译到制品产出的全流程。内容包括：构建体系与 signing（`keystore/mijia-sim-release.p12`、RSA 4096、`MIJIA_SIM_KS_PASS` 环境变量或 `-PksPass=...`，空口令直接抛异常阻止产出空壳包）、APK 输出命名与复制到 `build/<variant>/`、`bumpVersion -Psuffix=<tag>` 任务如何自动 `versionCode+1` 并生成 `versionName`；`verifyLogic` 自检任务（编译 `logic` 与 `logic/self-test`、`JavaExec` 跑 `LogicSelfTest`，零 JUnit 依赖、离线可跑、失败即非零退出阻塞 CI）；GitHub Actions 门禁链 `.github/workflows/build-apk.yml` 的步骤编排（`verifyLogic → testDebugUnitTest → lintDebug → assembleDebug`）；制品命名与上传约定；与上游同步时的补丁重打工作流注意事项（版本号/作用域需重新选、`versionCode` 需进位才能覆盖安装）。",
       "progress_status": "completed",
       "dependent_files": "app/build.gradle,build.gradle,.github/workflows/build-apk.yml,gradle.properties",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 10,
       "kk_dependent_files": [
         "app/build.gradle",
@@ -948,8 +954,8 @@
       "prompt": "编写「扩展与集成指南」章节，指导使用者在既有能力之上做二次定制。内容包括：新增 Hook 点的标准步骤模板（先定位 shape fingerprint、注册到 `HookRegistry`、处理 defer 延迟挂点、写单测、配 UI 入口）；设备库更新源的替换与自搭镜像（`CatalogUpdater` 的 URL 拼装与 64KB 头部时间戳校验）；`voice.json` 自定义规则与 CSV 导入规范的进阶写法；与 Home Assistant 的深度对接——`caseMap`/`enumMap` 处理属性值不一致、`numService`+`numAttr`/`actionService`+`actionPayload` 适配无标准 action 的实体、`attr` 与 `kind` 的配合；向后兼容与 breaking change 注意事项（`haMap` 字段演进、`forwardMap` 格式变更、`ha.json` 旧版 push 格式的取舍）。提供实际可粘贴的 `haMap`/`forwardMap`/`voice.json` 三段示例并逐字段解释。",
       "progress_status": "completed",
       "dependent_files": "tools/gen_catalog.mjs,tools/gen_names.mjs,docs/OFFICIAL_API_MAP.md,docs/THIRD_PARTY_POSSESSION.md,skill/mijia-sim-ha-bridge/README.md,skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md,skill/mijia-sim-ha-bridge/references/device-matching.md,HA_BRIDGE.md",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 11,
       "kk_dependent_files": [
         "tools/gen_catalog.mjs",
@@ -970,8 +976,8 @@
       "prompt": "编写「安全与故障排查」章节，回答「为什么不起作用」和「怎么安全地共享配置」。内容包括：ContentProvider 鉴权最小权限建议与潜在越权风险；令牌泄露防护——导出/导入默认脱敏（`***REDACTED***`）、`ha.json` 中的 token/MAC 清理、诊断包导出时的敏感字段裁剪；常见问题归因矩阵——Hook 失效（只看 `HookReport` 失败列）、HA 401（令牌过期或误把脱敏占位符当 token）、HA 404（地址不是 HA）、语音未命中（抓取成功但未匹配规则）、端口冲突/连不上 Tailscale、转发 did 漂移、属性编号写反等，每条附排查步骤与定位文件；性能优化注意点——防抖（180ms 合并）、轮询节流、环形缓冲、延迟挂点、多进程写回前先合并去重。给出一个完整的「从症状到根因」的排障示例。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,app/src/main/java/com/mijia/devicesim/core/HookReport.java,app/src/main/java/com/mijia/devicesim/ui/DebugActivity.java,HA_BRIDGE.md",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 12,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java",
@@ -988,8 +994,8 @@
       "prompt": "编写「API 参考与协议说明」章节，作为系统对外的契约式文档。内容包括：ContentProvider 通道全表——每个 `<path>`（`config/state/report/calllog/rooms/homes/realdevs/voice/cmd/cmdack/removed/history/ircap`）的 URI、读/写语义、JSON 字段定义、返回值与错误码、是否需要鉴权、是否支持 `notifyChange`；HA HTTP API 对接规范——POST 到 `http://IP:8123/api/services/<domain>/<service>` 的请求格式、认证方式（Bearer token）、响应体与 401/404/网络异常的判别逻辑、并发合并去抖的时序约束；外部系统契约——小米米家 Host API / PropInfo 回传协议（`getPropertyValues`/`setPropertyValue`/`doAction`/`batchdevicedatas`/`prop.get`/`prop.set`/`action`/`getsettingv2`）的调用形态；`OFFICIAL_API_MAP.md` 与 `THIRD_PARTY_POSSESSION.md` 所列官方 API 与三方拥有的补充说明；`sim_devices_example.json` 作为可直接导入的双设备示例的全量字段说明。以表格形式列出每个接口的 URL/URI、方法、参数、返回与备注。",
       "progress_status": "completed",
       "dependent_files": "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java,app/src/main/java/com/mijia/devicesim/core/HaHttp.java,HA_BRIDGE.md,docs/OFFICIAL_API_MAP.md,docs/THIRD_PARTY_POSSESSION.md,sim_devices_example.json",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 13,
       "kk_dependent_files": [
         "app/src/main/java/com/mijia/devicesim/provider/ConfigProvider.java",
@@ -1008,8 +1014,8 @@
       "prompt": "编写「开发者贡献指南」章节，帮助外部协作者顺畅参与本项目。内容包括：本地开发环境与首次编译（JDK 17、Android SDK、`compileSdk 34`、`minSdk 28`、AGP 8.2、LSPosed 依赖拷贝到 `app/libs/`、`MIJIA_SIM_KS_PASS` 配置签名）；新增功能的 Checklist——Hook 位置确定 → 注册到 `HookRegistry` → 写单测 → 补充文档、并保证 `verifyLogic` 与单元测试均通过；PR 评审要点与与上游同步的风险点（混淆类名变化、版本兼容性、`versionCode` 进位、破坏性字段变更）；代码风格与命名约定（Hook 以 `*Hook` 结尾、Bridge 以 `*Bridge` 结尾、Logic 保持纯函数、UI 以 Page/Activity 结尾、日志级别与 `Log` 使用规范）；如何在改动后重新执行 `verifyLogic`、`assembleDebug` 并在真机上验证。",
       "progress_status": "completed",
       "dependent_files": "app/build.gradle,.github/workflows/build-apk.yml,docs/USAGE.md,README.md,app/src/test/java/com/mijia/devicesim/logic/LogicSelfTest.java",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z",
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z",
       "order": 14,
       "kk_dependent_files": [
         "app/build.gradle",
@@ -1030,8 +1036,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "0fef8ff9-6c3b-4165-9876-6b2f4668efb3",
@@ -1042,8 +1048,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "11d81f92-5f52-4c46-be02-2ca133496126",
@@ -1054,8 +1060,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "4b934b2b-34d1-40e6-98a3-6ff4c8917745",
@@ -1066,8 +1072,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "6e237876-c194-4d7b-b8e0-064399b23bf1",
@@ -1078,8 +1084,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "88f14b17-437f-4507-947d-a5949ec84dca",
@@ -1090,8 +1096,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "8a8f7baa-0de2-4c96-84ad-262158a0df8a",
@@ -1102,8 +1108,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "947c1c17-6d19-40dd-8d07-258031fc2eb3",
@@ -1114,8 +1120,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "9a579c8c-7545-4c4d-a173-c8b081aea46d",
@@ -1126,8 +1132,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "c3c1cce3-76fa-48ce-8b8d-5879ac3d3754",
@@ -1138,8 +1144,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "0d7835a9-dcf5-4541-8f70-7176dbb9f7dd",
@@ -1150,8 +1156,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "2da49888-84c9-4a82-a14f-25b226eff85a",
@@ -1162,8 +1168,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "59fc68e3-df43-4329-9326-52972c184c5f",
@@ -1174,8 +1180,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "634d2286-ede1-4a06-9e03-ccbf1a107d51",
@@ -1186,8 +1192,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "818c7c33-216e-4812-9cae-a1d06c82b0e0",
@@ -1198,8 +1204,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "a3e78f80-6b93-4177-b472-d18935d8c187",
@@ -1210,8 +1216,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "b5898fc4-f85c-4327-8edc-21a0209b9ef8",
@@ -1222,8 +1228,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "bec89bd4-4859-4193-aa4a-359d9a910589",
@@ -1234,8 +1240,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "ce0d4cfc-0306-4d39-a3ff-9a0ce5e1c66e",
@@ -1246,8 +1252,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "f4453743-c8bd-42c3-86bb-0943fefb77da",
@@ -1258,8 +1264,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "259472ad-9e46-4348-b1b3-29476aed4c66",
@@ -1270,8 +1276,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "2a080646-e12d-4993-b81d-27ba48706e3d",
@@ -1282,8 +1288,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "33acd27d-9d04-4663-9b44-801f74ab87a1",
@@ -1294,8 +1300,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "38a4edab-c440-4b3d-904a-b078ee803bb4",
@@ -1306,8 +1312,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "3a9d2c8f-8757-4238-a3f3-92e859cfead2",
@@ -1318,8 +1324,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "952f5571-311d-4d33-806b-84ed5d43f52d",
@@ -1330,8 +1336,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "97ee656c-6b90-438a-bf23-e4c5ef963fde",
@@ -1342,8 +1348,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "980df551-65ab-482e-b755-8e5d28139da0",
@@ -1354,8 +1360,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "b2317773-734f-436d-9fda-726a8bec8da6",
@@ -1366,8 +1372,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "f8968f41-b5fb-44e2-91c3-16dcc02bc2a7",
@@ -1378,8 +1384,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "059df5f5-28db-448b-8688-c2d938168c2e",
@@ -1390,8 +1396,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "361b5d6c-b3e8-4746-a02e-a92157d6f4fc",
@@ -1402,8 +1408,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "57736786-8022-4dae-9639-304468c6f899",
@@ -1414,8 +1420,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "72169f4c-2093-4522-b7f1-5993d821a564",
@@ -1426,8 +1432,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "c85639d8-d0fe-477a-8121-430de2c83e70",
@@ -1438,8 +1444,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "d3a598a4-7e88-4fa7-9112-fb256c9e7c13",
@@ -1450,8 +1456,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "2b82d171-3434-46a2-b7c5-38d811e80fca",
@@ -1462,8 +1468,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "ce81f3a2-f071-449e-a666-7909445a6e1e",
@@ -1474,8 +1480,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "e8079fcb-2e9a-4e63-bcd9-568dc85edcb6",
@@ -1486,8 +1492,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "4e85fccb-7bfd-408d-8480-6336bfd683d6",
@@ -1498,8 +1504,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "8e65647c-9f29-45d9-bd80-5331c621c24b",
@@ -1510,8 +1516,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "46717c6f-4706-4a5c-8627-f9feca27f972",
@@ -1522,8 +1528,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "959be74f-0494-463e-a465-ddc375edb344",
@@ -1534,8 +1540,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "2a993cc9-30d6-460b-a6ca-b7383496e405",
@@ -1546,8 +1552,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "0bb2f1dd-3f46-499b-84e7-c771bb90e7e1",
@@ -1558,8 +1564,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "247e3458-f486-41fa-8969-44e31ec8ecbc",
@@ -1570,8 +1576,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "ce7b6cdb-7a47-40e9-be75-4534e96abd45",
@@ -1582,8 +1588,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "9fe6342c-00ad-426e-b40b-6c2f47c090e9",
@@ -1594,8 +1600,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "1a182ee7-4d3d-4450-b2bf-cd47c3217432",
@@ -1606,8 +1612,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": "dafc5d13-1948-4be3-b598-e61b464a87ee",
@@ -1618,8 +1624,8 @@
       "progress_status": "completed",
       "repo_id": "8b685573-497f-d08c-ca4d-cd9f8335081b",
       "reference_count": 0,
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     }
   ],
   "knowledge_relations": [
@@ -1630,8 +1636,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 2,
@@ -1640,8 +1646,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 3,
@@ -1650,8 +1656,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 4,
@@ -1660,8 +1666,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 5,
@@ -1670,8 +1676,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 6,
@@ -1680,8 +1686,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 7,
@@ -1690,8 +1696,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 8,
@@ -1700,8 +1706,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 9,
@@ -1710,8 +1716,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 10,
@@ -1720,8 +1726,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 11,
@@ -1730,8 +1736,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 12,
@@ -1740,8 +1746,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 13,
@@ -1750,8 +1756,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 14,
@@ -1760,8 +1766,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 15,
@@ -1770,8 +1776,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 16,
@@ -1780,8 +1786,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 17,
@@ -1790,8 +1796,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 18,
@@ -1800,8 +1806,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 19,
@@ -1810,8 +1816,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 20,
@@ -1820,8 +1826,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 21,
@@ -1830,8 +1836,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 22,
@@ -1840,8 +1846,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 23,
@@ -1850,8 +1856,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 24,
@@ -1860,8 +1866,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 25,
@@ -1870,8 +1876,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 26,
@@ -1880,8 +1886,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 27,
@@ -1890,8 +1896,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 28,
@@ -1900,8 +1906,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 29,
@@ -1910,8 +1916,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 30,
@@ -1920,8 +1926,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 31,
@@ -1930,8 +1936,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 32,
@@ -1940,8 +1946,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 33,
@@ -1950,8 +1956,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 34,
@@ -1960,8 +1966,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     },
     {
       "id": 35,
@@ -1970,8 +1976,8 @@
       "source_type": "WIKI_ITEM",
       "target_type": "WIKI_ITEM",
       "relationship_type": "PARENT_CHILD",
-      "gmt_create": "2026-12-10T01:06:33Z",
-      "gmt_modified": "2026-12-10T01:06:33Z"
+      "gmt_create": "2026-12-10T02:23:14Z",
+      "gmt_modified": "2026-12-10T02:23:14Z"
     }
   ]
 }

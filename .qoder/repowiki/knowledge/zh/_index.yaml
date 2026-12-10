@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: ba9275b455cea0e547d76d8c00ffd0a3e6875f71
+commit: 358cf9a8d97009038cef226a056816ce62a18c6f
 branch: main
-exported_at: "2026-12-09T10:37:54Z"
+exported_at: "2026-12-10T02:24:34Z"
 modules:
     app_android:
         dir_name: 米家设备仿真器 Android 应用模块
@@ -31,15 +31,13 @@ modules:
         depends_on: []
         related_to:
             - path: app_ui_and_voice
-              reason: UI 层的配置读写桥接通过 bridge 层访问 HA/真机/语音通道，使模拟器管理界面可驱动跨进程同步与属性回写。
-            - path: app_android/core
-              reason: core 的 DeviceSpecLibrary、设备清单与属性状态持久化是 bridge 层映射实体、转发命令的数据来源（bridge 按 did 查询 core 中的模拟设备状态）。
+              reason: UI 与语音层的 voice/forward 逻辑经配置桥接调用 bridge 的跨进程通道，向 Home Assistant 下发小爱归一化后的指令。
+            - path: tests
+              reason: tests 中的桥接层自动映射、风扇档位分配等 JUnit 用例直接验证 bridge 的映射算法与 logic 纯函数的输出契约。
             - path: app_android/hook/homeassistant_sync
-              reason: HaSyncWatchdog 和 HaUiSyncTrigger 拦截米家 Home 对象生命周期后调用 bridge 层的 HA 回写接口，触发设备状态同步。
-            - path: app_android/logic
-              reason: bridge 在把 Home Assistant 指令转成米家协议时调用 logic 的红外拼接、风速档位分组、脏键合并等纯函数完成协议转换。
+              reason: HA 状态同步 Hook（HaSyncWatchdog/HomeAutoScanHook）在米家进程内读取设备属性后调用 bridge 层实体映射与命令转发，把属性写入 HA。
             - path: docs_and_skill
-              reason: bridge 的 haMap/forwardMap 属性映射表正是 docs_and_skill 中 HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 所面向使用的映射契约。
+              reason: HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 文档描述的是 bridge 模块实现的 haMap/forwardMap 双向同步能力及其对外暴露的使用方式。
     app_android/core:
         dir_name: 设备模拟核心子系统
         title: 设备模拟核心子系统
@@ -48,7 +46,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/hook/ble_hooks
+              reason: BLE 桩（BleConnectStub/BleGatewayStub/LockBleSimStub）通过 core 提供的模型规格库与设备清单持久化来伪造门锁/传感器连接态与特征值数据。
     app_android/hook:
         dir_name: Xposed 模拟设备注入 Hook 聚合层
         title: Xposed 模拟设备注入 Hook 聚合层
@@ -87,10 +87,12 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
-        similar_to:
+        related_to:
             - path: app_android/hook/page_scan_hostapi_hooks
-              reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+              reason: 扫描页伪造假设备卡片（ScanPageHook/FreqDeviceHook）与房间设备注入（DeviceListHook/HomeRoomDeviceHook）同源依赖已启用的模拟设备清单，共同把同一批 did 暴露到米家主流程。
+        version_of:
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: NormalRoomDeviceHook（旧版房间设备 Hook）与 HomeRoomDeviceHook（新版房间设备 Hook）并行实现同一职责——向米家房间列表注入模拟 did，是新旧两套 Room 列表出口的变体。
     app_android/hook/homeassistant_sync:
         dir_name: Home Assistant 状态同步与自动家庭扫描 Hook
         title: Home Assistant 状态同步与自动家庭扫描 Hook
@@ -123,10 +125,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
-        similar_to:
-            - path: app_android/hook/ble_hooks
-              reason: ble_hooks 与 rn_bridge_and_panel 都通过 Xposed 拦截米家内部接口并就地返回本地状态机结果，但前者伪造 BLE 连接/特征值，后者劫持 RN 面板属性读写——职责不同、模式相似。
+        related_to:
+            - path: app_android/logic
+              reason: RN 插件拦截 DeviceController 属性读写（RnCloudStub/SpecPanelHook）时借助 logic 纯函数完成红外命令拼接、脏键合并、风速挡位分组等协议转换。
     app_android/hook/scene_domain_hooks:
         dir_name: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
         title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
@@ -148,10 +149,12 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/bridge
+              reason: Spec 卡片本地应答桩（SpecCardReadStub/SpecSubscribeStub）在读/订阅属性时通过 bridge 层查询并返回启用设备的本地状态，绕过云端。
         similar_to:
-            - path: app_android/hook/ble_hooks
-              reason: spec_card_stubs 与 ble_hooks 都负责 Spec/BLE 属性读取的桩应答，但前者走插件订阅通道而后者走原生蓝牙模块，实现结构平行但业务目标不同。
+            - path: app_android/hook/scene_domain_hooks
+              reason: SceneTcaDataHook 与 SpecCardReadStub/SpecOverBleStub 都通过 Xposed 拦截并本地替换云端请求结果，但前者作用于自动化场景 TCA 能力，后者作用于 Spec BLE 属性，业务目标不同。
     app_android/hook/xposed_framework_and_registry:
         dir_name: Xposed 模块入口与钩子注册中心
         title: Xposed 模块入口与钩子注册中心
@@ -182,9 +185,7 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: tests
-              reason: tests 覆盖语音口令 CSV 往返与逻辑自测，测试用例直接消费 voice 归一化与规则存储模块。
+        related_to: []
     docs_and_skill:
         dir_name: HA 桥接文档与 Skill 知识库
         title: HA 桥接文档与 Skill 知识库
@@ -222,4 +223,6 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/logic
+              reason: tests 覆盖 voice CSV 往返与 HA 回写防抖闸逻辑，断言的核心正是 logic 层的红外拼接、时间戳判定与防抖阈值规则。

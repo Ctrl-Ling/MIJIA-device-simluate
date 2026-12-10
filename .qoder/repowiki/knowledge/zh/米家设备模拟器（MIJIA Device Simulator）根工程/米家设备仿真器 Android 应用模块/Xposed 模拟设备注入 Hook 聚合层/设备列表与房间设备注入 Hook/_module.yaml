@@ -7,10 +7,12 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java
 source_files: []
 depends_on: []
-related_to: []
-similar_to:
+related_to:
     - path: app_android/hook/page_scan_hostapi_hooks
-      reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+      reason: 扫描页伪造假设备卡片（ScanPageHook/FreqDeviceHook）与房间设备注入（DeviceListHook/HomeRoomDeviceHook）同源依赖已启用的模拟设备清单，共同把同一批 did 暴露到米家主流程。
+version_of:
+    - path: app_android/hook/page_scan_hostapi_hooks
+      reason: NormalRoomDeviceHook（旧版房间设备 Hook）与 HomeRoomDeviceHook（新版房间设备 Hook）并行实现同一职责——向米家房间列表注入模拟 did，是新旧两套 Room 列表出口的变体。
 kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
 kk_ordinal: 2
 kk_cards:
