@@ -705,3 +705,26 @@ HA 桥接的设计目标是让「假设备 ↔ HA」在有限范围内双向可�
 - [HaAutoMapper.java:2277](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2277)
 - [HaAutoMapper.java:2014](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2014)
 - [HaAutoMapper.java:1167](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1167)
+
+## v519 修订：v511–v519 的增补（2026-12-10 手工补写）
+
+> 与前一处「v510 修订」相同，本节为手工补写。引用文件以 v519（`c586cf2` + v519 文档提交）为准。
+
+这一段补齐 v511–v519 对「映射可配置性」的改动，字段口径未变：
+
+| 能力 | 版本 | 行为 |
+| --- | --- | --- |
+| 模式跨实体分发 | v511–v513 | `caseMap` 从一个米家值落到多个 HA 实体（select 选项 + 互斥 switch），覆盖 climate `hvac_mode`、fan `preset_mode`、humidifier `mode`、water_heater `operation_mode`、media_player `source`；一个实体最多承载 6 条规则 |
+| 档位逐档手选 | v514 | HA 档数多于米家时按等距挑（3 档 ↔ 4 档 → 1/3/4），确认行常显下拉；只读数值按量纲自动换算（µg/m³↔mg/m³=1000、Pa↔kPa=0.001、L/min↔ml/min=0.001），可手填倍数 |
+| 编辑当前配置 | v515 | `planFromHaMap` 把 `extra.haMap` 反向展开成同一张确认表（`enumMap`/`caseMap` 还原为逐档、只读数值沿用 `numScale`），写入只覆盖同名 `prop` |
+| 改挂实体 | v516–v518 | 开关类候选 `switch`/`input_boolean`/`fan`/`light`/`climate`（选中后 `on`/`off` 换新域）；只读数值候选 `sensor`/`number`/`input_number` 及带数值属性的 `climate`/`weather`（`numericAttrOf` 取 `current_temperature`、`current_humidity`）；下发型数值仅同域换 |
+| 候选可筛可搜 | v517 | 改挂弹窗按候选实际存在的 domain 生成类型 chip，支持关键词过滤、匹配计数、当前生效项标记 |
+| 两套入口口径统一 | v518 | `readOnly` 改为「没有任何下发服务」，旧配置的 `read:true` 不再把带 `on`/`off` 的规则降级成只读；编辑态复用首次识别的标题与说明 |
+| 弹窗提速 | v519 | 实体清单进程内缓存（20 秒秒开、2 分钟内先给旧清单再后台刷新），编辑页与映射弹窗预取；整机识别打分移到后台线程，`kindOf` 与名称索引按属性缓存 |
+
+对应实现：`HaAutoMapper.repointCandidates` / `filterRepoints` / `numericAttrOf` / `planFromHaMap`、`DeviceEditActivity.showRepointPicker` / `applyRepoint`、`HaBridge.prefetchEntities`。
+
+**v519 增补来源**
+- [HaAutoMapper.java](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java)
+- [DeviceEditActivity.java](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java)
+- [HaBridge.java](file://app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java)
