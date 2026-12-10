@@ -4,7 +4,7 @@
 **本文档引用的文件**
 - [voice.example.json](file://app/src/main/assets/voice.example.json)
 - [XiaoaiTextHook.java](file://app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java)
-- [VoiceBridge.java](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceBridge.java)
+- [VoiceBridge.java](file://app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java)
 - [VoiceCmdExecutor.java](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java)
 - [VoiceRuleStore.java](file://app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java)
 - [VoiceMatcher.java](file://app/src/main/java/com/mijia/devicesim/voice/VoiceMatcher.java)
@@ -77,7 +77,7 @@ graph TB
 **图表来源**
 - [XiaoaiTextHook.java:1-120](file://app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java#L1-L120)
 - [VoiceRuleStore.java:1-80](file://app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java#L1-L80)
-- [VoiceBridge.java:1-80](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceBridge.java#L1-L80)
+- [VoiceBridge.java:1-80](file://app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java#L1-L80)
 - [VoiceCmdExecutor.java:1-60](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java#L1-L60)
 
 **章节来源**
@@ -101,7 +101,7 @@ graph TB
 `VoiceBridge` 把命中后的口令发给 HA，路径固定为 `/api/services/<domain>/<service>`（点号换斜杠）。它有自己的单线程线程池和 HA 配置缓存（三级兜底：root → Provider → 本进程镜像，再退到手动 push 的 `ha.json`）。对外暴露两个入口：`fire(rule, phrase)` 从规则对象组装 payload；`fireRaw(service, entityId, payload, phrase)` 供延时任务直接使用。两者都记录诊断日志。
 
 **章节来源**
-- [VoiceBridge.java:1-200](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceBridge.java#L1-L200)
+- [VoiceBridge.java:1-200](file://app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java#L1-L200)
 
 ### VoiceCmdExecutor 与 ForwardTargets：本地转发链路
 
@@ -145,7 +145,7 @@ sequenceDiagram
 **图表来源**
 - [XiaoaiTextHook.java:120-200](file://app/src/main/java/com/mijia/devicesim/hook/XiaoaiTextHook.java#L120-L200)
 - [VoiceRuleStore.java:80-200](file://app/src/main/java/com/mijia/devicesim/voice/VoiceRuleStore.java#L80-L200)
-- [VoiceBridge.java:120-200](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceBridge.java#L120-L200)
+- [VoiceBridge.java:120-200](file://app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java#L120-L200)
 - [VoiceCmdExecutor.java:60-137](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java#L60-L137)
 
 ## 详细组件分析
@@ -309,7 +309,7 @@ flowchart TD
 
 **章节来源**
 - [VoiceRulesPage.java:250-320](file://app/src/main/java/com/mijia/devicesim/ui/VoiceRulesPage.java#L250-L320)
-- [VoiceBridge.java:180-200](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceBridge.java#L180-L200)
+- [VoiceBridge.java:180-200](file://app/src/main/java/com/mijia/devicesim/voice/VoiceBridge.java#L180-L200)
 - [VoiceCmdExecutor.java:110-137](file://app/src/main/java/com/mijia/devicesim/bridge/VoiceCmdExecutor.java#L110-L137)
 
 ## 依赖分析

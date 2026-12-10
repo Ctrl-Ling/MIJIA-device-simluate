@@ -680,3 +680,28 @@ HA 桥接的设计目标是让「假设备 ↔ HA」在有限范围内双向可�
 3. **回写层**：`read:false`、`attr` 写错或本轮还没轮训到，是「HA 变了面板不动」最常见的三种原因。
 
 完成配置后的最小验收是：面板开关能影响 HA，HA 状态能在几个轮询周期内反映到面板；滑动亮度按 scale/offset 换算正确；断网时不会出现卡死米家。
+
+## v510 修订：v502–v510 的增补（2026-12-10 手工补写）
+
+> 本节由维护者手工补写，不是 Qoder 自动导出内容。导出基准为 `ba9275b`（v499），此处按 v510 代码现状补齐 v502–v510 的缺口。引用行号以提交 `459fcac` 为准。
+
+两个入口的分工没变，但 v510 起行为有两处变化：
+
+| 入口 | 位置 | v510 变化 |
+| --- | --- | --- |
+| 整机自动识别（一台设备一次配完） | [DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840) | 结果与现有 `haMap` **合并**：本次生成覆盖同名 `prop`，其余旧条目保留，弹窗提示「保留原有 N 条手工规则（同名属性以本次为准）」 |
+| 从 HA 选实体（单条反向映射） | [DeviceEditActivity.java:953](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L953) / [DeviceEditActivity.java:1353](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L1353) | 开关实体按名字落位（童锁 → 童锁属性，不再抢总电源）；没有 device_class 的 binary_sensor 也能生成只读规则 |
+
+建议的操作顺序：
+
+1. 先跑「整机自动识别」，读提示里「没认出的属性」——现在每条后面带 `候选：实体(分数)`，分数 ≥10 就是算法认为够得上匹配线的实体，照着补一条最快。
+2. 逐值要核对的（风速档位、模式枚举、门锁状态）走「从 HA 选实体」单条确认；`待确认` 的默认不勾选。
+3. 风速这类「米家 9 档 / HA 只有 6 个百分比值」的，v510 生成时就并档并把被并的档标「忽略」；面板真能选到被并的档，就把下拉改回原档位再重算一次，两处 `refitPercent` 会给出同样结论。
+
+`haMap` 的字段口径没变：`prop` / `entity` / `attr` / `on` / `off` / `numService` / `numAttr` / `enumMap` / `numScale` / `numOffset` / `read`，字段语义见本页前面各节的表。
+
+**v510 增补来源**
+- [DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840)
+- [HaAutoMapper.java:2277](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2277)
+- [HaAutoMapper.java:2014](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2014)
+- [HaAutoMapper.java:1167](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1167)

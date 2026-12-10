@@ -1,9 +1,11 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: ba9275b455cea0e547d76d8c00ffd0a3e6875f71
+commit: 459fcac477c751f0b253a54d8195a14e1c928762
 branch: main
 exported_at: "2026-12-09T10:37:54Z"
+hand_edited_at: "2026-12-10"
+hand_edited_note: "v502–v510 增补由维护者手工写入 zh/content/ 各页末尾（Qoder 未重导出）；commit 指向 v510 代码提交 459fcac"
 modules:
     app_android:
         dir_name: 米家设备仿真器 Android 应用模块

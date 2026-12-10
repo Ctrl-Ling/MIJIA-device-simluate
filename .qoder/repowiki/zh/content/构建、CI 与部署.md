@@ -137,7 +137,7 @@ flowchart TD
 | 键 | 含义 | 典型值示例 |
 |---|---|---|
 | `versionCode` | Android 内部递增标识，决定安装覆盖关系 | `499` |
-| `versionName` | 对外可读的版本名称，带编译时间与变更后缀 | `1.26.12091514-v499-release` |
+| `versionName` | 对外可读的版本名称，带编译时间与变更后缀 | `1.26.12101127-v510-release` |
 
 `app/build.gradle` 启动时加载该文件：若 `versionCode` 缺失则使用默认值 `194`；`versionName` 缺失则按 `1.<年两位>.<月日时分>` 生成临时名称。
 
@@ -354,7 +354,7 @@ flowchart LR
 
 **图表来源**
 
-- [.github/workflows/build-apk.yml:1-87](file://.github/workflowsbuild-apk.yml#L1-L87)
+- [.github/workflows/build-apk.yml:1-87](file://.github/workflows/build-apk.yml#L1-L87)
 
 ### 为什么 verifyLogic 最先执行
 

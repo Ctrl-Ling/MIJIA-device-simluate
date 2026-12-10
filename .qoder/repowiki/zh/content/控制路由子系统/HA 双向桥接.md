@@ -776,3 +776,49 @@ classDiagram
 - [HA_BRIDGE.md:1-40](file://HA_BRIDGE.md#L1-L40)
 - [HA_BRIDGE.md:60-120](file://HA_BRIDGE.md#L60-L120)
 - [HaBridge.java:505-700](file://app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java#L505-L700)
+
+## v510 修订：v502–v510 的增补（2026-12-10 手工补写）
+
+> 本节由维护者手工补写，不是 Qoder 自动导出内容。导出基准为 `ba9275b`（v499），此处按 v510 代码现状补齐 v502–v510 的缺口。引用行号以提交 `459fcac` 为准。
+
+### 品类覆盖（v502）
+
+`candidateDomains()` 除了按属性语义推域，还会按「服务类型」认三个品类：`service:vacuum` → `vacuum`、`service:humidifier` → `humidifier`（并带上 `climate`，让目标湿度落到 `set_humidity`）、`water-heater|waterheater|water_heater` → `water_heater`（[HaAutoMapper.java:173](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L173)）。只看属性会把它们筛进 `switch` / `fan`，于是永远走不到专用分支。
+
+三条专用分支：
+
+- `proposeVacuum`（[HaAutoMapper.java:540](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L540)）：只接「清扫模式 ↔ `vacuum.set_fan_speed(fan_speed)`」。主状态（docked / cleaning / returning）故意不接——米家 1–8 是工作状态、101–106 才是档位，硬拼 `enumMap` 会把状态机写坏，所以留一条 `supported=false` 的说明项。
+- `proposeHumidifier`（[HaAutoMapper.java:586](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L586)）：开关 + `humidifier.set_humidity`，百分比口径两边一致直接 1:1；只有 `current_humidity` 时绝不拿实测值顶设定值。
+- `proposeWaterHeater`（[HaAutoMapper.java:623](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L623)）：开关 + `water_heater.set_temperature`，另接 `current_temperature` 只读回写。
+
+### 整机自动识别（v462 起，v510 改行为）
+
+`proposeDevice`（[HaAutoMapper.java:1946](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1946)）做的是「一个属性只留一条、一个实体只用一次」的全局贪心分配：分数 = 域契合 + 实体名与属性名最长公共子串（≥2 字）+ 同前缀加分，并对「名字像童锁却落到非锁属性」扣 14 分。
+
+v510 的三处改动：
+
+1. **不再覆盖手工规则**：`mergeJson(existing, generated)`（[HaAutoMapper.java:2277](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2277)）按 `prop` 合并——本次生成的覆盖同名属性，旧文本里其它条目原样保留；`DeviceEditActivity.startAutoMap`（[DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840)）把保留条数写进提示。
+2. **未识别属性带候选**：`topCandidates`（[HaAutoMapper.java:2014](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2014)）从还没被占用的实体里按同一套 `pairScore` 取分数 ≥10 的前两条，附进 `notes`（形如 `没认出对应实体：2:6 童锁　候选：switch.x(24)`）。门槛取 10 的原因：≥10 的未占用实体理论上已被匹配，能出现在候选里的正是「看着像但生成失败」的（如 `select` 缺 `enumMap`）。
+3. **预筛补 `input_*`**：有可写布尔属性（非总电源）时把 `switch` + `input_boolean` 放进候选域，有可写区间时补 `input_number`，有模式枚举时补 `input_select`——这三类实体原来整机识别根本看不到。
+
+### 单实体流程的属性落位（v510）
+
+原来 `take()` 只取「第一个同类属性」，档位 / 选项这类属性会串味：净化器的 number 档位可能配成 spec 里排在前面的音量，选中的「童锁」开关会被配成总电源。
+
+- `takeNamed`（[HaAutoMapper.java:1750](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1750)）/ `takeModeWithValues`（[HaAutoMapper.java:1774](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1774)）：按实体名与属性名的公共子串择优，一个都不像才退回第一个；
+- `pickSwitchProp`（[HaAutoMapper.java:1801](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1801)）：开关实体的落位打分 = 名称重合 + 电源 8 分 + 锁类 14 分（名字像锁却落到别的属性扣 14），`proposePowerOnly`（[HaAutoMapper.java:656](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L656)）改用它，`title` / `detail` 按实际落位属性写；
+- `takeBoolBy`（[HaAutoMapper.java:1827](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1827)）：`binary_sensor` 没有 device_class 时（甲醛超标、滤芯状态等），按名字找只读布尔或两值枚举属性；值表类写 `enumMap = "0:off,1:on"` 保证回读能反查（`proposeSensor`，[HaAutoMapper.java:918](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L918)）。名字完全不像就不猜。
+
+### 档位 ↔ 百分比（v464 起，v510 提前并档）
+
+`fillGearPercentSlots`（[HaAutoMapper.java:1351](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1351)）把米家固定挡位按 `i*100/N` 折算到 HA 的百分比枚举上，落点只能取 `fan_modes` 里最近的值。HA 的百分比值比档位少时（9 档塞 6 个值），「最近值」必然撞车：两档落同一个百分比，回读永远命靠前那档，米家面板于是自己跳档。
+
+v510 在生成阶段就调 `refitPercent`（[HaAutoMapper.java:1167](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1167)）按 `GearSlots.groups / representatives` 并档：同组只留第一个代表，其余标「忽略」，最高档保满值，warning 写明哪几档并到了相邻档。确认页里用户剔档后仍会再跑一次 `refitPercent`，两处共用同一套规则。
+
+**v510 增补来源**
+- [HaAutoMapper.java:1946](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1946)
+- [HaAutoMapper.java:2277](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2277)
+- [DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840)
+- [HaAutoMapper.java:2014](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2014)
+- [HaAutoMapper.java:1750](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1750)
+- [HaAutoMapper.java:1167](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1167)
