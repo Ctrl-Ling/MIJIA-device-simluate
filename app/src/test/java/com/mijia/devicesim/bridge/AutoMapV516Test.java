@@ -75,8 +75,13 @@ public class AutoMapV516Test {
         all.add(e("sensor.pm25", "PM2.5", "60", "µg/m³"));
         all.add(e("climate.kt", "空调", "cool", null));
         List<HaEntity> out = HaAutoMapper.repointCandidates(q, all, 80);
-        assertEquals(2, out.size());
-        for (HaEntity c : out) assertEquals("switch", c.domain);
+        // v518 起开关类可以改挂到别的控制实体（switch / input_boolean / fan / light / climate）
+        assertEquals(3, out.size());
+        java.util.Set<String> doms = new java.util.HashSet<String>();
+        for (HaEntity c : out) doms.add(c.domain);
+        assertEquals(java.util.Arrays.asList("climate", "switch"),
+                new java.util.ArrayList<String>(new java.util.TreeSet<String>(doms)));
+        for (HaEntity c : out) assertTrue(!"sensor".equals(c.domain));
     }
 
     @Test

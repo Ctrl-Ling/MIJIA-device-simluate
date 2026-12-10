@@ -3006,7 +3006,12 @@ public final class HaAutoMapper {
             q.readOnly = q.on.isEmpty() && q.numService.isEmpty()
                     && caseMap.isEmpty() && enumMap.isEmpty()
                     && !"true".equalsIgnoreCase(o.optString("read", "").trim());
-            if ("true".equalsIgnoreCase(o.optString("read", "").trim())) q.readOnly = true;
+            // v518：带 on/off 的规则不该再标成只读——旧配置里残留的 read:true 会让
+            // 预览写成「只读同步 + 下发 fan.turn_on」，写入方向也跟着丢
+            if (q.on.isEmpty() && q.numService.isEmpty()
+                    && "true".equalsIgnoreCase(o.optString("read", "").trim())) {
+                q.readOnly = true;
+            }
             if (he != null && he.attrs != null) {
                 q.haUnit = he.attrs.optString("unit_of_measurement", "").trim();
             }
@@ -3035,6 +3040,20 @@ public final class HaAutoMapper {
                 q.enumMap = enumMap;
             }
             q.title = titleOf(he, q, kind);
+            // v518：标题/说明跟「首次自动识别」用同一套说法（「当前温度（仅同步）」而不是「只读同步」），
+            // 免得同一台设备第一次配和再次编辑看到两套文案。只抄文案，不覆盖用户已存的取值。
+            if (he != null) {
+                try {
+                    for (Proposal cand : propose(spec, he)) {
+                        if (cand == null || !propKey.equals(cand.prop)) continue;
+                        if (!cand.title.isEmpty()) q.title = cand.title;
+                        if (!cand.detail.isEmpty()) q.detail = cand.detail;
+                        if (q.haUnit.isEmpty()) q.haUnit = cand.haUnit;
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             StringBuilder w = new StringBuilder("这是当前生效的配置，改完点「写入 haMap」会覆盖这一条");
             if (he == null) w.append("；HA 里暂时找不到这个实体，下拉为空不代表配置丢了");
             q.warning = w.toString();
@@ -3210,36 +3229,106 @@ public final class HaAutoMapper {
     /* ---------- 单条映射「改挂实体」（数值类也能换来源） ---------- */
 
     /**
-     * 改挂实体的候选（v516）。
+     * 改挂实体的候选（v516 / v518）。
      *
-     * <p>米家和 HA 的能力经常对不齐：米家的「甲醛浓度」在任何公开 spec 里都没有同名属性，
-     * 温度可能只挂在 climate 的 current_temperature 上，而用户手里有一条独立的 sensor。
-     * 这类只读数值规则允许换到任意 {@code sensor / number / input_number}；
-     * 带下发服务的规则只在同域里换，避免 turn_on / set_value 这些服务跟着串味。
+     * <p>按米家属性的性质分三类放行，不再只看「是不是只读」：
+     * <ul>
+     *   <li>开关类（规则带 on/off）：switch / input_boolean / fan / light / climate —— 控制类实体本来就该能换；</li>
+     *   <li>只读数值：sensor / number / input_number，另外 climate / weather 只要有数值属性
+     *       （current_temperature、current_humidity 这类）也放进来，读数照样取得出来；</li>
+     *   <li>下发型数值：只在同域里换，服务名（number.set_value 等）不会串。</li>
+     * </ul>
      */
     public static List<HaEntity> repointCandidates(Proposal q, List<HaEntity> all, int limit) {
         List<HaEntity> out = new ArrayList<HaEntity>();
         if (q == null || all == null || all.isEmpty()) return out;
+        boolean control = !q.on.isEmpty() || !q.off.isEmpty();
         String curDomain = domainOfEntity(q.entity);
         List<HaEntity> pool = new ArrayList<HaEntity>();
         for (HaEntity e : all) {
             if (e == null || e.isUnavailable()) continue;
-            if (q.readOnly) {
+            if (control) {
+                if ("switch".equals(e.domain) || "input_boolean".equals(e.domain)
+                        || "fan".equals(e.domain) || "light".equals(e.domain)
+                        || "climate".equals(e.domain)) pool.add(e);
+            } else if (q.readOnly) {
                 if ("sensor".equals(e.domain) || "number".equals(e.domain)
-                        || "input_number".equals(e.domain)) pool.add(e);
+                        || "input_number".equals(e.domain)) {
+                    pool.add(e);
+                } else if ("climate".equals(e.domain) || "weather".equals(e.domain)) {
+                    if (!numericAttrOf(e, q.miUnit).isEmpty()) pool.add(e);
+                }
             } else if (!curDomain.isEmpty() && curDomain.equals(e.domain)) {
                 pool.add(e);
             }
         }
-        final String unit = q.miUnit == null ? "" : q.miUnit.trim();
-        final String want = q.propName == null ? "" : q.propName.trim();
-        java.util.Collections.sort(pool, (a, b) -> repointScore(b, unit, want) - repointScore(a, unit, want));
+        final Proposal qq = q;
+        java.util.Collections.sort(pool, (a, b) -> repointScore(b, qq) - repointScore(a, qq));
         int n = limit <= 0 ? pool.size() : Math.min(limit, pool.size());
         for (int i = 0; i < n; i++) out.add(pool.get(i));
         return out;
     }
 
     /**
+     * 从实体属性里挑一个能用的数值属性（climate / weather 用）。
+     *
+     * <p>climate 的 state 是 cool/heat，取温度必须读 attributes.current_temperature；
+     * 所以这类实体不能只看 state 就判「不可用」。
+     */
+    public static String numericAttrOf(HaEntity e, String miUnit) {
+        if (e == null || e.attrs == null) return "";
+        List<String> numeric = new ArrayList<String>();
+        java.util.Iterator<String> it = e.attrs.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            Object v = e.attrs.opt(k);
+            if (v instanceof Number) numeric.add(k);
+        }
+        if (numeric.isEmpty()) return "";
+        String u = unitKey(miUnit);
+        String[] prefer;
+        if (u.equals("c") || u.equals("f") || u.startsWith("deg")) {
+            prefer = new String[]{"current_temperature", "temperature"};
+        } else if (u.contains("%") || u.contains("rh")) {
+            prefer = new String[]{"current_humidity", "humidity"};
+        } else {
+            prefer = new String[]{"value", "density", "concentration"};
+        }
+        for (String want : prefer) {
+            for (String k : numeric) {
+                if (k.equalsIgnoreCase(want)) return k;
+            }
+        }
+        for (String k : numeric) {
+            if (k.toLowerCase(Locale.ROOT).startsWith("current")) return k;
+        }
+        return numeric.get(0);
+    }
+
+    /** 排序分：开关类看名称重合；数值类看单位、数值属性、当前值是不是数字。*/
+    private static int repointScore(HaEntity e, Proposal q) {
+        int sc = 0;
+        String want = q.propName == null ? "" : q.propName.trim();
+        if (!want.isEmpty()) {
+            sc += Math.min(60, lcs(e.name.toLowerCase(Locale.ROOT),
+                    want.toLowerCase(Locale.ROOT)) * 3);
+        }
+        String unit = q.miUnit == null ? "" : q.miUnit.trim();
+        String u = e.attrs == null ? "" : e.attrs.optString("unit_of_measurement", "").trim();
+        if (!unit.isEmpty() && !u.isEmpty()) {
+            sc += unitKey(u).equals(unitKey(unit)) ? 1000 : 10;
+        }
+        boolean control = !q.on.isEmpty() || !q.off.isEmpty();
+        if (!control) {
+            String attr = numericAttrOf(e, unit);
+            if (!attr.isEmpty() && !isNumberText(e.state)) sc += 300;   // climate/weather 走属性
+            if (!isNumberText(e.state) && attr.isEmpty()) sc -= 20;
+        }
+        return sc;
+    }
+
+    /**
+     * 改挂候选再按「实体类型 + 关键词」过一遍（v517）。    /**
      * 改挂候选再按「实体类型 + 关键词」过一遍（v517）。
      *
      * <p>候选动辄几百条（sensor.number 混在一起），弹窗里必须先筛再看：先用类型挑

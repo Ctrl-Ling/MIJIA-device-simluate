@@ -1,5 +1,15 @@
 [
   {
+    "label": "v518",
+    "date": "2026-12-10",
+    "items": [
+      "改挂实体弹窗补上控制类：开关规则现在能换到 switch / input_boolean / fan / light / climate，只读数值也能换到 climate / weather 的具体属性（温度取 current_temperature、湿度取 current_humidity）",
+      "改写挂后自动跟着换服务名（climate.turn_on → switch.turn_on），不会再拿错域的服务去调用",
+      "首次自动识别和「编辑当前配置」现在给同一套候选和同一套文案：开关规则不再被旧 haMap 里的 read 标记误判成「只读同步」",
+      "补 AutoMapV518Test 3 例，全量 234 例 0 失败"
+    ]
+  },
+  {
     "label": "v517",
     "date": "2026-12-10",
     "items": [

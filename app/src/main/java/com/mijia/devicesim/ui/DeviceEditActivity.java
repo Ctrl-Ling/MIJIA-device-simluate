@@ -1835,13 +1835,19 @@ public class DeviceEditActivity extends AppCompatActivity {
                 TextView main = new TextView(this);
                 String unit = e.attrs.optString("unit_of_measurement", "").trim();
                 boolean cur = e.id.equalsIgnoreCase(p.entity);
-                main.setText((cur ? "✔ " : "") + e.name + "　" + e.state
+                String attr = p.readOnly ? HaAutoMapper.numericAttrOf(e, p.miUnit) : "";
+                String shownVal = e.state;
+                if (!attr.isEmpty()) {
+                    Object v = e.attrs.opt(attr);
+                    shownVal = v == null ? e.state : String.valueOf(v);
+                }
+                main.setText((cur ? "✔ " : "") + e.name + "　" + shownVal
                         + (unit.isEmpty() ? "" : " " + unit));
                 main.setTextSize(13f);
                 main.setTextColor(getColor(R.color.ink));
                 row.addView(main);
                 TextView sub = new TextView(this);
-                sub.setText(e.id);
+                sub.setText(e.id + (attr.isEmpty() ? "" : "　读 attributes." + attr));
                 sub.setTextSize(10.5f);
                 sub.setTextColor(getColor(R.color.ink_muted));
                 row.addView(sub);
@@ -1893,6 +1899,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         if ("fan".equals(domain)) return "风扇";
         if ("select".equals(domain)) return "下拉";
         if ("input_select".equals(domain)) return "辅助下拉";
+        if ("weather".equals(domain)) return "天气";
         return domain;
     }
 
@@ -1901,13 +1908,23 @@ public class DeviceEditActivity extends AppCompatActivity {
                               final TextView srcLine,
                               final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs) {
         p.entity = sel.id;
-        if (p.readOnly) p.attr = "";
+        boolean control = !p.on.isEmpty() || !p.off.isEmpty();
+        if (control) {
+            // 换了实体就得换服务名，否则会把 climate.turn_on 发给 switch
+            p.on = sel.domain + ".turn_on";
+            p.off = sel.domain + ".turn_off";
+            p.attr = "";
+        } else if (p.readOnly) {
+            // climate / weather 的 state 是 cool / sunny，数值在属性里
+            p.attr = HaAutoMapper.numericAttrOf(sel, p.miUnit);
+        }
         p.haUnit = sel.attrs.optString("unit_of_measurement", "").trim();
         if (!p.haUnit.isEmpty()) {
             double sc = HaAutoMapper.scaleFor(p);
             if (sc != 1d) p.numScale = sc;
         }
         srcLine.setText("来源实体　" + p.entity
+                + (p.attr.isEmpty() ? "" : " · " + p.attr)
                 + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
         EditText et = scaleInputs.get(p);
         if (et != null) et.setText(HaAutoMapper.scaleText(p.numScale));
