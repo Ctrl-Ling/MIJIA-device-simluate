@@ -1400,6 +1400,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         // v513：下拉里同时混着「本实体的模式值」和「改挂到别的开关/下拉」，两张表按位置对齐
         final java.util.Map<android.widget.Spinner, List<String>> spinnerRaw =
                 new java.util.HashMap<android.widget.Spinner, List<String>>();
+        final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs =
+                new java.util.IdentityHashMap<HaAutoMapper.Proposal, EditText>();
         final java.util.Map<android.widget.Spinner, List<String[]>> spinnerAlt =
                 new java.util.HashMap<android.widget.Spinner, List<String[]>>();
 
@@ -1441,7 +1443,9 @@ public class DeviceEditActivity extends AppCompatActivity {
                 choose.setOnClickListener(v -> chooseSourceEntity(p, allEntities, fcb, src));
             }
 
-            if (!p.slots.isEmpty() && p.status != HaAutoMapper.Status.OK) {
+            // v514：档位行改为始终可见。以前只有「待确认」的规则才给逐档下拉，
+            // 自动配齐的档位（例如 0:1档,1:2档,2:3档）根本没有地方改成 4 档。
+            if (!p.slots.isEmpty()) {
                 final List<android.widget.Spinner> sps = new ArrayList<android.widget.Spinner>();
                 for (HaAutoMapper.Slot s : p.slots) {
                     LinearLayout row = new LinearLayout(this);
@@ -1497,6 +1501,35 @@ public class DeviceEditActivity extends AppCompatActivity {
                 }
                 slotSpinners.put(p, sps);
             }
+            // v514：只读数值（甲醛浓度这类）给一个换算系数输入框。
+            // 米家值 = HA 值 ÷ 倍数；HA 用 µg/m³、米家按 mg/m³ 时填 1000，反了填 0.001。
+            if (p.readOnly && p.slots.isEmpty() && p.on.isEmpty() && p.off.isEmpty()
+                    && p.numService.isEmpty()) {
+                LinearLayout srow = new LinearLayout(this);
+                srow.setOrientation(LinearLayout.HORIZONTAL);
+                srow.setGravity(Gravity.CENTER_VERTICAL);
+                srow.setPadding(dp(30), dp(2), 0, dp(2));
+                TextView tip = new TextView(this);
+                tip.setTextSize(11f);
+                String units = (p.haUnit.isEmpty() && p.miUnit.isEmpty()) ? ""
+                        : "（HA " + (p.haUnit.isEmpty() ? "无单位" : p.haUnit)
+                        + " → 米家 " + (p.miUnit.isEmpty() ? "无单位" : p.miUnit) + "）";
+                tip.setText("换算 米家 = HA ÷" + units);
+                tip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
+                srow.addView(tip);
+                EditText et = new EditText(this);
+                et.setSingleLine(true);
+                et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                        | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                et.setText(String.valueOf(p.numScale));
+                et.setTextSize(12f);
+                et.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0.4f));
+                srow.addView(et);
+                wrap.addView(srow);
+                scaleInputs.put(p, et);
+            }
             if (!p.warning.isEmpty()) {
                 TextView warn = new TextView(this);
                 warn.setText("⚠ " + p.warning);
@@ -1527,6 +1560,15 @@ public class DeviceEditActivity extends AppCompatActivity {
                             skipped++;
                             superseded.add(p.prop);
                             continue;
+                        }
+                        EditText scaleBox = scaleInputs.get(p);
+                        if (scaleBox != null) {
+                            try {
+                                double sc = Double.parseDouble(scaleBox.getText().toString().trim());
+                                if (sc > 0d) p.numScale = sc;
+                            } catch (Throwable ignored) {
+                                // 填坏了就保持原值，不拦保存
+                            }
                         }
                         List<android.widget.Spinner> sps = slotSpinners.get(p);
                         if (sps != null && !sps.isEmpty()) {

@@ -96,6 +96,9 @@ public final class HaAutoMapper {
         public String enumMap = "";
         /** 一个米家枚举值分发到多个 HA 实体（select 选项 + 互斥开关）时用（v511）。*/
         public String caseMap = "";
+        /** 传感器规则两侧的计量单位（v514），只在确认弹窗里用来提示换算方向。*/
+        public String haUnit = "";
+        public String miUnit = "";
         public double numScale = 1d;
         public double numOffset = 0d;
         /** 挡位↔百分比折算：enumMap 双向对不上时取最近一档（写 enumRound=true）。*/
@@ -1119,17 +1122,18 @@ public final class HaAutoMapper {
         p.title = nameOf(prop) + "（仅同步）";
         p.readOnly = true;
         p.detail = "把 HA 传感器状态回写到米家只读属性；米家侧改动不回 HA";
-        if (numericFallback) {
-            String miUnit = prop.unit == null ? "" : prop.unit.trim();
-            double sc = unitScale(unit, miUnit);
+        p.haUnit = unit;
+        p.miUnit = prop.unit == null ? "" : prop.unit.trim();
+        // v514：单位换算不再只服务 takeNumericBy 兜底出来的规则。按 device_class 认出来的
+        // PM2.5 / 温度也会遇到「HA µg/m³ ↔ 米家 mg/m³」，以前一律 1:1，甲醛读数直接写错量纲。
+        if (!prop.isBool() && !boolFallback) {
+            double sc = unitScale(unit, p.miUnit);
             p.detail = "只读数值同步（" + (unit.isEmpty() ? "无单位" : unit) + "）→ 米家"
-                    + (miUnit.isEmpty() ? "同量纲" : miUnit);
+                    + (p.miUnit.isEmpty() ? "同量纲" : p.miUnit);
             if (sc != 1d) {
                 p.numScale = sc;
-                p.detail += "，按 1/" + trimNum(sc) + " 换算";
-                if (!miUnit.isEmpty() && !unit.equalsIgnoreCase(miUnit)) {
-                    p.warning = "两侧单位不同（" + unit + " ↔ " + miUnit + "），已按换算系数下发，首次同步后请核对读数";
-                }
+                p.detail += "，按 ÷" + trimNum(sc) + " 换算";
+                p.warning = "两侧单位不同（" + unit + " ↔ " + p.miUnit + "），已按换算系数下发，首次同步后请核对读数";
             }
         }
         if (boolFallback && prop.hasValueList() && !prop.isBool()) {
@@ -1230,6 +1234,9 @@ public final class HaAutoMapper {
 
         // v513：数字档按顺序重排，避免 0→2档、1→1档 这种错位与重复
         normalizeGearSlots(p);
+        // v514：HA 的档比米家多（除醛仪 4 档 vs 米家 3 档）时，按等距挑，
+        // 让最高档也能被米家触达；以前只取前 N 档，米家永远选不到最后一档。
+        spreadGearSlots(p, ha);
 
         for (String hv : ha) {
             if (!usedHa.contains(hv.toLowerCase(Locale.ROOT))) p.extraHa.add(hv);
@@ -1257,6 +1264,43 @@ public final class HaAutoMapper {
             w.append("HA 还多出 ").append(joinStrings(p.extraHa)).append("，米家没有对应值");
         }
         p.warning = w.toString();
+    }
+
+    /**
+     * HA 档位比米家多时，按等距挑（v514）。
+     *
+     * <p>米家 3 档、HA 1/2/3/4 档：等距取 1档、3档、4档，米家第 3 档就能到 HA 的最高档；
+     * 只按顺序取前 3 个的话，最高档永远够不着——除醛仪「最高只能选到 3 档」就是这么来的。
+     * 只在两侧都是数字档时生效，并且会标成「推断」，弹窗里可以逐档改选。
+     */
+    static void spreadGearSlots(Proposal p, List<String> ha) {
+        int m = p.slots.size();
+        int n = ha == null ? 0 : ha.size();
+        if (m < 2 || n <= m) return;
+        for (Slot s : p.slots) if (!numericLabel(s.miLabel)) return;
+        for (String hv : ha) if (!numericLabel(hv)) return;
+        for (int i = 0; i < m; i++) {
+            int idx = (int) Math.round((double) i * (n - 1) / (m - 1));
+            if (idx < 0) idx = 0;
+            if (idx >= n) idx = n - 1;
+            Slot s = p.slots.get(i);
+            s.ha = ha.get(idx);
+            s.inferred = true;
+        }
+        p.warning = "HA 有 " + n + " 档、米家 " + m + " 档，已按等距挑（" + joinStrings(ha) + "），"
+                + "下面可以逐档改选";
+    }
+
+    /** 纯数字档标签（1档 / 2级 / 3 / 第4档），用来判断能否按序号等距挑。*/
+    private static boolean numericLabel(String s) {
+        if (s == null) return false;
+        String v = s.trim();
+        if (v.isEmpty() || v.length() > 4) return false;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (!Character.isDigit(c) && "档级段第".indexOf(c) < 0) return false;
+        }
+        return true;
     }
 
     /**
