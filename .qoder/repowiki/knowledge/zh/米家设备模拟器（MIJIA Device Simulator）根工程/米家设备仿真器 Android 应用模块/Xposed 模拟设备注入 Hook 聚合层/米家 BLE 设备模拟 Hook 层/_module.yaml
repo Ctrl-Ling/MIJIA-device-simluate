@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: app_android/hook/ble_hooks
+title: 米家 BLE 设备模拟 Hook 层
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/BleConnectStub.java
+    - app/src/main/java/com/mijia/devicesim/hook/BleGatewayStub.java
+    - app/src/main/java/com/mijia/devicesim/hook/LockBleSimStub.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 9a4fd468-cd66-4d8b-8ae6-23a1c5dda438
+kk_cards:
+    architecture_design:
+        id: 80537004-5b1c-4ad6-b4d0-60e51af69458
+        title: 米家 BLE 设备模拟 Hook 层
+    coding_conventions:
+        id: 80858be3-6cd9-4054-a0e0-dea64a1d5a63
+        title: 米家 BLE 设备模拟 Hook 层
+    overview:
+        id: f17089a4-8c62-4d28-bd9d-83b9dd82550b
+        title: 米家 BLE 设备模拟 Hook 层
+    tech_stack:
+        id: f0c9e019-dc12-43a4-a6d8-3d455b4283e2
+        title: 米家 BLE 设备模拟 Hook 层

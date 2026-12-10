@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: app_ui_and_voice
+title: 米家设备模拟器 UI 与语音交互层
+scope:
+    - app/src/main/java/com/mijia/devicesim/ui/
+    - app/src/main/java/com/mijia/devicesim/voice/
+    - app/src/main/java/com/mijia/devicesim/provider/
+source_files: []
+depends_on: []
+related_to:
+    - path: tests
+      reason: tests 覆盖语音口令 CSV 往返与逻辑自测，测试用例直接消费 voice 归一化与规则存储模块。
+kk_module_id: 25d5e0e3-5700-44fe-8c6b-9033fc799212
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 56e05cce-4b3d-494a-a22f-fd72efdbfe23
+        title: 米家设备模拟器 UI 与语音交互层
+    coding_conventions:
+        id: 7371264d-c486-4b77-a3e6-85cd09c498b3
+        title: 米家设备模拟器 UI 与语音交互层
+    overview:
+        id: e064ed42-aa6d-4f14-b48d-a6f1e722b191
+        title: 米家设备模拟器 UI 与语音交互层
+    tech_stack:
+        id: cc410f8d-9215-4020-aea7-49d684efba05
+        title: 米家设备模拟器 UI 与语音交互层

@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: app_android/core
+title: 设备模拟核心子系统
+scope:
+    - app/src/main/java/com/mijia/devicesim/core/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 49abc587-5328-4276-b663-30dbef2a133c
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: b098ee2a-8bf2-46c0-a5b4-ea4af2f04be1
+        title: 设备模拟核心子系统
+    coding_conventions:
+        id: 667ad517-a8b2-40b5-b215-35dc1519475c
+        title: 设备模拟核心子系统
+    overview:
+        id: 6c5b6182-236c-43b3-88a6-75be9819d95a
+        title: 设备模拟核心子系统
+    tech_stack:
+        id: e9d0878f-3fe0-4965-8387-a6d059b80c15
+        title: 设备模拟核心子系统
+    unique_setup_and_commands:
+        id: 13882419-00a4-418e-963d-eeae3ac284b5
+        title: 设备模拟核心子系统

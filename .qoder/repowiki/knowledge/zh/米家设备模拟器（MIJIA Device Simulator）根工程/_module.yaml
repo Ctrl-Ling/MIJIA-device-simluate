@@ -1,0 +1,55 @@
+schema_version: 1
+module_path: root
+title: 米家设备模拟器（MIJIA Device Simulator）根工程
+scope:
+    - README.md
+    - build.gradle
+    - settings.gradle
+    - gradle.properties
+    - ha.json.example
+    - sim_devices_example.json
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 375a519b-42a6-4ab5-bb09-c8200987a036
+kk_cards:
+    architecture_design:
+        id: 7cfd3b2e-4f23-4215-bb11-a4b68aab7652
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+    coding_conventions:
+        id: e63883b4-ea02-43fe-b9fd-bd35d4f358b8
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+    overview:
+        id: c8acb132-1119-4ff8-89e0-126be41d3a28
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+    tech_stack:
+        id: 6d6320fc-d03b-4ad0-8cc5-1953219cfcea
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+    unique_setup_and_commands:
+        id: fd401d7c-4a05-4837-a2de-5aaee52c52fc
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+    build_system:
+        id: f7442981-33be-42ea-9556-d1eb8ef0be8d
+        title: Gradle + Android 构建系统与 CI 发布流
+    configuration_system:
+        id: 15988207-262a-4543-93b1-e626be0053a4
+        title: 米家设备模拟器跨进程配置系统与 JSON 配置模型
+    dependency_management:
+        id: 90394ef6-0fcf-45c2-97fc-a97d10c7b754
+        title: Gradle + Maven 仓库镜像的依赖管理
+    error_handling:
+        id: 03e66f7f-8374-4122-a2d4-6dd3a2067b3d
+        title: 米家设备模拟器错误处理模式与约定
+    frontend_style:
+        id: 3c02c836-4740-46c9-8569-742b7e38a14f
+        title: Android XML + AppCompat「液态玻璃」风格系统
+    logging_system:
+        id: 9ad0597a-4cef-4f6a-84ac-4b2fbb7cda2a
+        title: 日志系统（core.Log + CallLog 记录），XposedBridge.log 优先、android.util.Log 兜底
+kk_repo_cards:
+    - build_system
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - frontend_style
+    - logging_system

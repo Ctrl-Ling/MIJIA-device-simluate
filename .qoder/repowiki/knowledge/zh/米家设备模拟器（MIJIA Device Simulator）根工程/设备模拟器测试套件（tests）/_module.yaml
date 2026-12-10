@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: tests
+title: 设备模拟器测试套件（tests）
+scope:
+    - app/src/test/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 85ca2e20-e753-4c15-a79e-2c0867ef75f3
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: d9185c9b-d8a0-41a8-bbeb-e6f8094a711a
+        title: 设备模拟器测试套件（tests）
+    coding_conventions:
+        id: f37a2661-0dd3-4039-8094-14cfae579e03
+        title: 设备模拟器测试套件（tests）
+    overview:
+        id: 66533b86-3d7a-44eb-ac44-0ab3313c8ba2
+        title: 设备模拟器测试套件（tests）
+    tech_stack:
+        id: 24097dcd-423d-4c7b-b141-b706877b9f08
+        title: 设备模拟器测试套件（tests）
+    unique_setup_and_commands:
+        id: 4396e1d4-9fd4-424d-8edc-dad319be59c7
+        title: 设备模拟器测试套件（tests）

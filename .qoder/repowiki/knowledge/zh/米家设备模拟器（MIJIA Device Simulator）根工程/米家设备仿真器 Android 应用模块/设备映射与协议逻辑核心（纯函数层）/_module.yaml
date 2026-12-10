@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: app_android/logic
+title: 设备映射与协议逻辑核心（纯函数层）
+scope:
+    - app/src/main/java/com/mijia/devicesim/logic/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e3d8b3b4-a094-4b12-8b73-0b9a3932314a
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: ab1ea3ec-2b69-47fa-ac35-3fb22aa783dc
+        title: 设备映射与协议逻辑核心（纯函数层）
+    coding_conventions:
+        id: db137e58-3b35-4d51-94b4-b57ad1ad672b
+        title: 设备映射与协议逻辑核心（纯函数层）
+    overview:
+        id: 6b0ffb46-03fe-4079-8802-9ac3c104c578
+        title: 设备映射与协议逻辑核心（纯函数层）
+    tech_stack:
+        id: 36928603-306d-43d7-be9c-8a99fd8f36bd
+        title: 设备映射与协议逻辑核心（纯函数层）

@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: app_android/hook/spec_card_stubs
+title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/SpecCardReadStub.java
+    - app/src/main/java/com/mijia/devicesim/hook/SpecOverBleStub.java
+    - app/src/main/java/com/mijia/devicesim/hook/SpecSubscribeStub.java
+source_files: []
+depends_on: []
+related_to: []
+similar_to:
+    - path: app_android/hook/ble_hooks
+      reason: spec_card_stubs 与 ble_hooks 都负责 Spec/BLE 属性读取的桩应答，但前者走插件订阅通道而后者走原生蓝牙模块，实现结构平行但业务目标不同。
+kk_module_id: 0f4e31af-c827-41e2-8396-95fbc17720d5
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: efba2c8a-ad8f-46c4-918a-2482942ad54f
+        title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+    coding_conventions:
+        id: 676a430f-f0a8-41d4-b03e-2f70be16c783
+        title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+    overview:
+        id: 80e34d42-036a-4231-87e8-b3c65f5c6a92
+        title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+    tech_stack:
+        id: 680a2fa0-bf5e-4369-85b5-26d326adbbe8
+        title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）

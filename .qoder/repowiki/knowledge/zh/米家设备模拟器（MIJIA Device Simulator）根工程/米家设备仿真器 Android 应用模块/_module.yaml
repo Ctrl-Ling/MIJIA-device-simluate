@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: app_android
+title: 米家设备仿真器 Android 应用模块
+scope:
+    - app/src/main/java/com/mijia/devicesim/bridge/
+    - app/src/main/java/com/mijia/devicesim/core/
+    - app/src/main/java/com/mijia/devicesim/hook/
+    - app/src/main/java/com/mijia/devicesim/logic/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 55add477-6b9f-46c3-a7b5-2e7c96f90819
+kk_cards:
+    architecture_design:
+        id: 65c13c58-4bdf-4580-9060-5c4ab2b62735
+        title: 米家设备仿真器 Android 应用模块
+    coding_conventions:
+        id: b26f8559-d06e-48c3-a946-56529a00108c
+        title: 米家设备仿真器 Android 应用模块
+    overview:
+        id: 3c50fbf9-fc83-4956-a033-062aba6f3c74
+        title: 米家设备仿真器 Android 应用模块
+    tech_stack:
+        id: 2e3fbf9d-254c-40f8-8d2f-590edc4fd69d
+        title: 米家设备仿真器 Android 应用模块
+    unique_setup_and_commands:
+        id: bc1727eb-0059-493e-9256-07c077c30f78
+        title: 米家设备仿真器 Android 应用模块

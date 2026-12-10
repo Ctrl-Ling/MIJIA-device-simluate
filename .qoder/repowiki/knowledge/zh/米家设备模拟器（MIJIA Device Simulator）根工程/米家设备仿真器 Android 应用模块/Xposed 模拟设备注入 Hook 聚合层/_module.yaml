@@ -1,0 +1,23 @@
+schema_version: 1
+module_path: app_android/hook
+title: Xposed 模拟设备注入 Hook 聚合层
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f45a2a74-2244-454c-9e71-17426d1673cc
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: aaeb0461-499c-471e-89d4-c914a816d1fd
+        title: Xposed 模拟设备注入 Hook 聚合层
+    coding_conventions:
+        id: ca4741c2-7755-47d3-8b35-d52a7963578d
+        title: Xposed 模拟设备注入 Hook 聚合层
+    overview:
+        id: cfb06ee6-36d1-42a4-b548-fe46bd6ded0e
+        title: Xposed 模拟设备注入 Hook 聚合层
+    tech_stack:
+        id: 452b7ad1-5cd0-46b8-8b29-934a3c33e7ec
+        title: Xposed 模拟设备注入 Hook 聚合层

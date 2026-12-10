@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: app_android/hook/device_list_hooks
+title: 设备列表与房间设备注入 Hook
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/HomeRoomDeviceHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java
+source_files: []
+depends_on: []
+related_to: []
+similar_to:
+    - path: app_android/hook/page_scan_hostapi_hooks
+      reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: b57929e9-a359-47c2-9f39-31a6a39a46f6
+        title: 设备列表与房间设备注入 Hook
+    coding_conventions:
+        id: af6b85cf-1c63-4a20-936c-d6dcea5fe414
+        title: 设备列表与房间设备注入 Hook
+    overview:
+        id: e014e6a8-bfb2-4e99-b7be-2c382c37210a
+        title: 设备列表与房间设备注入 Hook
+    tech_stack:
+        id: 67c4e93f-dfa5-445e-9abc-254b2565bd3a
+        title: 设备列表与房间设备注入 Hook

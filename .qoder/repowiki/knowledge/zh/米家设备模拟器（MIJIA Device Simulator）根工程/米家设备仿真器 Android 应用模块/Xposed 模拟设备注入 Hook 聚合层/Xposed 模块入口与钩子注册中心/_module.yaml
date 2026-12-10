@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: app_android/hook/xposed_framework_and_registry
+title: Xposed 模块入口与钩子注册中心
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java
+    - app/src/main/java/com/mijia/devicesim/hook/HookSniper.java
+    - app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 0d2fe923-e7d6-410e-8732-c115f81c4980
+kk_ordinal: 6
+kk_cards:
+    architecture_design:
+        id: 7991c699-5708-4105-a286-1ea74e31ec0c
+        title: Xposed 模块入口与钩子注册中心
+    coding_conventions:
+        id: fe7c379e-30da-47a9-bd0f-c066a97092d1
+        title: Xposed 模块入口与钩子注册中心
+    overview:
+        id: 2434b1b4-e72a-4d98-b880-f1d5f05cbd4c
+        title: Xposed 模块入口与钩子注册中心
+    tech_stack:
+        id: f8c976bc-0751-4858-85e1-04f209154b90
+        title: Xposed 模块入口与钩子注册中心

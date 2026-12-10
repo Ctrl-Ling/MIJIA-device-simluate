@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: app_android/hook/scene_domain_hooks
+title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/SceneTcaDataHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/SceneCreateLocalHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/SceneDetailGuard.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 3de44a9b-1bfe-434f-ab23-0e61afcf9c39
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: d9876b8e-9b05-4265-8d89-53538c577724
+        title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+    coding_conventions:
+        id: 64bbca3f-a1a1-4183-98ad-4289f6ffda38
+        title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+    overview:
+        id: 2de13e52-9777-40f2-8c24-ec5ee3eda92a
+        title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+    tech_stack:
+        id: 3954f6aa-5968-47e5-9117-d464d0c829a6
+        title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护

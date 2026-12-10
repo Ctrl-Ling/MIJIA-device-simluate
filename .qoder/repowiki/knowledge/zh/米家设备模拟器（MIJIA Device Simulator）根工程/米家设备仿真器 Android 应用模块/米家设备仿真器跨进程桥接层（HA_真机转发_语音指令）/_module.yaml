@@ -1,0 +1,35 @@
+schema_version: 1
+module_path: app_android/bridge
+title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+scope:
+    - app/src/main/java/com/mijia/devicesim/bridge/
+source_files: []
+depends_on: []
+related_to:
+    - path: app_ui_and_voice
+      reason: UI 层的配置读写桥接通过 bridge 层访问 HA/真机/语音通道，使模拟器管理界面可驱动跨进程同步与属性回写。
+    - path: app_android/core
+      reason: core 的 DeviceSpecLibrary、设备清单与属性状态持久化是 bridge 层映射实体、转发命令的数据来源（bridge 按 did 查询 core 中的模拟设备状态）。
+    - path: app_android/hook/homeassistant_sync
+      reason: HaSyncWatchdog 和 HaUiSyncTrigger 拦截米家 Home 对象生命周期后调用 bridge 层的 HA 回写接口，触发设备状态同步。
+    - path: app_android/logic
+      reason: bridge 在把 Home Assistant 指令转成米家协议时调用 logic 的红外拼接、风速档位分组、脏键合并等纯函数完成协议转换。
+    - path: docs_and_skill
+      reason: bridge 的 haMap/forwardMap 属性映射表正是 docs_and_skill 中 HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 所面向使用的映射契约。
+kk_module_id: 16a2f876-53c1-47df-bb69-1270ee6cbb93
+kk_cards:
+    architecture_design:
+        id: 8c00bd03-0757-4094-8b5d-07069a98848e
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+    coding_conventions:
+        id: 606768c8-d5d7-4748-a362-e70084f61570
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+    overview:
+        id: 6f44e3f2-9aa3-405b-9f62-518e1b0cf91a
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+    tech_stack:
+        id: 4cdb21a5-64c3-4551-ae32-11f6052551cb
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+    unique_setup_and_commands:
+        id: 3e080e3a-feb2-485d-a1df-adb7a02754c9
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）

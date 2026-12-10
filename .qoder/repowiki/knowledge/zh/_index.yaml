@@ -1,0 +1,225 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+commit: ba9275b455cea0e547d76d8c00ffd0a3e6875f71
+branch: main
+exported_at: "2026-12-09T10:37:54Z"
+modules:
+    app_android:
+        dir_name: 米家设备仿真器 Android 应用模块
+        title: 米家设备仿真器 Android 应用模块
+        scope:
+            - app/src/main/java/com/mijia/devicesim/bridge/
+            - app/src/main/java/com/mijia/devicesim/core/
+            - app/src/main/java/com/mijia/devicesim/hook/
+            - app/src/main/java/com/mijia/devicesim/logic/
+        source_files: []
+        children:
+            - app_android/bridge
+            - app_android/core
+            - app_android/hook
+            - app_android/logic
+        depends_on: []
+        related_to: []
+    app_android/bridge:
+        dir_name: 米家设备仿真器跨进程桥接层（HA_真机转发_语音指令）
+        title: 米家设备仿真器跨进程桥接层（HA/真机转发/语音指令）
+        scope:
+            - app/src/main/java/com/mijia/devicesim/bridge/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: app_ui_and_voice
+              reason: UI 层的配置读写桥接通过 bridge 层访问 HA/真机/语音通道，使模拟器管理界面可驱动跨进程同步与属性回写。
+            - path: app_android/core
+              reason: core 的 DeviceSpecLibrary、设备清单与属性状态持久化是 bridge 层映射实体、转发命令的数据来源（bridge 按 did 查询 core 中的模拟设备状态）。
+            - path: app_android/hook/homeassistant_sync
+              reason: HaSyncWatchdog 和 HaUiSyncTrigger 拦截米家 Home 对象生命周期后调用 bridge 层的 HA 回写接口，触发设备状态同步。
+            - path: app_android/logic
+              reason: bridge 在把 Home Assistant 指令转成米家协议时调用 logic 的红外拼接、风速档位分组、脏键合并等纯函数完成协议转换。
+            - path: docs_and_skill
+              reason: bridge 的 haMap/forwardMap 属性映射表正是 docs_and_skill 中 HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 所面向使用的映射契约。
+    app_android/core:
+        dir_name: 设备模拟核心子系统
+        title: 设备模拟核心子系统
+        scope:
+            - app/src/main/java/com/mijia/devicesim/core/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/hook:
+        dir_name: Xposed 模拟设备注入 Hook 聚合层
+        title: Xposed 模拟设备注入 Hook 聚合层
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/
+        source_files: []
+        children:
+            - app_android/hook/ble_hooks
+            - app_android/hook/device_list_hooks
+            - app_android/hook/homeassistant_sync
+            - app_android/hook/page_scan_hostapi_hooks
+            - app_android/hook/rn_bridge_and_panel
+            - app_android/hook/scene_domain_hooks
+            - app_android/hook/spec_card_stubs
+            - app_android/hook/xposed_framework_and_registry
+        depends_on: []
+        related_to: []
+    app_android/hook/ble_hooks:
+        dir_name: 米家 BLE 设备模拟 Hook 层
+        title: 米家 BLE 设备模拟 Hook 层
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/BleConnectStub.java
+            - app/src/main/java/com/mijia/devicesim/hook/BleGatewayStub.java
+            - app/src/main/java/com/mijia/devicesim/hook/LockBleSimStub.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/hook/device_list_hooks:
+        dir_name: 设备列表与房间设备注入 Hook
+        title: 设备列表与房间设备注入 Hook
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/HomeRoomDeviceHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        similar_to:
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+    app_android/hook/homeassistant_sync:
+        dir_name: Home Assistant 状态同步与自动家庭扫描 Hook
+        title: Home Assistant 状态同步与自动家庭扫描 Hook
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/HaSyncWatchdog.java
+            - app/src/main/java/com/mijia/devicesim/hook/HaUiSyncTrigger.java
+            - app/src/main/java/com/mijia/devicesim/hook/HomeAutoScanHook.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/hook/page_scan_hostapi_hooks:
+        dir_name: Xposed Hook 注入模块（扫描页 _ 设备详情页 Host API _ 全屋频次列表）
+        title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/ScanPageHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/HostApiPanelHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/FreqDeviceHook.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/hook/rn_bridge_and_panel:
+        dir_name: RN 插件桥接与设备面板状态劫持
+        title: RN 插件桥接与设备面板状态劫持
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/RnBridgeProbe.java
+            - app/src/main/java/com/mijia/devicesim/hook/RnCloudStub.java
+            - app/src/main/java/com/mijia/devicesim/hook/SpecPanelHook.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        similar_to:
+            - path: app_android/hook/ble_hooks
+              reason: ble_hooks 与 rn_bridge_and_panel 都通过 Xposed 拦截米家内部接口并就地返回本地状态机结果，但前者伪造 BLE 连接/特征值，后者劫持 RN 面板属性读写——职责不同、模式相似。
+    app_android/hook/scene_domain_hooks:
+        dir_name: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+        title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/SceneTcaDataHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/SceneCreateLocalHook.java
+            - app/src/main/java/com/mijia/devicesim/hook/SceneDetailGuard.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/hook/spec_card_stubs:
+        dir_name: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+        title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/SpecCardReadStub.java
+            - app/src/main/java/com/mijia/devicesim/hook/SpecOverBleStub.java
+            - app/src/main/java/com/mijia/devicesim/hook/SpecSubscribeStub.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+        similar_to:
+            - path: app_android/hook/ble_hooks
+              reason: spec_card_stubs 与 ble_hooks 都负责 Spec/BLE 属性读取的桩应答，但前者走插件订阅通道而后者走原生蓝牙模块，实现结构平行但业务目标不同。
+    app_android/hook/xposed_framework_and_registry:
+        dir_name: Xposed 模块入口与钩子注册中心
+        title: Xposed 模块入口与钩子注册中心
+        scope:
+            - app/src/main/java/com/mijia/devicesim/hook/HookRegistry.java
+            - app/src/main/java/com/mijia/devicesim/hook/HookSniper.java
+            - app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_android/logic:
+        dir_name: 设备映射与协议逻辑核心（纯函数层）
+        title: 设备映射与协议逻辑核心（纯函数层）
+        scope:
+            - app/src/main/java/com/mijia/devicesim/logic/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_ui_and_voice:
+        dir_name: 米家设备模拟器 UI 与语音交互层
+        title: 米家设备模拟器 UI 与语音交互层
+        scope:
+            - app/src/main/java/com/mijia/devicesim/ui/
+            - app/src/main/java/com/mijia/devicesim/voice/
+            - app/src/main/java/com/mijia/devicesim/provider/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tests
+              reason: tests 覆盖语音口令 CSV 往返与逻辑自测，测试用例直接消费 voice 归一化与规则存储模块。
+    docs_and_skill:
+        dir_name: HA 桥接文档与 Skill 知识库
+        title: HA 桥接文档与 Skill 知识库
+        scope:
+            - docs/
+            - skill/mijia-sim-ha-bridge/
+            - HA_BRIDGE.md
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: 米家设备模拟器（MIJIA Device Simulator）根工程
+        title: 米家设备模拟器（MIJIA Device Simulator）根工程
+        scope:
+            - README.md
+            - build.gradle
+            - settings.gradle
+            - gradle.properties
+            - ha.json.example
+            - sim_devices_example.json
+        source_files: []
+        children:
+            - app_android
+            - app_ui_and_voice
+            - docs_and_skill
+            - tests
+        depends_on: []
+        related_to: []
+    tests:
+        dir_name: 设备模拟器测试套件（tests）
+        title: 设备模拟器测试套件（tests）
+        scope:
+            - app/src/test/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
