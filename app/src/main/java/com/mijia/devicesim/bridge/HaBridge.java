@@ -24,7 +24,6 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
-import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.logic.EchoGate;
 import com.mijia.devicesim.logic.HaTimestamp;
 
@@ -35,17 +34,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicLong;
+import com.mijia.devicesim.logic.Values;
 
 /**
  * Two-way sync between simulated Mi Home devices and Home Assistant entities.
@@ -62,6 +59,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * Failure is always swallowed. This code must never break Mi Home.
  */
 public final class HaBridge {
+
+    /**
+     * 手动同步在调用流水里留下的键。写入方（{@link #refreshNow}）与读取方
+     * （界面等待结果）以前各自硬拼字符串，改名必然漏一处，v508 起只留这一份定义。
+     */
+    public static final String REASON_UI_MANUAL = "ui-manual";
+    public static final String REFRESH_KEY_UI_MANUAL = "REFRESH/" + REASON_UI_MANUAL;
 
     private HaBridge() {
     }
@@ -1153,19 +1157,7 @@ public final class HaBridge {
     }
 
     private static Boolean asBoolean(Object v) {
-        if (v instanceof Boolean) return (Boolean) v;
-        if (v instanceof Number) {
-            double n = ((Number) v).doubleValue();
-            if (n == 0d) return Boolean.FALSE;
-            if (n == 1d) return Boolean.TRUE;
-            return null;
-        }
-        if (v instanceof String) {
-            String s = ((String) v).trim();
-            if ("true".equalsIgnoreCase(s) || "on".equalsIgnoreCase(s) || "1".equals(s)) return Boolean.TRUE;
-            if ("false".equalsIgnoreCase(s) || "off".equalsIgnoreCase(s) || "0".equals(s)) return Boolean.FALSE;
-        }
-        return null;
+        return Values.asBool(v);
     }
 
     private static boolean isOnOffDomain(String domain) {

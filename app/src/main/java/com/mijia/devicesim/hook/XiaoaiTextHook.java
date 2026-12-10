@@ -5,12 +5,12 @@
 package com.mijia.devicesim.hook;
 
 import android.app.Application;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.widget.TextView;
 
 import com.mijia.devicesim.bridge.LocalForwardDispatcher;
 import com.mijia.devicesim.core.CallLog;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.voice.DelayedVoiceTasks;
 import com.mijia.devicesim.voice.VoiceBridge;
@@ -58,6 +58,7 @@ public final class XiaoaiTextHook {
     private static final String TAG = "XiaoaiVoice";
     private static final String OP_CAPTURE = "ASR";
 
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
     private static volatile long sLastFire;
     private static volatile String sLastText = "";

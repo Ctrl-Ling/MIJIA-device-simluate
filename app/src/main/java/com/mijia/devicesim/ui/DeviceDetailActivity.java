@@ -16,7 +16,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -296,6 +295,6 @@ public class DeviceDetailActivity extends AppCompatActivity {
     }
 
     private int dp(int v) {
-        return Math.round(getResources().getDisplayMetrics().density * v);
+        return Ui.dp(this, v);
     }
 }

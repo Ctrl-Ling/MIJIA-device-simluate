@@ -7,10 +7,10 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
-import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiioCode;
 import com.mijia.devicesim.core.MiotSpec;import com.mijia.devicesim.core.SimDevice;
@@ -152,7 +152,7 @@ public final class RnCloudStub {
                 }
                 if (body == null) return;
 
-                if (!invokeCallback(cb, Boolean.TRUE, body)) {
+                if (!Reflect.invoke(cb, Boolean.TRUE, body)) {
                     Log.w("RN 云端应答回不去: " + path);
                     return;
                 }
@@ -783,17 +783,5 @@ public final class RnCloudStub {
         return text.length() <= 220 ? text : text.substring(0, 220) + "…";
     }
 
-    /** 按 RN 回调约定 {@code invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
-    private static boolean invokeCallback(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, new Object[]{values});
-            return true;
-        } catch (Throwable t) {
-            Log.w("RN 云端应答 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
+    /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
 }

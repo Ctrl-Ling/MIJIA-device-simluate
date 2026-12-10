@@ -18,10 +18,10 @@
     android:focusable="true"
     android:focusableInTouchMode="true"
     android:orientation="vertical"
-    android:paddingLeft="14dp"
+    android:paddingLeft="@dimen/space_14"
     android:paddingTop="5dp"
-    android:paddingRight="14dp"
-    android:paddingBottom="14dp">
+    android:paddingRight="@dimen/space_14"
+    android:paddingBottom="@dimen/space_14">
 
     <!-- 搜索条按谷歌那套做成一根整条：左边放大镜、中间输入区、右端「搜索」是两个动作内嵌在条里，
          不再并排两颗控件各占一块。条本身的悬停/聚焦状态由子控件带上（addStatesFromChildren），
@@ -37,7 +37,7 @@
         <ImageView
             android:layout_width="18dp"
             android:layout_height="18dp"
-            android:layout_marginStart="14dp"
+            android:layout_marginStart="@dimen/space_14"
             android:contentDescription="@null"
             android:src="@drawable/ic_search_glyph" />
 
@@ -52,13 +52,13 @@
             android:inputType="text"
             android:maxLines="1"
             android:minHeight="0dp"
-            android:paddingLeft="10dp"
+            android:paddingLeft="@dimen/space_10"
             android:paddingTop="0dp"
-            android:paddingRight="10dp"
+            android:paddingRight="@dimen/space_10"
             android:paddingBottom="0dp"
             android:textColor="@color/ink"
             android:textColorHint="@color/ink_muted"
-            android:textSize="14sp" />
+            android:textSize="@dimen/text_14" />
 
         <!-- 右端「搜索」：整块主色绿底、白字，右侧跟长条同一弧，像长条末端嵌了一颗绿按钮 -->
         <TextView
@@ -69,11 +69,11 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingLeft="14dp"
-            android:paddingRight="18dp"
+            android:paddingLeft="@dimen/space_14"
+            android:paddingRight="@dimen/space_18"
             android:text="@string/action_search_online"
             android:textColor="@android:color/white"
-            android:textSize="13sp"
+            android:textSize="@dimen/text_13"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -82,14 +82,14 @@
         android:id="@+id/filter_summary"
         android:layout_width="match_parent"
         android:layout_height="44dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:background="@drawable/bg_glass_input_button"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="14dp"
-        android:paddingRight="12dp"
+        android:paddingLeft="@dimen/space_14"
+        android:paddingRight="@dimen/space_12"
         android:visibility="gone">
 
         <TextView
@@ -100,7 +100,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="@color/ink"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_13" />
 
         <TextView
             android:layout_width="32dp"
@@ -108,7 +108,7 @@
             android:gravity="center"
             android:text="@string/status_arrow_closed"
             android:textColor="@color/ink_muted"
-            android:textSize="14sp" />
+            android:textSize="@dimen/text_14" />
     </LinearLayout>
 
     <!-- 筛选面板：分类 / 子类 / 品牌 / 统计 / 排序；下滑列表时整块收起，给列表让高度 -->
@@ -123,7 +123,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -136,13 +136,13 @@
             android:gravity="start|center_vertical"
             android:minWidth="0dp"
             android:text="@string/filter_all_brands"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_13" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -155,19 +155,19 @@
             android:gravity="start|center_vertical"
             android:minWidth="0dp"
             android:text="@string/filter_all_cats"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_13" />
 
         <Button
             android:id="@+id/btn_pick_sub"
             style="@style/Widget.MijiaSim.Button.Pill"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="@dimen/space_8"
             android:layout_weight="1"
             android:gravity="start|center_vertical"
             android:minWidth="0dp"
             android:text="@string/filter_pick_cat_first"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_13" />
     </LinearLayout>
 
     <!-- 目录同步、导入导出这些都在右上角三点菜单里；这行左边是型号数量 + 同步日期，
@@ -176,7 +176,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -184,12 +184,12 @@
             android:id="@+id/library_hint"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="@dimen/space_6"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="2"
             android:textColor="@color/ink_muted"
-            android:textSize="13sp" />
+            android:textSize="@dimen/text_13" />
 
         <TextView
             android:id="@+id/btn_sort_name"
@@ -202,13 +202,13 @@
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
+            android:paddingLeft="@dimen/space_4"
+            android:paddingTop="@dimen/space_8"
+            android:paddingRight="@dimen/space_4"
+            android:paddingBottom="@dimen/space_8"
             android:text="@string/sort_name"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="@dimen/text_14" />
 
         <TextView
             android:id="@+id/btn_sort_time"
@@ -221,13 +221,13 @@
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center_vertical"
-            android:paddingLeft="4dp"
-            android:paddingTop="8dp"
-            android:paddingRight="4dp"
-            android:paddingBottom="8dp"
+            android:paddingLeft="@dimen/space_4"
+            android:paddingTop="@dimen/space_8"
+            android:paddingRight="@dimen/space_4"
+            android:paddingBottom="@dimen/space_8"
             android:text="@string/sort_time"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="@dimen/text_14" />
     </LinearLayout>
     </LinearLayout>
 
@@ -237,10 +237,10 @@
         android:id="@+id/model_list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="@dimen/space_8"
         android:layout_weight="1"
         android:background="@drawable/bg_glass_list_faint"
-        android:padding="4dp"
+        android:padding="@dimen/space_4"
         android:scrollbars="vertical" />
 
     <TextView
@@ -248,11 +248,11 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:maxLines="4"
-        android:paddingStart="4dp"
-        android:paddingTop="6dp"
+        android:paddingStart="@dimen/space_4"
+        android:paddingTop="@dimen/space_6"
         android:scrollbars="vertical"
         android:textColor="@color/ink_muted"
-        android:textSize="13sp"
+        android:textSize="@dimen/text_13"
         android:visibility="gone" />
 
 </LinearLayout>

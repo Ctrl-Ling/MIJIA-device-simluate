@@ -10,11 +10,9 @@ import com.mijia.devicesim.core.Toasts;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.widget.Toast;
 
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceAcceptor;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
@@ -33,7 +31,6 @@ import java.util.List;
 import java.util.Set;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 
 /**

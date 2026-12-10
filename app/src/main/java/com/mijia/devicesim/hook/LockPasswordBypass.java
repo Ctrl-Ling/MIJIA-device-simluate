@@ -5,18 +5,17 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
-import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -122,8 +121,8 @@ public final class LockPasswordBypass {
                     return;
                 }
 
-                // 复刻米家成功回调：invoke(Boolean.TRUE, Integer.valueOf(-1))
-                if (invoke(cb, Boolean.TRUE, Integer.valueOf(-1))) {
+                // 复刻米家成功回调：Reflect.invoke(Boolean.TRUE, Integer.valueOf(-1))
+                if (Reflect.invoke(cb, Boolean.TRUE, Integer.valueOf(-1))) {
                     param.setResult(null);
                     logOnce(did, "已放行密码验证 → TRUE,-1（解锁动作仍走 HA）");
                 } else {
@@ -137,22 +136,7 @@ public final class LockPasswordBypass {
 
     /** RN 模块实例 → 绑定设备的 did。*/
     private static String boundDid(Object module) {
-        if (module == null) return null;
-        try {
-            Object stat = XposedHelpers.callMethod(module, "getDevice");
-            return RnSpecHook.didOf(stat);
-        } catch (Throwable ignored) {
-            // 有些版本叫别的名字，逐个尝试
-        }
-        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
-            try {
-                Object stat = XposedHelpers.callMethod(module, name);
-                String did = RnSpecHook.didOf(stat);
-                if (did != null) return did;
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
+        return RnSpecHook.boundDid(module);
     }
 
     private static boolean isSim(String did) {
@@ -160,20 +144,7 @@ public final class LockPasswordBypass {
                 && ConfigRepository.current().findEnabledByDid(did) != null;
     }
 
-    /** RN 回调约定 {@code invoke(Object[])}。*/
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, (Object) values);
-            return true;
-        } catch (Throwable t) {
-            Log.w("门锁密码回调 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
-
+    /** RN 回调约定 {@code Reflect.invoke(Object[])}。*/
     private static void logOnce(String key, String msg) {
         if (sLogged.add(key)) Log.d("门锁密码绕过 " + msg);
     }

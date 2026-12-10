@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Toasts;
 
 import android.content.Intent;
@@ -26,7 +27,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
@@ -362,8 +362,7 @@ public class DeviceEditActivity extends AppCompatActivity {
     /* ---------- 米家三方设备转发映射卡片 ---------- */
 
     private int dp(int v) {
-        return Math.round(android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Ui.dp(this, v);
     }
 
     /** 药丸形胶囊：模块里可点的筛选/开关小按钮都用它，不再出现系统 Spinner 的湖蓝大方块。*/
@@ -1462,7 +1461,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 TextView warn = new TextView(this);
                 warn.setText("⚠ " + p.warning);
                 warn.setTextSize(11f);
-                warn.setTextColor(0xFFB26A00);
+                warn.setTextColor(Ui.WARN_COLOR);
                 warn.setPadding(dp(30), 0, 0, dp(4));
                 wrap.addView(warn);
             }
@@ -1803,13 +1802,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     /** 手机 / 平板 / 手环手表等个人设备不作为转发目标（与采集层同规则）。*/
     private static boolean isPersonalDevice(String did, String model) {
-        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
-        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
-        if (d.startsWith("phone.")) return true;
-        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
-                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
-        for (String p : prefixes) if (m.startsWith(p)) return true;
-        return false;
+        return Devices.isPersonal(did, model);
     }
 
     /** 读真实设备清单（跨家庭累积），解析成 RealRow 列表。*/
@@ -1849,7 +1842,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (catalog == null) {
             try {
                 catalog = DeviceCatalog.load(this);
-            } catch (Throwable t) {
+            } catch (Throwable ignored) {
                 // 目录不可用时仍可绑定，只是没有图片
             }
         }

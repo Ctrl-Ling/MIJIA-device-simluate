@@ -26,8 +26,6 @@ public final class MiioCode {
 
     /** 成功。*/
     public static final int OK = 0;
-    /** 网关已接收（异步执行，结果稍后由属性变化体现）。*/
-    public static final int ACCEPTED = 1;
 
     /** siid / piid / aiid 合法区间：官方是数字 id，不允许负数，也不应该长到越界。*/
     public static boolean validId(int id) {

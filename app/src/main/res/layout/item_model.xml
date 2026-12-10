@@ -7,15 +7,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="4dp"
+    android:layout_margin="@dimen/space_4"
     android:background="@drawable/bg_row_input"
     android:gravity="center_vertical"
     android:minHeight="64dp"
     android:orientation="horizontal"
-    android:paddingLeft="8dp"
-    android:paddingRight="8dp"
-    android:paddingTop="4dp"
-    android:paddingBottom="4dp">
+    android:paddingLeft="@dimen/space_8"
+    android:paddingRight="@dimen/space_8"
+    android:paddingTop="@dimen/space_4"
+    android:paddingBottom="@dimen/space_4">
 
     <ImageView
         android:id="@+id/model_icon"
@@ -30,7 +30,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingLeft="10dp">
+        android:paddingLeft="@dimen/space_10">
 
         <TextView
             android:id="@+id/model_name"
@@ -39,7 +39,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/ink"
-            android:textSize="15sp"
+            android:textSize="@dimen/text_15"
             android:textStyle="bold" />
 
         <TextView
@@ -49,7 +49,7 @@
             android:ellipsize="end"
             android:maxLines="3"
             android:textColor="@color/ink_muted"
-            android:textSize="12sp" />
+            android:textSize="@dimen/text_12" />
     </LinearLayout>
 
     <!-- 行尾三点：菜单和长按整行一致（设备详情 / 新建设备 / 刷新 spec / 删除 spec）-->
@@ -64,6 +64,6 @@
         android:gravity="center"
         android:text="@string/action_more_glyph"
         android:textColor="@color/ink_muted"
-        android:textSize="20sp" />
+        android:textSize="@dimen/text_20" />
 
 </LinearLayout>

@@ -5,13 +5,14 @@
  */
 package com.mijia.devicesim.core;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 整份配置 = 设备清单 + 全局开关。界面和 Hook 层读写的是同一份 JSON，
@@ -123,6 +124,33 @@ public class SimConfig {
     private transient volatile List<SimDevice> sEnabledCache;
     private transient volatile long sEnabledStamp;
 
+    /**
+     * v497：did → SimDevice 的索引缓存。
+     *
+     * <p>{@link #findByDid} 原本是 O(n) 线性扫描，而它是 hook 侧最热的查找之一：
+     * 卡片读/写属性、RPC 本地应答、状态推送、场景条件、语音执行、设备列表判定，
+     * 每台设备每次操作都会调一次。2000 台规模下，一次属性读取要白跑 2000 次字符串比较。
+     *
+     * <p>失效口径与 {@link #enabledDevices()} 共用 {@code enabledStamp()}：设备数或
+     * 保存时间一变就重建（增删设备、导入、恢复都会动它们）；原地改 enabled 不影响
+     * did → 设备 的映射，所以不需要额外失效。
+     */
+    private transient volatile Map<String, SimDevice> sByDid;
+    private transient volatile long sByDidStamp;
+
+    private Map<String, SimDevice> byDidIndex() {
+        long stamp = enabledStamp();
+        Map<String, SimDevice> cached = sByDid;
+        if (cached != null && sByDidStamp == stamp) return cached;
+        Map<String, SimDevice> fresh = new HashMap<>(devices.size() * 2 + 1);
+        for (SimDevice d : devices) {
+            if (d != null && d.did != null) fresh.put(d.did, d);
+        }
+        sByDid = fresh;
+        sByDidStamp = stamp;
+        return fresh;
+    }
+
     public List<SimDevice> enabledDevices() {
         long stamp = enabledStamp();
         List<SimDevice> cached = sEnabledCache;
@@ -142,6 +170,7 @@ public class SimConfig {
     /** 显式失效（配置保存、批量操作、导入等结构化修改后调用）。*/
     public void invalidateEnabledCache() {
         sEnabledCache = null;
+        sByDid = null;
     }
 
     private long enabledStamp() {
@@ -150,8 +179,7 @@ public class SimConfig {
 
     public SimDevice findByDid(String did) {
         if (did == null) return null;
-        for (SimDevice d : devices) if (did.equals(d.did)) return d;
-        return null;
+        return byDidIndex().get(did);
     }
 
     public SimDevice findEnabledByDid(String did) {

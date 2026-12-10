@@ -8,6 +8,7 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 
 import com.mijia.devicesim.bridge.ForwardBridge;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
@@ -19,7 +20,6 @@ import com.mijia.devicesim.core.SimDevice;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.lang.reflect.Method;
 import java.util.Locale;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -99,7 +99,7 @@ public final class SpecOverBleStub {
 
                 String resp = respond(dev, op, payload);
                 if (resp == null) return; // 不认识的请求：放行，保持原生行为
-                if (!invoke(cb, Boolean.TRUE, resp)) {
+                if (!Reflect.invoke(cb, Boolean.TRUE, resp)) {
                     Log.w("BLE spec 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -251,19 +251,6 @@ public final class SpecOverBleStub {
     }
 
     /* ---------- 小工具 ---------- */
-
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, new Object[]{values});
-            return true;
-        } catch (Throwable t) {
-            Log.v("回 spec 回调失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
 
     private static String brief(String s) {
         if (s == null) return "null";

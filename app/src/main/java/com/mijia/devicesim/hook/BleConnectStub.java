@@ -5,19 +5,20 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Mac;
+import com.mijia.devicesim.core.ModuleFlags;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
-import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -196,7 +197,7 @@ public final class BleConnectStub {
                 Object cb = lastArg(param.args);
                 if (cb == null) return;
                 Object body = connectResultMap(param);
-                if (invoke(cb, Boolean.TRUE, body)) {
+                if (Reflect.invoke(cb, Boolean.TRUE, body)) {
                     param.setResult(null);
                     // 连上之后补发服务/特征值发现事件，页面才会走 setNotify（见 LockBleSimStub）
                     LockBleSimStub.onSimConnected(param.thisObject, param.args);
@@ -223,7 +224,7 @@ public final class BleConnectStub {
 
                 Object cb = lastArg(param.args);
                 if (cb == null) return;
-                if (invoke(cb, Integer.valueOf(1))) {
+                if (Reflect.invoke(cb, Integer.valueOf(1))) {
                     param.setResult(null);
                     logOnce(param.method.getName(), simKey(param.args, param.thisObject),
                             "蓝牙直连应答 checkBleConnectedFromNative → 1（已连接）");
@@ -257,14 +258,14 @@ public final class BleConnectStub {
                 if (!isSimCall(args, param.thisObject)) return;
                 Object cb = null;
                 for (Object a : args) {
-                    if (looksCallback(a)) {
+                    if (Reflect.hasInvoke(a)) {
                         cb = a;
                         break;
                     }
                 }
                 if (cb == null) return;
                 // 这个方法语义是「是否已连接」，JS 侧通常按 truthy 判断；回 TRUE 也兼容 int 1。
-                if (invoke(cb, Boolean.TRUE)) {
+                if (Reflect.invoke(cb, Boolean.TRUE)) {
                     param.setResult(null);
                     logOnce(name, simKey(args, param.thisObject),
                             "蓝牙网关连接态应答 " + name + " → 已连接");
@@ -300,7 +301,7 @@ public final class BleConnectStub {
                 boolean boolRet = ret == boolean.class || ret == Boolean.class;
                 Object cbValue = boolRet ? Boolean.TRUE : Integer.valueOf(2);
                 Object cb = args.length > 0 ? args[args.length - 1] : null;
-                if (looksCallback(cb) && invoke(cb, cbValue)) {
+                if (Reflect.hasInvoke(cb) && Reflect.invoke(cb, cbValue)) {
                     param.setResult(null);
                 } else if (ret != void.class) {
                     param.setResult(boolRet ? Boolean.TRUE : Integer.valueOf(2));
@@ -316,17 +317,7 @@ public final class BleConnectStub {
         }
     };
 
-    /** RN 的 Callback 接口：invoke(Object[])。*/
-    private static boolean looksCallback(Object o) {
-        if (o == null) return false;
-        try {
-            o.getClass().getMethod("invoke", Object[].class);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
+    /** RN 的 Callback 接口：Reflect.invoke(Object[])。*/
     /** 把关键蓝牙调用写进 CallLog，诊断导出里能直接看到页面到底有没有发起连接。*/
     /**
      * v401：把 connect 的入参 dump 成可读串（诊断用）。
@@ -408,22 +399,7 @@ public final class BleConnectStub {
 
     /** RN 模块实例 → 绑定设备的 did。*/
     private static String boundDid(Object module) {
-        if (module == null) return null;
-        try {
-            Object stat = XposedHelpers.callMethod(module, "getDevice");
-            return RnSpecHook.didOf(stat);
-        } catch (Throwable ignored) {
-            // 有些版本叫别的名字，逐个尝试
-        }
-        for (String name : new String[]{"getDeviceStat", "getCurrentDevice"}) {
-            try {
-                Object stat = XposedHelpers.callMethod(module, name);
-                String did = RnSpecHook.didOf(stat);
-                if (did != null) return did;
-            } catch (Throwable ignored) {
-            }
-        }
-        return null;
+        return RnSpecHook.boundDid(module);
     }
 
     private static boolean isSimDid(String did) {
@@ -437,25 +413,11 @@ public final class BleConnectStub {
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/
     private static boolean isSimMac(String mac) {
-        String norm = normalizeMac(mac);
-        if (norm.isEmpty()) return false;
-        for (SimDevice d : ConfigRepository.current().devices) {
-            if (d == null || !d.enabled) continue;
-            if (norm.equals(normalizeMac(d.mac))) return true;
-        }
-        return false;
+        return Mac.isSimulated(mac);
     }
 
     private static String normalizeMac(String mac) {
-        if (mac == null) return "";
-        StringBuilder sb = new StringBuilder(mac.length());
-        for (int i = 0; i < mac.length(); i++) {
-            char c = mac.charAt(i);
-            if (c >= '0' && c <= '9') sb.append(c);
-            else if (c >= 'a' && c <= 'f') sb.append(c);
-            else if (c >= 'A' && c <= 'F') sb.append((char) (c + 32));
-        }
-        return sb.toString();
+        return Mac.normalize(mac);
     }
 
     /* ---------- RN 回包 ---------- */
@@ -521,20 +483,7 @@ public final class BleConnectStub {
         }
     }
 
-    /** 按 RN 回调约定 {@code invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, (Object) values);
-            return true;
-        } catch (Throwable t) {
-            Log.w("蓝牙直连应答 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
-    }
-
+    /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/
     private static void logOnce(String api, String key, String msg) {
         String k = api + "|" + (key == null ? "" : normalizeMac(key));
         if (sLogged.add(k)) Log.d(msg + " (" + key + ")");
@@ -543,13 +492,6 @@ public final class BleConnectStub {
     /* ---------- 开关 ---------- */
 
     private static boolean enabled() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method m = sp.getMethod("get", String.class);
-            Object v = m.invoke(null, "persist.mijia.bleconn");
-            return !"0".equals(v);
-        } catch (Throwable t) {
-            return true;
-        }
+        return ModuleFlags.bleConnect();
     }
 }

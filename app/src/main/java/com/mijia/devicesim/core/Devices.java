@@ -26,4 +26,25 @@ public final class Devices {
             return false;
         }
     }
+    /** did 属于手机，或 model 属于手表/手环这类个人穿戴（首页不按家庭设备处理）。*/
+    public static boolean isPersonal(String did, String model) {
+        String d = did == null ? "" : did.toLowerCase(java.util.Locale.ROOT);
+        String m = model == null ? "" : model.toLowerCase(java.util.Locale.ROOT);
+        if (d.startsWith("phone.")) return true;
+        String[] prefixes = {"mphone.", "miwear.", "huami.", "amazfit.",
+                "miband.", "xiaomi.watch.", "xiaomi.band.", "mijia.watch.", "mijia.band."};
+        for (String p : prefixes) if (m.startsWith(p)) return true;
+        return false;
+    }
+
+    /** 严格归属 + 处于启用状态。与 {@link #isOwnDid} 的区别是停用的设备在这里算 false。*/
+    public static boolean isEnabledOwnDid(String did) {
+        if (!Consts.isSimulatedDid(did)) return false;
+        try {
+            return ConfigRepository.current().findEnabledByDid(did) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
 }

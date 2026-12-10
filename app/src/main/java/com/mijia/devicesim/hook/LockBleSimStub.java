@@ -14,6 +14,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.mijia.devicesim.core.Mac;
+import com.mijia.devicesim.core.ModuleFlags;
+import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
@@ -197,7 +200,12 @@ public final class LockBleSimStub {
 
     /** 当前插件页的 RNEventReceiver（mm8 不通时的直接投递目标），字段按类型在 Activity 上找。*/
     private static volatile BroadcastReceiver sRnReceiver;
-    private static volatile Activity sRnReceiverCtx;
+    /**
+     * v502：找 RNEventReceiver 时命中的 Activity 只留弱引用。
+     * 原来直接存 Activity，页面销毁后整棵 View 树还挂在静态字段上，要等下一次
+     * currentRnReceiver() 才被清掉 —— 中间这段时间就是一次真实的 Activity 泄漏。
+     */
+    private static volatile java.lang.ref.WeakReference<Activity> sRnReceiverCtx;
 
     private LockBleSimStub() {
     }
@@ -295,7 +303,7 @@ public final class LockBleSimStub {
                 if (!isSimCall(param.args, param.thisObject)) return;
                 Object cb = lastArg(param.args);
                 if (cb == null) return;
-                if (invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
+                if (Reflect.invoke(cb, Boolean.TRUE, Integer.valueOf(0))) {
                     param.setResult(null);
                     // 参数顺序 (mac, enable, serviceId, charId, cb)：把 charId 打出来。
                     // BleConnectManager 只有在「特征值收齐 > 3 个」后才会对 FF64（OTA notify）
@@ -384,7 +392,7 @@ public final class LockBleSimStub {
                 if (!enabled()) return;
                 if (!isSimCall(param.args, param.thisObject)) return;
                 Object cb = lastArg(param.args);
-                if (cb == null || !invoke(cb, Boolean.TRUE, Boolean.TRUE)) {
+                if (cb == null || !Reflect.invoke(cb, Boolean.TRUE, Boolean.TRUE)) {
                     Log.w("假外设 toggleLock: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -429,7 +437,7 @@ public final class LockBleSimStub {
                 Object cb = lastArg(args);
                 List<String> replies = buildReplies(hex);
 
-                if (cb == null || !invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
+                if (cb == null || !Reflect.invoke(cb, Boolean.TRUE, codeOk(param.method.getDeclaringClass().getClassLoader()))) {
                     Log.w("假外设 write: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -464,7 +472,7 @@ public final class LockBleSimStub {
                 if (cb == null) return;
                 logOnce("wblock:" + cmdOf(hex), simKey(args, param.thisObject),
                         "假外设 writeBlock 入参 mac=" + mac + " hex=" + hex);
-                if (!invoke(cb, Integer.valueOf(0))) {
+                if (!Reflect.invoke(cb, Integer.valueOf(0))) {
                     Log.w("假外设 writeBlock: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -501,7 +509,7 @@ public final class LockBleSimStub {
                 String mac = macArg(param.args);
                 if (mac != null) sLastFrame.put(normalizeMac(mac), payload);
 
-                if (invoke(cb, Boolean.TRUE, payload)) {
+                if (Reflect.invoke(cb, Boolean.TRUE, payload)) {
                     param.setResult(null);
                 }
             } catch (Throwable t) {
@@ -531,7 +539,7 @@ public final class LockBleSimStub {
                 if (cb == null || !path.contains("getsettingv2")) return;
                 if (!params.contains("\"sn\"")) return;
                 if (!BleConnectStub.isSimModule(param.thisObject) && !isSimCall(args, param.thisObject)) return;
-                if (!invoke(cb, Boolean.TRUE, "{\"code\":0,\"result\":{\"settings\":{}}}")) {
+                if (!Reflect.invoke(cb, Boolean.TRUE, "{\"code\":0,\"result\":{\"settings\":{}}}")) {
                     Log.w("假设备 RPC: 回调 invoke 失败，放行原方法");
                     return;
                 }
@@ -1226,7 +1234,8 @@ public final class LockBleSimStub {
 
     /** 顶层 Activity 字段里的 RNEventReceiver（字段名混淆，按类型找）。*/
     private static BroadcastReceiver currentRnReceiver() {
-        Activity cachedCtx = sRnReceiverCtx;
+        java.lang.ref.WeakReference<Activity> ctxRef = sRnReceiverCtx;
+        Activity cachedCtx = ctxRef == null ? null : ctxRef.get();
         if (sRnReceiver != null && cachedCtx != null && !cachedCtx.isFinishing()
                 && !cachedCtx.isDestroyed()) {
             return sRnReceiver;
@@ -1259,7 +1268,7 @@ public final class LockBleSimStub {
                     Object rr = rf.get(a);
                     if (rr instanceof BroadcastReceiver) {
                         sRnReceiver = (BroadcastReceiver) rr;
-                        sRnReceiverCtx = a;
+                        sRnReceiverCtx = new java.lang.ref.WeakReference<Activity>(a);
                         return sRnReceiver;
                     }
                 }
@@ -1481,13 +1490,7 @@ public final class LockBleSimStub {
     }
 
     private static boolean isSimMac(String mac) {
-        String norm = normalizeMac(mac);
-        if (norm.isEmpty()) return false;
-        for (SimDevice d : ConfigRepository.current().devices) {
-            if (d == null || !d.enabled) continue;
-            if (norm.equals(normalizeMac(d.mac))) return true;
-        }
-        return false;
+        return Mac.isSimulated(mac);
     }
 
     private static String boundDid(Object module) {
@@ -1527,34 +1530,13 @@ public final class LockBleSimStub {
     }
 
     private static String normalizeMac(String mac) {
-        if (mac == null) return "";
-        StringBuilder sb = new StringBuilder(mac.length());
-        for (int i = 0; i < mac.length(); i++) {
-            char c = mac.charAt(i);
-            if (c >= '0' && c <= '9') sb.append(c);
-            else if (c >= 'a' && c <= 'f') sb.append(c);
-            else if (c >= 'A' && c <= 'F') sb.append((char) (c + 32));
-        }
-        return sb.toString();
+        return Mac.normalize(mac);
     }
 
     /* ---------- RN 回调 ---------- */
 
     private static Object lastArg(Object[] args) {
         return args == null || args.length == 0 ? null : args[args.length - 1];
-    }
-
-    private static boolean invoke(Object callback, Object... values) {
-        if (callback == null) return false;
-        try {
-            Method m = callback.getClass().getMethod("invoke", Object[].class);
-            m.setAccessible(true);
-            m.invoke(callback, (Object) values);
-            return true;
-        } catch (Throwable t) {
-            Log.w("假外设 invoke 失败: " + HookUtil.shortMsg(t));
-            return false;
-        }
     }
 
     private static void logOnce(String api, String key, String msg) {
@@ -1565,13 +1547,6 @@ public final class LockBleSimStub {
     /* ---------- 开关 ---------- */
 
     private static boolean enabled() {
-        try {
-            Class<?> sp = Class.forName("android.os.SystemProperties");
-            Method m = sp.getMethod("get", String.class);
-            Object v = m.invoke(null, "persist.mijia.lockble");
-            return !"0".equals(v);
-        } catch (Throwable t) {
-            return true;
-        }
+        return ModuleFlags.lockBle();
     }
 }

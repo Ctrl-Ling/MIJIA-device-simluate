@@ -265,12 +265,6 @@
     <string name="action_close">关闭</string>
     <string name="msg_copied_field">已复制 %1$s</string>
     <string name="status_arrow_closed">▸</string>
-    <string name="label_model_library_entry">设备库</string>
-    <string name="glyph_chevron">›</string>
     <string name="status_arrow_open">▾</string>
-    <string name="glyph_arrow_up">▴</string>
-    <string name="glyph_arrow_down">▾</string>
-    <string name="action_expand_top">展开顶部区域</string>
-    <string name="action_collapse_top">收起顶部区域</string>
 
 </resources>

@@ -58,12 +58,12 @@
                 android:id="@+id/tab_label_devices"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
                 android:text="模拟设备"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -91,12 +91,12 @@
                 android:id="@+id/tab_label_library"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
                 android:text="设备库"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -124,12 +124,12 @@
                 android:id="@+id/tab_label_voice"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
                 android:text="语音指令表"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
 
         <LinearLayout
@@ -157,12 +157,12 @@
                 android:id="@+id/tab_label_more"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/space_2"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
                 android:text="更多"
                 android:textColor="@color/tab_item_color"
-                android:textSize="10sp" />
+                android:textSize="@dimen/text_tab" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

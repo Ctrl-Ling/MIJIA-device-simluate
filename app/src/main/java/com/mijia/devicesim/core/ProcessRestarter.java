@@ -10,7 +10,7 @@ package com.mijia.devicesim.core;
  *
  * <p>LSPosed 改了作用域、或刚装完新版本后，宿主必须完全退出再进才会重新注入。
  * 以往只能在 LSPosed 里手动「强制停止」再开，这里把它做成一键：
- * 只做 {@code am force-stop} 干掉小爱的四个可能进程 + 米家。
+ * 只做 {@code am force-stop} 干掉作用域里的全部宿主（米家、小爱各可能包名、万能遥控）。
  *
  * <p><b>刻意不自动拉起应用</b>：用户不需要重启完被弹出米家/小爱界面。
  * 下次用户自己打开它们时才加载新 Hook，效果一样且不打扰。
@@ -67,22 +67,6 @@ public final class ProcessRestarter {
      */
     public static Result restartAll() {
         return restart(allPackages(), true);
-    }
-
-    /**
-     * 只重启小爱那一路：语音接管相关配置改完后单独用它，
-     * 不连带停米家（米家一停，正在摆弄的界面就得重开）。
-     */
-    public static Result restartVoice() {
-        return restart(Consts.VOICE_PACKAGES, false);
-    }
-
-    /**
-     * 只重启米家：设备清单 / 注入相关配置改完后用它。
-     * 顺手写「待重采」标记，米家下次起来会重扫真设备清单。
-     */
-    public static Result restartMijia() {
-        return restart(new String[]{Consts.TARGET_PACKAGE}, true);
     }
 
     /**

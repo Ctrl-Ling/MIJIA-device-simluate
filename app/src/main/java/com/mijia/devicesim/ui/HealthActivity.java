@@ -24,15 +24,12 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
-import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -43,7 +40,6 @@ import androidx.core.content.ContextCompat;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
-import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
@@ -644,13 +640,7 @@ public class HealthActivity extends AppCompatActivity {
     }
 
     private TextView text(String s, int sp, boolean bold, int color) {
-        TextView tv = new TextView(this);
-        tv.setText(s);
-        tv.setTextSize(sp);
-        tv.setTextColor(color);
-        tv.getPaint().setFakeBoldText(bold);
-        tv.setGravity(Gravity.START);
-        return tv;
+        return Ui.text(this, s, sp, bold, color);
     }
 
     private Button button(String s) {
@@ -671,7 +661,7 @@ public class HealthActivity extends AppCompatActivity {
     }
 
     private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+        return Ui.dp(this, v);
     }
 
     private void toast(String s) {

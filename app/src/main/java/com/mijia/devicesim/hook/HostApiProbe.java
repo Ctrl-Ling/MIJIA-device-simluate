@@ -5,18 +5,18 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.core.Reflect;
+
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -59,17 +59,7 @@ public final class HostApiProbe {
     private static void hookAll(Class<?> top, String label) {
         int n = 0;
         for (Class<?> c = top; c != null && c != Object.class; c = c.getSuperclass()) {
-            if (c.getName().startsWith("de.robv")) break;
-            Method[] methods;
-            try {
-                methods = c.getDeclaredMethods();
-            } catch (Throwable t) {
-                break;
-            }
-            for (Method m : methods) {
-                if (!Modifier.isPublic(m.getModifiers())) continue;
-                if (Modifier.isAbstract(m.getModifiers())) continue;
-                if (m.isSynthetic()) continue;
+            if (c.getName().startsWith("de.robv")) break;            for (Method m : Reflect.hookable(c)) {
                 String name = m.getName();
                 if ("equals".equals(name) || "hashCode".equals(name) || "toString".equals(name)
                         || "getClass".equals(name) || "notify".equals(name) || "wait".equals(name)) continue;

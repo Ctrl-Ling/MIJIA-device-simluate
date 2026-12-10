@@ -11,10 +11,8 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceStateStore;
-import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
-import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
@@ -24,6 +22,7 @@ import java.util.List;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import com.mijia.devicesim.logic.Values;
 
 /**
  * 控制面板可交互（plan Phase 4 的核心）。
@@ -445,8 +444,6 @@ public final class SpecPanelHook {
     }
 
     private static String brief(Object v) {
-        if (v == null) return "null";
-        String s = String.valueOf(v);
-        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+        return Values.brief(v);
     }
 }

@@ -6,8 +6,8 @@
 package com.mijia.devicesim.bridge;
 
 import android.content.Context;
+import android.annotation.SuppressLint;
 import android.database.ContentObserver;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -40,6 +40,7 @@ public final class VoiceCmdExecutor {
     private static final String ROOT_FILE = "voicecmd.json";
     private static volatile boolean sObserving;
     private static volatile long sLastSeq;
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
 
     private VoiceCmdExecutor() {

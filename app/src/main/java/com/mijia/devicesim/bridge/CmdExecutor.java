@@ -6,6 +6,7 @@
 package com.mijia.devicesim.bridge;
 
 import android.content.Context;
+import android.annotation.SuppressLint;
 import android.database.ContentObserver;
 import android.os.Handler;
 import android.os.Looper;
@@ -47,6 +48,7 @@ public final class CmdExecutor {
     private static final Object LOCK = new Object();
     private static volatile boolean sObserving;
     private static volatile long sLastSeq;
+    @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
 
     private CmdExecutor() {
@@ -114,9 +116,9 @@ public final class CmdExecutor {
         }
 
         String did = cmd.optString("did", "").trim();
-        String op = cmd.optString("op", "set").trim().toLowerCase();
+        String op = cmd.optString("op", "set").trim().toLowerCase(java.util.Locale.ROOT);
         String key = cmd.optString("key", "").trim();
-        String mode = cmd.optString("mode", "local").trim().toLowerCase();
+        String mode = cmd.optString("mode", "local").trim().toLowerCase(java.util.Locale.ROOT);
 
         JSONObject ack = new JSONObject();
         try {
