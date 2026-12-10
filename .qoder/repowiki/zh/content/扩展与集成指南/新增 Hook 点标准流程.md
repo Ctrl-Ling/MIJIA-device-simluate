@@ -649,3 +649,26 @@ Hook 点的可见性通常由 `GlobalSwitches` 的统一弹窗承载；`UiBacken
 按这份模板落地，可以在米家任何一次升级后，仅凭 `HookReport` 的 detail 与 `describe(clazz)` 输出，快速知道是改了类名、加了参数、换了方法名，还是类根本还没加载。
 
 [本节为总结，不直接分析具体源码文件]
+
+## v510 修订：v502–v510 的增补（2026-12-10 手工补写）
+
+> 本节由维护者手工补写，不是 Qoder 自动导出内容。导出基准为 `ba9275b`（v499），此处按 v510 代码现状补齐 v502–v510 的缺口。引用行号以提交 `459fcac` 为准。
+
+v508 起，回调反射不再各写一份。挂新 hook 时按这个顺序：
+
+1. **找挂点**：仍按形状指纹（`HookRegistry` / `HookScout` / `HookSniper`）定位，不写死混淆名。
+2. **判回调**：`boolean ok = Reflect.hasInvoke(callback);`（[Reflect.java:22](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L22)）
+3. **执行回调**：`Reflect.invoke(callback, args...)`，返回 true / false；异常在内部吞掉，按「未接住」处理即可（[Reflect.java:37](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L37)）。
+4. **枚举可挂方法**：`Method[] ms = Reflect.hookable(SomeClass.class);` 已过滤 static / synthetic / bridge，直接遍历挂（[Reflect.java:55](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L55)）。
+
+它替代掉的旧样板是 8 行 `getMethod("invoke") → setAccessible(true) → invoke(...)` + try/catch，一个 hook 点一份、一共 9 份。
+
+两条 v509 的收尾约定同样适用于新页面：
+
+- 注册在 Activity / 页面里的延迟任务，在 `onDestroy` 里 `removeCallbacksAndMessages(null)` 取消；一次性 lambda 不能只靠「下次进来重置」兜底。
+- 列表整体换数据用 `notifyDataSetChanged()`，只有选择态变化用 `notifyItemRangeChanged(0, adapter.getItemCount())`，避免整表重绘。
+
+**v510 增补来源**
+- [Reflect.java:22](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L22)
+- [Reflect.java:37](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L37)
+- [Reflect.java:55](file://app/src/main/java/com/mijia/devicesim/core/Reflect.java#L55)

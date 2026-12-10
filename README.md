@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——读数、开关、动作、扫描卡片、自动化能力全部由本地状态机和本地登记表应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了六块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**红外抓码 → service call 命令**（hook 系统发射接口取真实波形）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v509**（`1.26.12092316-v509-release`）。
+本 fork 在原版基础上加了六块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**红外抓码 → service call 命令**（hook 系统发射接口取真实波形）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v519**（`1.26.12101526-v519-release`）。
 
 实测环境：小米手机（HyperOS / Android 17）+ 米家 **11.11.501**（此前 11.10.623、11.9.705 也验证过）。模块本身支持 Android 9.0（API 28）及以上。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -85,7 +85,9 @@
 **6. HA 双向桥接（本 fork 新增）**
 
 - 假设备 ↔ Home Assistant 实体**双向同步**：米家面板点开关 → HA 真实设备动作；HA 改实体状态 → 米家面板约 1.5 秒刷新。
-- 连接配置和实体映射全在 App 内点选填写：编辑页 → **HA 映射设置 → 从 HA 选实体**：先选米家可写属性（中文名 + `siid:piid`），再搜选 HA 实体，按属性格式自动生成 `entity` 与 `turn_on/off`、`set_temperature` 等服务名，同一属性的旧条目自动替换；也可以长按设备 → **HA 映射** → 添加一条或多条规则，每条规则填 `prop`（属性 `siid:piid`）、`entity`（HA 实体），按需填 `attr` / `on`/`off` / `numService`+`numAttr` / `actionService`+`actionPayload` / `enumMap` 等；多条规则统一存成设备 `extra.haMap` 数组。配置走 ContentProvider 通道热重载，不用 adb / root / push 文件。字段全表见 [`HA_BRIDGE.md`](HA_BRIDGE.md) 第 3 节，可直接导入的样例见 `sim_devices_example.json`。
+- 连接配置和实体映射全在 App 内点选填写：编辑页 → **HA 映射设置**，三个入口——**整机自动识别**（按型号 spec 一次配齐电源/模式/档位/风速/浓度/童锁）、**从 HA 选实体**（先选米家属性，再搜 HA 实体，自动生成 `entity` 与服务名）、**编辑当前配置**（把已有 haMap 反向展开，逐条改）。多条规则统一存成设备 `extra.haMap` 数组，配置走 ContentProvider 热重载，不用 adb / root / push 文件。
+- **配完还能改，不必重来**：确认弹窗里档位逐档手选（HA 4 档 ↔ 米家 3 档默认等距挑 1/3/4，可改）；每条规则可**改挂实体**（开关类换 `switch`/`input_boolean`/`fan`/`light`/`climate`，只读数值换 `sensor`/`number`/`input_number` 或 `climate`/`weather` 的数值属性），弹窗带类型筛选与搜索；只读数值按量纲自动换算（µg/m³ ↔ mg/m³ 等），也能手填倍数。首次识别与再次编辑给同一套候选和文案。
+- 映射弹窗不做重复等待：实体清单 20 秒内直接复用、进编辑页时已预取，整机识别的配对计算在后台线程跑。字段全表见 [`HA_BRIDGE.md`](HA_BRIDGE.md) 第 3 节，样例见 `sim_devices_example.json`。
 - 「测试连接」先用输入框当前值验证，不必先保存：绿字=通、401=令牌错、404=地址不是 HA、连不上=网络/未连 Tailscale。
 - 下发按 180ms 合并去抖，连续拖动滑条不会把 HA 打爆。详见 [`HA_BRIDGE.md`](HA_BRIDGE.md)。
 
@@ -173,8 +175,10 @@
 1. 在 HA 生成长期访问令牌：HA → 个人资料 → 安全 → 长期访问令牌。
 2. 模块 → 更多 → **HA 连接设置**：填 `http://IP:8123`、令牌、轮询间隔（默认 1500ms，最小 500ms）；先点 **测试连接**（用输入框当前值）。
 3. 验证通过再保存，配置经 ContentProvider 让米家进程当场热重载。
-4. 设备编辑页 → **多实体映射**（`haMap`）：逐项填实体 ID、属性、开/关值、数值服务、动作服务与参数。
-5. 验收：米家面板点开关 → HA 实体变化；HA 改状态 → 面板约 1.5s 内刷新；实时调试里出现 HA 行且 `out=200`。
+4. 编辑页 → **HA 映射设置** → **整机自动识别**：一次按型号 spec 生成整套 `haMap`，与手工条目合并（同名属性以本次为准）。
+5. 生成后逐条核对：档位逐档选、对不上的档标黄字；某条实体选错就点 **改挂实体** 换一个（带类型筛选 + 搜索），数值类按单位自动换算，也能手填倍数。
+6. 以后要调整，点 **编辑当前配置**：已有 haMap 反向展开成同一张确认表，改完只覆盖同名属性。
+7. 验收：米家面板点开关 → HA 实体变化；HA 改状态 → 面板约 1.5s 内刷新；实时调试里出现 HA 行且 `out=200`。
 
 字段全表与示例见 [`HA_BRIDGE.md`](HA_BRIDGE.md)。
 
@@ -245,7 +249,17 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 内容 |
 |---|---|
-| v509 | 跨类重复方法收口：10 组同名同体辅助函数（MAC 归一、asBool、brief、hasMethod、TextView 工厂、归属判定、boundDid、SystemProperties、静默关闭）合并到 core/Mac、core/ModuleFlags、core/Quiet、logic/Values；补 ValuesTest 9 例 |；另修休眠期延迟任务、选择态改范围刷新、补 MiotSpecTest 14 例
+| v519 | 映射弹窗提速：HA 实体清单进程内缓存（20 秒秒开、2 分钟内先给旧结果再后台刷新）+ 编辑页/映射弹窗预取；整机识别打分挪到后台线程；kindOf 与 nameScore 文案索引按属性缓存，热路径 190ms→80ms；全量 234 例 0 失败 |
+| v518 | 改挂候选补控制类（switch / input_boolean / fan / light / climate），只读数值可换到 climate / weather 的数值属性；改写挂自动换服务名与属性；首次识别与「编辑当前配置」统一候选和文案（开关规则不再被 read 标记误判成只读）；补 AutoMapV518Test 3 例，全量 234 例 0 失败 |
+| v517 | 改挂实体弹窗加「类型筛选 + 关键词搜索」：按 sensor/number/input_number 分档、边输边筛 id 与名称，列表两行显示（名称+当前值+单位 / 实体 ID）、当前生效项带 ✔，最多先列 60 条；补 AutoMapV517Test 4 例，全量 231 例 0 失败 |
+| v516 | 数值/开关类映射支持「改挂实体」：只读数值可从任意 sensor/number 另选一条（按单位、名称排序），选完按新单位重算倍数；下发类规则限定同域换，避免服务名串味；补 AutoMapV516Test 4 例，全量 227 例 0 失败 |
+| v515 | haMap 弹窗新增「编辑当前配置」：把已生效的 haMap 反向展开成同一个确认弹窗（enumMap/caseMap 还原成逐档当前值、只读数值沿用 numScale、布尔直挂 enumMap 原样保留），改完只覆盖同名属性；补 AutoMapV515Test 4 例，全量 223 例 0 失败 |
+| v514 | 档位逐档手选：HA 档数多于米家时先按等距挑（米家 3 档 → 1/3/4 档）、再逐档改选，自动配齐的档位也常显下拉；只读数值规则按单位自动换算（µg/m³↔mg/m³、Pa↔kPa、L/min↔ml/min），并给出「米家 = HA ÷ 倍数」手填框；补 AutoMapV514Test 4 例，全量 219 例 0 失败 |
+| v512 | 按值分发扩域：caseMap 从「净化器模式 → select」扩到空调 hvac_mode、风扇预设、加湿器模式、热水器 operation_mode、音源 source（input_select 同等支持），值还能落到第二个下拉框；反向回写按属性取 preset_mode/mode/operation_mode 判断当前 case；空调/风扇/灯/播放器一个实体可承载最多 6 条规则（其余域仍 1 条）；加湿器/热水器/播放器补模式提案；预筛补 switch/input_boolean；补 AutoMapV512Test 8 例，全量 207 例 0 失败 |
+| v513 | 确认映射弹窗：HA 模式/风速显示中文；每档可改挂同义开关或其它下拉（保存自动拼 caseMap）；档位错位按顺序纠正；对不上的米家值逐档标出中文名待选 |
+| v511 | 自动映射增强：模式属性可跨实体分发（caseMap，米家「自动/最爱」↔ HA「智能/母婴」+ 睡眠开关）、同义词表、number 档位按 HA 区间均分（空调风扇同一套配对思路）、只读数值传感器按名字配对并带单位换算、故障/调试/型号类系统属性统一排除、兜底配对加类型闸门（湿度不再被写成 number、屏亮度不再被写成二值传感器）、报警位并写 off/false 与 on/true；补 AutoMapV511Test 8 例，全量 199 例 0 失败 |
+| v510 | 自动映射六处补齐：整机识别改成按属性合并（不再覆盖手工规则）、没认出的属性附候选实体、预筛补 input_boolean/number/select、开关按实体名落位（童锁不再当电源）、无 device_class 的 binary_sensor 可配、档位比百分比值多时生成阶段即并档避免跳档；补 AutoMapV510Test 11 例 |
+| v509 | 跨类重复方法收口：10 组同名同体辅助函数（MAC 归一、asBool、brief、hasMethod、TextView 工厂、归属判定、boundDid、SystemProperties、静默关闭）合并到 core/Mac、core/ModuleFlags、core/Quiet、logic/Values；补 ValuesTest 9 例；另修休眠期延迟任务、选择态改范围刷新、补 MiotSpecTest 14 例
 | v508 | 重复代码整合：core/Reflect（回调反射样板 9 份收成 1）、ui/Ui.dp（换算 8 份收成 1）、提示色与流水键常量化；再删 10 个孤立常量 |
 | v507 | 死代码清理：孤立方法 syncHaNow、4 类死资源、53 条未使用 import；lint UnusedResources 归零 |
 | v506 | 移除实验性的「状态上报 HA」（会造重复实体、未映射属性是假数据）；保留功率/耗电量映射修复 |

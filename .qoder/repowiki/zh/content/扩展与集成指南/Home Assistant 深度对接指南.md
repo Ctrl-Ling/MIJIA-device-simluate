@@ -680,3 +680,51 @@ HA 桥接的设计目标是让「假设备 ↔ HA」在有限范围内双向可�
 3. **回写层**：`read:false`、`attr` 写错或本轮还没轮训到，是「HA 变了面板不动」最常见的三种原因。
 
 完成配置后的最小验收是：面板开关能影响 HA，HA 状态能在几个轮询周期内反映到面板；滑动亮度按 scale/offset 换算正确；断网时不会出现卡死米家。
+
+## v510 修订：v502–v510 的增补（2026-12-10 手工补写）
+
+> 本节由维护者手工补写，不是 Qoder 自动导出内容。导出基准为 `ba9275b`（v499），此处按 v510 代码现状补齐 v502–v510 的缺口。引用行号以提交 `459fcac` 为准。
+
+两个入口的分工没变，但 v510 起行为有两处变化：
+
+| 入口 | 位置 | v510 变化 |
+| --- | --- | --- |
+| 整机自动识别（一台设备一次配完） | [DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840) | 结果与现有 `haMap` **合并**：本次生成覆盖同名 `prop`，其余旧条目保留，弹窗提示「保留原有 N 条手工规则（同名属性以本次为准）」 |
+| 从 HA 选实体（单条反向映射） | [DeviceEditActivity.java:953](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L953) / [DeviceEditActivity.java:1353](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L1353) | 开关实体按名字落位（童锁 → 童锁属性，不再抢总电源）；没有 device_class 的 binary_sensor 也能生成只读规则 |
+
+建议的操作顺序：
+
+1. 先跑「整机自动识别」，读提示里「没认出的属性」——现在每条后面带 `候选：实体(分数)`，分数 ≥10 就是算法认为够得上匹配线的实体，照着补一条最快。
+2. 逐值要核对的（风速档位、模式枚举、门锁状态）走「从 HA 选实体」单条确认；`待确认` 的默认不勾选。
+3. 风速这类「米家 9 档 / HA 只有 6 个百分比值」的，v510 生成时就并档并把被并的档标「忽略」；面板真能选到被并的档，就把下拉改回原档位再重算一次，两处 `refitPercent` 会给出同样结论。
+
+`haMap` 的字段口径没变：`prop` / `entity` / `attr` / `on` / `off` / `numService` / `numAttr` / `enumMap` / `numScale` / `numOffset` / `read`，字段语义见本页前面各节的表。
+
+**v510 增补来源**
+- [DeviceEditActivity.java:840](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java#L840)
+- [HaAutoMapper.java:2277](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2277)
+- [HaAutoMapper.java:2014](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L2014)
+- [HaAutoMapper.java:1167](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java#L1167)
+
+## v519 修订：v511–v519 的增补（2026-12-10 手工补写）
+
+> 与前一处「v510 修订」相同，本节为手工补写。引用文件以 v519（`c586cf2` + v519 文档提交）为准。
+
+这一段补齐 v511–v519 对「映射可配置性」的改动，字段口径未变：
+
+| 能力 | 版本 | 行为 |
+| --- | --- | --- |
+| 模式跨实体分发 | v511–v513 | `caseMap` 从一个米家值落到多个 HA 实体（select 选项 + 互斥 switch），覆盖 climate `hvac_mode`、fan `preset_mode`、humidifier `mode`、water_heater `operation_mode`、media_player `source`；一个实体最多承载 6 条规则 |
+| 档位逐档手选 | v514 | HA 档数多于米家时按等距挑（3 档 ↔ 4 档 → 1/3/4），确认行常显下拉；只读数值按量纲自动换算（µg/m³↔mg/m³=1000、Pa↔kPa=0.001、L/min↔ml/min=0.001），可手填倍数 |
+| 编辑当前配置 | v515 | `planFromHaMap` 把 `extra.haMap` 反向展开成同一张确认表（`enumMap`/`caseMap` 还原为逐档、只读数值沿用 `numScale`），写入只覆盖同名 `prop` |
+| 改挂实体 | v516–v518 | 开关类候选 `switch`/`input_boolean`/`fan`/`light`/`climate`（选中后 `on`/`off` 换新域）；只读数值候选 `sensor`/`number`/`input_number` 及带数值属性的 `climate`/`weather`（`numericAttrOf` 取 `current_temperature`、`current_humidity`）；下发型数值仅同域换 |
+| 候选可筛可搜 | v517 | 改挂弹窗按候选实际存在的 domain 生成类型 chip，支持关键词过滤、匹配计数、当前生效项标记 |
+| 两套入口口径统一 | v518 | `readOnly` 改为「没有任何下发服务」，旧配置的 `read:true` 不再把带 `on`/`off` 的规则降级成只读；编辑态复用首次识别的标题与说明 |
+| 弹窗提速 | v519 | 实体清单进程内缓存（20 秒秒开、2 分钟内先给旧清单再后台刷新），编辑页与映射弹窗预取；整机识别打分移到后台线程，`kindOf` 与名称索引按属性缓存 |
+
+对应实现：`HaAutoMapper.repointCandidates` / `filterRepoints` / `numericAttrOf` / `planFromHaMap`、`DeviceEditActivity.showRepointPicker` / `applyRepoint`、`HaBridge.prefetchEntities`。
+
+**v519 增补来源**
+- [HaAutoMapper.java](file://app/src/main/java/com/mijia/devicesim/bridge/HaAutoMapper.java)
+- [DeviceEditActivity.java](file://app/src/main/java/com/mijia/devicesim/ui/DeviceEditActivity.java)
+- [HaBridge.java](file://app/src/main/java/com/mijia/devicesim/bridge/HaBridge.java)

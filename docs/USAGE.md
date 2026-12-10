@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-08 09:20:00 +08:00
+  Last Modified At: 2026-12-10 15:40:00 +08:00
 -->
 
 # 使用说明
@@ -79,6 +79,9 @@
 | 保存了但首页没变化 | 首页列表是缓存的。下拉刷新或退出重进米家。 |
 | 面板打开是空白 | 该型号米家本地没有 spec。先在型号库里「在线刷新该 spec」，或换个内置型号。 |
 | 面板读数不动 | 见下一节「propInfo 形状」。 |
+| 档位对不上（米家 3 档 / HA 4 档） | HA 档更多时默认等距挑（1/3/4 档），确认弹窗里可逐档改选。 |
+| 甲醛 / PM2.5 显示不出数字 | 公开 spec 里没有甲醛属性，自动映射配不上。确认弹窗 →「改挂实体」换到对应 sensor，再填换算倍数（mg/m³ ↔ µg/m³ = 1000）。 |
+| 映射弹窗打开慢一拍 | 实体清单有 20 秒缓存、进编辑页时已预取；只有进程刚起或隔了很久的第一次要等 HA 响应。 |
 | 假设备过一会儿自己消失 | 云同步把名单覆盖了。确认「更多开关 → 云同步隔离」是开的。 |
 | 界面保存失败提示 | Provider 不可达 → 模块被 LSPosed 禁用或没装完整。 |
 | 冷启动米家后什么都没有 | MIUI 自启动管控拦住米家拉起模块进程。先打开一次模块界面再进米家，或到安全中心给本模块放开自启动；详见第七节。 |
@@ -179,7 +182,7 @@ adb shell content call --uri content://com.mijia.devicesim.provider/config --met
 
 本 fork 在原版之上新增的能力，配置入口与细节文档如下：
 
-- **HA 双向桥接**：App 右上角菜单「HA 连接设置」填地址与令牌；设备长按 →「HA 映射」编辑 `extra.haMap` 数组。字段表见仓库根目录 [`HA_BRIDGE.md`](../HA_BRIDGE.md)，协议与映射细节见 [`skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md`](../skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md)。
+- **HA 双向桥接**：菜单「HA 连接设置」填地址与令牌；设备编辑页 →「HA 映射设置」配置 `extra.haMap`。字段表见仓库根目录 [`HA_BRIDGE.md`](../HA_BRIDGE.md)，协议与映射细节见 [`skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md`](../skill/mijia-sim-ha-bridge/references/ha-bridge-mapping.md)。配法见下面「HA 映射四步」。
 - **真设备转发**：把模拟设备的读写转发到同账号真实设备，配置见 [`skill/mijia-sim-ha-bridge/references/real-device-forward.md`](../skill/mijia-sim-ha-bridge/references/real-device-forward.md)。
 - **门锁 BLE 模拟**：虚拟 BLE 外设应答层与密码/指纹帧处理，代码在 `hook/` 下 `Lock*` / `Ble*` 类。
 - **小爱语音口令表**：App「语音指令表」页 → 生成语音指令表，口令匹配规则见 `voice/` 与 `docs/VOICE_NLU_RESEARCH.md`。
@@ -191,6 +194,13 @@ adb shell content call --uri content://com.mijia.devicesim.provider/config --met
 - **设备库更新**：设备库右上角「从仓库更新设备库」，按数据时间戳判断是否有新版；离线时继续用 APK 内置目录；「设备库更新源」可换成自己的镜像（保存前会先验一次地址），「恢复内置目录」随时退回；状态行会标注当前目录来自内置/米家同步/仓库。启动后还会静默比一次时间戳，有新版本会在首页入口提示「新 N 天」（菜单里可关）。
 - **配置回滚**：首页菜单「恢复上一版配置」保留最近 3 版（每次保存前留一份，旧的往后挪，第 4 份丢掉），弹窗里按时间列出来自己挑；恢复前当前这版也会被存成新的一版，所以恢复本身也能再撤回来。老的单文件备份（`devices.bak.json`）仍然认。
 - **小爱延时语音任务**：如「半小时后关闭主卧空调」，走 Provider + ContentObserver 队列，代码在 `bridge/DelayedVoiceRunner.java` 与 `voice/DelayedVoiceTasks.java`。
+
+### HA 映射四步
+
+1. **整机自动识别**：按型号 spec 一次配齐电源 / 模式 / 档位 / 风速 / 浓度 / 童锁，结果合并进现有 haMap（同名属性以本次为准，其它条目保留）。
+2. **逐条核对**：确认弹窗里逐档选。HA 档数多于米家时先按等距挑（3 档 → 1/3/4 档），对不上的档位标黄字提示，改完即生效。
+3. **改挂实体**：每条规则都能换 HA 实体——开关类可换 `switch` / `input_boolean` / `fan` / `light` / `climate`；只读数值可换 `sensor` / `number` / `input_number`，也能换 `climate` / `weather` 的数值属性（自动取 `current_temperature`、`current_humidity`）。弹窗带类型筛选和关键词搜索。
+4. **编辑当前配置**：配完再改不必重来，点「编辑当前配置」把已有 haMap 反向展开成同一张确认表，改档位、改挂、填单位换算（只读数值默认按 µg/m³↔mg/m³ 这类量纲换算，也能手填倍数），写入只覆盖同名属性。
 
 ## 十、不做什么
 

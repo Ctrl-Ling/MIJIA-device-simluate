@@ -696,6 +696,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         b.fwdMapContainer.setVisibility(fwdOn && fwdMapField != null ? View.VISIBLE : View.GONE);
         if (haBody != null) haBody.setVisibility(haOn ? View.VISIBLE : View.GONE);
 
+        if (haOn) prefetchHaEntities();
         if (haMapSummary != null) {
             String raw = HaBridge.haMapOf(dev);
             int n = 0;
@@ -719,6 +720,8 @@ public class DeviceEditActivity extends AppCompatActivity {
      * 弹窗打开时不抢焦点、不弹键盘（原来 JSON 一露出来就被键盘顶掉大半屏）。
      */
     private void showHaMapDialog() {
+        // 弹窗里三个按钮都要这份实体清单，进来的瞬间先在后台拉好
+        prefetchHaEntities();
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(18), dp(8), dp(18), dp(4));
@@ -748,6 +751,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         autoLp.bottomMargin = dp(10);
         wrap.addView(auto, autoLp);
 
+        // v515：配置写好以后想改某一档（米家 3 档 ↔ HA 4 档）或某个换算倍数时，
+        // 以前只能整段删掉重配；这里按现有 haMap 摊开成同一个确认弹窗，逐条改。
+        Button edit = pillButton("编辑当前配置（逐条调整现有 haMap）");
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        editLp.bottomMargin = dp(10);
+        wrap.addView(edit, editLp);
+
         TextView label = new TextView(this);
         label.setText("映射内容（可直接编辑）");
         label.setTextSize(11f);
@@ -774,6 +785,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         pick.setOnClickListener(v -> startEntityPicker(field));
         auto.setOnClickListener(v -> startAutoMap(field));
+        edit.setOnClickListener(v -> startEditCurrentMap(field));
 
         ScrollView sv = new ScrollView(this);
         sv.addView(wrap);
@@ -857,24 +869,128 @@ public class DeviceEditActivity extends AppCompatActivity {
                 showHaFetchError(field, spec, url, token, error);
                 return;
             }
-            HaAutoMapper.DevicePlan plan = HaAutoMapper.proposeDevice(spec, list);
-            if (plan.count == 0) {
-                toast("没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词");
-                return;
-            }
-            field.setText(plan.json);
-            field.clearFocus();
-            StringBuilder sb = new StringBuilder("已自动生成 " + plan.count + " 条映射，核对后点保存");
-            if (!plan.notes.isEmpty()) {
-                sb.append("\n\n没认出的属性（可手动补）：\n");
-                for (String n : plan.notes) sb.append("· ").append(n).append('\n');
-            }
+            // v519：500 个实体 × 几十个属性要在主线程跑两百毫秒，按钮点下去会「卡一下」才弹窗。
+            // 打分挪到后台，算完再回主线程写 JSON / 弹摘要。
+            final java.util.List<HaEntity> entities = list;
+            MAP_POOL.execute(() -> {
+                HaAutoMapper.DevicePlan computed;
+                try {
+                    computed = HaAutoMapper.proposeDevice(spec, entities);
+                } catch (Throwable t) {
+                    computed = null;
+                }
+                final HaAutoMapper.DevicePlan plan = computed;
+                runOnUiThread(() -> showAutoMapResult(field, plan));
+            });
+        });
+    }
+
+    /** 后台算映射用的单线程池，避免和主线程抢（识别一次几百毫秒）。*/
+    private static final java.util.concurrent.ExecutorService MAP_POOL =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    /** 把 HA 实体清单提前塞进缓存：用户点「整机识别 / 选实体 / 编辑配置」时直接命中。*/
+    private void prefetchHaEntities() {
+        SimConfig cfg = UiBackend.config();
+        if (cfg == null || !cfg.haEnabled) return;
+        String url = cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty()) return;
+        HaBridge.prefetchEntities(url, token);
+    }
+
+    /** 整机识别结果：合并进现有 haMap，弹「生成了几条 / 哪些没认出来」。*/
+    private void showAutoMapResult(final EditText field, final HaAutoMapper.DevicePlan plan) {
+        if (isFinishing() || plan == null) {
+            if (plan == null) toast("自动识别出错，换用「从 HA 选实体」逐条配");
+            return;
+        }
+        if (plan.count == 0) {
+            String tip = "没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词";
+            if (!plan.notes.isEmpty()) tip += "\n\n没认出的属性：\n· " + plan.notes.get(0);
+            toast(tip);
+            return;
+        }
+        // v510：整机识别改成合并 —— 以前直接 setText 会把手工调好的规则整段冲掉
+        HaAutoMapper.MergeResult mr = HaAutoMapper.mergeJson(field.getText().toString(), plan.json);
+        field.setText(mr.json);
+        field.clearFocus();
+        StringBuilder sb = new StringBuilder("已自动生成 " + plan.count + " 条映射");
+        if (mr.kept > 0) {
+            sb.append("，保留原有 ").append(mr.kept).append(" 条手工规则（同名属性以本次为准）");
+        }
+        sb.append("，核对后点保存");
+        if (!plan.notes.isEmpty()) {
+            sb.append("\n\n没认出的属性（可手动补）：\n");
+            for (String n : plan.notes) sb.append("· ").append(n).append('\n');
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("整机自动识别")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/
+    private void startEditCurrentMap(final EditText field) {
+        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        if (spec == null) {
+            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            return;
+        }
+        SimConfig cfg = UiBackend.config();
+        String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
             new AlertDialog.Builder(this)
-                    .setTitle("整机自动识别")
-                    .setMessage(sb.toString().trim())
+                    .setTitle("还没连上 Home Assistant")
+                    .setMessage("编辑现有映射要先从 HA 读回这些实体（档位候选、单位都取自实体属性）。"
+                            + "\n\n打开底部「更多」tab → HA 连接设置，填好地址和长期访问令牌，"
+                            + "并打开「启用 HA 桥接」，保存后回来再试。")
                     .setPositiveButton("知道了", null)
                     .show();
+            return;
+        }
+        String text = field.getText() == null ? "" : field.getText().toString().trim();
+        if (text.isEmpty() || "[]".equals(text)) {
+            toast("当前还没有映射，先用上面两个按钮配一份");
+            return;
+        }
+        fetchHaEntitiesForEdit(field, spec, url, token, true);
+    }
+
+    private void fetchHaEntitiesForEdit(final EditText field, final MiotSpec spec,
+                                       final String url, final String token, final boolean firstTry) {
+        Toasts.show(this, firstTry ? "正在读取 HA 实体…" : "正在重试…");
+        HaBridge.fetchEntities(url, token, (list, error) -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                new AlertDialog.Builder(this)
+                        .setTitle("读取 HA 实体失败")
+                        .setMessage(error + "\n\n编辑现有映射要先读回实体清单，"
+                                + "连不上就展不开档位候选。")
+                        .setPositiveButton("重试", (d, w) -> fetchHaEntitiesForEdit(field, spec, url, token, false))
+                        .setNegativeButton("取消", null)
+                        .show();
+                return;
+            }
+            showCurrentMapDialog(field, spec, list);
         });
+    }
+
+    private void showCurrentMapDialog(final EditText field, final MiotSpec spec,
+                                      final List<HaEntity> all) {
+        HaAutoMapper.DevicePlan plan = HaAutoMapper.planFromHaMap(field.getText().toString(), spec, all);
+        if (plan.items.isEmpty()) {
+            toast(plan.notes.isEmpty() ? "当前 haMap 里没有能展开的条目" : plan.notes.get(0));
+            return;
+        }
+        StringBuilder head = new StringBuilder("当前已配置 " + plan.count + " 条");
+        if (!plan.notes.isEmpty()) {
+            head.append("　（").append(plan.notes.get(0)).append("）");
+        }
+        head.append("\n改完点「写入 haMap」，只覆盖这些同名属性，其它条目原样保留");
+        showProposalList(field, spec, plan.items, head.toString(), all, "编辑当前配置");
     }
 
     private void startEntityPicker(final EditText field) {
@@ -1357,7 +1473,16 @@ public class DeviceEditActivity extends AppCompatActivity {
                     .show();
             return;
         }
+        showProposalList(field, spec, proposals, head, allEntities, "③ 确认映射");
+    }
 
+    /**
+     * v515：确认弹窗的统一入口 —— 自动识别的候选、批量勾选后的单条、以及
+     * 「编辑当前配置」按现有 haMap 还原出的条目，都走这套界面。
+     */
+    private void showProposalList(final EditText field, final MiotSpec spec,
+                                  final List<HaAutoMapper.Proposal> proposals, final String head,
+                                  final List<HaEntity> allEntities, final String titleBase) {
         int needChoice = 0;
         int unsupported = 0;
         for (HaAutoMapper.Proposal p : proposals) {
@@ -1389,6 +1514,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                 new java.util.HashMap<HaAutoMapper.Proposal, List<android.widget.Spinner>>();
         final java.util.Map<android.widget.Spinner, List<String>> spinnerOptions =
                 new java.util.HashMap<android.widget.Spinner, List<String>>();
+        // v513：下拉里同时混着「本实体的模式值」和「改挂到别的开关/下拉」，两张表按位置对齐
+        final java.util.Map<android.widget.Spinner, List<String>> spinnerRaw =
+                new java.util.HashMap<android.widget.Spinner, List<String>>();
+        final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs =
+                new java.util.IdentityHashMap<HaAutoMapper.Proposal, EditText>();
+        final java.util.Map<android.widget.Spinner, List<String[]>> spinnerAlt =
+                new java.util.HashMap<android.widget.Spinner, List<String[]>>();
 
         for (HaAutoMapper.Proposal p : proposals) {
             android.widget.CheckBox cb = new android.widget.CheckBox(this);
@@ -1411,6 +1543,25 @@ public class DeviceEditActivity extends AppCompatActivity {
             detail.setPadding(dp(30), 0, 0, dp(2));
             wrap.addView(detail);
 
+            // v516：数值/开关类映射也能换来源实体 —— 米家的甲醛、温度这些在 HA 里常常
+            // 挂错地方（挂在 climate 属性上、或名字对不上），这里直接改挂到别的 sensor。
+            if (p.slots.isEmpty() && p.caseMap.isEmpty()) {
+                final TextView srcLine = new TextView(this);
+                srcLine.setText("来源实体　" + p.entity
+                        + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
+                srcLine.setTextSize(11f);
+                srcLine.setTextColor(getColor(R.color.ink));
+                srcLine.setPadding(dp(30), 0, 0, dp(2));
+                wrap.addView(srcLine);
+                Button repoint = pillButton("改挂实体…（换成别的 HA 实体 / 传感器）");
+                LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                rpLp.leftMargin = dp(30);
+                rpLp.bottomMargin = dp(4);
+                wrap.addView(repoint, rpLp);
+                repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, scaleInputs, allEntities));
+            }
+
             if (p.needsEntity) {
                 final android.widget.CheckBox fcb = cb;
                 final TextView src = new TextView(this);
@@ -1428,7 +1579,9 @@ public class DeviceEditActivity extends AppCompatActivity {
                 choose.setOnClickListener(v -> chooseSourceEntity(p, allEntities, fcb, src));
             }
 
-            if (!p.slots.isEmpty() && p.status != HaAutoMapper.Status.OK) {
+            // v514：档位行改为始终可见。以前只有「待确认」的规则才给逐档下拉，
+            // 自动配齐的档位（例如 0:1档,1:2档,2:3档）根本没有地方改成 4 档。
+            if (!p.slots.isEmpty()) {
                 final List<android.widget.Spinner> sps = new ArrayList<android.widget.Spinner>();
                 for (HaAutoMapper.Slot s : p.slots) {
                     LinearLayout row = new LinearLayout(this);
@@ -1441,21 +1594,77 @@ public class DeviceEditActivity extends AppCompatActivity {
                     mi.setLayoutParams(new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f));
                     row.addView(mi);
-                    List<String> opts = new ArrayList<String>();
-                    opts.add("（忽略）");
-                    opts.addAll(s.options);
+                    // v513：本实体选项显示中文（自动（auto）），并把「改挂到别的开关/下拉」列进同一个下拉
+                    List<String> shown = new ArrayList<String>();
+                    List<String> raws = new ArrayList<String>();
+                    List<String[]> alts = new ArrayList<String[]>();
+                    shown.add("（忽略）");
+                    raws.add("");
+                    alts.add(null);
+                    for (String hv : s.options) {
+                        shown.add(HaAutoMapper.displayOf(hv));
+                        raws.add(hv);
+                        alts.add(null);
+                    }
+                    List<String[]> extras = HaAutoMapper.altTargetsFor(s.miLabel, allEntities);
+                    for (String[] a : extras) {
+                        shown.add("改挂 " + a[0]);
+                        raws.add("");
+                        alts.add(a);
+                    }
                     android.widget.Spinner sp = new android.widget.Spinner(this);
-                    styleSpinner(sp, opts);
-                    int sel = s.ha.isEmpty() ? 0 : opts.indexOf(s.ha);
-                    sp.setSelection(Math.max(0, sel));
+                    styleSpinner(sp, shown);
+                    int sel = 0;
+                    for (int k = 1; k < raws.size(); k++) {
+                        if (!raws.get(k).isEmpty() && raws.get(k).equals(s.ha)) {
+                            sel = k;
+                            break;
+                        }
+                        String[] a = alts.get(k);
+                        if (a != null && a[1].equals(s.altEntity) && a[4].equals(s.altParams)) {
+                            sel = k;
+                        }
+                    }
+                    sp.setSelection(sel);
                     sp.setLayoutParams(new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f));
                     row.addView(sp);
                     wrap.addView(row);
                     sps.add(sp);
-                    spinnerOptions.put(sp, opts);
+                    spinnerOptions.put(sp, shown);
+                    spinnerRaw.put(sp, raws);
+                    spinnerAlt.put(sp, alts);
                 }
                 slotSpinners.put(p, sps);
+            }
+            // v514：只读数值（甲醛浓度这类）给一个换算系数输入框。
+            // 米家值 = HA 值 ÷ 倍数；HA 用 µg/m³、米家按 mg/m³ 时填 1000，反了填 0.001。
+            if (p.readOnly && p.slots.isEmpty() && p.on.isEmpty() && p.off.isEmpty()
+                    && p.numService.isEmpty()) {
+                LinearLayout srow = new LinearLayout(this);
+                srow.setOrientation(LinearLayout.HORIZONTAL);
+                srow.setGravity(Gravity.CENTER_VERTICAL);
+                srow.setPadding(dp(30), dp(2), 0, dp(2));
+                TextView tip = new TextView(this);
+                tip.setTextSize(11f);
+                String units = (p.haUnit.isEmpty() && p.miUnit.isEmpty()) ? ""
+                        : "（HA " + (p.haUnit.isEmpty() ? "无单位" : p.haUnit)
+                        + " → 米家 " + (p.miUnit.isEmpty() ? "无单位" : p.miUnit) + "）";
+                tip.setText("换算 米家 = HA ÷" + units);
+                tip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
+                srow.addView(tip);
+                EditText et = new EditText(this);
+                et.setSingleLine(true);
+                et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                        | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+                et.setText(String.valueOf(p.numScale));
+                et.setTextSize(12f);
+                et.setLayoutParams(new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0.4f));
+                srow.addView(et);
+                wrap.addView(srow);
+                scaleInputs.put(p, et);
             }
             if (!p.warning.isEmpty()) {
                 TextView warn = new TextView(this);
@@ -1471,7 +1680,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         sv.addView(wrap);
 
         new AlertDialog.Builder(this)
-                .setTitle("③ 确认映射（" + needChoice + " 条待确认）")
+                .setTitle(titleBase + (needChoice > 0
+                        ? "（" + needChoice + " 条待确认）"
+                        : "（" + proposals.size() + " 条）"))
                 .setView(sv)
                 .setPositiveButton("写入 haMap", (d, w) -> {
                     List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
@@ -1488,19 +1699,45 @@ public class DeviceEditActivity extends AppCompatActivity {
                             superseded.add(p.prop);
                             continue;
                         }
+                        EditText scaleBox = scaleInputs.get(p);
+                        if (scaleBox != null) {
+                            try {
+                                double sc = Double.parseDouble(scaleBox.getText().toString().trim());
+                                if (sc > 0d) p.numScale = sc;
+                            } catch (Throwable ignored) {
+                                // 填坏了就保持原值，不拦保存
+                            }
+                        }
                         List<android.widget.Spinner> sps = slotSpinners.get(p);
                         if (sps != null && !sps.isEmpty()) {
                             for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
                                 android.widget.Spinner sp = sps.get(j);
                                 HaAutoMapper.Slot s = p.slots.get(j);
-                                List<String> opts = spinnerOptions.get(sp);
+                                List<String> raws = spinnerRaw.get(sp);
+                                List<String[]> alts = spinnerAlt.get(sp);
                                 int pos = sp.getSelectedItemPosition();
-                                if (opts == null || pos <= 0) {
+                                if (raws == null || pos <= 0 || pos >= raws.size()) {
                                     s.ignored = true;
                                     s.ha = "";
+                                    s.altEntity = "";
+                                    s.altService = "";
+                                    s.altOff = "";
+                                    s.altParams = "";
+                                } else if (alts != null && alts.get(pos) != null) {
+                                    String[] a = alts.get(pos);
+                                    s.ignored = false;
+                                    s.ha = "";
+                                    s.altEntity = a[1];
+                                    s.altService = a[2];
+                                    s.altOff = a[3];
+                                    s.altParams = a[4];
                                 } else {
                                     s.ignored = false;
-                                    s.ha = opts.get(pos);
+                                    s.ha = raws.get(pos);
+                                    s.altEntity = "";
+                                    s.altService = "";
+                                    s.altOff = "";
+                                    s.altParams = "";
                                 }
                             }
                             // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
@@ -1509,8 +1746,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                                 int mergedCount = HaAutoMapper.refitPercent(p);
                                 if (mergedCount > 0) mergedSlots += mergedCount;
                             }
+                            // v513：有档改挂到别的实体就写成 caseMap；否则清掉旧 caseMap
+                            String cm = p.caseMapOfSlots();
+                            p.caseMap = cm;
+                            if (!cm.isEmpty()) p.enumMap = "";
                             // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
-                            if (p.enumMapOfSlots().isEmpty()
+                            if (p.enumMapOfSlots().isEmpty() && p.caseMap.isEmpty()
                                     && (!p.numService.isEmpty() || !p.on.isEmpty())) {
                                 skipped++;
                                 superseded.add(p.prop);
@@ -1544,6 +1785,189 @@ public class DeviceEditActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /**
+     * v516 / v517：改挂来源实体。
+     *
+     * <p>只读数值（PM2.5、甲醛、温度、湿度）可以从任意 sensor/number 里另选一条，
+     * 选完按新单位重算默认换算倍数；带下发服务的规则只在同域里换，服务名不会串。
+     * v517：候选先按实体类型（传感器 / 数值 / 辅助数值）筛，再按键词搜 id 和名称。
+     */
+    private void showRepointPicker(final HaAutoMapper.Proposal p, final TextView srcLine,
+                                   final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs,
+                                   final List<HaEntity> all) {
+        final List<HaEntity> cands = HaAutoMapper.repointCandidates(p, all, 0);
+        if (cands.isEmpty()) {
+            toast(p.readOnly ? "HA 里没有可用的 sensor / number 实体可换"
+                    : "HA 里没有同域的实体可换（开关只能换开关，下拉只能换下拉）");
+            return;
+        }
+
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(14), dp(6), dp(14), dp(2));
+
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("搜实体 ID 或名称，例如 甲醛 / pm25 / hai_xin");
+        search.setTextSize(12f);
+        wrap.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 类型筛选：只列候选里真出现的域，避免点了空页
+        final List<String> domains = new ArrayList<String>();
+        domains.add("");
+        java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+        for (HaEntity e : cands) seen.add(e.domain);
+        for (String d : seen) domains.add(d);
+
+        final String[] picked = new String[]{""};
+        final List<Button> chips = new ArrayList<Button>();
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String d : domains) {
+            Button chip = pillButton(domainLabel(d));
+            chip.setTextSize(11f);
+            chip.setMinHeight(dp(32));
+            chip.setMinimumHeight(dp(32));
+            chip.setPadding(dp(10), 0, dp(10), 0);
+            chip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    dp(36), 1f));
+            chipRow.addView(chip);
+            chips.add(chip);
+        }
+        wrap.addView(chipRow);
+
+        final TextView count = new TextView(this);
+        count.setTextSize(11f);
+        count.setTextColor(getColor(R.color.ink_muted));
+        count.setPadding(dp(2), dp(2), 0, dp(2));
+        wrap.addView(count);
+
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        ScrollView listScroll = new ScrollView(this);
+        listScroll.addView(listBox);
+        wrap.addView(listScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340)));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            for (int i = 0; i < chips.size(); i++) {
+                String d = domains.get(i);
+                chips.get(i).setText((d.equals(picked[0]) ? "● " : "○ ") + domainLabel(d));
+            }
+            String q = search.getText() == null ? "" : search.getText().toString();
+            int total = HaAutoMapper.filterRepoints(cands, picked[0], q, 0).size();
+            List<HaEntity> shown = HaAutoMapper.filterRepoints(cands, picked[0], q, 60);
+            count.setText(total == 0 ? "没有匹配的实体" :
+                    "匹配 " + total + " 条" + (total > shown.size() ? "，先显示前 " + shown.size() + " 条（输入关键词缩小范围）" : ""));
+            listBox.removeAllViews();
+            for (HaEntity e : shown) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(4), dp(6), dp(4), dp(6));
+                TextView main = new TextView(this);
+                String unit = e.attrs.optString("unit_of_measurement", "").trim();
+                boolean cur = e.id.equalsIgnoreCase(p.entity);
+                String attr = p.readOnly ? HaAutoMapper.numericAttrOf(e, p.miUnit) : "";
+                String shownVal = e.state;
+                if (!attr.isEmpty()) {
+                    Object v = e.attrs.opt(attr);
+                    shownVal = v == null ? e.state : String.valueOf(v);
+                }
+                main.setText((cur ? "✔ " : "") + e.name + "　" + shownVal
+                        + (unit.isEmpty() ? "" : " " + unit));
+                main.setTextSize(13f);
+                main.setTextColor(getColor(R.color.ink));
+                row.addView(main);
+                TextView sub = new TextView(this);
+                sub.setText(e.id + (attr.isEmpty() ? "" : "　读 attributes." + attr));
+                sub.setTextSize(10.5f);
+                sub.setTextColor(getColor(R.color.ink_muted));
+                row.addView(sub);
+                row.setOnClickListener(v -> {
+                    applyRepoint(p, e, srcLine, scaleInputs);
+                    if (holder[0] != null) holder[0].dismiss();
+                });
+                listBox.addView(row);
+            }
+        };
+        for (int i = 0; i < chips.size(); i++) {
+            final String d = domains.get(i);
+            chips.get(i).setOnClickListener(v -> {
+                picked[0] = d;
+                render[0].run();
+            });
+        }
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence cs, int a, int b, int c) {
+            }
+
+            public void onTextChanged(CharSequence cs, int a, int b, int c) {
+                if (render[0] != null) render[0].run();
+            }
+
+            public void afterTextChanged(android.text.Editable e) {
+            }
+        });
+
+        render[0].run();
+        ScrollView outer = new ScrollView(this);
+        outer.addView(wrap);
+        holder[0] = new AlertDialog.Builder(this)
+                .setTitle("改挂实体（" + (p.propName.isEmpty() ? p.prop : p.propName) + "）")
+                .setView(outer)
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 类型的中文名。*/
+    private String domainLabel(String domain) {
+        if (domain == null || domain.isEmpty()) return "全部";
+        if ("sensor".equals(domain)) return "传感器";
+        if ("number".equals(domain)) return "数值";
+        if ("input_number".equals(domain)) return "辅助数值";
+        if ("switch".equals(domain)) return "开关";
+        if ("input_boolean".equals(domain)) return "辅助开关";
+        if ("climate".equals(domain)) return "空调";
+        if ("fan".equals(domain)) return "风扇";
+        if ("select".equals(domain)) return "下拉";
+        if ("input_select".equals(domain)) return "辅助下拉";
+        if ("weather".equals(domain)) return "天气";
+        return domain;
+    }
+
+    /** 把选中的实体写回这条规则，并按新单位刷新换算倍数。*/
+    private void applyRepoint(final HaAutoMapper.Proposal p, final HaEntity sel,
+                              final TextView srcLine,
+                              final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs) {
+        p.entity = sel.id;
+        if (HaAutoMapper.isControlRule(p)) {
+            // 换了实体就得换服务名，否则会把 climate.turn_on 发给 switch
+            p.on = sel.domain + ".turn_on";
+            p.off = sel.domain + ".turn_off";
+            p.attr = "";
+        } else if (p.readOnly) {
+            // climate / weather 的 state 是 cool / sunny，数值在属性里
+            p.attr = HaAutoMapper.numericAttrOf(sel, p.miUnit);
+        }
+        p.haUnit = sel.attrs.optString("unit_of_measurement", "").trim();
+        if (!p.haUnit.isEmpty()) {
+            double sc = HaAutoMapper.scaleFor(p);
+            if (sc != 1d) p.numScale = sc;
+        }
+        srcLine.setText("来源实体　" + p.entity
+                + (p.attr.isEmpty() ? "" : " · " + p.attr)
+                + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
+        EditText et = scaleInputs.get(p);
+        if (et != null) et.setText(HaAutoMapper.scaleText(p.numScale));
+        if (p.readOnly && p.numService.isEmpty()) {
+            p.detail = "只读同步：" + p.entity
+                    + (p.attr.isEmpty() ? " 的主状态" : " 的 attributes." + p.attr);
+        }
     }
 
     /** 设定湿度这类属性不在 climate 实体上：从已拉到的实体里挑一个 number/sensor。*/
