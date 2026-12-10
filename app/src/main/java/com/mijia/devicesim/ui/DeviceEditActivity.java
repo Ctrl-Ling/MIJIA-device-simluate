@@ -1397,6 +1397,11 @@ public class DeviceEditActivity extends AppCompatActivity {
                 new java.util.HashMap<HaAutoMapper.Proposal, List<android.widget.Spinner>>();
         final java.util.Map<android.widget.Spinner, List<String>> spinnerOptions =
                 new java.util.HashMap<android.widget.Spinner, List<String>>();
+        // v513：下拉里同时混着「本实体的模式值」和「改挂到别的开关/下拉」，两张表按位置对齐
+        final java.util.Map<android.widget.Spinner, List<String>> spinnerRaw =
+                new java.util.HashMap<android.widget.Spinner, List<String>>();
+        final java.util.Map<android.widget.Spinner, List<String[]>> spinnerAlt =
+                new java.util.HashMap<android.widget.Spinner, List<String[]>>();
 
         for (HaAutoMapper.Proposal p : proposals) {
             android.widget.CheckBox cb = new android.widget.CheckBox(this);
@@ -1449,19 +1454,46 @@ public class DeviceEditActivity extends AppCompatActivity {
                     mi.setLayoutParams(new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f));
                     row.addView(mi);
-                    List<String> opts = new ArrayList<String>();
-                    opts.add("（忽略）");
-                    opts.addAll(s.options);
+                    // v513：本实体选项显示中文（自动（auto）），并把「改挂到别的开关/下拉」列进同一个下拉
+                    List<String> shown = new ArrayList<String>();
+                    List<String> raws = new ArrayList<String>();
+                    List<String[]> alts = new ArrayList<String[]>();
+                    shown.add("（忽略）");
+                    raws.add("");
+                    alts.add(null);
+                    for (String hv : s.options) {
+                        shown.add(HaAutoMapper.displayOf(hv));
+                        raws.add(hv);
+                        alts.add(null);
+                    }
+                    List<String[]> extras = HaAutoMapper.altTargetsFor(s.miLabel, allEntities);
+                    for (String[] a : extras) {
+                        shown.add("改挂 " + a[0]);
+                        raws.add("");
+                        alts.add(a);
+                    }
                     android.widget.Spinner sp = new android.widget.Spinner(this);
-                    styleSpinner(sp, opts);
-                    int sel = s.ha.isEmpty() ? 0 : opts.indexOf(s.ha);
-                    sp.setSelection(Math.max(0, sel));
+                    styleSpinner(sp, shown);
+                    int sel = 0;
+                    for (int k = 1; k < raws.size(); k++) {
+                        if (!raws.get(k).isEmpty() && raws.get(k).equals(s.ha)) {
+                            sel = k;
+                            break;
+                        }
+                        String[] a = alts.get(k);
+                        if (a != null && a[1].equals(s.altEntity) && a[4].equals(s.altParams)) {
+                            sel = k;
+                        }
+                    }
+                    sp.setSelection(sel);
                     sp.setLayoutParams(new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f));
                     row.addView(sp);
                     wrap.addView(row);
                     sps.add(sp);
-                    spinnerOptions.put(sp, opts);
+                    spinnerOptions.put(sp, shown);
+                    spinnerRaw.put(sp, raws);
+                    spinnerAlt.put(sp, alts);
                 }
                 slotSpinners.put(p, sps);
             }
@@ -1501,14 +1533,31 @@ public class DeviceEditActivity extends AppCompatActivity {
                             for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
                                 android.widget.Spinner sp = sps.get(j);
                                 HaAutoMapper.Slot s = p.slots.get(j);
-                                List<String> opts = spinnerOptions.get(sp);
+                                List<String> raws = spinnerRaw.get(sp);
+                                List<String[]> alts = spinnerAlt.get(sp);
                                 int pos = sp.getSelectedItemPosition();
-                                if (opts == null || pos <= 0) {
+                                if (raws == null || pos <= 0 || pos >= raws.size()) {
                                     s.ignored = true;
                                     s.ha = "";
+                                    s.altEntity = "";
+                                    s.altService = "";
+                                    s.altOff = "";
+                                    s.altParams = "";
+                                } else if (alts != null && alts.get(pos) != null) {
+                                    String[] a = alts.get(pos);
+                                    s.ignored = false;
+                                    s.ha = "";
+                                    s.altEntity = a[1];
+                                    s.altService = a[2];
+                                    s.altOff = a[3];
+                                    s.altParams = a[4];
                                 } else {
                                     s.ignored = false;
-                                    s.ha = opts.get(pos);
+                                    s.ha = raws.get(pos);
+                                    s.altEntity = "";
+                                    s.altService = "";
+                                    s.altOff = "";
+                                    s.altParams = "";
                                 }
                             }
                             // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
@@ -1517,8 +1566,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                                 int mergedCount = HaAutoMapper.refitPercent(p);
                                 if (mergedCount > 0) mergedSlots += mergedCount;
                             }
+                            // v513：有档改挂到别的实体就写成 caseMap；否则清掉旧 caseMap
+                            String cm = p.caseMapOfSlots();
+                            p.caseMap = cm;
+                            if (!cm.isEmpty()) p.enumMap = "";
                             // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
-                            if (p.enumMapOfSlots().isEmpty()
+                            if (p.enumMapOfSlots().isEmpty() && p.caseMap.isEmpty()
                                     && (!p.numService.isEmpty() || !p.on.isEmpty())) {
                                 skipped++;
                                 superseded.add(p.prop);

@@ -66,6 +66,15 @@ public final class HaAutoMapper {
         public boolean inferred;
         /** 这条是「比例折算」出来的档位（无极值反投到 HA 离散档），不是 spec 里原生的枚举项。*/
         public boolean tier;
+        /** v513：这一档改由另一个 HA 实体承接（开关走 turn_on/off，下拉走 select_option）。*/
+        public String altEntity = "";
+        public String altService = "";
+        public String altOff = "";
+        public String altParams = "";
+
+        public boolean hasAlt() {
+            return altEntity != null && !altEntity.trim().isEmpty();
+        }
 
         Slot(int mi, String miLabel) {
             this.mi = mi;
@@ -125,6 +134,64 @@ public final class HaAutoMapper {
             return sb.toString();
         }
 
+        /**
+         * 有任一档改由其他实体承接时拼 caseMap（v513），否则返回空串。
+         *
+         * <p>与 {@link #enumMapOfSlots()} 互斥：同一实体内的值仍按「米家值:HA值」，
+         * 换实体那几档写成 {@code 值=实体|服务|关服务|参数}。
+         */
+        public String caseMapOfSlots() {
+            StringBuilder sb = new StringBuilder();
+            boolean anyAlt = false;
+            for (Slot s : slots) {
+                if (s.ignored) continue;
+                String target;
+                if (s.hasAlt()) {
+                    target = s.altEntity + "|" + s.altService + "|" + s.altOff;
+                    if (!s.altParams.trim().isEmpty()) target = target + "|" + s.altParams;
+                    anyAlt = true;
+                } else if (s.ha != null && !s.ha.trim().isEmpty()) {
+                    if (numService.trim().isEmpty() || numAttr.trim().isEmpty()) return "";
+                    target = entity + "|" + numService.trim() + "||" + numAttr.trim() + "=" + s.ha.trim();
+                } else {
+                    continue;
+                }
+                if (sb.length() > 0) sb.append(',');
+                sb.append(s.mi).append('=').append(target);
+            }
+            return anyAlt ? sb.toString() : "";
+        }
+
+        /** 逐档中文摘要：「0 自动→auto；3 睡眠→switch.睡眠模式」。 */
+        public String caseSummary() {
+            StringBuilder sb = new StringBuilder();
+            for (Slot s : slots) {
+                if (s.ignored) continue;
+                if (sb.length() > 0) sb.append("；");
+                sb.append(s.mi).append(' ');
+                if (s.miLabel != null && !s.miLabel.isEmpty()) sb.append(s.miLabel).append(' ');
+                if (s.hasAlt()) {
+                    sb.append("→ ").append(shortId(s.altEntity));
+                } else if (s.ha != null && !s.ha.trim().isEmpty()) {
+                    sb.append("→ ").append(displayOf(s.ha));
+                } else {
+                    sb.append("→ （HA 无对应）");
+                }
+            }
+            return sb.toString();
+        }
+
+        /** 没有落位的档（既没对上 HA 选项，也没找到承接实体）的中文名。 */
+        public List<String> missingLabels() {
+            List<String> out = new ArrayList<String>();
+            for (Slot s : slots) {
+                if (s.ignored || s.hasAlt()) continue;
+                if (s.ha != null && !s.ha.trim().isEmpty()) continue;
+                out.add(s.miLabel == null || s.miLabel.isEmpty() ? String.valueOf(s.mi) : s.miLabel);
+            }
+            return out;
+        }
+
         public JSONObject toJson() throws Exception {
             JSONObject o = new JSONObject();
             o.put("prop", prop);
@@ -160,7 +227,7 @@ public final class HaAutoMapper {
             } else {
                 sb.append("主状态 state");
             }
-            if (!caseMap.isEmpty()) sb.append("  ／  按值分发到多个实体（见提示）");
+            if (!caseMap.isEmpty()) sb.append("  ／  按值分发：").append(caseSummary());
             else if (!slots.isEmpty()) sb.append("  ／  按下方对照表（" + slots.size() + " 档）");
             else if (!on.isEmpty() || !numService.isEmpty()) {
                 sb.append("  ／ 下发 ");
@@ -1161,6 +1228,9 @@ public final class HaAutoMapper {
             }
         }
 
+        // v513：数字档按顺序重排，避免 0→2档、1→1档 这种错位与重复
+        normalizeGearSlots(p);
+
         for (String hv : ha) {
             if (!usedHa.contains(hv.toLowerCase(Locale.ROOT))) p.extraHa.add(hv);
         }
@@ -2046,6 +2116,102 @@ public final class HaAutoMapper {
         return false;
     }
 
+    /** HA 常见模式值的中文名（界面与预览用）；认不出的返回空串。*/
+    public static String zhOf(String haValue) {
+        if (haValue == null) return "";
+        String v = haValue.trim().toLowerCase(Locale.ROOT);
+        switch (v) {
+            case "auto": return "自动";
+            case "off": return "关闭";
+            case "on": return "开启";
+            case "fan_only": return "送风";
+            case "cool": return "制冷";
+            case "heat": return "制热";
+            case "dry": return "除湿";
+            case "heat_cool": return "自动冷热";
+            case "low": return "低";
+            case "medium": return "中";
+            case "high": return "高";
+            case "medium_low": return "中低";
+            case "medium_high": return "中高";
+            case "eco": return "节能";
+            case "sleep": return "睡眠";
+            case "boost": return "强力";
+            case "quiet": return "静音";
+            case "away": return "离家";
+            case "home": return "在家";
+            case "performance": return "高效";
+            case "manual": return "手动";
+            case "swing": return "摆风";
+            default: return "";
+        }
+    }
+
+    /** 界面显示串：认识的加中文，「自动（auto）」；不认识就原样。*/
+    public static String displayOf(String haValue) {
+        String zh = zhOf(haValue);
+        if (zh.isEmpty()) return haValue == null ? "" : haValue;
+        return zh + "（" + haValue + "）";
+    }
+
+    /** 实体 id 只留 object_id，用于紧凑提示。*/
+    public static String shortId(String entityId) {
+        if (entityId == null) return "";
+        int dot = entityId.indexOf('.');
+        return dot > 0 ? entityId.substring(dot + 1) : entityId;
+    }
+
+    /** 名字里的档位数字：「1档」→1、「档3」→3、「2」→2；不是数字档返回 0。*/
+    private static int gearNum(String s) {
+        if (s == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(s.trim());
+        if (!m.find()) return 0;
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (Exception ex) {
+            return 0;
+        }
+    }
+
+    /**
+     * 档位顺序纠偏（v513）。
+     *
+     * <p>米家 0/1/2 标成「1档/2档/3档」、HA 暴露「1档/2档/3档/4档」时，
+     * 以前靠名字近似匹配会出现 0→2档、1→1档、2→2档 这种错位和重复。
+     * 只要两侧都是数字档，就按数字升序对位重排；已经正确的不动。
+     */
+    static void normalizeGearSlots(Proposal p) {
+        if (p == null || p.slots.size() < 2) return;
+        List<String> ha = p.slots.get(0).options;
+        if (ha == null || ha.size() < 2) return;
+        for (Slot s : p.slots) if (gearNum(s.miLabel) <= 0) return;
+        List<String> sortedHa = new ArrayList<String>();
+        for (String hv : ha) {
+            if (gearNum(hv) <= 0) return;
+            sortedHa.add(hv);
+        }
+        boolean broken = false;
+        int prev = -1;
+        for (Slot s : p.slots) {
+            if (s.ha == null || s.ha.trim().isEmpty()) continue;
+            int n = gearNum(s.ha);
+            if (n <= prev) {
+                broken = true;
+                break;
+            }
+            prev = n;
+        }
+        if (!broken) return;
+        java.util.Collections.sort(sortedHa, (a, b) -> gearNum(a) - gearNum(b));
+        List<Slot> ordered = new ArrayList<Slot>(p.slots);
+        java.util.Collections.sort(ordered, (a, b) -> gearNum(a.miLabel) - gearNum(b.miLabel));
+        for (int i = 0; i < ordered.size(); i++) {
+            Slot s = ordered.get(i);
+            s.ha = i < sortedHa.size() ? sortedHa.get(i) : "";
+            s.inferred = false;
+        }
+    }
+
     private static Kind kindOf(MiotSpec.Prop p) {
         if (p == null) return Kind.OTHER;
         String slug = slugOf(p);
@@ -2187,14 +2353,15 @@ public final class HaAutoMapper {
             if (kindOf(p) == Kind.MODE && supportsCases(e, q)) {
                 // v511：米家一个模式枚举常被 HA 拆成 select（智能/母婴）+ 互斥 switch（睡眠），
                 // 按 enumMap 只能配到一个实体，另外几个值一切换就被整条丢掉。
-                // v512：空调 hvac_mode、风扇 preset、加湿器 mode、热水器模式、扫地机风速档、
-                // 播放器音源也有同一问题，改成按域取「把值当选项下发」的服务。
-                String cm = buildCaseMap(p, e, q, pool, usedE);
+                // v512：空调 hvac_mode、风扇 preset、加湿器 mode、热水器模式、播放器音源同一问题。
+                // v513：承接实体先填进 slots（界面可逐档改），再统一拼 caseMap。
+                fillAltSlots(q, pool, usedE);
+                String cm = q.caseMapOfSlots();
                 if (!cm.isEmpty()) {
                     q.caseMap = cm;
                     q.enumMap = "";
                     q.status = Status.NEEDS_CHOICE;
-                    q.detail = "按值分发：" + casePreview(cm);
+                    q.detail = "按值分发：" + q.caseSummary();
                     q.warning = q.warning.isEmpty()
                             ? "这条会按米家值分别去操作多个实体，保存前请核对每个值的目标"
                             : q.warning + "；这条会按米家值分别操作多个实体，请核对";
@@ -2237,33 +2404,68 @@ public final class HaAutoMapper {
     }
 
     /**
-     * 「一个米家模式 ↔ HA 侧多个互斥实体」时生成 caseMap（v511）。
+     * 把没对上选项的档自动改挂到别的实体（v513）。
      *
-     * <p>典型样本：除醛仪的工作模式在米家是一个 0/3/5 枚举，HA 里被拆成
-     * select（智能/母婴）加一个 switch（睡眠）。只有真的找到「另一个实体」才返回，
-     * 否则保持原来的 enumMap，别把一条本来能用的规则搞复杂。
+     * <p>先找同义的 switch/input_boolean（睡眠模式、静音），再找另一个下拉框里同名选项。
+     * 填进 {@link Slot#altEntity} 等字段，界面能逐档看到、也能改；拼 caseMap 由
+     * {@link Proposal#caseMapOfSlots()} 统一做。
      */
-    private static String buildCaseMap(MiotSpec.Prop prop, HaEntity e, Proposal q,
-                                       List<HaEntity> pool, boolean[] usedE) {
-        if (q == null || q.slots.isEmpty()) return "";
-        String[] svc = slotServiceOf(e == null ? "" : e.domain, q);
-        if (svc == null) return "";
-        StringBuilder sb = new StringBuilder();
-        int extra = 0;
+    private static void fillAltSlots(Proposal q, List<HaEntity> pool, boolean[] usedE) {
+        if (q == null || q.slots.isEmpty()) return;
         for (Slot s : q.slots) {
-            if (s.ignored) continue;
-            String target;
-            if (!s.ha.isEmpty()) {
-                target = q.entity + "|" + svc[0] + "||" + svc[1] + "=" + s.ha;
-            } else {
-                target = targetForLabel(pool, usedE, s.miLabel);
-                if (target == null) continue;
-                extra++;
+            if (s.ignored || (s.ha != null && !s.ha.trim().isEmpty()) || s.hasAlt()) continue;
+            if (s.miLabel == null || s.miLabel.trim().isEmpty()) continue;
+            for (int i = 0; i < pool.size(); i++) {
+                if (usedE != null && i < usedE.length && usedE[i]) continue;
+                String[] hit = altMatch(pool.get(i), s.miLabel);
+                if (hit == null) continue;
+                if (usedE != null && i < usedE.length) usedE[i] = true;
+                s.altEntity = hit[0];
+                s.altService = hit[1];
+                s.altOff = hit[2];
+                s.altParams = hit[3];
+                break;
             }
-            if (sb.length() > 0) sb.append(',');
-            sb.append(s.mi).append('=').append(target);
         }
-        return extra > 0 ? sb.toString() : "";
+    }
+
+    /**
+     * 界面用：某个米家档名能改挂到哪些实体（v513）。
+     *
+     * <p>返回 {显示名, 实体, 开服务, 关服务, 参数}；开关显示成「睡眠模式（switch.xxx）」，
+     * 下拉显示成「工作模式·母婴（select.xxx）」。
+     */
+    public static List<String[]> altTargetsFor(String label, List<HaEntity> pool) {
+        List<String[]> out = new ArrayList<String[]>();
+        if (label == null || label.trim().isEmpty() || pool == null) return out;
+        for (HaEntity e : pool) {
+            String[] hit = altMatch(e, label);
+            if (hit == null) continue;
+            String shown = hit[4];
+            out.add(new String[]{shown, hit[0], hit[1], hit[2], hit[3]});
+        }
+        return out;
+    }
+
+    /** 单个实体与档名同族时返回 {实体, 开服务, 关服务, 参数, 显示名}，否则 null。*/
+    private static String[] altMatch(HaEntity e, String label) {
+        if (e == null || e.domain == null) return null;
+        if ("switch".equals(e.domain) || "input_boolean".equals(e.domain)) {
+            if (!sameFamily(label, e.name)) return null;
+            return new String[]{e.id, e.domain + ".turn_on", e.domain + ".turn_off", "",
+                    e.name + "（" + e.id + "）"};
+        }
+        if ("select".equals(e.domain) || "input_select".equals(e.domain)) {
+            JSONArray opts = e.attrs == null ? null : e.attrs.optJSONArray("options");
+            if (opts == null) return null;
+            for (int k = 0; k < opts.length(); k++) {
+                String o = opts.optString(k, "").trim();
+                if (o.isEmpty() || !sameFamily(label, o)) continue;
+                return new String[]{e.id, e.domain + ".select_option", "", "option=" + o,
+                        e.name + "·" + o + "（" + e.id + "）"};
+            }
+        }
+        return null;
     }
 
     /**
@@ -2302,63 +2504,6 @@ public final class HaAutoMapper {
         return null;
     }
 
-    /**
-     * 给「没对上选项的模式值」找一个可承接的实体：先在未占用的 switch/input_boolean 里按
-     * 同义词找（睡眠→睡眠模式开关），再在未占用的 select/input_select 的 options 里找
-     * （有的设备把两种模式拆成两个下拉框）。返回完整的 caseMap 片段，找不到返回 null。
-     */
-    private static String targetForLabel(List<HaEntity> pool, boolean[] usedE, String label) {
-        if (label == null || label.trim().isEmpty()) return null;
-        for (int i = 0; i < pool.size(); i++) {
-            if (usedE[i]) continue;
-            HaEntity e = pool.get(i);
-            String svc;
-            if ("switch".equals(e.domain)) svc = "switch";
-            else if ("input_boolean".equals(e.domain)) svc = "input_boolean";
-            else continue;
-            if (sameFamily(label, e.name)) {
-                usedE[i] = true;
-                return e.id + "|" + svc + ".turn_on|" + svc + ".turn_off";
-            }
-        }
-        for (int i = 0; i < pool.size(); i++) {
-            if (usedE[i]) continue;
-            HaEntity e = pool.get(i);
-            if (!"select".equals(e.domain) && !"input_select".equals(e.domain)) continue;
-            JSONArray opts = e.attrs == null ? null : e.attrs.optJSONArray("options");
-            if (opts == null) continue;
-            for (int k = 0; k < opts.length(); k++) {
-                String o = opts.optString(k, "").trim();
-                if (o.isEmpty() || !sameFamily(label, o)) continue;
-                usedE[i] = true;
-                return e.id + "|" + e.domain + ".select_option||option=" + o;
-            }
-        }
-        return null;
-    }
-
-    /** caseMap 的中文预览：「0→智能(select.xxx) 3→睡眠(switch.yyy)」。*/
-    private static String casePreview(String caseMap) {
-        StringBuilder sb = new StringBuilder();
-        for (String item : caseMap.split(",")) {
-            String[] kv = item.split("=", 2);
-            if (kv.length != 2) continue;
-            String[] parts = kv[1].split("\\|");
-            if (parts.length == 0) continue;
-            String tail = parts[0];
-            if (parts.length > 3 && !parts[3].trim().isEmpty()) {
-                String param = parts[3].trim();
-                int eq = param.indexOf('=');
-                // v512：参数名不再只有 option，hvac_mode / preset_mode / mode 都要能读出来
-                if (eq > 0 && eq < param.length() - 1) {
-                    tail = param.substring(eq + 1) + "(" + parts[0] + ")";
-                }
-            }
-            if (sb.length() > 0) sb.append("；");
-            sb.append(kv[0].trim()).append("→").append(tail);
-        }
-        return sb.toString();
-    }
 
     /** 某个属性没落位时，从还没被占用的实体里挑最像的两条，附在 notes 里给用户手补。*/
     private static List<String> topCandidates(MiotSpec.Prop p, List<HaEntity> pool,
