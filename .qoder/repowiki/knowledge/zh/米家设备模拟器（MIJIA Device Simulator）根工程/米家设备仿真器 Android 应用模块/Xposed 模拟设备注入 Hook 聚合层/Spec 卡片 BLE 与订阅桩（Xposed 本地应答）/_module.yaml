@@ -8,9 +8,9 @@ scope:
 source_files: []
 depends_on: []
 related_to: []
-similar_to:
+version_of:
     - path: app_android/hook/ble_hooks
-      reason: spec_card_stubs 与 ble_hooks 都负责 Spec/BLE 属性读取的桩应答，但前者走插件订阅通道而后者走原生蓝牙模块，实现结构平行但业务目标不同。
+      reason: BleConnectStub/BleGatewayStub/LockBleSimStub 提供 BLE 连接/网关/门锁协议桩，SpecOverBleStub 以同样 Xposed 本地应答模式实现 Spec 属性的 BLE 读写，属同一「BLE 桩」变体。
 kk_module_id: 0f4e31af-c827-41e2-8396-95fbc17720d5
 kk_ordinal: 5
 kk_cards:

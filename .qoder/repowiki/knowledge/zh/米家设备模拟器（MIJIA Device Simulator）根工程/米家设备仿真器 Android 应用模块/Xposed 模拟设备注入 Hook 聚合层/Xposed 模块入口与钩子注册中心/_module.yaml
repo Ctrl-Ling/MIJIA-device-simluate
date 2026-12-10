@@ -7,7 +7,9 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: app_android/core
+      reason: Hook 聚合层依赖 core 的 Log、Persist、ConfigChannel、Consts、HookReport 等基础运行时基础设施完成注册与注入，属于被消费的基础包。
 kk_module_id: 0d2fe923-e7d6-410e-8732-c115f81c4980
 kk_ordinal: 6
 kk_cards:

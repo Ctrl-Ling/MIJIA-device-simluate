@@ -1,6 +1,6 @@
 ## 1. 使用的日志框架
 
-项目**不依赖任何第三方日志库**。唯一的日志入口是 `com.mijia.devicesim.core.Log`，所有业务代码通过它输出；另外 `CallLog` 在热路径上也复用该 API 的 `verboseEnabled()` 短路。
+项目**不依赖任何第三方日志库**。唯一的日志入口是 `com.mijia.devicesim.core.Log`，所有业务代码通过它输出；另外 `CallLog` 在热路径上复用该 API 的 `verboseEnabled()` 短路。
 
 ## 2. 关键文件
 
@@ -29,11 +29,11 @@
 - **单一入口 + tryReflect 壳**：`Log.out` 内部对 `XposedBridge.log` 和 `android.util.Log` 的每次调用都套上 `try/catch`。原因是「管理类进程里 `XposedBridge` 类根本不存在，否则 UI 一调就 `NoSuchClassDefFoundError`」。`xposedAvailable()` 使用 `volatile Boolean sXposedAvailable` 做带缓存的结果。
 - **四级语义**：`d`=调试、`w`=警告、`e(msg|msg,Throwable)`=错误（异常分支自动拼接 `T:: message` 与最多 12 行堆栈）、`v`=详细（受 `sVerbose` 静默）。`e(String)` 是省略异常的简化重载。
 - **详细日志开关**：仅 `Log.v` 受 `sVerbose` 过滤；其他级别始终输出。开关来源是 `settings.verboseLog` 配置项，经 `ConfigRepository` 加载期设置一次；也可通过全局开关页面热切换（但探针开关需要重启才生效——`GlobalSwitches` 有相应提示注释）。
-- **热路径短路**：`CallLog.add()` 中先构建轻量 Entry，再 `if (Log.verboseEnabled()) { Log.v(...) }` 判断后才拼接 `[op] [did] [key] in=... out=... ms` 长串，避免关闭详细日志时在每轮注入热点上无谓分配 `StringBuilder`。
+- **热路径短路**：`CallLog.add()` 中先构建轻量 Entry，再 `if (Log.verboseEnabled()) { Log.v(...) }` 判断后才拼接 `[op] [did] [key] in=... out=... ms` 长串，避免关闭详细日志时在每轮注入热点上无谓分配 `StringBuilder`。同一模式被 `SceneTcaDataHook` 复用以避免 TCA 页渲染刷屏。
 
 ## 4. 约定与约束
 
-- **所有日志必须通过 `core.Log` 发出**：grep 检索 `Log\.(d|w|e|v)` 覆盖 90+ 个源文件，未见绕过该类的 `android.util.Log.*` 直接调用（除极少数测试场景外，测试代码走 Java 标准输出）。
+- **所有日志必须通过 `core.Log` 发出**：grep 检索 `Log\.(d|w|e|v)` 覆盖 92 个源文件（749 处调用点），基本未见绕过该类的 `android.util.Log.*` 直接调用；仓库内仅见 `ui/VoiceRulesPage.java` 一处直接 `android.util.Log.w("VoiceRules", ...)` 用于口令生成异常的本地兜底。
 - **结构化字段**：当前实现为纯文本拼接，格式为 `[模块包名] [W|E|V| ] 消息`，不带键值对或 JSON 结构；异常通过 ` :: 类型: 信息` 追加在消息中。`CallLog` 自身维护独立的结构化队列（Entry 含 ts/op/did/model/key/in/out/ms/note），并通过 `snapshotJson()` 导出 `JSONArray`，但它不被 `core.Log` 处理，只是按时间线缓冲最近的 200 条调用。
 - 无独立 traceId/spanId 生成逻辑。
 - **日志级别策略**：

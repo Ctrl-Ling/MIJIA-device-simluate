@@ -1,11 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: 459fcac477c751f0b253a54d8195a14e1c928762
+commit: bab8c3d45a4f338b5ca0f19d6c2211e98746afaf
 branch: main
-exported_at: "2026-12-09T10:37:54Z"
-hand_edited_at: "2026-12-10"
-hand_edited_note: "v502–v510 增补由维护者手工写入 zh/content/ 各页末尾（Qoder 未重导出）；commit 指向 v510 代码提交 459fcac"
+exported_at: "2026-12-10T04:17:25Z"
 modules:
     app_android:
         dir_name: 米家设备仿真器 Android 应用模块
@@ -33,15 +31,7 @@ modules:
         depends_on: []
         related_to:
             - path: app_ui_and_voice
-              reason: UI 层的配置读写桥接通过 bridge 层访问 HA/真机/语音通道，使模拟器管理界面可驱动跨进程同步与属性回写。
-            - path: app_android/core
-              reason: core 的 DeviceSpecLibrary、设备清单与属性状态持久化是 bridge 层映射实体、转发命令的数据来源（bridge 按 did 查询 core 中的模拟设备状态）。
-            - path: app_android/hook/homeassistant_sync
-              reason: HaSyncWatchdog 和 HaUiSyncTrigger 拦截米家 Home 对象生命周期后调用 bridge 层的 HA 回写接口，触发设备状态同步。
-            - path: app_android/logic
-              reason: bridge 在把 Home Assistant 指令转成米家协议时调用 logic 的红外拼接、风速档位分组、脏键合并等纯函数完成协议转换。
-            - path: docs_and_skill
-              reason: bridge 的 haMap/forwardMap 属性映射表正是 docs_and_skill 中 HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 所面向使用的映射契约。
+              reason: Ui、StateBridge 与 UiBackend 直接调用 bridge 层以读写状态、下发语音命令，是界面侧唯一走跨进程的桥接入口。
     app_android/core:
         dir_name: 设备模拟核心子系统
         title: 设备模拟核心子系统
@@ -50,7 +40,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/logic
+              reason: 逻辑纯函数库（风速分组、红外拼接、TCA sc_id）被 hook/bridge 模块在属性映射时反复调用，是核心层之外的共享算法层。
     app_android/hook:
         dir_name: Xposed 模拟设备注入 Hook 聚合层
         title: Xposed 模拟设备注入 Hook 聚合层
@@ -89,10 +81,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
-        similar_to:
-            - path: app_android/hook/page_scan_hostapi_hooks
-              reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+        related_to:
+            - path: app_android/hook/homeassistant_sync
+              reason: HomeAutoScanHook/HomeRoomDeviceHook 等扫描类 Hook 采集的 did→家庭归属映射与 DeviceListHook 注入的设备列表共同完成「房间/家庭 → 设备」关系建立，是跨模块的实体关联。
     app_android/hook/homeassistant_sync:
         dir_name: Home Assistant 状态同步与自动家庭扫描 Hook
         title: Home Assistant 状态同步与自动家庭扫描 Hook
@@ -126,9 +117,6 @@ modules:
         children: []
         depends_on: []
         related_to: []
-        similar_to:
-            - path: app_android/hook/ble_hooks
-              reason: ble_hooks 与 rn_bridge_and_panel 都通过 Xposed 拦截米家内部接口并就地返回本地状态机结果，但前者伪造 BLE 连接/特征值，后者劫持 RN 面板属性读写——职责不同、模式相似。
     app_android/hook/scene_domain_hooks:
         dir_name: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
         title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
@@ -140,6 +128,9 @@ modules:
         children: []
         depends_on: []
         related_to: []
+        similar_to:
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: SceneCreateLocalHook 与 HostApiPanelHook 都是拦截米家 API 入口并把含模拟 did 的请求改为就地返回本地数据，但前者面向自动化场景、后者面向设备详情页属性面板。
     app_android/hook/spec_card_stubs:
         dir_name: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
         title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
@@ -151,9 +142,9 @@ modules:
         children: []
         depends_on: []
         related_to: []
-        similar_to:
+        version_of:
             - path: app_android/hook/ble_hooks
-              reason: spec_card_stubs 与 ble_hooks 都负责 Spec/BLE 属性读取的桩应答，但前者走插件订阅通道而后者走原生蓝牙模块，实现结构平行但业务目标不同。
+              reason: BleConnectStub/BleGatewayStub/LockBleSimStub 提供 BLE 连接/网关/门锁协议桩，SpecOverBleStub 以同样 Xposed 本地应答模式实现 Spec 属性的 BLE 读写，属同一「BLE 桩」变体。
     app_android/hook/xposed_framework_and_registry:
         dir_name: Xposed 模块入口与钩子注册中心
         title: Xposed 模块入口与钩子注册中心
@@ -164,7 +155,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/core
+              reason: Hook 聚合层依赖 core 的 Log、Persist、ConfigChannel、Consts、HookReport 等基础运行时基础设施完成注册与注入，属于被消费的基础包。
     app_android/logic:
         dir_name: 设备映射与协议逻辑核心（纯函数层）
         title: 设备映射与协议逻辑核心（纯函数层）
@@ -185,8 +178,8 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: tests
-              reason: tests 覆盖语音口令 CSV 往返与逻辑自测，测试用例直接消费 voice 归一化与规则存储模块。
+            - path: docs_and_skill
+              reason: VoiceRulesActivity/VoiceRulesPage 维护的语音规则 CSV 与 docs/skill 中的 haMap/forward 示例一一对应，是用户配置与文档说明的对应关系。
     docs_and_skill:
         dir_name: HA 桥接文档与 Skill 知识库
         title: HA 桥接文档与 Skill 知识库

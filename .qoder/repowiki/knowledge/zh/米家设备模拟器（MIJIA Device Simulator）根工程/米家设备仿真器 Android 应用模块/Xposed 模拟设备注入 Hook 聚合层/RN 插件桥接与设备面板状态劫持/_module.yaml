@@ -8,9 +8,6 @@ scope:
 source_files: []
 depends_on: []
 related_to: []
-similar_to:
-    - path: app_android/hook/ble_hooks
-      reason: ble_hooks 与 rn_bridge_and_panel 都通过 Xposed 拦截米家内部接口并就地返回本地状态机结果，但前者伪造 BLE 连接/特征值，后者劫持 RN 面板属性读写——职责不同、模式相似。
 kk_module_id: 285d74c6-4518-45d2-b9ec-4d88284b541a
 kk_ordinal: 4
 kk_cards:

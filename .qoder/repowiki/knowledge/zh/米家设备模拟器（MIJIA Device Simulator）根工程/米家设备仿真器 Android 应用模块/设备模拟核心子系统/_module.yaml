@@ -5,7 +5,9 @@ scope:
     - app/src/main/java/com/mijia/devicesim/core/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: app_android/logic
+      reason: 逻辑纯函数库（风速分组、红外拼接、TCA sc_id）被 hook/bridge 模块在属性映射时反复调用，是核心层之外的共享算法层。
 kk_module_id: 49abc587-5328-4276-b663-30dbef2a133c
 kk_ordinal: 1
 kk_cards:

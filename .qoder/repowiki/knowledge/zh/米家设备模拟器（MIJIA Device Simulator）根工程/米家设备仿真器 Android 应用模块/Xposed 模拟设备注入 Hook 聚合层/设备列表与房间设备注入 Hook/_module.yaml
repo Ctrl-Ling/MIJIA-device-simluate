@@ -7,10 +7,9 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java
 source_files: []
 depends_on: []
-related_to: []
-similar_to:
-    - path: app_android/hook/page_scan_hostapi_hooks
-      reason: device_list_hooks 与 page_scan_hostapi_hooks 都是按米家 App 入口拦截并注入模拟设备对象的 Hook，前者作用于集合/房间列表出口，后者作用于扫描页卡片与详情 Host API。
+related_to:
+    - path: app_android/hook/homeassistant_sync
+      reason: HomeAutoScanHook/HomeRoomDeviceHook 等扫描类 Hook 采集的 did→家庭归属映射与 DeviceListHook 注入的设备列表共同完成「房间/家庭 → 设备」关系建立，是跨模块的实体关联。
 kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
 kk_ordinal: 2
 kk_cards:
