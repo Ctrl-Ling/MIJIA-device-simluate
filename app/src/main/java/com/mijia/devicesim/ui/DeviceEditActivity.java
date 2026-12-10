@@ -1506,6 +1506,25 @@ public class DeviceEditActivity extends AppCompatActivity {
             detail.setPadding(dp(30), 0, 0, dp(2));
             wrap.addView(detail);
 
+            // v516：数值/开关类映射也能换来源实体 —— 米家的甲醛、温度这些在 HA 里常常
+            // 挂错地方（挂在 climate 属性上、或名字对不上），这里直接改挂到别的 sensor。
+            if (p.slots.isEmpty() && p.caseMap.isEmpty()) {
+                final TextView srcLine = new TextView(this);
+                srcLine.setText("来源实体　" + p.entity
+                        + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
+                srcLine.setTextSize(11f);
+                srcLine.setTextColor(getColor(R.color.ink));
+                srcLine.setPadding(dp(30), 0, 0, dp(2));
+                wrap.addView(srcLine);
+                Button repoint = pillButton("改挂实体…（换成别的 HA 实体 / 传感器）");
+                LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                rpLp.leftMargin = dp(30);
+                rpLp.bottomMargin = dp(4);
+                wrap.addView(repoint, rpLp);
+                repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, scaleInputs, allEntities));
+            }
+
             if (p.needsEntity) {
                 final android.widget.CheckBox fcb = cb;
                 final TextView src = new TextView(this);
@@ -1725,6 +1744,51 @@ public class DeviceEditActivity extends AppCompatActivity {
                         if (after != null) after.run();
                     } catch (Throwable t) {
                         toast("生成 haMap 失败：" + t.getMessage());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * v516：改挂来源实体。
+     *
+     * <p>只读数值（PM2.5、甲醛、温度、湿度）可以从任意 sensor/number 里另选一条，
+     * 选完按新单位重算默认换算倍数；带下发服务的规则只在同域里换，服务名不会串。
+     */
+    private void showRepointPicker(final HaAutoMapper.Proposal p, final TextView srcLine,
+                                   final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs,
+                                   final List<HaEntity> all) {
+        final List<HaEntity> cands = HaAutoMapper.repointCandidates(p, all, 80);
+        if (cands.isEmpty()) {
+            toast(p.readOnly ? "HA 里没有可用的 sensor / number 实体可换"
+                    : "HA 里没有同域的实体可换（开关只能换开关，下拉只能换下拉）");
+            return;
+        }
+        List<String> labels = new ArrayList<String>();
+        for (HaEntity e : cands) {
+            String unit = e.attrs.optString("unit_of_measurement", "").trim();
+            labels.add((e.id.equalsIgnoreCase(p.entity) ? "✔ " : "") + e.id + "　" + e.name
+                    + (unit.isEmpty() ? "" : "　[" + unit + "]") + "　" + e.state);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("改挂到哪个实体（按单位 / 名称排序，列前 " + cands.size() + " 条）")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    HaEntity sel = cands.get(which);
+                    p.entity = sel.id;
+                    if (p.readOnly) p.attr = "";
+                    p.haUnit = sel.attrs.optString("unit_of_measurement", "").trim();
+                    if (!p.haUnit.isEmpty()) {
+                        double sc = HaAutoMapper.scaleFor(p);
+                        if (sc != 1d) p.numScale = sc;
+                    }
+                    srcLine.setText("来源实体　" + p.entity
+                            + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
+                    EditText et = scaleInputs.get(p);
+                    if (et != null) et.setText(HaAutoMapper.scaleText(p.numScale));
+                    if (p.readOnly && p.numService.isEmpty()) {
+                        p.detail = "只读同步：" + p.entity
+                                + (p.attr.isEmpty() ? " 的主状态" : " 的 attributes." + p.attr);
                     }
                 })
                 .setNegativeButton("取消", null)

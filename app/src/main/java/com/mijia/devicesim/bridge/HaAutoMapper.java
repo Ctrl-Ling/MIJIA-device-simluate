@@ -3207,6 +3207,88 @@ public final class HaAutoMapper {
         }
     }
 
+    /* ---------- 单条映射「改挂实体」（数值类也能换来源） ---------- */
+
+    /**
+     * 改挂实体的候选（v516）。
+     *
+     * <p>米家和 HA 的能力经常对不齐：米家的「甲醛浓度」在任何公开 spec 里都没有同名属性，
+     * 温度可能只挂在 climate 的 current_temperature 上，而用户手里有一条独立的 sensor。
+     * 这类只读数值规则允许换到任意 {@code sensor / number / input_number}；
+     * 带下发服务的规则只在同域里换，避免 turn_on / set_value 这些服务跟着串味。
+     */
+    public static List<HaEntity> repointCandidates(Proposal q, List<HaEntity> all, int limit) {
+        List<HaEntity> out = new ArrayList<HaEntity>();
+        if (q == null || all == null || all.isEmpty()) return out;
+        String curDomain = domainOfEntity(q.entity);
+        List<HaEntity> pool = new ArrayList<HaEntity>();
+        for (HaEntity e : all) {
+            if (e == null || e.isUnavailable()) continue;
+            if (q.readOnly) {
+                if ("sensor".equals(e.domain) || "number".equals(e.domain)
+                        || "input_number".equals(e.domain)) pool.add(e);
+            } else if (!curDomain.isEmpty() && curDomain.equals(e.domain)) {
+                pool.add(e);
+            }
+        }
+        final String unit = q.miUnit == null ? "" : q.miUnit.trim();
+        final String want = q.propName == null ? "" : q.propName.trim();
+        java.util.Collections.sort(pool, (a, b) -> repointScore(b, unit, want) - repointScore(a, unit, want));
+        int n = limit <= 0 ? 80 : Math.min(limit, pool.size());
+        for (int i = 0; i < n; i++) out.add(pool.get(i));
+        return out;
+    }
+
+    /** 排序分：单位一致最高，其次名字重合，当前状态不是数字的往后排。*/
+    private static int repointScore(HaEntity e, String unit, String want) {
+        int sc = 0;
+        String u = e.attrs == null ? "" : e.attrs.optString("unit_of_measurement", "").trim();
+        if (!unit.isEmpty() && !u.isEmpty()) {
+            sc += unitKey(u).equals(unitKey(unit)) ? 1000 : 10;
+        }
+        if (!want.isEmpty()) {
+            sc += Math.min(60, lcs(e.name.toLowerCase(Locale.ROOT), want.toLowerCase(Locale.ROOT)) * 3);
+        }
+        if (!isNumberText(e.state)) sc -= 20;
+        return sc;
+    }
+
+    /** 单位比较前先归一：µg/μg 都写成 ug，m³ 写成 m3，℃ 写成 c。*/
+    static String unitKey(String u) {
+        if (u == null) return "";
+        String s = u.trim().toLowerCase(Locale.ROOT).replace(" ", "");
+        s = s.replace("\u00b5g", "ug").replace("\u03bcg", "ug").replace("m3", "m3");
+        s = s.replace("m³", "m3").replace("°c", "c").replace("℃", "c");
+        return s;
+    }
+
+    private static boolean isNumberText(String state) {
+        if (state == null) return false;
+        try {
+            Double.parseDouble(state.trim());
+            return true;
+        } catch (Exception bad) {
+            return false;
+        }
+    }
+
+    private static String domainOfEntity(String id) {
+        if (id == null) return "";
+        int dot = id.indexOf('.');
+        return dot > 0 ? id.substring(0, dot).trim() : "";
+    }
+
+    /** 改挂后按两侧单位给默认倍数（1 = 同量纲，不需要换算）。*/
+    public static double scaleFor(Proposal q) {
+        if (q == null) return 1d;
+        return unitScale(q.haUnit, q.miUnit);
+    }
+
+    /** 界面显示换算倍数用（1000 而不是 1000.0）。*/
+    public static String scaleText(double d) {
+        return trimNum(d);
+    }
+
     /** 整机识别的合并结果：合并后的 JSON，加上保留了多少条旧的手工规则。*/
     public static final class MergeResult {
         public String json = "[]";
