@@ -24,8 +24,7 @@
 | `Ui` | v507 收口 dp / 颜色 / text 工厂 | `app/src/main/java/com/mijia/devicesim/ui/Ui.java` |
 | `Values` | v509 收口 `asBool` / `brief` 宽松转换 | `app/src/main/java/com/mijia/devicesim/logic/Values.java` |
 
-外部样例：根目录 `ha.json.example`（HA 独立示例配置）、`sim_devices_example.json`（完整 `config.json` 格式范例）。
-版本号集中于 `app/version.properties`（`versionName=1.26.12092316-v509-release`、`versionCode=509`）。
+外部样例：根目录 `ha.json.example`（HA 独立示例配置）、`sim_devices_example.json`（完整 `config.json` 格式范例）。版本号集中于 `app/version.properties`（`versionName=1.26.12092316-v509-release`、`versionCode=509`）。
 
 ## 分层架构与约定
 

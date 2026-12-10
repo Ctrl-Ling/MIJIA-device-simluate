@@ -7,7 +7,9 @@ scope:
     - app/src/main/java/com/mijia/devicesim/provider/
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: docs_and_skill
+      reason: VoiceRulesActivity/VoiceRulesPage 维护的语音规则 CSV 与 docs/skill 中的 haMap/forward 示例一一对应，是用户配置与文档说明的对应关系。
 kk_module_id: 25d5e0e3-5700-44fe-8c6b-9033fc799212
 kk_ordinal: 1
 kk_cards:

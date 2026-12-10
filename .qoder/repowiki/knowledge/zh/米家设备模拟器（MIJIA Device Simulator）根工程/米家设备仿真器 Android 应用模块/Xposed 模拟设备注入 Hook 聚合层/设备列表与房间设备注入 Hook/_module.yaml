@@ -8,11 +8,8 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: app_android/core
-      reason: 设备列表、RN 面板与扫描页等 Hook 都读取核心子系统持久化的启用设备清单以注入或返回本地状态，是运行时数据源的上下游
-version_of:
-    - path: app_android/hook/page_scan_hostapi_hooks
-      reason: page_scan_hostapi_hooks 与 device_list_hooks 都是设备发现入口：前者在扫描页伪造卡片，后者在家庭/房间列表注入启用的模拟设备，是同一设备接入能力的两个版本化实现
+    - path: app_android/hook/homeassistant_sync
+      reason: HomeAutoScanHook/HomeRoomDeviceHook 等扫描类 Hook 采集的 did→家庭归属映射与 DeviceListHook 注入的设备列表共同完成「房间/家庭 → 设备」关系建立，是跨模块的实体关联。
 kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
 kk_ordinal: 2
 kk_cards:

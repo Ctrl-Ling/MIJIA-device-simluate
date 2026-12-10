@@ -7,12 +7,10 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/SpecSubscribeStub.java
 source_files: []
 depends_on: []
-related_to:
+related_to: []
+version_of:
     - path: app_android/hook/ble_hooks
-      reason: BLE 模拟器通过 spec_card_stubs 提供的 Spec 属性与 BLE spec 接口补齐假门锁/传感器的接入流程，是同一设备模拟能力的上下游环节
-similar_to:
-    - path: app_android/hook/ble_hooks
-      reason: spec_card_stubs 与 ble_hooks 都通过 Xposed 拦截 Spec/BLE 属性读写对假设备进行本地应答，但前者服务于 Spec 订阅与属性读取、后者服务于 BLE 连接态与网关特征值收发
+      reason: BleConnectStub/BleGatewayStub/LockBleSimStub 提供 BLE 连接/网关/门锁协议桩，SpecOverBleStub 以同样 Xposed 本地应答模式实现 Spec 属性的 BLE 读写，属同一「BLE 桩」变体。
 kk_module_id: 0f4e31af-c827-41e2-8396-95fbc17720d5
 kk_ordinal: 5
 kk_cards:

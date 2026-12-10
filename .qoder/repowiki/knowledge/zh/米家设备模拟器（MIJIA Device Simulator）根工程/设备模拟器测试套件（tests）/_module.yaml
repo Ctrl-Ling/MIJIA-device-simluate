@@ -5,9 +5,7 @@ scope:
     - app/src/test/
 source_files: []
 depends_on: []
-related_to:
-    - path: app_android/logic
-      reason: 测试集覆盖逻辑层的红外命令拼接、风速挡位分组、防抖闸等纯函数用例
+related_to: []
 kk_module_id: 85ca2e20-e753-4c15-a79e-2c0867ef75f3
 kk_ordinal: 2
 kk_cards:

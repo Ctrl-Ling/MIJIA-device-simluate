@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: a43164b8278bcc61ffc51e65b302331de3afde12
+commit: bab8c3d45a4f338b5ca0f19d6c2211e98746afaf
 branch: main
-exported_at: "2026-12-10T03:17:59Z"
+exported_at: "2026-12-10T04:17:25Z"
 modules:
     app_android:
         dir_name: 米家设备仿真器 Android 应用模块
@@ -31,9 +31,7 @@ modules:
         depends_on: []
         related_to:
             - path: app_ui_and_voice
-              reason: UI 与语音层通过跨进程桥接层把小爱语音命令、设备开关等请求转给 Home Assistant / 真机，是同一同步链路的上下游
-            - path: docs_and_skill
-              reason: 文档中的 haMap / forwardMap 示例正是 bridge 层属性映射与实体转发协议的契约说明，用于对齐双向同步行为
+              reason: Ui、StateBridge 与 UiBackend 直接调用 bridge 层以读写状态、下发语音命令，是界面侧唯一走跨进程的桥接入口。
     app_android/core:
         dir_name: 设备模拟核心子系统
         title: 设备模拟核心子系统
@@ -42,7 +40,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/logic
+              reason: 逻辑纯函数库（风速分组、红外拼接、TCA sc_id）被 hook/bridge 模块在属性映射时反复调用，是核心层之外的共享算法层。
     app_android/hook:
         dir_name: Xposed 模拟设备注入 Hook 聚合层
         title: Xposed 模拟设备注入 Hook 聚合层
@@ -82,11 +82,8 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: app_android/core
-              reason: 设备列表、RN 面板与扫描页等 Hook 都读取核心子系统持久化的启用设备清单以注入或返回本地状态，是运行时数据源的上下游
-        version_of:
-            - path: app_android/hook/page_scan_hostapi_hooks
-              reason: page_scan_hostapi_hooks 与 device_list_hooks 都是设备发现入口：前者在扫描页伪造卡片，后者在家庭/房间列表注入启用的模拟设备，是同一设备接入能力的两个版本化实现
+            - path: app_android/hook/homeassistant_sync
+              reason: HomeAutoScanHook/HomeRoomDeviceHook 等扫描类 Hook 采集的 did→家庭归属映射与 DeviceListHook 注入的设备列表共同完成「房间/家庭 → 设备」关系建立，是跨模块的实体关联。
     app_android/hook/homeassistant_sync:
         dir_name: Home Assistant 状态同步与自动家庭扫描 Hook
         title: Home Assistant 状态同步与自动家庭扫描 Hook
@@ -131,6 +128,9 @@ modules:
         children: []
         depends_on: []
         related_to: []
+        similar_to:
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: SceneCreateLocalHook 与 HostApiPanelHook 都是拦截米家 API 入口并把含模拟 did 的请求改为就地返回本地数据，但前者面向自动化场景、后者面向设备详情页属性面板。
     app_android/hook/spec_card_stubs:
         dir_name: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
         title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
@@ -141,12 +141,10 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
+        related_to: []
+        version_of:
             - path: app_android/hook/ble_hooks
-              reason: BLE 模拟器通过 spec_card_stubs 提供的 Spec 属性与 BLE spec 接口补齐假门锁/传感器的接入流程，是同一设备模拟能力的上下游环节
-        similar_to:
-            - path: app_android/hook/ble_hooks
-              reason: spec_card_stubs 与 ble_hooks 都通过 Xposed 拦截 Spec/BLE 属性读写对假设备进行本地应答，但前者服务于 Spec 订阅与属性读取、后者服务于 BLE 连接态与网关特征值收发
+              reason: BleConnectStub/BleGatewayStub/LockBleSimStub 提供 BLE 连接/网关/门锁协议桩，SpecOverBleStub 以同样 Xposed 本地应答模式实现 Spec 属性的 BLE 读写，属同一「BLE 桩」变体。
     app_android/hook/xposed_framework_and_registry:
         dir_name: Xposed 模块入口与钩子注册中心
         title: Xposed 模块入口与钩子注册中心
@@ -157,7 +155,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/core
+              reason: Hook 聚合层依赖 core 的 Log、Persist、ConfigChannel、Consts、HookReport 等基础运行时基础设施完成注册与注入，属于被消费的基础包。
     app_android/logic:
         dir_name: 设备映射与协议逻辑核心（纯函数层）
         title: 设备映射与协议逻辑核心（纯函数层）
@@ -177,7 +177,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: docs_and_skill
+              reason: VoiceRulesActivity/VoiceRulesPage 维护的语音规则 CSV 与 docs/skill 中的 haMap/forward 示例一一对应，是用户配置与文档说明的对应关系。
     docs_and_skill:
         dir_name: HA 桥接文档与 Skill 知识库
         title: HA 桥接文档与 Skill 知识库
@@ -215,6 +217,4 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: app_android/logic
-              reason: 测试集覆盖逻辑层的红外命令拼接、风速挡位分组、防抖闸等纯函数用例
+        related_to: []

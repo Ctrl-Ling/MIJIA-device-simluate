@@ -8,6 +8,9 @@ scope:
 source_files: []
 depends_on: []
 related_to: []
+similar_to:
+    - path: app_android/hook/page_scan_hostapi_hooks
+      reason: SceneCreateLocalHook 与 HostApiPanelHook 都是拦截米家 API 入口并把含模拟 did 的请求改为就地返回本地数据，但前者面向自动化场景、后者面向设备详情页属性面板。
 kk_module_id: 3de44a9b-1bfe-434f-ab23-0e61afcf9c39
 kk_ordinal: 1
 kk_cards:
