@@ -2308,6 +2308,14 @@ public final class HaAutoMapper {
         return s == null ? "" : s;
     }
 
+    private static boolean containsIgnoreCase(List<String> list, String needle) {
+        if (list == null || needle == null) return false;
+        for (String v : list) {
+            if (v != null && v.trim().equalsIgnoreCase(needle.trim())) return true;
+        }
+        return false;
+    }
+
     private static boolean containsIgnoreCase(JSONArray arr, String needle) {
         if (arr == null) return false;
         for (int i = 0; i < arr.length(); i++) {
@@ -2328,6 +2336,8 @@ public final class HaAutoMapper {
         public String json = "[]";
         public int count;
         public final List<String> notes = new ArrayList<String>();
+        /** v515：逐条展开的候选（「编辑当前配置」直接拿去渲染确认弹窗）。*/
+        public final List<Proposal> items = new ArrayList<Proposal>();
     }
 
     /**
@@ -2946,6 +2956,255 @@ public final class HaAutoMapper {
         }
         for (Proposal p : chosen) out.put(p.toJson());
         return out.toString(2);
+    }
+
+    /* ---------- 已有 haMap 反向展开（编辑当前配置） ---------- */
+
+    /**
+     * 把已经生效的 haMap 反向展开成可编辑的条目（v515）。
+     *
+     * <p>以前「③ 确认映射」只服务自动识别 / 选实体那一次：配置写好以后，想改某一档
+     * （米家 3 档对 HA 4 档）或某个换算倍数，只能整段删掉重配。这里按现有 JSON 逐条重建
+     * {@link Proposal}：档位表从 caseMap / enumMap 还原、当前选中的 HA 档标出来，
+     * 单位换算沿用已存的 numScale，弹窗里改完覆盖同名 prop 即可。
+     *
+     * <p>不猜新值：还原不出来的档一律留空/忽略，等用户在弹窗里点选。
+     */
+    public static DevicePlan planFromHaMap(String json, MiotSpec spec, List<HaEntity> all) {
+        DevicePlan plan = new DevicePlan();
+        JSONArray arr;
+        try {
+            arr = new JSONArray(json == null || json.trim().isEmpty() ? "[]" : json.trim());
+        } catch (Exception bad) {
+            plan.notes.add("当前 haMap 不是合法 JSON 数组，先把 JSON 修好再进来编辑");
+            return plan;
+        }
+        List<HaEntity> pool = all == null ? new ArrayList<HaEntity>() : all;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String propKey = o.optString("prop", "").trim();
+            if (propKey.isEmpty()) continue;
+            MiotSpec.Prop mp = propOf(spec, propKey);
+            String entityId = o.optString("entity", "").trim();
+            HaEntity he = entityOf(pool, entityId);
+            if (entityId.isEmpty()) {
+                plan.notes.add(propKey + " 这条没有 entity，已跳过");
+                continue;
+            }
+            Proposal q = new Proposal(propKey, entityId, mp == null ? "" : nameOf(mp));
+            q.attr = o.optString("attr", "").trim();
+            q.on = o.optString("on", "").trim();
+            q.off = o.optString("off", "").trim();
+            q.numService = o.optString("numService", "").trim();
+            q.numAttr = o.optString("numAttr", "").trim();
+            q.numScale = o.optDouble("numScale", 1d);
+            q.numOffset = o.optDouble("numOffset", 0d);
+            q.round = "true".equalsIgnoreCase(o.optString("enumRound", "").trim());
+            String caseMap = o.optString("caseMap", "").trim();
+            String enumMap = o.optString("enumMap", "").trim();
+            q.readOnly = q.on.isEmpty() && q.numService.isEmpty()
+                    && caseMap.isEmpty() && enumMap.isEmpty()
+                    && !"true".equalsIgnoreCase(o.optString("read", "").trim());
+            if ("true".equalsIgnoreCase(o.optString("read", "").trim())) q.readOnly = true;
+            if (he != null && he.attrs != null) {
+                q.haUnit = he.attrs.optString("unit_of_measurement", "").trim();
+            }
+            if (mp != null && mp.unit != null) q.miUnit = mp.unit.trim();
+
+            Kind kind = mp == null ? Kind.OTHER : kindOf(mp);
+            boolean boolProp = mp == null || mp.isBool();
+            List<String> opts = slotOptions(he, kind);
+            if (!caseMap.isEmpty() && !boolProp) {
+                buildSlots(q, mp, opts, caseMap, true);
+                if (q.numService.isEmpty() || q.numAttr.isEmpty()) {
+                    String[] svc = slotServiceOf(he == null ? "" : he.domain, q);
+                    if (svc != null) {
+                        q.numService = svc[0];
+                        q.numAttr = svc[1];
+                    }
+                }
+                q.caseMap = q.caseMapOfSlots();
+                q.detail = "当前按米家值分别去操作："
+                        + (q.caseSummary().isEmpty() ? "（暂无可读目标）" : q.caseSummary());
+            } else if (!enumMap.isEmpty() && !boolProp) {
+                buildSlots(q, mp, opts, enumMap, false);
+            }
+            if (boolProp && q.slots.isEmpty() && !enumMap.isEmpty()) {
+                // 布尔属性上的 enumMap 是「HA 主状态反查成 0/1」（空调电源），原样留着
+                q.enumMap = enumMap;
+            }
+            q.title = titleOf(he, q, kind);
+            StringBuilder w = new StringBuilder("这是当前生效的配置，改完点「写入 haMap」会覆盖这一条");
+            if (he == null) w.append("；HA 里暂时找不到这个实体，下拉为空不代表配置丢了");
+            q.warning = w.toString();
+            if (he != null && ("unavailable".equalsIgnoreCase(he.state)
+                    || "unknown".equalsIgnoreCase(he.state))) {
+                q.warning = q.warning + "；实体当前不可用";
+            }
+            if (!q.slots.isEmpty()) {
+                int unused = 0;
+                List<String> used = new ArrayList<String>();
+                for (Slot sl : q.slots) {
+                    if (!sl.ha.isEmpty()) used.add(sl.ha.toLowerCase(Locale.ROOT));
+                }
+                for (String hv : opts) {
+                    if (!used.contains(hv.toLowerCase(Locale.ROOT))) unused++;
+                }
+                q.extraHa.clear();
+                for (String hv : opts) {
+                    if (!used.contains(hv.toLowerCase(Locale.ROOT))) q.extraHa.add(hv);
+                }
+                if (unused > 0) {
+                    q.warning = q.warning + "；HA 还有 " + unused + " 个值没落到任何一档";
+                }
+            }
+            q.status = Status.OK;
+            plan.items.add(q);
+            plan.count++;
+        }
+        try {
+            JSONArray out = new JSONArray();
+            for (Proposal q : plan.items) out.put(q.toJson());
+            plan.json = out.toString();
+        } catch (Throwable ignored) {
+        }
+        return plan;
+    }
+
+    private static String titleOf(HaEntity e, Proposal q, Kind kind) {
+        if (!q.on.isEmpty()) return "开关";
+        if (q.readOnly) return "只读同步";
+        if (!q.slots.isEmpty()) {
+            if (kind == Kind.FAN) return "风速";
+            if (kind == Kind.MODE) return "模式";
+            return "枚举";
+        }
+        if (!q.numService.isEmpty()) return "数值";
+        return "映射";
+    }
+
+    private static MiotSpec.Prop propOf(MiotSpec spec, String key) {
+        if (spec == null || key == null) return null;
+        for (MiotSpec.Prop p : spec.allProps()) {
+            if (p != null && key.equals(p.key())) return p;
+        }
+        return null;
+    }
+
+    private static HaEntity entityOf(List<HaEntity> all, String id) {
+        if (all == null || id == null || id.trim().isEmpty()) return null;
+        for (HaEntity e : all) {
+            if (e != null && id.equalsIgnoreCase(e.id)) return e;
+        }
+        return null;
+    }
+
+    /** 该实体在界面上能提供的候选值（hvac_modes / fan_modes / options / ...）。*/
+    static List<String> slotOptions(HaEntity e, Kind kind) {
+        List<String> out = new ArrayList<String>();
+        if (e == null || e.attrs == null) return out;
+        JSONArray arr = null;
+        String d = e.domain;
+        if ("climate".equals(d)) {
+            arr = e.attrs.optJSONArray(kind == Kind.FAN ? "fan_modes" : "hvac_modes");
+        } else if ("fan".equals(d)) {
+            arr = kind == Kind.FAN ? e.attrs.optJSONArray("fan_modes") : e.attrs.optJSONArray("fan_modes");
+        } else if ("select".equals(d) || "input_select".equals(d)) {
+            arr = e.attrs.optJSONArray("options");
+        } else if ("humidifier".equals(d)) {
+            arr = e.attrs.optJSONArray("available_modes");
+        } else if ("water_heater".equals(d)) {
+            arr = e.attrs.optJSONArray("operation_list");
+        } else if ("media_player".equals(d)) {
+            arr = e.attrs.optJSONArray("source_list");
+        } else if ("vacuum".equals(d)) {
+            arr = e.attrs.optJSONArray("fan_speed_list");
+        }
+        if (arr == null) return out;
+        Set<String> seen = new HashSet<String>();
+        for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "").trim();
+            if (v.isEmpty() || !seen.add(v.toLowerCase(Locale.ROOT))) continue;
+            out.add(v);
+        }
+        return out;
+    }
+
+    /**
+     * 按 caseMap / enumMap 还原逐档对照表。
+     *
+     * <p>caseMap 形如 {@code 0=select.模式|select.select_option||option=智能,3=switch.睡眠|switch.turn_on|switch.turn_off}；
+     * enumMap 形如 {@code 0:auto,1:fan_only}。表里没有的米家值也补一行（留空），方便接着往上配。
+     */
+    private static void buildSlots(Proposal q, MiotSpec.Prop mp, List<String> opts,
+                                   String table, boolean caseForm) {
+        java.util.Map<Integer, String[]> rows = new java.util.LinkedHashMap<Integer, String[]>();
+        for (String entry : table.split(",")) {
+            char sep = caseForm ? '=' : ':';
+            int eq = entry.indexOf(sep);
+            if (eq <= 0 || eq >= entry.length() - 1) continue;
+            int mi;
+            try {
+                mi = Integer.parseInt(entry.substring(0, eq).trim());
+            } catch (Exception bad) {
+                continue;
+            }
+            String tail = entry.substring(eq + 1).trim();
+            if (tail.isEmpty()) continue;
+            if (caseForm) {
+                String[] parts = tail.split("\\|", -1);
+                String[] row = new String[4];
+                for (int k = 0; k < 4; k++) row[k] = k < parts.length ? parts[k].trim() : "";
+                rows.put(Integer.valueOf(mi), row);
+            } else {
+                rows.put(Integer.valueOf(mi), new String[]{tail});
+            }
+        }
+        java.util.Map<Integer, String> labels = new java.util.HashMap<Integer, String>();
+        List<Integer> order = new ArrayList<Integer>();
+        for (Integer mi : rows.keySet()) order.add(mi);
+        if (mp != null) {
+            for (MiotSpec.ValueUnit v : mp.valueList) {
+                int mi;
+                try {
+                    mi = Integer.parseInt(String.valueOf(v.value).trim());
+                } catch (Exception bad) {
+                    continue;
+                }
+                if (!labels.containsKey(Integer.valueOf(mi))) labels.put(Integer.valueOf(mi), labelOf(v));
+                if (!rows.containsKey(Integer.valueOf(mi)) && !order.contains(Integer.valueOf(mi))) {
+                    order.add(Integer.valueOf(mi));
+                }
+            }
+        }
+        for (Integer key : order) {
+            int mi = key.intValue();
+            String lb = labels.get(key);
+            Slot s = new Slot(mi, lb == null ? String.valueOf(mi) : lb);
+            s.options.addAll(opts);
+            String[] row = rows.get(key);
+            if (row != null) {
+                if (!caseForm) {
+                    s.ha = row[0];
+                } else if (row[0].equalsIgnoreCase(q.entity)) {
+                    for (String v : com.mijia.devicesim.logic.CaseParams.parse(row[3]).values()) {
+                        s.ha = v;
+                        break;
+                    }
+                } else if (!row[0].isEmpty()) {
+                    s.altEntity = row[0];
+                    s.altService = row[1];
+                    s.altOff = row[2];
+                    s.altParams = row[3];
+                } else {
+                    s.ha = "";
+                }
+            }
+            // 当前值必须留在候选里，否则下拉框找不到已选中的那一项
+            if (!s.ha.isEmpty() && !containsIgnoreCase(s.options, s.ha)) s.options.add(0, s.ha);
+            q.slots.add(s);
+        }
     }
 
     /** 整机识别的合并结果：合并后的 JSON，加上保留了多少条旧的手工规则。*/

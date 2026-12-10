@@ -748,6 +748,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         autoLp.bottomMargin = dp(10);
         wrap.addView(auto, autoLp);
 
+        // v515：配置写好以后想改某一档（米家 3 档 ↔ HA 4 档）或某个换算倍数时，
+        // 以前只能整段删掉重配；这里按现有 haMap 摊开成同一个确认弹窗，逐条改。
+        Button edit = pillButton("编辑当前配置（逐条调整现有 haMap）");
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        editLp.bottomMargin = dp(10);
+        wrap.addView(edit, editLp);
+
         TextView label = new TextView(this);
         label.setText("映射内容（可直接编辑）");
         label.setTextSize(11f);
@@ -774,6 +782,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         pick.setOnClickListener(v -> startEntityPicker(field));
         auto.setOnClickListener(v -> startAutoMap(field));
+        edit.setOnClickListener(v -> startEditCurrentMap(field));
 
         ScrollView sv = new ScrollView(this);
         sv.addView(wrap);
@@ -883,6 +892,68 @@ public class DeviceEditActivity extends AppCompatActivity {
                     .setPositiveButton("知道了", null)
                     .show();
         });
+    }
+
+    /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/
+    private void startEditCurrentMap(final EditText field) {
+        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        if (spec == null) {
+            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            return;
+        }
+        SimConfig cfg = UiBackend.config();
+        String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
+            new AlertDialog.Builder(this)
+                    .setTitle("还没连上 Home Assistant")
+                    .setMessage("编辑现有映射要先从 HA 读回这些实体（档位候选、单位都取自实体属性）。"
+                            + "\n\n打开底部「更多」tab → HA 连接设置，填好地址和长期访问令牌，"
+                            + "并打开「启用 HA 桥接」，保存后回来再试。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
+        }
+        String text = field.getText() == null ? "" : field.getText().toString().trim();
+        if (text.isEmpty() || "[]".equals(text)) {
+            toast("当前还没有映射，先用上面两个按钮配一份");
+            return;
+        }
+        fetchHaEntitiesForEdit(field, spec, url, token, true);
+    }
+
+    private void fetchHaEntitiesForEdit(final EditText field, final MiotSpec spec,
+                                       final String url, final String token, final boolean firstTry) {
+        Toasts.show(this, firstTry ? "正在读取 HA 实体…" : "正在重试…");
+        HaBridge.fetchEntities(url, token, (list, error) -> {
+            if (isFinishing()) return;
+            if (error != null) {
+                new AlertDialog.Builder(this)
+                        .setTitle("读取 HA 实体失败")
+                        .setMessage(error + "\n\n编辑现有映射要先读回实体清单，"
+                                + "连不上就展不开档位候选。")
+                        .setPositiveButton("重试", (d, w) -> fetchHaEntitiesForEdit(field, spec, url, token, false))
+                        .setNegativeButton("取消", null)
+                        .show();
+                return;
+            }
+            showCurrentMapDialog(field, spec, list);
+        });
+    }
+
+    private void showCurrentMapDialog(final EditText field, final MiotSpec spec,
+                                      final List<HaEntity> all) {
+        HaAutoMapper.DevicePlan plan = HaAutoMapper.planFromHaMap(field.getText().toString(), spec, all);
+        if (plan.items.isEmpty()) {
+            toast(plan.notes.isEmpty() ? "当前 haMap 里没有能展开的条目" : plan.notes.get(0));
+            return;
+        }
+        StringBuilder head = new StringBuilder("当前已配置 " + plan.count + " 条");
+        if (!plan.notes.isEmpty()) {
+            head.append("　（").append(plan.notes.get(0)).append("）");
+        }
+        head.append("\n改完点「写入 haMap」，只覆盖这些同名属性，其它条目原样保留");
+        showProposalList(field, spec, plan.items, head.toString(), all, "编辑当前配置");
     }
 
     private void startEntityPicker(final EditText field) {
@@ -1365,7 +1436,16 @@ public class DeviceEditActivity extends AppCompatActivity {
                     .show();
             return;
         }
+        showProposalList(field, spec, proposals, head, allEntities, "③ 确认映射");
+    }
 
+    /**
+     * v515：确认弹窗的统一入口 —— 自动识别的候选、批量勾选后的单条、以及
+     * 「编辑当前配置」按现有 haMap 还原出的条目，都走这套界面。
+     */
+    private void showProposalList(final EditText field, final MiotSpec spec,
+                                  final List<HaAutoMapper.Proposal> proposals, final String head,
+                                  final List<HaEntity> allEntities, final String titleBase) {
         int needChoice = 0;
         int unsupported = 0;
         for (HaAutoMapper.Proposal p : proposals) {
@@ -1544,7 +1624,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         sv.addView(wrap);
 
         new AlertDialog.Builder(this)
-                .setTitle("③ 确认映射（" + needChoice + " 条待确认）")
+                .setTitle(titleBase + (needChoice > 0
+                        ? "（" + needChoice + " 条待确认）"
+                        : "（" + proposals.size() + " 条）"))
                 .setView(sv)
                 .setPositiveButton("写入 haMap", (d, w) -> {
                     List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
