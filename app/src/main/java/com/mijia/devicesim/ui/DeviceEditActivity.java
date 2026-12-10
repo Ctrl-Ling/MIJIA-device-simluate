@@ -696,6 +696,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         b.fwdMapContainer.setVisibility(fwdOn && fwdMapField != null ? View.VISIBLE : View.GONE);
         if (haBody != null) haBody.setVisibility(haOn ? View.VISIBLE : View.GONE);
 
+        if (haOn) prefetchHaEntities();
         if (haMapSummary != null) {
             String raw = HaBridge.haMapOf(dev);
             int n = 0;
@@ -719,6 +720,8 @@ public class DeviceEditActivity extends AppCompatActivity {
      * 弹窗打开时不抢焦点、不弹键盘（原来 JSON 一露出来就被键盘顶掉大半屏）。
      */
     private void showHaMapDialog() {
+        // 弹窗里三个按钮都要这份实体清单，进来的瞬间先在后台拉好
+        prefetchHaEntities();
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(18), dp(8), dp(18), dp(4));
@@ -866,32 +869,66 @@ public class DeviceEditActivity extends AppCompatActivity {
                 showHaFetchError(field, spec, url, token, error);
                 return;
             }
-            HaAutoMapper.DevicePlan plan = HaAutoMapper.proposeDevice(spec, list);
-            if (plan.count == 0) {
-                String tip = "没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词";
-                if (!plan.notes.isEmpty()) tip += "\n\n没认出的属性：\n· " + plan.notes.get(0);
-                toast(tip);
-                return;
-            }
-            // v510：整机识别改成合并 —— 以前直接 setText 会把手工调好的规则整段冲掉
-            HaAutoMapper.MergeResult mr = HaAutoMapper.mergeJson(field.getText().toString(), plan.json);
-            field.setText(mr.json);
-            field.clearFocus();
-            StringBuilder sb = new StringBuilder("已自动生成 " + plan.count + " 条映射");
-            if (mr.kept > 0) {
-                sb.append("，保留原有 ").append(mr.kept).append(" 条手工规则（同名属性以本次为准）");
-            }
-            sb.append("，核对后点保存");
-            if (!plan.notes.isEmpty()) {
-                sb.append("\n\n没认出的属性（可手动补）：\n");
-                for (String n : plan.notes) sb.append("· ").append(n).append('\n');
-            }
-            new AlertDialog.Builder(this)
-                    .setTitle("整机自动识别")
-                    .setMessage(sb.toString().trim())
-                    .setPositiveButton("知道了", null)
-                    .show();
+            // v519：500 个实体 × 几十个属性要在主线程跑两百毫秒，按钮点下去会「卡一下」才弹窗。
+            // 打分挪到后台，算完再回主线程写 JSON / 弹摘要。
+            final java.util.List<HaEntity> entities = list;
+            MAP_POOL.execute(() -> {
+                HaAutoMapper.DevicePlan computed;
+                try {
+                    computed = HaAutoMapper.proposeDevice(spec, entities);
+                } catch (Throwable t) {
+                    computed = null;
+                }
+                final HaAutoMapper.DevicePlan plan = computed;
+                runOnUiThread(() -> showAutoMapResult(field, plan));
+            });
         });
+    }
+
+    /** 后台算映射用的单线程池，避免和主线程抢（识别一次几百毫秒）。*/
+    private static final java.util.concurrent.ExecutorService MAP_POOL =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    /** 把 HA 实体清单提前塞进缓存：用户点「整机识别 / 选实体 / 编辑配置」时直接命中。*/
+    private void prefetchHaEntities() {
+        SimConfig cfg = UiBackend.config();
+        if (cfg == null || !cfg.haEnabled) return;
+        String url = cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty()) return;
+        HaBridge.prefetchEntities(url, token);
+    }
+
+    /** 整机识别结果：合并进现有 haMap，弹「生成了几条 / 哪些没认出来」。*/
+    private void showAutoMapResult(final EditText field, final HaAutoMapper.DevicePlan plan) {
+        if (isFinishing() || plan == null) {
+            if (plan == null) toast("自动识别出错，换用「从 HA 选实体」逐条配");
+            return;
+        }
+        if (plan.count == 0) {
+            String tip = "没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词";
+            if (!plan.notes.isEmpty()) tip += "\n\n没认出的属性：\n· " + plan.notes.get(0);
+            toast(tip);
+            return;
+        }
+        // v510：整机识别改成合并 —— 以前直接 setText 会把手工调好的规则整段冲掉
+        HaAutoMapper.MergeResult mr = HaAutoMapper.mergeJson(field.getText().toString(), plan.json);
+        field.setText(mr.json);
+        field.clearFocus();
+        StringBuilder sb = new StringBuilder("已自动生成 " + plan.count + " 条映射");
+        if (mr.kept > 0) {
+            sb.append("，保留原有 ").append(mr.kept).append(" 条手工规则（同名属性以本次为准）");
+        }
+        sb.append("，核对后点保存");
+        if (!plan.notes.isEmpty()) {
+            sb.append("\n\n没认出的属性（可手动补）：\n");
+            for (String n : plan.notes) sb.append("· ").append(n).append('\n');
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("整机自动识别")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/

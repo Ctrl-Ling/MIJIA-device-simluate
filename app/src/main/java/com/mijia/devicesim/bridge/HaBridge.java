@@ -1365,10 +1365,86 @@ public final class HaBridge {
      * 拉失败时错误信息能指到具体原因（令牌错 / 端口错 / 连不上）。
      */
     public static void fetchEntities(final String baseUrl, final String token, final EntityCb cb) {
+        final String base = normalizeBase(baseUrl);
+        final String tok = token == null ? null : token.trim();
+        final String key = entityCacheKey(base, tok);
+        // v519：命中缓存就直接回调。映射弹窗、编辑映射、选实体三个入口都要这份 2000 条的
+        // 清单，以前每次点都重新拉一遍 /api/states（MB 级响应 + 解析），弹窗就慢半拍。
+        java.util.List<HaEntity> hot = hotEntities(key, CACHE_FRESH_MS);
+        if (hot != null) {
+            deliverList(hot, cb);
+            if (hotEntities(key, CACHE_TTL_MS) == null) refreshEntities(base, tok, key);
+            return;
+        }
+        java.util.List<HaEntity> warm = hotEntities(key, CACHE_TTL_MS);
+        if (warm != null) {
+            deliverList(warm, cb);
+            refreshEntities(base, tok, key);
+            return;
+        }
         POOL.execute(new Runnable() {
             @Override
             public void run() {
-                deliver(loadEntities(normalizeBase(baseUrl), token == null ? null : token.trim()), cb);
+                deliver(loadEntities(base, tok), cb);
+            }
+        });
+    }
+
+    /** 提前把实体清单拉进缓存（进编辑页/打开 HA 映射弹窗时调用，用户点按钮就几乎不用等）。*/
+    public static void prefetchEntities(final String baseUrl, final String token) {
+        final String base = normalizeBase(baseUrl);
+        final String tok = token == null ? null : token.trim();
+        if (base == null || base.isEmpty() || tok == null || tok.isEmpty()) return;
+        final String key = entityCacheKey(base, tok);
+        if (hotEntities(key, CACHE_FRESH_MS) != null) return;
+        refreshEntities(base, tok, key);
+    }
+
+    private static void refreshEntities(final String base, final String tok, final String key) {
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                loadEntities(base, tok);
+            }
+        });
+    }
+
+    /* ---------- 实体清单缓存（v519） ---------- */
+
+    /** 20 秒内直接复用（连点两次弹窗、三个入口来回切都在这窗口里）。*/
+    private static final long CACHE_FRESH_MS = 20_000L;
+    /** 超过 2 分钟就必须重新拉，避免拿旧实体去配映射。*/
+    private static final long CACHE_TTL_MS = 120_000L;
+
+    private static volatile String sCacheKey = "";
+    private static volatile long sCacheAt = 0L;
+    private static volatile java.util.List<HaEntity> sCacheList;
+
+    private static String entityCacheKey(String base, String token) {
+        return (base == null ? "" : base) + "|" + (token == null ? "" : token);
+    }
+
+    private static java.util.List<HaEntity> hotEntities(String key, long maxAgeMs) {
+        java.util.List<HaEntity> list = sCacheList;
+        if (list == null || !key.equals(sCacheKey)) return null;
+        if (System.currentTimeMillis() - sCacheAt > maxAgeMs) return null;
+        return list;
+    }
+
+    private static void storeEntities(String key, java.util.List<HaEntity> list) {
+        if (list == null || list.isEmpty()) return;
+        sCacheList = list;
+        sCacheKey = key;
+        sCacheAt = System.currentTimeMillis();
+    }
+
+    /** 缓存命中时的回调：同样回主线程，调用方不用关心走没走网络。*/
+    private static void deliverList(final java.util.List<HaEntity> list, final EntityCb cb) {
+        if (cb == null) return;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                cb.done(list, null);
             }
         });
     }
@@ -1422,6 +1498,7 @@ public final class HaBridge {
         } finally {
             close(conn);
         }
+        if (r.error == null) storeEntities(entityCacheKey(baseUrl, token), r.list);
         return r;
     }
 

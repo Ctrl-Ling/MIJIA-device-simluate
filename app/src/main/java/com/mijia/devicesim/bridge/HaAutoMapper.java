@@ -2256,8 +2256,25 @@ public final class HaAutoMapper {
         }
     }
 
+    /**
+     * 属性的语义分类（电源/模式/风速/温度…）。v519 起按 Prop 缓存：整机识别是
+     * 500×30 两两打分，domainFit 与 pairScore 各要一次，以前每次都要重新切 slug、
+     * 拼小写串再跑三十来条 contains，成了点按钮后卡顿的主因。
+     */
+    private static final java.util.Map<MiotSpec.Prop, Kind> KIND_CACHE =
+            java.util.Collections.synchronizedMap(
+                    new java.util.WeakHashMap<MiotSpec.Prop, Kind>());
+
     private static Kind kindOf(MiotSpec.Prop p) {
         if (p == null) return Kind.OTHER;
+        Kind hit = KIND_CACHE.get(p);
+        if (hit != null) return hit;
+        Kind k = kindOfUncached(p);
+        KIND_CACHE.put(p, k);
+        return k;
+    }
+
+    private static Kind kindOfUncached(MiotSpec.Prop p) {
         String slug = slugOf(p);
         String text = (slug + " " + safe(p.comment) + " " + safe(p.description)).toLowerCase(Locale.ROOT);
         if (slug.equals("on") || slug.equals("power") || text.contains("开关") || text.contains("电源")) return Kind.POWER;
@@ -2686,15 +2703,86 @@ public final class HaAutoMapper {
     }
 
     /** 名称重合度：spec 里的中文名/枚举名，与 HA 实体名的最长公共子串（≥2 字才计分）。*/
+    /**
+     * 一个属性参与比对的全部文案（属性名 + 枚举值名），v519 起预先小写并建「二字组」索引。
+     *
+     * <p>整机识别是 500 实体 × 30 属性的两两打分，以前每个 pair 都现场 toLowerCase 一遍、
+     * 属性带 8 个枚举值时单 pair 就要跑 18 次最长公共子串——这是点按钮卡一下的主因。
+     */
+    private static final class NameHay {
+        final String text;
+        private final java.util.HashSet<String> bigrams;
+
+        NameHay(String raw) {
+            text = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+            bigrams = new java.util.HashSet<String>();
+            for (int i = 0; i + 1 < text.length(); i++) {
+                bigrams.add(text.substring(i, i + 2));
+            }
+        }
+
+        boolean sharesBigram(String nameLower) {
+            if (bigrams.isEmpty()) return false;
+            for (int i = 0; i + 1 < nameLower.length(); i++) {
+                if (bigrams.contains(nameLower.substring(i, i + 2))) return true;
+            }
+            return false;
+        }
+    }
+
+    private static final java.util.Map<MiotSpec.Prop, NameHay[]> HAY_CACHE =
+            java.util.Collections.synchronizedMap(
+                    new java.util.WeakHashMap<MiotSpec.Prop, NameHay[]>());
+
+    private static NameHay[] haysOf(MiotSpec.Prop p) {
+        NameHay[] hit = HAY_CACHE.get(p);
+        if (hit != null) return hit;
+        List<NameHay> out = new ArrayList<NameHay>();
+        addHay(out, p.comment);
+        addHay(out, p.description);
+        for (MiotSpec.ValueUnit v : p.valueList) {
+            addHay(out, v.comment);
+            addHay(out, v.description);
+        }
+        NameHay[] arr = out.toArray(new NameHay[0]);
+        HAY_CACHE.put(p, arr);
+        return arr;
+    }
+
+    private static void addHay(List<NameHay> out, String raw) {
+        if (raw == null || raw.trim().isEmpty()) return;
+        for (NameHay h : out) if (h.text.equals(raw.trim().toLowerCase(Locale.ROOT))) return;
+        out.add(new NameHay(raw));
+    }
+
     private static int nameScore(HaEntity e, MiotSpec.Prop p) {
         String name = e.name == null ? "" : e.name;
         if (name.isEmpty()) return 0;
-        int best = Math.max(lcs(name, p.comment), lcs(name, p.description));
-        for (MiotSpec.ValueUnit v : p.valueList) {
-            best = Math.max(best, lcs(name, v.comment));
-            best = Math.max(best, lcs(name, v.description));
+        int best = 0;
+        String lower = name.toLowerCase(Locale.ROOT);
+        int cap = lower.length();
+        for (NameHay h : haysOf(p)) {
+            int max = Math.min(cap, h.text.length());
+            if (best >= max || !h.sharesBigram(lower)) continue;
+            int n = lcsLower(lower, h.text, best);
+            if (n > best) best = n;
         }
         return best >= 2 ? best * 3 : 0;
+    }
+
+    /** 已小写的两个串的最长公共子串；best 传当前最优，够长就提前收手。*/
+    private static int lcsLower(String x, String y, int best) {
+        int limit = Math.min(x.length(), y.length());
+        for (int i = 0; i < x.length(); i++) {
+            if (x.length() - i <= best) break;
+            for (int j = 0; j < y.length(); j++) {
+                if (y.length() - j <= best) break;
+                int len = 0;
+                while (i + len < x.length() && j + len < y.length() && x.charAt(i + len) == y.charAt(j + len)) len++;
+                if (len > best) best = len;
+            }
+        }
+        return best;
     }
 
     /** 最长公共子串（忽略大小写）；中文按字算，2 字即"同一个功能"。*/
