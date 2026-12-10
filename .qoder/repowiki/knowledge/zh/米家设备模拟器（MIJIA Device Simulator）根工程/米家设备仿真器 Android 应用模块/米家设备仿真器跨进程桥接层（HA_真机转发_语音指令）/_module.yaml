@@ -7,9 +7,9 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_ui_and_voice
-      reason: UI 层的 VoiceForwarder 通过 bridge 的 REST/Channel 把小爱语音指令转发给 bridge，桥层再转至 Home Assistant/真机。
-    - path: tests
-      reason: bridge/auto_map_test 与订单往返测试直接构造 bridge 的自动映射器与实体映射结果做断言。
+      reason: UI 与语音层通过跨进程桥接层把小爱语音命令、设备开关等请求转给 Home Assistant / 真机，是同一同步链路的上下游
+    - path: docs_and_skill
+      reason: 文档中的 haMap / forwardMap 示例正是 bridge 层属性映射与实体转发协议的契约说明，用于对齐双向同步行为
 kk_module_id: 16a2f876-53c1-47df-bb69-1270ee6cbb93
 kk_cards:
     architecture_design:

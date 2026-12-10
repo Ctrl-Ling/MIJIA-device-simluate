@@ -7,12 +7,7 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/SpecPanelHook.java
 source_files: []
 depends_on: []
-related_to:
-    - path: app_android/logic
-      reason: RNBridgeProbe、RnCloudStub、SpecPanelHook 在米家 App 内通过 RN NativeModule/DeviceController 桥接读写属性，被 rn_bridge_and_panel 模块作为宿主桩层承载。
-version_of:
-    - path: app_android/hook/ble_hooks
-      reason: ble_hooks 与 rn_bridge_and_panel 都是对米家 App 内部协议（BLE / RN NativeModule）的伪造桩层，只是走不同的运行时接入点，业务目标一致。
+related_to: []
 kk_module_id: 285d74c6-4518-45d2-b9ec-4d88284b541a
 kk_ordinal: 4
 kk_cards:

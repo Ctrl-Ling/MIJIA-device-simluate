@@ -7,7 +7,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_android/logic
-      reason: FanSpeedTest 等单测直接断言 logic 中的风扇挡位分组、脏键合并与 TCA sc_id 号段分配纯函数。
+      reason: 测试集覆盖逻辑层的红外命令拼接、风速挡位分组、防抖闸等纯函数用例
 kk_module_id: 85ca2e20-e753-4c15-a79e-2c0867ef75f3
 kk_ordinal: 2
 kk_cards:

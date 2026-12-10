@@ -1,6 +1,6 @@
 ## 1. 使用的日志框架
 
-项目**不依赖任何第三方日志库**。唯一的日志入口是 `com.mijia.devicesim.core.Log`，所有业务代码通过它输出；另外 `CallLog` 在热路径上也复用该 API 的 `verboseEnabled()` 短路。
+项目**不依赖任何第三方日志库**。唯一的日志入口是 `com.mijia.devicesim.core.Log`，所有业务代码通过它输出；另外 `CallLog` 在热路径上复用该 API 的 `verboseEnabled()` 短路。
 
 ## 2. 关键文件
 

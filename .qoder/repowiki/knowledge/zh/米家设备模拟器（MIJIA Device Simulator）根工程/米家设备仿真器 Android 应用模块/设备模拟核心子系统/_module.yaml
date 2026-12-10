@@ -5,11 +5,7 @@ scope:
     - app/src/main/java/com/mijia/devicesim/core/
 source_files: []
 depends_on: []
-related_to:
-    - path: app_android/hook/page_scan_hostapi_hooks
-      reason: PageScanHostApiHooks 通过 app_android/core 的设备模型与规格库生成扫描结果页的假设备卡片，并注入到 Host API 返回的设备面板数据中。
-    - path: app_android/hook/homeassistant_sync
-      reason: HomeAssistantSyncHook 的 HomeAutoScanHook 拦截 Home 生命周期，把采集到的 did 归属映射写入 app_android/core 的设备清单以启用对应模拟设备。
+related_to: []
 kk_module_id: 49abc587-5328-4276-b663-30dbef2a133c
 kk_ordinal: 1
 kk_cards:

@@ -7,9 +7,7 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/SceneDetailGuard.java
 source_files: []
 depends_on: []
-related_to:
-    - path: app_android/core
-      reason: SceneTcaDataHook、SceneCreateLocalHook、SceneDetailGuard 都依赖 app_android/core 的设备清单与模型规格来判定场景中的 did 是否属于启用的模拟设备。
+related_to: []
 kk_module_id: 3de44a9b-1bfe-434f-ab23-0e61afcf9c39
 kk_ordinal: 1
 kk_cards:

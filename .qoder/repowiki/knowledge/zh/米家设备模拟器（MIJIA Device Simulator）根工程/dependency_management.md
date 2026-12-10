@@ -1,6 +1,6 @@
 ## 概述
 
-工程是单模块（`:app`）Android Gradle 项目，统一通过 **Gradle 8.x + Android Gradle Plugin 8.2.0** 管理依赖。依赖声明集中在 `app/build.gradle` 中，中央仓库与插件仓库在根目录集中配置，采用阿里云 Maven 镜像加速。
+工程是单模块（`:app`）Android Gradle 项目，统一通过 **Gradle 8.x + Android Gradle Plugin 8.2.0** 管理依赖。依赖声明集中在 `app/build.gradle`，中央仓库与插件仓库在根目录集中配置，采用阿里云 Maven 镜像加速。
 
 ## 关键文件
 

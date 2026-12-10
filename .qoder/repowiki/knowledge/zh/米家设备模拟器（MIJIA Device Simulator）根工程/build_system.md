@@ -1,7 +1,7 @@
 ## 1. 使用的构建系统
 
 根工程采用 **Android Gradle Plugin (AGP) 8.2.0**，由根 `build.gradle` 通过 `plugins { id 'com.android.application' version '8.2.0' apply false }` 集中声明；`app/build.gradle` 仅引入 `com.android.application` 插件本身。仓库源与依赖解析集中在 `settings.gradle`：
-- `pluginManagement.repositories` 使用阿里云镜像（gradle-plugin、google、public）作为优先回源，再回退到官方 `google()` / `mavenCentral()` / `gradlePluginPortal()`。
+- `pluginManagement.repositories` 使用阿里云镜像（`maven.aliyun.com/repository/gradle-plugin`、`google`、`public`）作为优先回源，再回退到官方 `google()` / `mavenCentral()` / `gradlePluginPortal()`。
 - `dependencyResolutionManagement` 启用 `RepositoriesMode.FAIL_ON_PROJECT_REPOS`，禁止各子模块自行声明仓库，所有 Maven 坐标统一走 `maven.aliyun.com/repository/google`、`maven.aliyun.com/repository/public`、`google()`、`mavenCentral()`。
 
 JVM 参数在 `gradle.properties` 中固定为 `-Xmx2g -Dfile.encoding=UTF-8 -Duser.language=en -Duser.country=US`，并开启 `android.useAndroidX=true`、`android.nonTransitiveRClass=true`、`org.gradle.caching=true`。`app/build.gradle` 指定 `JavaVersion.VERSION_1_8` 的 source/target compatibility、`compileSdk 34`、`minSdk 28`、`targetSdk 34`，以及 `viewBinding` / `buildConfig`。
@@ -15,7 +15,6 @@ JVM 参数在 `gradle.properties` 中固定为 `-Xmx2g -Dfile.encoding=UTF-8 -Du
 | `gradle.properties` | JVM/缓存/AndroidX 参数 |
 | `app/build.gradle` | SDK、签名、buildTypes、依赖、`bumpVersion` 任务、逻辑自检任务、APK 重命名输出 |
 | `app/version.properties` | 唯一版本来源（`versionName=1.26.12092316-v509-release` / `versionCode=509`） |
-| `keystore/mijia-sim-release.p12` | RSA 4096 release 签名密钥（口令不入库） |
 | `.github/workflows/build-apk.yml` | CI：逻辑自检 → 单测 → lint → 打包 → 上传 artifacts |
 
 ## 3. 构建架构与约定
@@ -45,10 +44,10 @@ JVM 参数在 `gradle.properties` 中固定为 `-Xmx2g -Dfile.encoding=UTF-8 -Du
 2. **Release 签名口令不得入仓。** 代码里没有任何明文密码，全部走环境变量；`gradle.taskGraph.whenReady` 在构建期强制校验，否则抛异常终止。
 3. **仓库内只允许一个 Maven 仓库清单。** `settings.gradle` 的 `RepositoriesMode.FAIL_ON_PROJECT_REPOS` 会使子模块声明自己的 `repositories {}` 时直接失败。
 4. **Release 构建前必须先通过逻辑自检。** `.github/workflows/build-apk.yml` 在 `assembleDebug` 之前执行 `gradle verifyLogic --no-daemon --stacktrace`，失败即中止流水线。
-5. **Lint error 导致 CI 失败。** 步骤 `gradle :app:lintDebug --no-daemon --stacktrace`；源码中的误报需保留 `@SuppressLint` 并附理由（见 workflow 注释）。
+5. **Lint error 导致 CI 失败。** 步骤 `gradle :app:lintDebug --no-daemon --stacktrace`；源码中的误报需保留 `@SuppressLint` 并附理由（见 workflow 注释）。注意 `app/build.gradle` 中 `lint { abortOnError false; checkReleaseBuilds false }`，因此仅在 CI 中通过 gradle task 级别检查 lint。
 6. **单测与 UI 解耦：** 语音归一化、同音字、中文数字等纯函数回归由 JUnit（`junit:junit:4.13.2` + `org.json:json:20231013`）在 JVM 侧断言，workflow 中通过 `:app:testDebugUnitTest` 独立执行。
-7. **CI 环境：** 基于 `ubuntu-latest` + Temurin JDK 17，直接使用 GitHub Actions 自带的 sdkmanager 安装 `platforms;android-34`、`build-tools;34.0.0`，不引入第三方 `setup-android` action（避免因 Node 版本升级而中断）。Gradle 指定 8.2（`setup-gradle@v4` with `gradle-version: '8.2'`）。
-8. **触发条件：** push `main`、任意 `pull_request` 或 `workflow_dispatch` 均触发完整构建；Artifacts 暴露 `mijia-sim-apk`（debug APK）、`lint-report`、`unit-test-report`，保留期分别为 30 天、7 天、7 天。
+7. **CI 环境：** 基于 `ubuntu-latest` + Temurin JDK 17，直接使用 GitHub Actions 自带的 sdkmanager 安装 `platforms;android-34`、`build-tools;34.0.0`，不引入第三方 `setup-android` action（避免因 Node 版本升级而中断）。Gradle 指定 8.2（`gradle/actions/setup-gradle@v4` with `gradle-version: '8.2'`）。
+8. **触发条件：** push `main`、任意 `pull_request` 或 `workflow_dispatch` 均触发完整构建；Artifacts 暴露 `mijia-sim-apk`（debug APK，保留 30 天）、`lint-report`（保留 7 天）、`unit-test-report`（保留 7 天）。
 
 ## 5. 工具脚本
 

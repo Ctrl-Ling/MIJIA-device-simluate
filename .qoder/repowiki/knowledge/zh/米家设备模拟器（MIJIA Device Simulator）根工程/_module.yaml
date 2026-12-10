@@ -36,7 +36,7 @@ kk_cards:
         title: 米家设备模拟器跨进程配置系统与 JSON 配置模型
     dependency_management:
         id: 90394ef6-0fcf-45c2-97fc-a97d10c7b754
-        title: Gradle + Maven 仓库镜像的依赖管理
+        title: Gradle + 阿里云镜像的 Android 依赖管理
     error_handling:
         id: 03e66f7f-8374-4122-a2d4-6dd3a2067b3d
         title: 米家设备模拟器错误处理模式与约定

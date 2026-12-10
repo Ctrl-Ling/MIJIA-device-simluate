@@ -9,7 +9,10 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_android/core
-      reason: DeviceListHook/HomeRoomDeviceHook/NormalRoomDeviceHook 从 app_android/core 的设备清单与模型规格库取出已启用的模拟设备对象注入到米家设备列表结果中。
+      reason: 设备列表、RN 面板与扫描页等 Hook 都读取核心子系统持久化的启用设备清单以注入或返回本地状态，是运行时数据源的上下游
+version_of:
+    - path: app_android/hook/page_scan_hostapi_hooks
+      reason: page_scan_hostapi_hooks 与 device_list_hooks 都是设备发现入口：前者在扫描页伪造卡片，后者在家庭/房间列表注入启用的模拟设备，是同一设备接入能力的两个版本化实现
 kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
 kk_ordinal: 2
 kk_cards:
