@@ -1751,48 +1751,170 @@ public class DeviceEditActivity extends AppCompatActivity {
     }
 
     /**
-     * v516：改挂来源实体。
+     * v516 / v517：改挂来源实体。
      *
      * <p>只读数值（PM2.5、甲醛、温度、湿度）可以从任意 sensor/number 里另选一条，
      * 选完按新单位重算默认换算倍数；带下发服务的规则只在同域里换，服务名不会串。
+     * v517：候选先按实体类型（传感器 / 数值 / 辅助数值）筛，再按键词搜 id 和名称。
      */
     private void showRepointPicker(final HaAutoMapper.Proposal p, final TextView srcLine,
                                    final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs,
                                    final List<HaEntity> all) {
-        final List<HaEntity> cands = HaAutoMapper.repointCandidates(p, all, 80);
+        final List<HaEntity> cands = HaAutoMapper.repointCandidates(p, all, 0);
         if (cands.isEmpty()) {
             toast(p.readOnly ? "HA 里没有可用的 sensor / number 实体可换"
                     : "HA 里没有同域的实体可换（开关只能换开关，下拉只能换下拉）");
             return;
         }
-        List<String> labels = new ArrayList<String>();
-        for (HaEntity e : cands) {
-            String unit = e.attrs.optString("unit_of_measurement", "").trim();
-            labels.add((e.id.equalsIgnoreCase(p.entity) ? "✔ " : "") + e.id + "　" + e.name
-                    + (unit.isEmpty() ? "" : "　[" + unit + "]") + "　" + e.state);
+
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(14), dp(6), dp(14), dp(2));
+
+        final EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("搜实体 ID 或名称，例如 甲醛 / pm25 / hai_xin");
+        search.setTextSize(12f);
+        wrap.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 类型筛选：只列候选里真出现的域，避免点了空页
+        final List<String> domains = new ArrayList<String>();
+        domains.add("");
+        java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+        for (HaEntity e : cands) seen.add(e.domain);
+        for (String d : seen) domains.add(d);
+
+        final String[] picked = new String[]{""};
+        final List<Button> chips = new ArrayList<Button>();
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String d : domains) {
+            Button chip = pillButton(domainLabel(d));
+            chip.setTextSize(11f);
+            chip.setMinHeight(dp(32));
+            chip.setMinimumHeight(dp(32));
+            chip.setPadding(dp(10), 0, dp(10), 0);
+            chip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    dp(36), 1f));
+            chipRow.addView(chip);
+            chips.add(chip);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("改挂到哪个实体（按单位 / 名称排序，列前 " + cands.size() + " 条）")
-                .setItems(labels.toArray(new String[0]), (d, which) -> {
-                    HaEntity sel = cands.get(which);
-                    p.entity = sel.id;
-                    if (p.readOnly) p.attr = "";
-                    p.haUnit = sel.attrs.optString("unit_of_measurement", "").trim();
-                    if (!p.haUnit.isEmpty()) {
-                        double sc = HaAutoMapper.scaleFor(p);
-                        if (sc != 1d) p.numScale = sc;
-                    }
-                    srcLine.setText("来源实体　" + p.entity
-                            + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
-                    EditText et = scaleInputs.get(p);
-                    if (et != null) et.setText(HaAutoMapper.scaleText(p.numScale));
-                    if (p.readOnly && p.numService.isEmpty()) {
-                        p.detail = "只读同步：" + p.entity
-                                + (p.attr.isEmpty() ? " 的主状态" : " 的 attributes." + p.attr);
-                    }
-                })
+        wrap.addView(chipRow);
+
+        final TextView count = new TextView(this);
+        count.setTextSize(11f);
+        count.setTextColor(getColor(R.color.ink_muted));
+        count.setPadding(dp(2), dp(2), 0, dp(2));
+        wrap.addView(count);
+
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        ScrollView listScroll = new ScrollView(this);
+        listScroll.addView(listBox);
+        wrap.addView(listScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(340)));
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            for (int i = 0; i < chips.size(); i++) {
+                String d = domains.get(i);
+                chips.get(i).setText((d.equals(picked[0]) ? "● " : "○ ") + domainLabel(d));
+            }
+            String q = search.getText() == null ? "" : search.getText().toString();
+            int total = HaAutoMapper.filterRepoints(cands, picked[0], q, 0).size();
+            List<HaEntity> shown = HaAutoMapper.filterRepoints(cands, picked[0], q, 60);
+            count.setText(total == 0 ? "没有匹配的实体" :
+                    "匹配 " + total + " 条" + (total > shown.size() ? "，先显示前 " + shown.size() + " 条（输入关键词缩小范围）" : ""));
+            listBox.removeAllViews();
+            for (HaEntity e : shown) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(4), dp(6), dp(4), dp(6));
+                TextView main = new TextView(this);
+                String unit = e.attrs.optString("unit_of_measurement", "").trim();
+                boolean cur = e.id.equalsIgnoreCase(p.entity);
+                main.setText((cur ? "✔ " : "") + e.name + "　" + e.state
+                        + (unit.isEmpty() ? "" : " " + unit));
+                main.setTextSize(13f);
+                main.setTextColor(getColor(R.color.ink));
+                row.addView(main);
+                TextView sub = new TextView(this);
+                sub.setText(e.id);
+                sub.setTextSize(10.5f);
+                sub.setTextColor(getColor(R.color.ink_muted));
+                row.addView(sub);
+                row.setOnClickListener(v -> {
+                    applyRepoint(p, e, srcLine, scaleInputs);
+                    if (holder[0] != null) holder[0].dismiss();
+                });
+                listBox.addView(row);
+            }
+        };
+        for (int i = 0; i < chips.size(); i++) {
+            final String d = domains.get(i);
+            chips.get(i).setOnClickListener(v -> {
+                picked[0] = d;
+                render[0].run();
+            });
+        }
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence cs, int a, int b, int c) {
+            }
+
+            public void onTextChanged(CharSequence cs, int a, int b, int c) {
+                if (render[0] != null) render[0].run();
+            }
+
+            public void afterTextChanged(android.text.Editable e) {
+            }
+        });
+
+        render[0].run();
+        ScrollView outer = new ScrollView(this);
+        outer.addView(wrap);
+        holder[0] = new AlertDialog.Builder(this)
+                .setTitle("改挂实体（" + (p.propName.isEmpty() ? p.prop : p.propName) + "）")
+                .setView(outer)
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    /** 类型的中文名。*/
+    private String domainLabel(String domain) {
+        if (domain == null || domain.isEmpty()) return "全部";
+        if ("sensor".equals(domain)) return "传感器";
+        if ("number".equals(domain)) return "数值";
+        if ("input_number".equals(domain)) return "辅助数值";
+        if ("switch".equals(domain)) return "开关";
+        if ("input_boolean".equals(domain)) return "辅助开关";
+        if ("climate".equals(domain)) return "空调";
+        if ("fan".equals(domain)) return "风扇";
+        if ("select".equals(domain)) return "下拉";
+        if ("input_select".equals(domain)) return "辅助下拉";
+        return domain;
+    }
+
+    /** 把选中的实体写回这条规则，并按新单位刷新换算倍数。*/
+    private void applyRepoint(final HaAutoMapper.Proposal p, final HaEntity sel,
+                              final TextView srcLine,
+                              final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs) {
+        p.entity = sel.id;
+        if (p.readOnly) p.attr = "";
+        p.haUnit = sel.attrs.optString("unit_of_measurement", "").trim();
+        if (!p.haUnit.isEmpty()) {
+            double sc = HaAutoMapper.scaleFor(p);
+            if (sc != 1d) p.numScale = sc;
+        }
+        srcLine.setText("来源实体　" + p.entity
+                + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
+        EditText et = scaleInputs.get(p);
+        if (et != null) et.setText(HaAutoMapper.scaleText(p.numScale));
+        if (p.readOnly && p.numService.isEmpty()) {
+            p.detail = "只读同步：" + p.entity
+                    + (p.attr.isEmpty() ? " 的主状态" : " 的 attributes." + p.attr);
+        }
     }
 
     /** 设定湿度这类属性不在 climate 实体上：从已拉到的实体里挑一个 number/sensor。*/

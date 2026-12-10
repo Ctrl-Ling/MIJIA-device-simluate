@@ -3234,8 +3234,33 @@ public final class HaAutoMapper {
         final String unit = q.miUnit == null ? "" : q.miUnit.trim();
         final String want = q.propName == null ? "" : q.propName.trim();
         java.util.Collections.sort(pool, (a, b) -> repointScore(b, unit, want) - repointScore(a, unit, want));
-        int n = limit <= 0 ? 80 : Math.min(limit, pool.size());
+        int n = limit <= 0 ? pool.size() : Math.min(limit, pool.size());
         for (int i = 0; i < n; i++) out.add(pool.get(i));
+        return out;
+    }
+
+    /**
+     * 改挂候选再按「实体类型 + 关键词」过一遍（v517）。
+     *
+     * <p>候选动辄几百条（sensor.number 混在一起），弹窗里必须先筛再看：先用类型挑
+     * 传感器还是数值，再按键词搜 id / 名称；limit 只截断显示条数，不影响计数。
+     */
+    public static List<HaEntity> filterRepoints(List<HaEntity> cands, String domain,
+                                                String query, int limit) {
+        List<HaEntity> out = new ArrayList<HaEntity>();
+        if (cands == null) return out;
+        String d = domain == null ? "" : domain.trim();
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        for (HaEntity e : cands) {
+            if (e == null) continue;
+            if (!d.isEmpty() && !d.equals(e.domain)) continue;
+            if (!q.isEmpty()) {
+                String hay = (e.id + " " + e.name).toLowerCase(Locale.ROOT);
+                if (!hay.contains(q)) continue;
+            }
+            out.add(e);
+        }
+        if (limit > 0 && out.size() > limit) return new ArrayList<HaEntity>(out.subList(0, limit));
         return out;
     }
 
