@@ -7,12 +7,10 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/SpecSubscribeStub.java
 source_files: []
 depends_on: []
-related_to:
-    - path: app_android/bridge
-      reason: Spec 卡片本地应答桩（SpecCardReadStub/SpecSubscribeStub）在读/订阅属性时通过 bridge 层查询并返回启用设备的本地状态，绕过云端。
-similar_to:
-    - path: app_android/hook/scene_domain_hooks
-      reason: SceneTcaDataHook 与 SpecCardReadStub/SpecOverBleStub 都通过 Xposed 拦截并本地替换云端请求结果，但前者作用于自动化场景 TCA 能力，后者作用于 Spec BLE 属性，业务目标不同。
+related_to: []
+version_of:
+    - path: app_android/hook/ble_hooks
+      reason: ble_hooks、rn_bridge_and_panel、spec_card_stubs 三套并行桩实现同一类「拦截米家内部协议→本地就地应答」职责，分别对应 BLE 通道、RN 插件通道与 Spec 属性订阅通道三类不同业务路径。
 kk_module_id: 0f4e31af-c827-41e2-8396-95fbc17720d5
 kk_ordinal: 5
 kk_cards:

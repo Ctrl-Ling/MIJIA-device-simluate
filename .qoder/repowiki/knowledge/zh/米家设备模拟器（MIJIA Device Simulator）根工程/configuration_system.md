@@ -23,9 +23,9 @@
 | `ModuleFlags` | v509 收口、从 `persist.*` 系统属性读开关 | `app/src/main/java/com/mijia/devicesim/core/ModuleFlags.java` |
 | `Ui` | v507 收口 dp / 颜色 / text 工厂 | `app/src/main/java/com/mijia/devicesim/ui/Ui.java` |
 | `Values` | v509 收口 `asBool` / `brief` 宽松转换 | `app/src/main/java/com/mijia/devicesim/logic/Values.java` |
-| `CatalogUpdater` | Catalog URL 单一事实点 | `core/CatalogUpdater.java` |
 
 外部样例：根目录 `ha.json.example`（HA 独立示例配置）、`sim_devices_example.json`（完整 `config.json` 格式范例）。
+版本号集中于 `app/version.properties`（`versionName=1.26.12092316-v509-release`、`versionCode=509`）。
 
 ## 分层架构与约定
 
@@ -79,7 +79,9 @@ tests 新增与配置 / 桥接映射相关的 JUnit 用例：`PowerSensorMapping
 - **反射探测不使用异常驱动正常路径**：`ReflectFields.find` / `get` / `set` / `isMissing` 对外不抛出字段不存在异常，`resolve` 内部的三态返回值决定缓存是否写入；`isMissing` 仅命中缓存，不在未命中时触发解析。
 - **日志短路在参数构造前**：`CallLog.record.add` 先在 verbose 开启时才拼长串（v484），避免每条注入都在 verbose 关闭时白造 StringBuilder。
 - **Catalog 更新源可运行时切换**：`sourceUrl(ctx)` 读取 Preference `catalog_updater/source_url`，为空则回退 `DEFAULT_URL`；设置时校验必须以 `http://` 或 `https://` 开头。
-- **Catalog URL 单一事实点**：更换仓库只需改 `CatalogUpdater.DEFAULT_URL` 一行。
+- **Catalog URL 单一事实点**：更换仓库只需改 `CatalogUpdater.DEFAULT_URL` 一行（目前指向 `https://raw.githubusercontent.com/Ctrl-Ling/MIJIA-device-simluate/main/app/src/main/assets/catalog/catalog.bin`）。
 - **MAC 判定口径单一**：`Mac.normalize` / `isSimulated` 是唯一的实现，不再在每个 BLE stub 里各写一份（v509 收口）。
-- **模块级系统属性开关单一入口**：`ModuleFlags.systemFlag` 集中从 `persist.*` 读标志（v509 收口），避免不同 stub 认不同的开关。
+- **模块级系统属性开关单一入口**：`ModuleFlags.systemFlag` 集中从 `SystemProperties` 读标志（v509 收口），避免不同 stub 认不同的开关。`bleConnect()` / `lockBle()` 分别封装 `persist.mijia.bleconn`、`persist.mijia.lockble`，取值不是 `"0"` 即视为开，读不到属性退回 fallback。
 - **布尔 / 短值转换口径单一**：`Values.asBool` 与 `brief` 是唯一实现，供 `HaBridge` 与面板 hook 共用（v509 收口）。
+- **dp / 颜色 / text 换算唯一入口**：`Ui.dp()`、`Ui.text()` 与四种提示色常量集中管理（v507 收口），消除原先在 8 个类里各写一份密度换算导致的变体。
+- **源码 Author 行与维护者追踪**：配置相关文件头统一标注 `Author: Ctrl-Ling` 与 `Last Modified By/At`，便于追溯最后改动人及时间（如 `SimConfig.java` 最后一行为 `2026-12-09 09:53:00 +08:00`）。

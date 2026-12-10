@@ -1,9 +1,9 @@
 # 知识卡导出索引文件
 schema_version: 1
 locale: zh-CN
-commit: 358cf9a8d97009038cef226a056816ce62a18c6f
+commit: 41c4859e7cd42517492bbe22251be1f46a3b2c84
 branch: main
-exported_at: "2026-12-10T02:24:34Z"
+exported_at: "2026-12-10T02:28:35Z"
 modules:
     app_android:
         dir_name: 米家设备仿真器 Android 应用模块
@@ -31,13 +31,9 @@ modules:
         depends_on: []
         related_to:
             - path: app_ui_and_voice
-              reason: UI 与语音层的 voice/forward 逻辑经配置桥接调用 bridge 的跨进程通道，向 Home Assistant 下发小爱归一化后的指令。
+              reason: UI 层的 VoiceForwarder 通过 bridge 的 REST/Channel 把小爱语音指令转发给 bridge，桥层再转至 Home Assistant/真机。
             - path: tests
-              reason: tests 中的桥接层自动映射、风扇档位分配等 JUnit 用例直接验证 bridge 的映射算法与 logic 纯函数的输出契约。
-            - path: app_android/hook/homeassistant_sync
-              reason: HA 状态同步 Hook（HaSyncWatchdog/HomeAutoScanHook）在米家进程内读取设备属性后调用 bridge 层实体映射与命令转发，把属性写入 HA。
-            - path: docs_and_skill
-              reason: HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 文档描述的是 bridge 模块实现的 haMap/forwardMap 双向同步能力及其对外暴露的使用方式。
+              reason: bridge/auto_map_test 与订单往返测试直接构造 bridge 的自动映射器与实体映射结果做断言。
     app_android/core:
         dir_name: 设备模拟核心子系统
         title: 设备模拟核心子系统
@@ -47,8 +43,10 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: app_android/hook/ble_hooks
-              reason: BLE 桩（BleConnectStub/BleGatewayStub/LockBleSimStub）通过 core 提供的模型规格库与设备清单持久化来伪造门锁/传感器连接态与特征值数据。
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: PageScanHostApiHooks 通过 app_android/core 的设备模型与规格库生成扫描结果页的假设备卡片，并注入到 Host API 返回的设备面板数据中。
+            - path: app_android/hook/homeassistant_sync
+              reason: HomeAssistantSyncHook 的 HomeAutoScanHook 拦截 Home 生命周期，把采集到的 did 归属映射写入 app_android/core 的设备清单以启用对应模拟设备。
     app_android/hook:
         dir_name: Xposed 模拟设备注入 Hook 聚合层
         title: Xposed 模拟设备注入 Hook 聚合层
@@ -88,11 +86,8 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: app_android/hook/page_scan_hostapi_hooks
-              reason: 扫描页伪造假设备卡片（ScanPageHook/FreqDeviceHook）与房间设备注入（DeviceListHook/HomeRoomDeviceHook）同源依赖已启用的模拟设备清单，共同把同一批 did 暴露到米家主流程。
-        version_of:
-            - path: app_android/hook/page_scan_hostapi_hooks
-              reason: NormalRoomDeviceHook（旧版房间设备 Hook）与 HomeRoomDeviceHook（新版房间设备 Hook）并行实现同一职责——向米家房间列表注入模拟 did，是新旧两套 Room 列表出口的变体。
+            - path: app_android/core
+              reason: DeviceListHook/HomeRoomDeviceHook/NormalRoomDeviceHook 从 app_android/core 的设备清单与模型规格库取出已启用的模拟设备对象注入到米家设备列表结果中。
     app_android/hook/homeassistant_sync:
         dir_name: Home Assistant 状态同步与自动家庭扫描 Hook
         title: Home Assistant 状态同步与自动家庭扫描 Hook
@@ -127,7 +122,10 @@ modules:
         depends_on: []
         related_to:
             - path: app_android/logic
-              reason: RN 插件拦截 DeviceController 属性读写（RnCloudStub/SpecPanelHook）时借助 logic 纯函数完成红外命令拼接、脏键合并、风速挡位分组等协议转换。
+              reason: RNBridgeProbe、RnCloudStub、SpecPanelHook 在米家 App 内通过 RN NativeModule/DeviceController 桥接读写属性，被 rn_bridge_and_panel 模块作为宿主桩层承载。
+        version_of:
+            - path: app_android/hook/ble_hooks
+              reason: ble_hooks 与 rn_bridge_and_panel 都是对米家 App 内部协议（BLE / RN NativeModule）的伪造桩层，只是走不同的运行时接入点，业务目标一致。
     app_android/hook/scene_domain_hooks:
         dir_name: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
         title: 米家自动化场景 Hook：TCA 能力数据补全、创建本地化与详情请求防护
@@ -138,7 +136,9 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/core
+              reason: SceneTcaDataHook、SceneCreateLocalHook、SceneDetailGuard 都依赖 app_android/core 的设备清单与模型规格来判定场景中的 did 是否属于启用的模拟设备。
     app_android/hook/spec_card_stubs:
         dir_name: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
         title: Spec 卡片 BLE 与订阅桩（Xposed 本地应答）
@@ -149,12 +149,10 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: app_android/bridge
-              reason: Spec 卡片本地应答桩（SpecCardReadStub/SpecSubscribeStub）在读/订阅属性时通过 bridge 层查询并返回启用设备的本地状态，绕过云端。
-        similar_to:
-            - path: app_android/hook/scene_domain_hooks
-              reason: SceneTcaDataHook 与 SpecCardReadStub/SpecOverBleStub 都通过 Xposed 拦截并本地替换云端请求结果，但前者作用于自动化场景 TCA 能力，后者作用于 Spec BLE 属性，业务目标不同。
+        related_to: []
+        version_of:
+            - path: app_android/hook/ble_hooks
+              reason: ble_hooks、rn_bridge_and_panel、spec_card_stubs 三套并行桩实现同一类「拦截米家内部协议→本地就地应答」职责，分别对应 BLE 通道、RN 插件通道与 Spec 属性订阅通道三类不同业务路径。
     app_android/hook/xposed_framework_and_registry:
         dir_name: Xposed 模块入口与钩子注册中心
         title: Xposed 模块入口与钩子注册中心
@@ -165,7 +163,17 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_android/hook/device_list_hooks
+              reason: XposedEntry 把设备列表与房间设备注入逻辑委托给 device_list_hooks 三个实现类进行拦截。
+            - path: app_android/hook/scene_domain_hooks
+              reason: XposedEntry 把场景域（TCA 补全、创建本地化、详情守卫）三类 Hook 交给 scene_domain_hooks 模块注入到米家 App 自动化场景流程。
+            - path: app_android/hook/page_scan_hostapi_hooks
+              reason: XposedEntry 扫描页伪造卡片与 Host API 替换逻辑经 page_scan_hostapi_hooks 的 ScanPageHook/HostApiPanelHook/FreqDeviceHook 注入到米家 App。
+            - path: app_android/hook/ble_hooks
+              reason: XposedEntry 通过 HookRegistry/HookSniper 分发并激活 ble_hooks 中的 BleConnectStub、BleGatewayStub、LockBleSimStub。
+            - path: app_android/hook/homeassistant_sync
+              reason: XposedEntry 在 Home 生命周期处触发 HomeAutoScanHook，并桥接 HA 状态回写给 homeassistant_sync 模块。
     app_android/logic:
         dir_name: 设备映射与协议逻辑核心（纯函数层）
         title: 设备映射与协议逻辑核心（纯函数层）
@@ -225,4 +233,4 @@ modules:
         depends_on: []
         related_to:
             - path: app_android/logic
-              reason: tests 覆盖 voice CSV 往返与 HA 回写防抖闸逻辑，断言的核心正是 logic 层的红外拼接、时间戳判定与防抖阈值规则。
+              reason: FanSpeedTest 等单测直接断言 logic 中的风扇挡位分组、脏键合并与 TCA sc_id 号段分配纯函数。

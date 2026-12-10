@@ -8,11 +8,8 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: app_android/hook/page_scan_hostapi_hooks
-      reason: 扫描页伪造假设备卡片（ScanPageHook/FreqDeviceHook）与房间设备注入（DeviceListHook/HomeRoomDeviceHook）同源依赖已启用的模拟设备清单，共同把同一批 did 暴露到米家主流程。
-version_of:
-    - path: app_android/hook/page_scan_hostapi_hooks
-      reason: NormalRoomDeviceHook（旧版房间设备 Hook）与 HomeRoomDeviceHook（新版房间设备 Hook）并行实现同一职责——向米家房间列表注入模拟 did，是新旧两套 Room 列表出口的变体。
+    - path: app_android/core
+      reason: DeviceListHook/HomeRoomDeviceHook/NormalRoomDeviceHook 从 app_android/core 的设备清单与模型规格库取出已启用的模拟设备对象注入到米家设备列表结果中。
 kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
 kk_ordinal: 2
 kk_cards:

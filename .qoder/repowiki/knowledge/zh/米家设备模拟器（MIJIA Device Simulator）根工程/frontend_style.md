@@ -12,7 +12,6 @@
 - `app/src/main/res/drawable/`：`bg_liquid.xml`（windowBackground，雾白渐变 + 四团径向色斑 + 底部 45% 渐隐），其余 `bg_glass_card*` / `bg_glass_pill*` / `bg_row_*` / `bg_tab_*` / `bg_seg_*` / `bg_glass_popup` / `bg_glass_dialog` / `bg_glass_input*` / `bg_pill_ripple` 统一实现半透白 + 1dp 白描边 + 99dp 圆角的 shape / selector 组合。
 - `app/src/main/res/color/button_text.xml`、`switch_thumb.xml`、`switch_track.xml`、`tab_item_color.xml`：状态列表色。
 - `app/src/main/res/layout/`：全部使用 Android XML Layout（`FrameLayout` + `LinearLayout` + 控件 + style 引用）。
-- `app/src/main/res/values/dimens.xml`（v502+ 起新增）：公共间距与字号刻度，分为两组命名——`space_2` ~ `space_24`（2dp 步进，单位 dp）、`text_10` ~ `text_24`（1sp 步进，单位 sp）。文件内注释刻意说明：**不一次性替换全部硬编码，只在新改的布局与本次批量对齐处使用，避免无意义的巨量 diff**——这是一种渐进式对齐策略而非硬性迁移约定。
 
 ## 架构约定
 

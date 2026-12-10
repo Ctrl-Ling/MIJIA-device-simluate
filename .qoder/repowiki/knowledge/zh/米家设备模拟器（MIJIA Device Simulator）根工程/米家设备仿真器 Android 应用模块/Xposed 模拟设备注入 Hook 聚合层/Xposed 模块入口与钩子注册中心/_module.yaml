@@ -7,7 +7,17 @@ scope:
     - app/src/main/java/com/mijia/devicesim/hook/XposedEntry.java
 source_files: []
 depends_on: []
-related_to: []
+related_to:
+    - path: app_android/hook/device_list_hooks
+      reason: XposedEntry 把设备列表与房间设备注入逻辑委托给 device_list_hooks 三个实现类进行拦截。
+    - path: app_android/hook/scene_domain_hooks
+      reason: XposedEntry 把场景域（TCA 补全、创建本地化、详情守卫）三类 Hook 交给 scene_domain_hooks 模块注入到米家 App 自动化场景流程。
+    - path: app_android/hook/page_scan_hostapi_hooks
+      reason: XposedEntry 扫描页伪造卡片与 Host API 替换逻辑经 page_scan_hostapi_hooks 的 ScanPageHook/HostApiPanelHook/FreqDeviceHook 注入到米家 App。
+    - path: app_android/hook/ble_hooks
+      reason: XposedEntry 通过 HookRegistry/HookSniper 分发并激活 ble_hooks 中的 BleConnectStub、BleGatewayStub、LockBleSimStub。
+    - path: app_android/hook/homeassistant_sync
+      reason: XposedEntry 在 Home 生命周期处触发 HomeAutoScanHook，并桥接 HA 状态回写给 homeassistant_sync 模块。
 kk_module_id: 0d2fe923-e7d6-410e-8732-c115f81c4980
 kk_ordinal: 6
 kk_cards:

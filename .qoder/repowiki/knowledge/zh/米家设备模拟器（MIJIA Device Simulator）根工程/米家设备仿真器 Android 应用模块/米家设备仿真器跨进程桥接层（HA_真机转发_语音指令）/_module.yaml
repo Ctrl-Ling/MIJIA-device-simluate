@@ -7,13 +7,9 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_ui_and_voice
-      reason: UI 与语音层的 voice/forward 逻辑经配置桥接调用 bridge 的跨进程通道，向 Home Assistant 下发小爱归一化后的指令。
+      reason: UI 层的 VoiceForwarder 通过 bridge 的 REST/Channel 把小爱语音指令转发给 bridge，桥层再转至 Home Assistant/真机。
     - path: tests
-      reason: tests 中的桥接层自动映射、风扇档位分配等 JUnit 用例直接验证 bridge 的映射算法与 logic 纯函数的输出契约。
-    - path: app_android/hook/homeassistant_sync
-      reason: HA 状态同步 Hook（HaSyncWatchdog/HomeAutoScanHook）在米家进程内读取设备属性后调用 bridge 层实体映射与命令转发，把属性写入 HA。
-    - path: docs_and_skill
-      reason: HA_BRIDGE.md 与 skill/mijia-sim-ha-bridge/ 文档描述的是 bridge 模块实现的 haMap/forwardMap 双向同步能力及其对外暴露的使用方式。
+      reason: bridge/auto_map_test 与订单往返测试直接构造 bridge 的自动映射器与实体映射结果做断言。
 kk_module_id: 16a2f876-53c1-47df-bb69-1270ee6cbb93
 kk_cards:
     architecture_design:

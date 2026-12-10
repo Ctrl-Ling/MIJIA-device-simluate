@@ -7,7 +7,7 @@ source_files: []
 depends_on: []
 related_to:
     - path: app_android/logic
-      reason: tests 覆盖 voice CSV 往返与 HA 回写防抖闸逻辑，断言的核心正是 logic 层的红外拼接、时间戳判定与防抖阈值规则。
+      reason: FanSpeedTest 等单测直接断言 logic 中的风扇挡位分组、脏键合并与 TCA sc_id 号段分配纯函数。
 kk_module_id: 85ca2e20-e753-4c15-a79e-2c0867ef75f3
 kk_ordinal: 2
 kk_cards:
