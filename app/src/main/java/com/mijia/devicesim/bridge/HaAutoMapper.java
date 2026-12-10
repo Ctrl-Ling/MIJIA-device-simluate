@@ -195,6 +195,9 @@ public final class HaAutoMapper {
         if (kinds.contains(Kind.MODE)) {
             out.add("select");      // 新版集成常把模式做成 select
             out.add("input_select");
+            // v512：模式值也常被拆成独立开关（睡眠模式 / 静音），不放进预筛就拿不到承接实体
+            out.add("switch");
+            out.add("input_boolean");
         }
         if (kinds.contains(Kind.LOCK)) out.add("lock");
         if (kinds.contains(Kind.POSITION)) out.add("cover");
@@ -600,6 +603,22 @@ public final class HaAutoMapper {
             out.add(p);
         }
 
+        // v512：加湿器也有「智能 / 睡眠 / 恒湿」这类模式，以前完全没配，
+        // 于是 HA 侧那个模式下拉只能手写。HA 的 humidifier 用 available_modes + set_mode。
+        MiotSpec.Prop mode = take(spec, Kind.MODE, true, used);
+        if (mode != null && mode.hasValueList()) {
+            JSONArray modes = e.attrs.optJSONArray("available_modes");
+            if (modes != null && modes.length() > 0) {
+                Proposal p = new Proposal(mode.key(), e.id, nameOf(mode));
+                p.title = "模式";
+                p.numService = "humidifier.set_mode";
+                p.numAttr = "mode";
+                p.detail = "读 attributes.mode，下发 humidifier.set_mode(mode)";
+                fillSlots(p, mode, modes, Kind.MODE);
+                out.add(p);
+            }
+        }
+
         MiotSpec.Prop target = take(spec, Kind.TARGET_HUMIDITY, true, used);
         if (target == null) target = take(spec, Kind.HUMIDITY, true, used);
         if (target != null) {
@@ -635,6 +654,21 @@ public final class HaAutoMapper {
             p.title = "开关";
             p.detail = "HA 主状态 on/off ↔ 米家开关";
             out.add(p);
+        }
+
+        // v512：热水器的「加热 / 节能 / 预约」也是米家一个枚举对 HA 一组实体
+        MiotSpec.Prop mode = take(spec, Kind.MODE, true, used);
+        if (mode != null && mode.hasValueList()) {
+            JSONArray modes = e.attrs.optJSONArray("operation_list");
+            if (modes != null && modes.length() > 0) {
+                Proposal p = new Proposal(mode.key(), e.id, nameOf(mode));
+                p.title = "模式";
+                p.numService = "water_heater.set_operation_mode";
+                p.numAttr = "operation_mode";
+                p.detail = "读 attributes.operation_mode，下发 water_heater.set_operation_mode(operation_mode)";
+                fillSlots(p, mode, modes, Kind.MODE);
+                out.add(p);
+            }
         }
 
         MiotSpec.Prop target = take(spec, Kind.TARGET_TEMP, true, used);
@@ -909,6 +943,21 @@ public final class HaAutoMapper {
     /* ---------- 媒体播放器 ---------- */
 
     private static void proposeMedia(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
+        // v512：音箱/电视的「音源 / 输入」在米家是一个枚举，HA 是 source_list + select_source
+        MiotSpec.Prop src = take(spec, Kind.MODE, true, used);
+        if (src != null && src.hasValueList()) {
+            JSONArray sources = e.attrs.optJSONArray("source_list");
+            if (sources != null && sources.length() > 0) {
+                Proposal p = new Proposal(src.key(), e.id, nameOf(src));
+                p.title = "音源";
+                p.numService = "media_player.select_source";
+                p.numAttr = "source";
+                p.detail = "读 attributes.source，下发 media_player.select_source(source)";
+                fillSlots(p, src, sources, Kind.MODE);
+                out.add(p);
+            }
+        }
+
         MiotSpec.Prop vol = take(spec, Kind.VOLUME, true, used);
         if (vol == null) return;
         Proposal p = new Proposal(vol.key(), e.id, nameOf(vol));
@@ -2115,13 +2164,12 @@ public final class HaAutoMapper {
         java.util.Collections.sort(pairs, (a, b) -> ((Integer) b[2]).intValue() - ((Integer) a[2]).intValue());
         boolean[] usedE = new boolean[pool.size()];
         boolean[] usedP = new boolean[props.size()];
+        int[] perEntity = new int[pool.size()];
         JSONArray arr = new JSONArray();
         for (Object[] pr : pairs) {
             int ei = ((Integer) pr[0]).intValue();
             int pi = ((Integer) pr[1]).intValue();
-            if (usedE[ei] || usedP[pi]) continue;
-            usedE[ei] = true;
-            usedP[pi] = true;
+            if (usedP[pi] || perEntity[ei] >= maxRulesOf(pool.get(ei).domain)) continue;
             HaEntity e = pool.get(ei);
             MiotSpec.Prop p = props.get(pi);
             Proposal q = null;
@@ -2131,10 +2179,17 @@ public final class HaAutoMapper {
             }
             if (q == null) q = fallbackRule(e, p);
             if (q == null) continue;
-            if (kindOf(p) == Kind.MODE && "select".equals(e.domain)) {
+            // v512：一个 HA 实体常常要同时承载电源/模式/温度/风速好几条规则
+            // （空调、风扇、播放器都是），以前每对成一条就把实体锁死，其余能力全丢。
+            usedP[pi] = true;
+            perEntity[ei]++;
+            usedE[ei] = true;
+            if (kindOf(p) == Kind.MODE && supportsCases(e, q)) {
                 // v511：米家一个模式枚举常被 HA 拆成 select（智能/母婴）+ 互斥 switch（睡眠），
                 // 按 enumMap 只能配到一个实体，另外几个值一切换就被整条丢掉。
-                String cm = buildCaseMap(p, q, pool, usedE);
+                // v512：空调 hvac_mode、风扇 preset、加湿器 mode、热水器模式、扫地机风速档、
+                // 播放器音源也有同一问题，改成按域取「把值当选项下发」的服务。
+                String cm = buildCaseMap(p, e, q, pool, usedE);
                 if (!cm.isEmpty()) {
                     q.caseMap = cm;
                     q.enumMap = "";
@@ -2169,25 +2224,40 @@ public final class HaAutoMapper {
     }
 
     /**
+     * 一个 HA 实体最多承载几条规则（v512）。
+     *
+     * <p>空调/风扇/灯/播放器这类「一个实体多种能力」的域放开到 6 条，其余保持 1 条：
+     * 传感器、开关、下拉框再配多条就一定是错配。
+     */
+    private static int maxRulesOf(String domain) {
+        if ("climate".equals(domain) || "fan".equals(domain) || "light".equals(domain)
+                || "media_player".equals(domain) || "vacuum".equals(domain)
+                || "humidifier".equals(domain) || "water_heater".equals(domain)) return 6;
+        return 1;
+    }
+
+    /**
      * 「一个米家模式 ↔ HA 侧多个互斥实体」时生成 caseMap（v511）。
      *
      * <p>典型样本：除醛仪的工作模式在米家是一个 0/3/5 枚举，HA 里被拆成
      * select（智能/母婴）加一个 switch（睡眠）。只有真的找到「另一个实体」才返回，
      * 否则保持原来的 enumMap，别把一条本来能用的规则搞复杂。
      */
-    private static String buildCaseMap(MiotSpec.Prop prop, Proposal q, List<HaEntity> pool, boolean[] usedE) {
+    private static String buildCaseMap(MiotSpec.Prop prop, HaEntity e, Proposal q,
+                                       List<HaEntity> pool, boolean[] usedE) {
         if (q == null || q.slots.isEmpty()) return "";
+        String[] svc = slotServiceOf(e == null ? "" : e.domain, q);
+        if (svc == null) return "";
         StringBuilder sb = new StringBuilder();
         int extra = 0;
         for (Slot s : q.slots) {
             if (s.ignored) continue;
             String target;
             if (!s.ha.isEmpty()) {
-                target = q.entity + "|select.select_option||option=" + s.ha;
+                target = q.entity + "|" + svc[0] + "||" + svc[1] + "=" + s.ha;
             } else {
-                String[] hit = findSwitchForLabel(pool, usedE, s.miLabel);
-                if (hit == null) continue;
-                target = hit[0] + "|" + hit[1] + "|" + hit[2];
+                target = targetForLabel(pool, usedE, s.miLabel);
+                if (target == null) continue;
                 extra++;
             }
             if (sb.length() > 0) sb.append(',');
@@ -2196,8 +2266,49 @@ public final class HaAutoMapper {
         return extra > 0 ? sb.toString() : "";
     }
 
-    /** 在还没被占用的开关类实体里找名字与模式值同族的那个；返回 {实体, 开服务, 关服务}。*/
-    private static String[] findSwitchForLabel(List<HaEntity> pool, boolean[] usedE, String label) {
+    /**
+     * 这条规则能不能按值分发（v512）。
+     *
+     * <p>条件：属性是枚举模式、规则里已有 slots、且这个 HA 域存在「把某个值当一项下发」的服务。
+     * 比例折算出来的档位（{@code tier}）不算——那种是连续量，拆成多个实体反而会跳档。
+     */
+    private static boolean supportsCases(HaEntity e, Proposal q) {
+        if (q == null || q.slots.isEmpty()) return false;
+        for (Slot s : q.slots) if (s.tier) return false;
+        return slotServiceOf(e == null ? "" : e.domain, q) != null;
+    }
+
+    /**
+     * 「值 → 服务 + 参数名」对照表（v512）。
+     *
+     * <p>优先用规则自己已经定好的 numService/numAttr（climate 的 hvac_mode 规则就是这种），
+     * 拿不到再按 HA 域查表。返回 null 表示这个域不支持按值分发（灯、窗帘、锁这类）。
+     */
+    private static String[] slotServiceOf(String domain, Proposal q) {
+        if (q != null && !q.numService.trim().isEmpty() && !q.numAttr.trim().isEmpty()) {
+            return new String[]{q.numService.trim(), q.numAttr.trim()};
+        }
+        if ("select".equals(domain) || "input_select".equals(domain)) {
+            return new String[]{domain + ".select_option", "option"};
+        }
+        if ("fan".equals(domain)) return new String[]{"fan.set_preset_mode", "preset_mode"};
+        if ("climate".equals(domain)) return new String[]{"climate.set_hvac_mode", "hvac_mode"};
+        if ("humidifier".equals(domain)) return new String[]{"humidifier.set_mode", "mode"};
+        if ("water_heater".equals(domain)) {
+            return new String[]{"water_heater.set_operation_mode", "operation_mode"};
+        }
+        if ("vacuum".equals(domain)) return new String[]{"vacuum.set_fan_speed", "fan_speed"};
+        if ("media_player".equals(domain)) return new String[]{"media_player.select_source", "source"};
+        return null;
+    }
+
+    /**
+     * 给「没对上选项的模式值」找一个可承接的实体：先在未占用的 switch/input_boolean 里按
+     * 同义词找（睡眠→睡眠模式开关），再在未占用的 select/input_select 的 options 里找
+     * （有的设备把两种模式拆成两个下拉框）。返回完整的 caseMap 片段，找不到返回 null。
+     */
+    private static String targetForLabel(List<HaEntity> pool, boolean[] usedE, String label) {
+        if (label == null || label.trim().isEmpty()) return null;
         for (int i = 0; i < pool.size(); i++) {
             if (usedE[i]) continue;
             HaEntity e = pool.get(i);
@@ -2207,7 +2318,20 @@ public final class HaAutoMapper {
             else continue;
             if (sameFamily(label, e.name)) {
                 usedE[i] = true;
-                return new String[]{e.id, svc + ".turn_on", svc + ".turn_off"};
+                return e.id + "|" + svc + ".turn_on|" + svc + ".turn_off";
+            }
+        }
+        for (int i = 0; i < pool.size(); i++) {
+            if (usedE[i]) continue;
+            HaEntity e = pool.get(i);
+            if (!"select".equals(e.domain) && !"input_select".equals(e.domain)) continue;
+            JSONArray opts = e.attrs == null ? null : e.attrs.optJSONArray("options");
+            if (opts == null) continue;
+            for (int k = 0; k < opts.length(); k++) {
+                String o = opts.optString(k, "").trim();
+                if (o.isEmpty() || !sameFamily(label, o)) continue;
+                usedE[i] = true;
+                return e.id + "|" + e.domain + ".select_option||option=" + o;
             }
         }
         return null;
@@ -2223,8 +2347,12 @@ public final class HaAutoMapper {
             if (parts.length == 0) continue;
             String tail = parts[0];
             if (parts.length > 3 && !parts[3].trim().isEmpty()) {
-                String p = parts[3].trim();
-                if (p.startsWith("option=")) tail = p.substring("option=".length()) + "(" + parts[0] + ")";
+                String param = parts[3].trim();
+                int eq = param.indexOf('=');
+                // v512：参数名不再只有 option，hvac_mode / preset_mode / mode 都要能读出来
+                if (eq > 0 && eq < param.length() - 1) {
+                    tail = param.substring(eq + 1) + "(" + parts[0] + ")";
+                }
             }
             if (sb.length() > 0) sb.append("；");
             sb.append(kv[0].trim()).append("→").append(tail);
@@ -2326,7 +2454,8 @@ public final class HaAutoMapper {
                 if (k == Kind.MODE) return 16;
                 return p.hasValueList() ? 8 : 2;
             case "fan":
-                return (k == Kind.FAN || k == Kind.POWER) ? 14 : 2;
+                // v512：风扇也有预设模式（自动 / 睡眠 / 自然风），以前只认风速，预设一律配丢
+                return (k == Kind.FAN || k == Kind.POWER || k == Kind.MODE) ? 14 : 2;
             case "number":
             case "input_number":
                 return p.range != null ? 14 : 2;
@@ -2338,6 +2467,20 @@ public final class HaAutoMapper {
                 return k == Kind.LOCK ? 16 : 2;
             case "climate":
                 return (k == Kind.MODE || k == Kind.FAN || k == Kind.TARGET_TEMP) ? 14 : 2;
+            case "humidifier":
+                if (k == Kind.MODE) return 16;                 // v512：available_modes
+                if (k == Kind.TARGET_HUMIDITY || k == Kind.HUMIDITY) return 14;
+                return k == Kind.POWER ? 8 : 2;
+            case "water_heater":
+                if (k == Kind.MODE) return 16;                 // v512：operation_list
+                if (k == Kind.TARGET_TEMP || k == Kind.TEMPERATURE) return 14;
+                return k == Kind.POWER ? 8 : 2;
+            case "media_player":
+                if (k == Kind.MODE) return 14;                 // v512：source_list
+                if (k == Kind.VOLUME) return 16;
+                return k == Kind.POWER ? 8 : 2;
+            case "vacuum":
+                return (k == Kind.FAN || k == Kind.POWER) ? 14 : 2;
             default:
                 return 2;
         }

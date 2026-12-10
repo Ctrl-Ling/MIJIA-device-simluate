@@ -37,6 +37,21 @@ public final class CaseParams {
     }
 
     /**
+     * 参数段里哪个键代表「可读到的当前值」（v512）。
+     *
+     * <p>select 的 option、climate 的 hvac_mode 是实体主状态，读 state 就够了，返回空串；
+     * fan 的 preset_mode、humidifier 的 mode、热水器的 operation_mode 这些是 attributes，
+     * 回读时必须按同名属性取，否则拿到的是 "on"，永远对不上。
+     */
+    public static String attrOf(String raw) {
+        Map<String, String> m = parse(raw);
+        if (m.isEmpty()) return "";
+        String k = m.keySet().iterator().next();
+        if ("option".equals(k) || "hvac_mode".equals(k)) return "";
+        return k;
+    }
+
+    /**
      * 实体当前状态是否等于某个参数值。
      *
      * <p>只比字符串/数字的字面值，布尔状态（switch 的 on/off）一律不命中——

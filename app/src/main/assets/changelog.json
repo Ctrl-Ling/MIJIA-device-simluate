@@ -1,5 +1,18 @@
 [
   {
+    "label": "v512",
+    "date": "2026-12-10",
+    "items": [
+      "按值分发（caseMap）扩到其他品类：以前只有「净化器模式 → select」能自动拆成多条实体。现在空调的 hvac_mode（制冷/除湿/制热 + 睡眠开关）、风扇预设模式（自动 + 睡眠）、加湿器模式、热水器加热模式、音箱/电视音源都能拆，服务与参数按 HA 域自适应（climate.set_hvac_mode / fan.set_preset_mode / humidifier.set_mode / water_heater.set_operation_mode / media_player.select_source），input_select 与 select 同等支持",
+      "一个值可以落到第二个下拉框：有的设备把两种模式拆成两个 select（工作模式 / 母婴模式），对不上的值现在会在未占用的 select.options 里按同义词找承接实体，写成该下拉框的 option，不再只能落到开关上",
+      "反向回写按属性取值：preset_mode / mode / operation_mode / fan_speed / source 这些值在 HA 的 attributes 里、不在主状态，以前回写时拿的是 state（往往是 on/off），永远判不出哪条 case 是开的；现在按参数名取同名属性，风扇预设、加湿器模式这类规则 HA→米家 方向才真的生效",
+      "一个实体可以承载多条规则：空调、风扇、灯、播放器一个实体本来就管电源、模式、温度、风速好几件事，以前整机识别每对成一条就把实体锁死，其余能力全丢。现在这类域最多承载 6 条，传感器、开关、下拉框仍限 1 条，避免错配刷屏",
+      "加湿器 / 热水器 / 播放器补上模式提案：这三个域以前只有开关 + 湿度/温度/音量，模式属性根本没有候选入口，所以 caseMap 也就无从生成。现在按 available_modes / operation_list / source_list 生成，双向服务都补齐",
+      "预筛补 switch / input_boolean：只要设备有模式枚举，就把开关域放进候选池——模式值（睡眠、静音、强力）在 HA 里常被拆成独立开关，不放进预筛就永远找不到承接实体",
+      "测试：新增 AutoMapV512Test 8 例（空调睡眠落开关、风扇预设拆开关、加湿器模式、热水器 operation_mode、音源 source、第二个下拉框承接、比例档位不拆、参数段属性名判定），全量 207 例 0 失败"
+    ]
+  },
+  {
     "label": "v511",
     "date": "2026-12-10",
     "items": [

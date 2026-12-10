@@ -719,7 +719,10 @@ public final class HaBridge {
                             for (Case c : cases) {
                                 JSONObject cs = byId.get(c.entity);
                                 if (cs == null) continue;
-                                Object cv = valueFromState(cs, "");
+                                // v512：preset_mode / mode / operation_mode / fan_speed 这些值在
+                                // attributes 里，不在主状态；按参数名取对应属性才能判出哪个 case 是开的。
+                                Object cv = valueFromState(cs,
+                                        com.mijia.devicesim.logic.CaseParams.attrOf(c.params));
                                 boolean onCase;
                                 if (com.mijia.devicesim.logic.CaseParams.has(c.params)) {
                                     // select 这类：状态就是当前选项字符串，和参数段里的选项名比
