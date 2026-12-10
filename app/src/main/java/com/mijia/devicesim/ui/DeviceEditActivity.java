@@ -1908,8 +1908,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                               final TextView srcLine,
                               final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs) {
         p.entity = sel.id;
-        boolean control = !p.on.isEmpty() || !p.off.isEmpty();
-        if (control) {
+        if (HaAutoMapper.isControlRule(p)) {
             // 换了实体就得换服务名，否则会把 climate.turn_on 发给 switch
             p.on = sel.domain + ".turn_on";
             p.off = sel.domain + ".turn_off";

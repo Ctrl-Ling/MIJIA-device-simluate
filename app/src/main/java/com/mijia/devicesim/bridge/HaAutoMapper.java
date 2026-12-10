@@ -2970,6 +2970,27 @@ public final class HaAutoMapper {
      *
      * <p>不猜新值：还原不出来的档一律留空/忽略，等用户在弹窗里点选。
      */
+    /**
+     * 把「首次自动识别」的标题/说明抄到编辑态规则上（v518）。
+     *
+     * <p>同一台设备第一次配和再次编辑必须看到同一套文案，否则「当前温度（仅同步）」会被写成
+     * 「只读同步」。只抄文案和缺省单位，不覆盖用户已存的取值。
+     */
+    private static void alignTextWithPropose(MiotSpec spec, HaEntity he, String propKey, Proposal q) {
+        if (he == null || spec == null || q == null) return;
+        try {
+            for (Proposal cand : propose(spec, he)) {
+                if (cand == null || !propKey.equals(cand.prop)) continue;
+                if (!cand.title.isEmpty()) q.title = cand.title;
+                if (!cand.detail.isEmpty()) q.detail = cand.detail;
+                if (q.haUnit.isEmpty()) q.haUnit = cand.haUnit;
+                return;
+            }
+        } catch (Throwable ignored) {
+            // propose 依赖实体属性，个别字段缺失时保持编辑态自有文案
+        }
+    }
+
     public static DevicePlan planFromHaMap(String json, MiotSpec spec, List<HaEntity> all) {
         DevicePlan plan = new DevicePlan();
         JSONArray arr;
@@ -3003,15 +3024,10 @@ public final class HaAutoMapper {
             q.round = "true".equalsIgnoreCase(o.optString("enumRound", "").trim());
             String caseMap = o.optString("caseMap", "").trim();
             String enumMap = o.optString("enumMap", "").trim();
+            // 只读 = 一条下发服务都没有。旧写法让 read:true 单独翻成只读，
+            // 结果带 on/off 的开关从编辑入口进来被降级成「只读同步」（v518 修掉）。
             q.readOnly = q.on.isEmpty() && q.numService.isEmpty()
-                    && caseMap.isEmpty() && enumMap.isEmpty()
-                    && !"true".equalsIgnoreCase(o.optString("read", "").trim());
-            // v518：带 on/off 的规则不该再标成只读——旧配置里残留的 read:true 会让
-            // 预览写成「只读同步 + 下发 fan.turn_on」，写入方向也跟着丢
-            if (q.on.isEmpty() && q.numService.isEmpty()
-                    && "true".equalsIgnoreCase(o.optString("read", "").trim())) {
-                q.readOnly = true;
-            }
+                    && caseMap.isEmpty() && enumMap.isEmpty();
             if (he != null && he.attrs != null) {
                 q.haUnit = he.attrs.optString("unit_of_measurement", "").trim();
             }
@@ -3040,20 +3056,7 @@ public final class HaAutoMapper {
                 q.enumMap = enumMap;
             }
             q.title = titleOf(he, q, kind);
-            // v518：标题/说明跟「首次自动识别」用同一套说法（「当前温度（仅同步）」而不是「只读同步」），
-            // 免得同一台设备第一次配和再次编辑看到两套文案。只抄文案，不覆盖用户已存的取值。
-            if (he != null) {
-                try {
-                    for (Proposal cand : propose(spec, he)) {
-                        if (cand == null || !propKey.equals(cand.prop)) continue;
-                        if (!cand.title.isEmpty()) q.title = cand.title;
-                        if (!cand.detail.isEmpty()) q.detail = cand.detail;
-                        if (q.haUnit.isEmpty()) q.haUnit = cand.haUnit;
-                        break;
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
+            alignTextWithPropose(spec, he, propKey, q);
             StringBuilder w = new StringBuilder("这是当前生效的配置，改完点「写入 haMap」会覆盖这一条");
             if (he == null) w.append("；HA 里暂时找不到这个实体，下拉为空不代表配置丢了");
             q.warning = w.toString();
@@ -3228,6 +3231,11 @@ public final class HaAutoMapper {
 
     /* ---------- 单条映射「改挂实体」（数值类也能换来源） ---------- */
 
+    /** 规则带 on/off 就是开关类：候选放控制实体，改挂时服务名也要跟着换域。*/
+    public static boolean isControlRule(Proposal q) {
+        return q != null && (!q.on.isEmpty() || !q.off.isEmpty());
+    }
+
     /**
      * 改挂实体的候选（v516 / v518）。
      *
@@ -3242,7 +3250,7 @@ public final class HaAutoMapper {
     public static List<HaEntity> repointCandidates(Proposal q, List<HaEntity> all, int limit) {
         List<HaEntity> out = new ArrayList<HaEntity>();
         if (q == null || all == null || all.isEmpty()) return out;
-        boolean control = !q.on.isEmpty() || !q.off.isEmpty();
+        boolean control = isControlRule(q);
         String curDomain = domainOfEntity(q.entity);
         List<HaEntity> pool = new ArrayList<HaEntity>();
         for (HaEntity e : all) {
@@ -3262,8 +3270,7 @@ public final class HaAutoMapper {
                 pool.add(e);
             }
         }
-        final Proposal qq = q;
-        java.util.Collections.sort(pool, (a, b) -> repointScore(b, qq) - repointScore(a, qq));
+        java.util.Collections.sort(pool, (a, b) -> repointScore(b, q) - repointScore(a, q));
         int n = limit <= 0 ? pool.size() : Math.min(limit, pool.size());
         for (int i = 0; i < n; i++) out.add(pool.get(i));
         return out;
@@ -3318,8 +3325,7 @@ public final class HaAutoMapper {
         if (!unit.isEmpty() && !u.isEmpty()) {
             sc += unitKey(u).equals(unitKey(unit)) ? 1000 : 10;
         }
-        boolean control = !q.on.isEmpty() || !q.off.isEmpty();
-        if (!control) {
+        if (!isControlRule(q)) {
             String attr = numericAttrOf(e, unit);
             if (!attr.isEmpty() && !isNumberText(e.state)) sc += 300;   // climate/weather 走属性
             if (!isNumberText(e.state) && attr.isEmpty()) sc -= 20;
@@ -3328,7 +3334,6 @@ public final class HaAutoMapper {
     }
 
     /**
-     * 改挂候选再按「实体类型 + 关键词」过一遍（v517）。    /**
      * 改挂候选再按「实体类型 + 关键词」过一遍（v517）。
      *
      * <p>候选动辄几百条（sensor.number 混在一起），弹窗里必须先筛再看：先用类型挑
@@ -3353,26 +3358,12 @@ public final class HaAutoMapper {
         return out;
     }
 
-    /** 排序分：单位一致最高，其次名字重合，当前状态不是数字的往后排。*/
-    private static int repointScore(HaEntity e, String unit, String want) {
-        int sc = 0;
-        String u = e.attrs == null ? "" : e.attrs.optString("unit_of_measurement", "").trim();
-        if (!unit.isEmpty() && !u.isEmpty()) {
-            sc += unitKey(u).equals(unitKey(unit)) ? 1000 : 10;
-        }
-        if (!want.isEmpty()) {
-            sc += Math.min(60, lcs(e.name.toLowerCase(Locale.ROOT), want.toLowerCase(Locale.ROOT)) * 3);
-        }
-        if (!isNumberText(e.state)) sc -= 20;
-        return sc;
-    }
-
     /** 单位比较前先归一：µg/μg 都写成 ug，m³ 写成 m3，℃ 写成 c。*/
     static String unitKey(String u) {
         if (u == null) return "";
         String s = u.trim().toLowerCase(Locale.ROOT).replace(" ", "");
-        s = s.replace("\u00b5g", "ug").replace("\u03bcg", "ug").replace("m3", "m3");
-        s = s.replace("m³", "m3").replace("°c", "c").replace("℃", "c");
+        s = s.replace("\u00b5g", "ug").replace("\u03bcg", "ug")
+                .replace("m³", "m3").replace("°c", "c").replace("℃", "c");
         return s;
     }
 
