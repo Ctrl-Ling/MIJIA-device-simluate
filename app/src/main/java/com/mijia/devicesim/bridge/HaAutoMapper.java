@@ -85,6 +85,8 @@ public final class HaAutoMapper {
         public String numService = "";
         public String numAttr = "";
         public String enumMap = "";
+        /** 一个米家枚举值分发到多个 HA 实体（select 选项 + 互斥开关）时用（v511）。*/
+        public String caseMap = "";
         public double numScale = 1d;
         public double numOffset = 0d;
         /** 挡位↔百分比折算：enumMap 双向对不上时取最近一档（写 enumRound=true）。*/
@@ -132,10 +134,15 @@ public final class HaAutoMapper {
             if (!off.isEmpty()) o.put("off", off);
             if (!numService.isEmpty()) o.put("numService", numService);
             if (!numAttr.isEmpty()) o.put("numAttr", numAttr);
-            String enums = enumMap;
-            if (!slots.isEmpty()) enums = enumMapOfSlots();
-            if (!enums.isEmpty()) o.put("enumMap", enums);
-            if (round && !enums.isEmpty()) o.put("enumRound", "true");
+            if (!caseMap.isEmpty()) {
+                // caseMap 与 enumMap 互斥：bridge 先走 caseMap 分支，两个都写只会让配置难读
+                o.put("caseMap", caseMap);
+            } else {
+                String enums = enumMap;
+                if (!slots.isEmpty()) enums = enumMapOfSlots();
+                if (!enums.isEmpty()) o.put("enumMap", enums);
+                if (round && !enums.isEmpty()) o.put("enumRound", "true");
+            }
             if (numScale != 1d) o.put("numScale", numScale);
             if (numOffset != 0d) o.put("numOffset", numOffset);
             if (!readOnly) o.put("read", "true");
@@ -153,7 +160,8 @@ public final class HaAutoMapper {
             } else {
                 sb.append("主状态 state");
             }
-            if (!slots.isEmpty()) sb.append("  ／  按下方对照表（" + slots.size() + " 档）");
+            if (!caseMap.isEmpty()) sb.append("  ／  按值分发到多个实体（见提示）");
+            else if (!slots.isEmpty()) sb.append("  ／  按下方对照表（" + slots.size() + " 档）");
             else if (!on.isEmpty() || !numService.isEmpty()) {
                 sb.append("  ／ 下发 ");
                 if (!on.isEmpty()) sb.append(on).append(" / ").append(off);
@@ -915,9 +923,55 @@ public final class HaAutoMapper {
 
     /* ---------- 传感器（只读同步） ---------- */
 
+    /**
+     * 只读数值属性兜底（v511）：有 range 或数值 value-list，且名字与实体名重合 ≥3 字。
+     *
+     * <p>门槛取 3 字是为了挡住「浓度」这种通用词：甲醛浓度 与 PM2.5 浓度 共享「浓度」两个字，
+     * 2 字就能命中，会把甲醛读数写进 PM2.5。3 字（nameScore ≥ 9）才是一眼能确认的同名。
+     */
+    private static MiotSpec.Prop takeNumericBy(HaEntity e, MiotSpec spec, Set<String> used) {
+        if (spec == null) return null;
+        MiotSpec.Prop best = null;
+        int bestScore = 0;
+        for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
+            if (p.writable() || used.contains(p.key())) continue;
+            if (p.isBatteryLevel() || p.isConnectState()) continue;
+            if (!isNumericProp(p)) continue;
+            int sc = nameScore(e, p);
+            if (sc >= 9 && sc > bestScore) {
+                bestScore = sc;
+                best = p;
+            }
+        }
+        if (best == null) return null;
+        used.add(best.key());
+        return best;
+    }
+
+    /**
+     * 两侧单位不同但可换算时的比例（米家值 = HA 值 / scale）；认不出的组合按 1:1 直通。
+     */
+    private static double unitScale(String haUnit, String miUnit) {
+        String h = haUnit == null ? "" : haUnit.trim().toLowerCase(Locale.ROOT);
+        String m = miUnit == null ? "" : miUnit.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty() || m.isEmpty() || h.equals(m)) return 1d;
+        boolean haUgm = h.contains("µg/m") || h.contains("ug/m");
+        boolean miUgm = m.contains("µg/m") || m.contains("ug/m");
+        boolean haMgm = h.contains("mg/m");
+        boolean miMgm = m.contains("mg/m");
+        if (haUgm && miMgm) return 1000d;              // HA µg/m³ → 米家 mg/m³
+        if (haMgm && miUgm) return 0.001d;
+        if (h.equals("pa") && m.equals("kpa")) return 0.001d;
+        if (h.equals("kpa") && m.equals("pa")) return 1000d;
+        if (h.equals("l/min") && m.equals("ml/min")) return 0.001d;
+        return 1d;
+    }
+
     private static void proposeSensor(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
         String dc = e.attrs.optString("device_class", "").toLowerCase(Locale.ROOT);
         String unit = e.attrs.optString("unit_of_measurement", "");
+        boolean numericFallback = false;
         Kind kind = Kind.OTHER;
         if ("temperature".equals(dc) || "°C".equals(unit) || "℃".equals(unit)) kind = Kind.TEMPERATURE;
         else if ("humidity".equals(dc) || ("%".equals(unit) && dc.isEmpty())) kind = Kind.HUMIDITY;
@@ -937,15 +991,36 @@ public final class HaAutoMapper {
             prop = takeBoolBy(e, spec, used);
             boolFallback = prop != null;
         }
+        if (prop == null && !"binary_sensor".equals(e.domain)) {
+            // v511：甲醛浓度 / VOC / TDS / 照度 / 滤芯剩余这类只读数值，以前一律 Kind.OTHER，
+            // 一条规则都生成不出来；整机识别里还会被兜底配到「设备制造商」这种字符串属性。
+            prop = takeNumericBy(e, spec, used);
+            numericFallback = prop != null;
+        }
         if (prop == null) return;
 
         Proposal p = new Proposal(prop.key(), e.id, nameOf(prop));
         p.title = nameOf(prop) + "（仅同步）";
         p.readOnly = true;
         p.detail = "把 HA 传感器状态回写到米家只读属性；米家侧改动不回 HA";
+        if (numericFallback) {
+            String miUnit = prop.unit == null ? "" : prop.unit.trim();
+            double sc = unitScale(unit, miUnit);
+            p.detail = "只读数值同步（" + (unit.isEmpty() ? "无单位" : unit) + "）→ 米家"
+                    + (miUnit.isEmpty() ? "同量纲" : miUnit);
+            if (sc != 1d) {
+                p.numScale = sc;
+                p.detail += "，按 1/" + trimNum(sc) + " 换算";
+                if (!miUnit.isEmpty() && !unit.equalsIgnoreCase(miUnit)) {
+                    p.warning = "两侧单位不同（" + unit + " ↔ " + miUnit + "），已按换算系数下发，首次同步后请核对读数";
+                }
+            }
+        }
         if (boolFallback && prop.hasValueList() && !prop.isBool()) {
-            // 米家侧是 0/1 值表：HA 的 on/off 必须能反查成整数，否则回写被丢弃
-            p.enumMap = "0:off,1:on";
+            // 米家侧是 0/1 值表：HA 的 on/off 必须能反查成整数，否则回写被丢弃。
+            // v511：bridge 先把 on/off 归一成 Boolean，反查时比的是 "true"/"false"，
+            // 只写 off/on 的话自动生成的规则在 HA→米家 方向永远不生效，两套都要给。
+            p.enumMap = "0:off,0:false,1:on,1:true";
         }
         if ("unavailable".equalsIgnoreCase(e.state) || "unknown".equalsIgnoreCase(e.state)) {
             p.warning = "实体当前不可用，等 HA 恢复后自动同步";
@@ -1565,7 +1640,8 @@ public final class HaAutoMapper {
             for (String token : tokens) {
                 String tf = canonical(token);
                 if (tf.isEmpty()) continue;
-                if (tf.equals(hc) || tf.contains(hc) || hc.contains(tf)) return hv;
+                if (tf.equals(hc) || tf.contains(hc) || hc.contains(tf)
+                        || sameFamily(token, hv)) return hv;
             }
         }
         return null;
@@ -1727,6 +1803,7 @@ public final class HaAutoMapper {
         if (spec == null) return null;
         MiotSpec.Prop fallback = null;
         for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
             if (kindOf(p) != kind) continue;
             if (writableOnly && !p.writable()) continue;
             if (used.contains(p.key())) continue;
@@ -1754,6 +1831,7 @@ public final class HaAutoMapper {
         MiotSpec.Prop first = null;
         int bestScore = 0;
         for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
             if (kindOf(p) != kind) continue;
             if (writableOnly && !p.writable()) continue;
             if (used.contains(p.key())) continue;
@@ -1777,6 +1855,7 @@ public final class HaAutoMapper {
         MiotSpec.Prop best = null;
         int bestScore = 0;
         for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
             if (kindOf(p) != Kind.MODE || !p.writable() || !p.hasValueList()) continue;
             if (used.contains(p.key())) continue;
             if (first == null) first = p;
@@ -1806,6 +1885,7 @@ public final class HaAutoMapper {
         MiotSpec.Prop best = null;
         int bestScore = Integer.MIN_VALUE;
         for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
             if (!p.writable()) continue;
             if (!p.isBool() && kindOf(p) != Kind.POWER) continue;
             if (used.contains(p.key())) continue;
@@ -1823,17 +1903,23 @@ public final class HaAutoMapper {
         return best;
     }
 
-    /** 只读布尔 / 两值枚举里按名字挑一条（binary_sensor 兜底用）；名字对不上就不猜。*/
+    /**
+     * 只读布尔 / 两值枚举里按名字挑一条（binary_sensor 兜底用）；名字对不上就不猜。
+     *
+     * <p>v511：以前只收「只读」属性，可米家里「甲醛超标」这类报警位往往写成 read+write，
+     * 于是整条规则生成不出来。现在只要名字对上（≥2 字）就收，可写与否不影响只读同步的方向。
+     */
     private static MiotSpec.Prop takeBoolBy(HaEntity e, MiotSpec spec, Set<String> used) {
         if (spec == null) return null;
         MiotSpec.Prop best = null;
         int bestScore = 0;
         for (MiotSpec.Prop p : spec.allProps()) {
-            if (p.writable() || used.contains(p.key())) continue;
+            if (isSystemProp(p)) continue;
+            if (used.contains(p.key())) continue;
             if (p.isBatteryLevel() || p.isConnectState()) continue;
             if (!p.isBool() && !p.hasValueList()) continue;
             int sc = nameScore(e, p);
-            if (sc > bestScore) {
+            if (sc > 0 && sc > bestScore) {
                 bestScore = sc;
                 best = p;
             }
@@ -1859,6 +1945,56 @@ public final class HaAutoMapper {
             return p;
         }
         return null;
+    }
+
+    /**
+     * 系统属性：型号、固件、设备 ID、RFID、故障、调试、心跳这类「只上报、不可控」的字段（v511）。
+     *
+     * <p>以前这些属性全在候选池里，于是「甲醛超标」的 binary_sensor 被配到「设备故障」、
+     * 「甲醛浓度」的 sensor 被配到「设备制造商」（字符串属性）。统一在这里挡掉：
+     * 字符串格式，以及故障 / 调试 / 心跳 / RFID / 型号 / 固件 / ID 类一律不参与自动映射。
+     */
+    private static boolean isSystemProp(MiotSpec.Prop p) {
+        if (p == null) return true;
+        if (p.isString()) return true;
+        String slug = slugOf(p);
+        String text = (slug + " " + safe(p.comment) + " " + safe(p.description)).toLowerCase(Locale.ROOT);
+        if (text.contains("fault") || text.contains("故障")) return true;
+        if (text.contains("debug") || text.contains("调试")) return true;
+        if (text.contains("heartbeat") || text.contains("心跳")) return true;
+        if (text.contains("rfid") || text.contains("流水号") || text.contains("生产时间")) return true;
+        if (text.contains("固件") || text.contains("型号") || text.contains("制造商")
+                || text.contains("设备id") || text.contains("产品模型")) return true;
+        return false;
+    }
+
+    /** 模式名同义词：米家说「自动/最爱/睡眠」，HA 说「智能/母婴/夜间」，逐字对不上得靠这张表。*/
+    private static final String[][] MODE_SYNONYMS = {
+            {"自动", "auto", "智能", "smart", "智慧"},
+            {"最爱", "favorite", "母婴", "baby", "收藏", "强效"},
+            {"睡眠", "sleep", "夜间", "night", "静音", "quiet"},
+            {"手动", "manual", "标准", "normal"},
+            {"除湿", "dry", "dehumidify"},
+            {"送风", "fanon", "fan_only", "风扇"},
+            {"制热", "heat", "heating"},
+            {"制冷", "cool", "cooling"},
+    };
+
+    /** 两个名字是不是同一族（同一组同义词里都出现即算）。*/
+    private static boolean sameFamily(String a, String b) {
+        String ca = canonical(a);
+        String cb = canonical(b);
+        if (ca.isEmpty() || cb.isEmpty()) return false;
+        if (ca.equals(cb) || ca.contains(cb) || cb.contains(ca)) return true;
+        for (String[] group : MODE_SYNONYMS) {
+            boolean ia = false, ib = false;
+            for (String w : group) {
+                if (ca.contains(w)) ia = true;
+                if (cb.contains(w)) ib = true;
+            }
+            if (ia && ib) return true;
+        }
+        return false;
     }
 
     private static Kind kindOf(MiotSpec.Prop p) {
@@ -1948,9 +2084,14 @@ public final class HaAutoMapper {
         if (spec == null || all == null || all.isEmpty()) return plan;
 
         List<MiotSpec.Prop> props = new ArrayList<MiotSpec.Prop>();
+        int skipped = 0;
         for (MiotSpec.Prop p : spec.allProps()) {
             if (!p.readable() && !p.writable()) continue;
             if (p.isBatteryLevel() || p.isConnectState()) continue;   // 电池/连接态不参与
+            if (isSystemProp(p)) {                                    // v511：系统属性不参与
+                skipped++;
+                continue;
+            }
             props.add(p);
         }
         java.util.Set<String> domains = candidateDomains(spec);
@@ -1990,6 +2131,20 @@ public final class HaAutoMapper {
             }
             if (q == null) q = fallbackRule(e, p);
             if (q == null) continue;
+            if (kindOf(p) == Kind.MODE && "select".equals(e.domain)) {
+                // v511：米家一个模式枚举常被 HA 拆成 select（智能/母婴）+ 互斥 switch（睡眠），
+                // 按 enumMap 只能配到一个实体，另外几个值一切换就被整条丢掉。
+                String cm = buildCaseMap(p, q, pool, usedE);
+                if (!cm.isEmpty()) {
+                    q.caseMap = cm;
+                    q.enumMap = "";
+                    q.status = Status.NEEDS_CHOICE;
+                    q.detail = "按值分发：" + casePreview(cm);
+                    q.warning = q.warning.isEmpty()
+                            ? "这条会按米家值分别去操作多个实体，保存前请核对每个值的目标"
+                            : q.warning + "；这条会按米家值分别操作多个实体，请核对";
+                }
+            }
             try {
                 arr.put(q.toJson());
                 plan.count++;
@@ -1997,6 +2152,9 @@ public final class HaAutoMapper {
             }
         }
         plan.json = arr.toString();
+        if (skipped > 0) {
+            plan.notes.add("已跳过 " + skipped + " 条系统属性（型号/固件/ID/故障/调试类），不参与映射");
+        }
         for (int pi = 0; pi < props.size(); pi++) {
             if (usedP[pi]) continue;
             MiotSpec.Prop p = props.get(pi);
@@ -2008,6 +2166,70 @@ public final class HaAutoMapper {
             plan.notes.add(note);
         }
         return plan;
+    }
+
+    /**
+     * 「一个米家模式 ↔ HA 侧多个互斥实体」时生成 caseMap（v511）。
+     *
+     * <p>典型样本：除醛仪的工作模式在米家是一个 0/3/5 枚举，HA 里被拆成
+     * select（智能/母婴）加一个 switch（睡眠）。只有真的找到「另一个实体」才返回，
+     * 否则保持原来的 enumMap，别把一条本来能用的规则搞复杂。
+     */
+    private static String buildCaseMap(MiotSpec.Prop prop, Proposal q, List<HaEntity> pool, boolean[] usedE) {
+        if (q == null || q.slots.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        int extra = 0;
+        for (Slot s : q.slots) {
+            if (s.ignored) continue;
+            String target;
+            if (!s.ha.isEmpty()) {
+                target = q.entity + "|select.select_option||option=" + s.ha;
+            } else {
+                String[] hit = findSwitchForLabel(pool, usedE, s.miLabel);
+                if (hit == null) continue;
+                target = hit[0] + "|" + hit[1] + "|" + hit[2];
+                extra++;
+            }
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s.mi).append('=').append(target);
+        }
+        return extra > 0 ? sb.toString() : "";
+    }
+
+    /** 在还没被占用的开关类实体里找名字与模式值同族的那个；返回 {实体, 开服务, 关服务}。*/
+    private static String[] findSwitchForLabel(List<HaEntity> pool, boolean[] usedE, String label) {
+        for (int i = 0; i < pool.size(); i++) {
+            if (usedE[i]) continue;
+            HaEntity e = pool.get(i);
+            String svc;
+            if ("switch".equals(e.domain)) svc = "switch";
+            else if ("input_boolean".equals(e.domain)) svc = "input_boolean";
+            else continue;
+            if (sameFamily(label, e.name)) {
+                usedE[i] = true;
+                return new String[]{e.id, svc + ".turn_on", svc + ".turn_off"};
+            }
+        }
+        return null;
+    }
+
+    /** caseMap 的中文预览：「0→智能(select.xxx) 3→睡眠(switch.yyy)」。*/
+    private static String casePreview(String caseMap) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : caseMap.split(",")) {
+            String[] kv = item.split("=", 2);
+            if (kv.length != 2) continue;
+            String[] parts = kv[1].split("\\|");
+            if (parts.length == 0) continue;
+            String tail = parts[0];
+            if (parts.length > 3 && !parts[3].trim().isEmpty()) {
+                String p = parts[3].trim();
+                if (p.startsWith("option=")) tail = p.substring("option=".length()) + "(" + parts[0] + ")";
+            }
+            if (sb.length() > 0) sb.append("；");
+            sb.append(kv[0].trim()).append("→").append(tail);
+        }
+        return sb.toString();
     }
 
     /** 某个属性没落位时，从还没被占用的实体里挑最像的两条，附在 notes 里给用户手补。*/
@@ -2152,6 +2374,8 @@ public final class HaAutoMapper {
     /** 没有现成分支能拼出的规则：只读规则、布尔开关、枚举下拉、数值带偏移。*/
     private static Proposal fallbackRule(HaEntity e, MiotSpec.Prop p) {
         if (e == null || p == null) return null;
+        if (isSystemProp(p)) return null;            // v511：系统属性永不兜底
+        if (!domainAccepts(e, p)) return null;       // v511：类型/名字对不上就不配
         Proposal q = new Proposal(p.key(), e.id, nameOf(p));
         String d = e.domain;
         if (!p.writable()) {
@@ -2172,6 +2396,47 @@ public final class HaAutoMapper {
         return q;
     }
 
+    /** 数值型属性（uint、int、float、double）：传感器兜底只认真数值，字符串和 bool 不算。 */
+    private static boolean isNumericProp(MiotSpec.Prop p) {
+        if (p == null || p.isBool() || p.isString()) return false;
+        String f = p.format == null ? "" : p.format.toLowerCase(Locale.ROOT);
+        return f.startsWith("uint") || f.startsWith("int") || f.equals("float") || f.equals("double");
+    }
+
+    /**
+     * 兜底前的类型闸门（v511）：整机识别在「拿不到专用候选」时会走 {@link #fallbackRule}，
+     * 以前对类型不设限，于是相对湿度被写成 number.set_value、屏亮度被写成 binary_sensor.set_value、
+     * 空气质量状态被当成甲醛浓度。这里按 HA domain 只放行语义对得上的属性，
+     * 且要求名字至少重合 2 字（传感器类要 3 字，避免「浓度」这种通用词串味）。
+     */
+    private static boolean domainAccepts(HaEntity e, MiotSpec.Prop p) {
+        String d = e.domain;
+        if (p.isString()) return false;
+        if ("sensor".equals(d)) {
+            if (p.writable() || !isNumericProp(p)) return false;
+            return nameScore(e, p) >= 9;
+        }
+        if ("binary_sensor".equals(d)) {
+            boolean twoVal = p.hasValueList() && p.valueList.size() == 2;
+            if (!p.isBool() && !twoVal) return false;
+            return nameScore(e, p) >= 6;
+        }
+        if ("number".equals(d)) {
+            if (!p.writable() || !isNumericProp(p)) return false;
+            return nameScore(e, p) >= 6;
+        }
+        if ("switch".equals(d) || "input_boolean".equals(d)) {
+            return p.writable() && p.isBool() && nameScore(e, p) >= 6;
+        }
+        if ("select".equals(d) || "input_select".equals(d)) {
+            return p.writable() && p.hasValueList() && nameScore(e, p) >= 6;
+        }
+        if ("fan".equals(d)) {
+            return (p.isBool() || p.hasValueList() || p.range != null) && nameScore(e, p) >= 6;
+        }
+        return true;   // 灯/空调/窗帘/锁/扫地机这些专用分支已经先跑过，走到兜底说明类型大致成立
+    }
+
     /** 档位偏移：HA 的 min 与 spec 的 min 差几档就补几，0/1/2 ↔ 2/3/4 这类靠它自动对上。*/
     private static void applyRangeOffset(Proposal q, MiotSpec.Prop p, HaEntity e) {
         if (p == null || p.range == null || e == null || e.attrs == null) return;
@@ -2185,7 +2450,16 @@ public final class HaAutoMapper {
 
     private static void proposeNumber(MiotSpec spec, HaEntity e, Set<String> used, List<Proposal> out) {
         MiotSpec.Prop p = takeRange(spec, used, e);
-        if (p == null) return;
+        if (p == null) {
+            // v511：档位类属性常常只有 value-list 没有 range，以前整条规则都生成不出来，
+            // 于是「强效档位」这种 number 要么配丢、要么被 fallbackRule 配到别的字段上。
+            MiotSpec.Prop gear = takeGearList(spec, used, e);
+            if (gear != null) {
+                Proposal q = gearNumberProposal(gear, e);
+                if (q != null) out.add(q);
+            }
+            return;
+        }
         Proposal q = new Proposal(p.key(), e.id, nameOf(p));
         q.title = "数值";
         q.numService = "number.set_value";
@@ -2196,17 +2470,65 @@ public final class HaAutoMapper {
         out.add(q);
     }
 
+    /** 把米家 N 档均分到 HA number 的 [min, max] 区间：每档一个数值，走 slots → enumMap。*/
+    private static Proposal gearNumberProposal(MiotSpec.Prop p, HaEntity e) {
+        JSONObject a = e.attrs == null ? new JSONObject() : e.attrs;
+        double haMin = a.has("min") ? a.optDouble("min", 0d) : 0d;
+        double step = a.has("step") ? a.optDouble("step", 1d) : 1d;
+        if (!(step > 0d) || Double.isNaN(step)) step = 1d;
+        double haMax = a.has("max") ? a.optDouble("max", Double.NaN) : Double.NaN;
+        Proposal q = new Proposal(p.key(), e.id, nameOf(p));
+        q.title = "档位";
+        q.numService = "number.set_value";
+        q.numAttr = "value";
+        q.round = true;
+        int idx = 0, overflow = 0;
+        for (MiotSpec.ValueUnit v : p.valueList) {
+            int mi;
+            try {
+                mi = Integer.parseInt(String.valueOf(v.value).trim());
+            } catch (Exception ex) {
+                continue;
+            }
+            double hv = haMin + idx * step;
+            idx++;
+            if (!Double.isNaN(haMax) && hv > haMax) {
+                overflow++;
+                continue;
+            }
+            Slot s = new Slot(mi, labelOf(v));
+            s.tier = true;
+            s.ha = trimNum(hv);
+            s.options.add(s.ha);
+            q.slots.add(s);
+        }
+        if (q.slots.isEmpty()) return null;
+        if (overflow > 0) {
+            q.status = Status.NEEDS_CHOICE;
+            q.warning = "米家有 " + (q.slots.size() + overflow) + " 档，HA 区间只放得下 "
+                    + q.slots.size() + " 档，多出的 " + overflow + " 档没有落点";
+        }
+        q.detail = "按档折算：第 1 档 = HA " + trimNum(haMin) + "，逐档 +" + trimNum(step)
+                + "；下发 number.set_value(value)";
+        return q;
+    }
+
     /** 可写、有数值区间、且不是空调设定温度那类（那些归 climate 分支）；v510 按实体名择优。*/
     private static MiotSpec.Prop takeRange(MiotSpec spec, Set<String> used, HaEntity e) {
         if (spec == null) return null;
         MiotSpec.Prop first = null;
         MiotSpec.Prop best = null;
         int bestScore = 0;
+        int candidates = 0;
         for (MiotSpec.Prop p : spec.allProps()) {
-            if (!p.writable() || p.range == null || p.isBool()) continue;
+            if (isSystemProp(p)) continue;
+            // v511：只写字段（滤芯调试计时、心跳、RFID 写口）读不回来，配上去就是死规则
+            if (!p.writable() || !p.readable()) continue;
+            if (p.range == null || p.isBool()) continue;
             if (used.contains(p.key())) continue;
             Kind k = kindOf(p);
             if (k == Kind.TARGET_TEMP || k == Kind.TARGET_HUMIDITY || k == Kind.BRIGHTNESS) continue;
+            candidates++;
             if (first == null) first = p;
             int sc = nameScore(e, p);
             if (sc > bestScore) {
@@ -2214,9 +2536,45 @@ public final class HaAutoMapper {
                 best = p;
             }
         }
-        MiotSpec.Prop pick = best != null ? best : first;
+        // v511：多个候选、名字一个都对不上时不再「取第一个」——净化器的 number 档位
+        // 以前就这样落到了「滤芯已使用时间-调试用」（0-3500）上。只有唯一候选才免打分。
+        MiotSpec.Prop pick = best != null ? best : (candidates == 1 ? first : null);
         if (pick != null) used.add(pick.key());
         return pick;
+    }
+
+    /**
+     * 可写 + 带 value-list 的档位属性（档位常常只写 VL、没有 range），按实体名挑（v511）。
+     *
+     * <p>只认「档 / 级 / level / step」这类属性名，且实体名也得沾「档」，否则宁可返回 null——
+     * 免得把「模式」当成档位、或把「屏亮度」当成风扇档。
+     */
+    private static MiotSpec.Prop takeGearList(MiotSpec spec, Set<String> used, HaEntity e) {
+        if (spec == null) return null;
+        MiotSpec.Prop best = null;
+        int bestScore = 0;
+        for (MiotSpec.Prop p : spec.allProps()) {
+            if (isSystemProp(p)) continue;
+            if (!p.writable() || !p.hasValueList() || p.valueList.size() < 2) continue;
+            if (used.contains(p.key())) continue;
+            Kind k = kindOf(p);
+            if (k == Kind.MODE || k == Kind.TARGET_TEMP || k == Kind.TARGET_HUMIDITY
+                    || k == Kind.BRIGHTNESS || k == Kind.COLOR_TEMP || k == Kind.POSITION) continue;
+            String nm = nameOf(p);
+            String slug = slugOf(p);
+            boolean gearWord = nm.contains("档") || nm.contains("级")
+                    || slug.contains("level") || slug.contains("gear") || slug.contains("speed");
+            if (!gearWord) continue;
+            String en = e == null || e.name == null ? "" : e.name;
+            int sc = nameScore(e, p);
+            if (sc == 0 && !en.contains("档")) continue;
+            if (sc > bestScore) {
+                bestScore = sc;
+                best = p;
+            }
+        }
+        if (best != null) used.add(best.key());
+        return best;
     }
 
     /* ---------- 写回 haMap ---------- */

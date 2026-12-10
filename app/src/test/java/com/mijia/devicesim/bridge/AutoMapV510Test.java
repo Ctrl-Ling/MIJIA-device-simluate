@@ -186,7 +186,9 @@ public class AutoMapV510Test {
         HaAutoMapper.Proposal p = ps.get(0);
         assertEquals("6:1", p.prop);
         assertTrue(p.readOnly);
-        assertEquals("0:off,1:on", p.enumMap);
+        // v511：bridge 把 HA 的 on/off 归一成 Boolean，反查时比的是 "true"/"false"，
+        // 自动生成的规则必须并写两套，只留 0:off,1:on 的话 HA→米家 方向永远失效。
+        assertEquals("0:off,0:false,1:on,1:true", p.enumMap);
     }
 
     @Test
