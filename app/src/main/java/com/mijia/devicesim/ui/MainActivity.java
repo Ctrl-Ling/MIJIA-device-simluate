@@ -6,6 +6,7 @@
 package com.mijia.devicesim.ui;
 
 import com.mijia.devicesim.core.DeviceClone;
+import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
@@ -34,6 +35,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -810,9 +812,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 || UiBackend.voiceCaptures(this) > 0;
     }
 
-    private int dp(int v) {
-        return Ui.dp(this, v);
-    }
 
     /**
      * 首页「打开米家」：只做字面意思——用系统 launch intent 把米家拉起来。
@@ -948,29 +947,82 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * <p>以前同型号配十几台要一台台新增、再对着第一台抄一遍。这里克隆完直接进编辑页，
      * 改个名字和房间即可落库。</p>
      */
-    private void cloneDevice(SimDevice src) {
+    private void cloneDevice(final SimDevice src) {
         if (src == null) return;
         Set<String> taken = new HashSet<>();
-        for (SimDevice d : cfg.devices) taken.add(d.did);
-        final SimDevice copy = DeviceClone.of(src, taken);
+        Set<String> names = new HashSet<>();
+        for (SimDevice d : cfg.devices) {
+            taken.add(d.did);
+            if (d.name != null) names.add(d.name);
+        }
+        final SimDevice copy = DeviceClone.of(src, taken, names);
         if (copy == null) {
             toast("这台还没有型号，先把型号补好再克隆");
             return;
         }
-        String haNote = src.extra.containsKey("haMap")
-                ? "\n\nHA 映射会一起带过来；两台指同一个实体时回读会互相盖，"
-                + "克隆后记得改实体名（映射总览页会把它们列成共用实体）。"
-                : "";
-        Ui.confirm(this, "克隆「" + src.name + "」",
-                "会复制型号、房间、初始属性和 HA 映射；DID、令牌、MAC 重新生成，原设备不受影响。"
-                        + haNote,
-                "克隆", () -> {
+        String base = SimDevice.plainName(src.name, src.model);
+        final int index = DeviceClone.copyIndex(base, names);
+        boolean hasMap = src.extra != null && !src.extra.isEmpty()
+                && src.extra.get("haMap") != null && !src.extra.get("haMap").trim().isEmpty();
+        final CheckBox suffixBox = new CheckBox(this);
+        suffixBox.setText(getString(R.string.clone_entity_suffix, DeviceClone.entitySuffix(index)));
+        suffixBox.setTextSize(13);
+        // 默认不加：一个实体映射到多台虚拟设备是允许的（比如两台面板控同一盏灯），
+        // 但两台同时回读会互相盖，所以把选择权交给用户，并在下面列出已经在用的设备。
+        suffixBox.setChecked(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(this, 16);
+        box.setPadding(pad, Ui.dp(this, 4), pad, 0);
+        if (hasMap) box.addView(suffixBox);
+
+        String sharedNote = hasMap ? cloneSharedNote(src) : "";
+        new AlertDialog.Builder(this)
+                .setTitle("克隆「" + src.name + "」")
+                .setMessage("会复制型号、房间、初始属性和 HA 映射；DID、令牌、MAC 重新生成，原设备不受影响。\n\n"
+                        + "新设备名：" + copy.name + sharedNote)
+                .setView(hasMap ? box : null)
+                .setPositiveButton("克隆", (d, w) -> {
+                    if (hasMap && suffixBox.isChecked()) {
+                        DeviceClone.suffixEntities(copy, index);
+                    }
                     cfg.devices.add(copy);
                     copy.sort = cfg.size();
                     persist();
                     loadAndRefresh();
                     openEditor(copy.did);
-                });
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    /** 克隆前的共用提醒：这台引用的实体，现有哪几台设备也在绑。*/
+    private String cloneSharedNote(SimDevice src) {
+        if (src.extra == null) return "";
+        String raw = src.extra.get("haMap");
+        if (raw == null || raw.trim().isEmpty()) return "";
+        java.util.List<HaOverview.Entry> mine = HaOverview.parse(raw);
+        HaOverview.Summary all = HaOverview.build(cfg.devices);
+        StringBuilder sb = new StringBuilder();
+        for (HaOverview.SharedEntity se : all.shared) {
+            boolean referenced = false;
+            for (HaOverview.Entry e : mine) {
+                if (!e.broken && e.entity.equals(se.entity)) {
+                    referenced = true;
+                    break;
+                }
+            }
+            if (!referenced) continue;
+            sb.append("\n· ").append(se.entity).append(" 已有 ").append(se.deviceNames.size())
+                    .append(" 台在绑：");
+            for (int i = 0; i < se.deviceNames.size(); i++) {
+                if (i > 0) sb.append("、");
+                sb.append(se.deviceNames.get(i));
+            }
+        }
+        if (sb.length() == 0) return "";
+        return "\n\n提醒：这些 HA 实体已经在用，克隆后会再多一台。" + sb
+                + "\n不想让两台抢同一个实体，就勾选上面的「加后缀」。";
     }
 
     /** 单设备配置导出：复制到剪贴板，粘回来即按 DID 判定新增/覆盖/跳过。 */
@@ -1357,16 +1409,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         usageTitle.setTextColor(ContextCompat.getColor(this, R.color.ink));
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tp.topMargin = dp(14);
+        tp.topMargin = Ui.dp(this, 14);
         usageTitle.setLayoutParams(tp);
         TextView usageBody = new TextView(this);
         usageBody.setText(R.string.usage_text);
         Ui.textSize(usageBody, 13f);
-        usageBody.setLineSpacing(dp(4), 1.05f);
+        usageBody.setLineSpacing(Ui.dp(this, 4), 1.05f);
         usageBody.setTextColor(ContextCompat.getColor(this, R.color.ink));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = dp(6);
+        bp.topMargin = Ui.dp(this, 6);
         usageBody.setLayoutParams(bp);
         int at = card.indexOfChild(version) + 1;
         card.addView(usageTitle, at);
@@ -1856,6 +1908,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      */
     private void commitImport(final MergeResult r, final int mode) {
         scrubRedactedTokens(r.config);
+        // v547：导入前整份设备配置留个快照，落盘成功后挂一条「撤销本次导入」。
+        // 以前导入覆盖错了只能去「上一版备份」里翻三代备份，分不清哪一份是导入前的。
+        final String undoJson = cfg == null ? null : cfg.toJsonString();
         if (!UiBackend.save(this, r.config)) {
             toast(getString(R.string.msg_save_failed));
             return;
@@ -1869,6 +1924,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         loadAndRefresh();
         toast("导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        if (undoJson != null && (r.added > 0 || r.replaced > 0)) {
+            BatchUndo undo = new BatchUndo("导入配置");
+            undo.restoreJson = undoJson;
+            pushUndo(undo);
+            showUndoBar();
+        }
         // v400：配置落库后检测 root——有权限自动重启宿主，没权限提示手动。
         // 全跳过（没有实际变化）不重启；失败不影响已保存的配置。
         if (r.added > 0 || r.replaced > 0) restartAfterImport();
@@ -2333,6 +2394,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         BatchUndo u = undoStack.pop();
         b.undoBar.setVisibility(View.GONE);
+        if (u.restoreJson != null) {
+            undoImport(u);
+            return;
+        }
         int n = 0;
         // 先按原位置把删掉的设备插回去（从后往前插，前面的索引才不会漂）
         for (int i = u.removed.size() - 1; i >= 0; i--) {
@@ -2375,6 +2440,26 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         showUndoBar();
     }
 
+    /** v547：撤销导入 —— 用导入前的整份快照覆盖回去，再落盘重载。*/
+    private void undoImport(BatchUndo u) {
+        SimConfig snap = SimConfig.parse(u.restoreJson);
+        if (snap == null) {
+            toast("撤销失败：导入前的快照读不出来");
+            showUndoBar();
+            return;
+        }
+        cfg = snap;
+        boolean ok = persistQuietOrdered();
+        loadAndRefresh();
+        if (ok) {
+            toast("已撤销导入：设备配置回到导入前\n"
+                    + "语音指令表、房间、真设备绑定这类附属数据是单独写的，可能没跟着回退，需要的话去对应页面再改一次");
+        } else {
+            toast("撤销没写进配置：存储读不到，改动会在重启后丢失");
+        }
+        showUndoBar();
+    }
+
     /* ---------- 列表 ---------- */
 
     /** 一步可撤销操作：按 did 记下改动前的房间名与启用状态。*/
@@ -2388,13 +2473,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         /** 拖拽改变了设备顺序时的原顺序快照。*/
         List<SimDevice> order;
         boolean renamed;
+        /** 整份配置导入前的快照；非空时撤销走「整份还原」而不是逐字段回填。*/
+        String restoreJson;
 
         BatchUndo(String label) {
             this.label = label;
         }
 
         boolean isEmpty() {
-            return rooms.isEmpty() && enabled.isEmpty();
+            return restoreJson == null && rooms.isEmpty() && enabled.isEmpty();
         }
     }
 
@@ -2522,7 +2609,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 TextView t = new TextView(parent.getContext());
                 Ui.textSize(t, 13f);
                 t.setTextColor(Ui.muted(MainActivity.this));
-                t.setPadding(dp(18), dp(12), dp(8), dp(4));
+                t.setPadding(Ui.dp(MainActivity.this, 18), Ui.dp(MainActivity.this, 12),
+                        Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 4));
                 return new HeaderHolder(t);
             }
             return new RowHolder(ItemDeviceBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));

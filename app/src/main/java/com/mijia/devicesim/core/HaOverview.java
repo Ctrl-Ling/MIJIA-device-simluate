@@ -143,17 +143,54 @@ public final class HaOverview {
      * <p>纯函数，方便单测；空关键词（含 null）原样返回。</p>
      */
     public static List<DeviceRow> filter(List<DeviceRow> rows, String keyword) {
+        return filter(rows, keyword, MODE_ALL, null);
+    }
+
+    public static final int MODE_ALL = 0;
+    /** 只看结构有问题（运行时不生效）的设备。*/
+    public static final int MODE_BROKEN = 1;
+    /** 只看映射里有「被多台设备共用实体」的设备。*/
+    public static final int MODE_SHARED = 2;
+
+    /**
+     * v547：关键词 + 筛选胶囊组合过滤。
+     *
+     * @param shared {@link Summary#shared}，MODE_SHARED 时用来判断设备是否命中共用实体
+     */
+    public static List<DeviceRow> filter(List<DeviceRow> rows, String keyword, int mode,
+                                         List<SharedEntity> shared) {
         List<DeviceRow> out = new ArrayList<>();
         if (rows == null) return out;
         String q = keyword == null ? "" : keyword.trim().toLowerCase(java.util.Locale.ROOT);
-        if (q.isEmpty()) {
-            out.addAll(rows);
-            return out;
+        java.util.Set<String> sharedEntities = new java.util.HashSet<>();
+        if (mode == MODE_SHARED && shared != null) {
+            for (SharedEntity se : shared) {
+                if (se != null && se.entity != null) sharedEntities.add(se.entity);
+            }
         }
         for (DeviceRow r : rows) {
-            if (matches(r, q)) out.add(r);
+            if (r == null) continue;
+            if (!q.isEmpty() && !matches(r, q)) continue;
+            if (mode == MODE_BROKEN && r.broken <= 0) continue;
+            if (mode == MODE_SHARED && !touches(r, sharedEntities)) continue;
+            out.add(r);
         }
         return out;
+    }
+
+    /** 至少有一条结构问题的设备台数（胶囊上的计数用这个，不用条目数）。*/
+    public static int brokenDevices(List<DeviceRow> rows) {
+        int n = 0;
+        if (rows == null) return 0;
+        for (DeviceRow r : rows) if (r != null && r.broken > 0) n++;
+        return n;
+    }
+
+    private static boolean touches(DeviceRow r, java.util.Set<String> sharedEntities) {
+        for (Entry e : r.entries) {
+            if (!e.broken && sharedEntities.contains(e.entity)) return true;
+        }
+        return false;
     }
 
     private static boolean matches(DeviceRow r, String q) {

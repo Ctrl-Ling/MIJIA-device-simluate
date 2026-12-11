@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONArray;
 import org.junit.Test;
 
 import java.util.HashSet;
@@ -103,6 +104,67 @@ public class DeviceCloneTest {
         d.name = "半成品";
         assertNull(DeviceClone.of(d, taken()));
         assertNull(DeviceClone.of(null, taken()));
+    }
+
+    /** v547：连续克隆不能再叫同一个名字 —— 「副本 2」「副本 3」自动编号。*/
+    @Test
+    public void 连续克隆重名自动编号() {
+        SimDevice s = src();
+        Set<String> names = new HashSet<>();
+        names.add("#客厅灯");
+        assertEquals("#客厅灯 副本", DeviceClone.of(s, taken(s), names).name);
+
+        names.add("#客厅灯 副本");
+        assertEquals("#客厅灯 副本 2", DeviceClone.of(s, taken(s), names).name);
+
+        names.add("#客厅灯 副本 2");
+        assertEquals("#客厅灯 副本 3", DeviceClone.of(s, taken(s), names).name);
+    }
+
+    @Test
+    public void 副本编号会跳过已占用的() {
+        Set<String> names = new HashSet<>();
+        names.add("#客厅灯");
+        names.add("#客厅灯 副本");
+        names.add("#客厅灯 副本 3");
+        assertEquals(2, DeviceClone.copyIndex("#客厅灯", names));
+        assertEquals(1, DeviceClone.copyIndex("#没人用过的名字", names));
+        assertEquals(1, DeviceClone.copyIndex("#客厅灯", null));
+    }
+
+    @Test
+    public void 实体加后缀只改objectId() throws Exception {
+        SimDevice c = DeviceClone.of(src(), taken());
+        assertEquals(1, DeviceClone.suffixEntities(c, 1));
+        JSONArray arr = new JSONArray(c.extra.get("haMap"));
+        assertEquals("light.kt_copy", arr.getJSONObject(0).getString("entity"));
+        assertEquals("2:1", arr.getJSONObject(0).getString("prop"));
+    }
+
+    @Test
+    public void 第二份副本后缀带编号() throws Exception {
+        SimDevice c = DeviceClone.of(src(), taken());
+        assertEquals("_copy2", DeviceClone.entitySuffix(2));
+        DeviceClone.suffixEntities(c, 2);
+        JSONArray arr = new JSONArray(c.extra.get("haMap"));
+        assertEquals("light.kt_copy2", arr.getJSONObject(0).getString("entity"));
+    }
+
+    @Test
+    public void 已带后缀不重复追加() throws Exception {
+        SimDevice c = DeviceClone.of(src(), taken());
+        DeviceClone.suffixEntities(c, 1);
+        assertEquals("第二次调用不该再往后接", 0, DeviceClone.suffixEntities(c, 1));
+        JSONArray arr = new JSONArray(c.extra.get("haMap"));
+        assertEquals("light.kt_copy", arr.getJSONObject(0).getString("entity"));
+    }
+
+    @Test
+    public void 没映射的设备加后缀返回零() {
+        SimDevice d = src();
+        d.extra.remove("haMap");
+        assertEquals(0, DeviceClone.suffixEntities(d, 1));
+        assertEquals(0, DeviceClone.suffixEntities(null, 1));
     }
 
     @Test

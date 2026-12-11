@@ -25,6 +25,7 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.Toasts;
 
 import java.util.List;
+import java.util.function.IntSupplier;
 
 /**
  * v544：HA 映射总览。
@@ -45,7 +46,16 @@ public class HaOverviewActivity extends AppCompatActivity {
     private HaOverview.Summary sum;
     private String keyword = "";
     private int pageSize = PAGE;
+    /** v547：全部 / 只看结构有问题 / 只看共用实体。*/
+    private int mode = HaOverview.MODE_ALL;
+    private EditText search;
+    private TextView clearButton;
+    private TextView chipAll, chipBroken, chipShared;
     private int C_TEXT, C_SUB, C_WARN, C_OK;
+
+    private static final String KEY_Q = "haOverview.q";
+    private static final String KEY_PAGE = "haOverview.page";
+    private static final String KEY_MODE = "haOverview.mode";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,12 +65,19 @@ public class HaOverviewActivity extends AppCompatActivity {
         C_WARN = Ui.warn(this);
         C_OK = Ui.accentDeep(this);
 
+        if (savedInstanceState != null) {
+            // v547：转屏 / 页面重建后搜索词、筛选胶囊和已加载页数都还在，不用从头翻
+            keyword = savedInstanceState.getString(KEY_Q, "");
+            pageSize = Math.max(PAGE, savedInstanceState.getInt(KEY_PAGE, PAGE));
+            mode = savedInstanceState.getInt(KEY_MODE, HaOverview.MODE_ALL);
+        }
+
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
+        int pad = Ui.dp(this, 16);
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -70,6 +87,14 @@ public class HaOverviewActivity extends AppCompatActivity {
         render();
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString(KEY_Q, keyword);
+        out.putInt(KEY_PAGE, pageSize);
+        out.putInt(KEY_MODE, mode);
+    }
+
     private void render() {
         SimConfig cfg = ConfigRepository.current();
         sum = HaOverview.build(cfg == null ? null : cfg.devices);
@@ -77,17 +102,17 @@ public class HaOverviewActivity extends AppCompatActivity {
         root.addView(text("HA 映射总览", 18, true, C_OK));
         TextView intro = text("每台设备绑了哪些 HA 实体、哪台漏了、哪个实体被多台抢着绑。点一行进那台设备改。",
                 12, false, C_SUB);
-        intro.setPadding(0, dp(4), 0, dp(12));
+        intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         root.addView(intro);
 
         TextView brief = text(summaryText(sum), 13, true,
                 sum.broken > 0 ? C_WARN : C_TEXT);
-        brief.setPadding(0, 0, 0, dp(6));
+        brief.setPadding(0, 0, 0, Ui.dp(this, 6));
         root.addView(brief);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(0, 0, 0, dp(10));
+        bar.setPadding(0, 0, 0, Ui.dp(this, 10));
         Button copy = Ui.pillButton(this, "复制成文本");
         copy.setOnClickListener(v -> copyText(sum));
         bar.addView(copy);
@@ -103,6 +128,7 @@ public class HaOverviewActivity extends AppCompatActivity {
         }
 
         root.addView(searchBox());
+        root.addView(filterChips());
 
         if (!sum.shared.isEmpty()) root.addView(sharedCard(sum));
 
@@ -112,21 +138,40 @@ public class HaOverviewActivity extends AppCompatActivity {
         renderList();
     }
 
-    /** 搜索框：设备名、房间、实体、属性一起匹配，输入即过滤（本地数据，不需要防抖）。*/
-    private EditText searchBox() {
-        EditText search = new UiInput(this);
+    /** 搜索框 + 一键清除；设备名、房间、实体、属性一起匹配，输入即过滤（本地数据，不需要防抖）。*/
+    private LinearLayout searchBox() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = Ui.dp(this, 8);
+        row.setLayoutParams(rlp);
+
+        search = new UiInput(this);
         search.setSingleLine(true);
         search.setHint("搜设备名、房间、HA 实体或米家属性");
         search.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        int h = dp(14);
-        search.setPadding(h, dp(8), h, dp(8));
+        int h = Ui.dp(this, 14);
+        search.setPadding(h, Ui.dp(this, 8), h, Ui.dp(this, 8));
         Ui.textSize(search, 13);
         search.setTextColor(C_TEXT);
         search.setHintTextColor(C_SUB);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        search.setLayoutParams(lp);
+        search.setText(keyword);
+        search.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // v547：清空按钮。以前想退回到全部只能一个字一个字删
+        clearButton = text("清除", 12, false, C_SUB);
+        clearButton.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+        clearButton.setOnClickListener(v -> {
+            search.setText("");
+            keyword = "";
+            pageSize = PAGE;
+            renderList();
+        });
+        clearButton.setVisibility(keyword.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+
         search.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -140,22 +185,94 @@ public class HaOverviewActivity extends AppCompatActivity {
             public void afterTextChanged(Editable e) {
                 keyword = e == null ? "" : e.toString();
                 pageSize = PAGE;
+                if (clearButton != null) {
+                    clearButton.setVisibility(keyword.isEmpty()
+                            ? android.view.View.GONE : android.view.View.VISIBLE);
+                }
                 renderList();
             }
         });
-        return search;
+        row.addView(search);
+        row.addView(clearButton);
+        return row;
     }
 
-    /** 按当前关键词渲染列表；每页 PAGE 台，底部按钮追加下一页。*/
+    /** v547：三个筛选胶囊，跟首页排序胶囊同一套皮肤（选中绿实心、未选中半透白）。*/
+    private LinearLayout filterChips() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(0, 0, 0, Ui.dp(this, 10));
+
+        chipAll = chip("全部 " + sum.devices.size(), () -> HaOverview.MODE_ALL);
+        chipBroken = chip("结构有问题 " + HaOverview.brokenDevices(sum.devices) + " 台",
+                () -> HaOverview.MODE_BROKEN);
+        chipShared = chip("共用实体 " + sum.shared.size() + " 个", () -> HaOverview.MODE_SHARED);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp1.rightMargin = Ui.dp(this, 6);
+        bar.addView(chipAll, lp1);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.rightMargin = Ui.dp(this, 6);
+        bar.addView(chipBroken, lp2);
+        bar.addView(chipShared);
+
+        chipAll.setTag(HaOverview.MODE_ALL);
+        chipBroken.setTag(HaOverview.MODE_BROKEN);
+        chipShared.setTag(HaOverview.MODE_SHARED);
+        refreshChips();
+        return bar;
+    }
+
+    /** 一颗筛选胶囊：点一下切到对应模式，已选中的那颗亮绿底。*/
+    private TextView chip(String label, final IntSupplier modeOf) {
+        TextView t = text(label, 12, false, C_SUB);
+        t.setBackgroundResource(R.drawable.bg_glass_pill);
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        t.setClickable(true);
+        t.setOnClickListener(v -> {
+            mode = modeOf.getAsInt();
+            pageSize = PAGE;
+            refreshChips();
+            renderList();
+        });
+        return t;
+    }
+
+    private void refreshChips() {
+        if (chipAll == null) return;
+        UiKit.chip(chipAll, mode == HaOverview.MODE_ALL, R.drawable.bg_glass_pill, R.color.ink_muted);
+        UiKit.chip(chipBroken, mode == HaOverview.MODE_BROKEN, R.drawable.bg_glass_pill, R.color.ink_muted);
+        UiKit.chip(chipShared, mode == HaOverview.MODE_SHARED, R.drawable.bg_glass_pill, R.color.ink_muted);
+    }
+
+    /** 按当前关键词和筛选胶囊渲染列表；每页 PAGE 台，底部按钮追加下一页。*/
     private void renderList() {
         if (listBox == null || sum == null) return;
         listBox.removeAllViews();
-        List<HaOverview.DeviceRow> rows = HaOverview.filter(sum.devices, keyword);
+        List<HaOverview.DeviceRow> rows = HaOverview.filter(sum.devices, keyword, mode, sum.shared);
         if (rows.isEmpty()) {
-            TextView none = text(sum.devices.isEmpty() ? "设备表是空的。" : "没有匹配的设备，换个关键词试试。",
+            boolean filtered = !keyword.trim().isEmpty() || mode != HaOverview.MODE_ALL;
+            TextView none = text(sum.devices.isEmpty() ? "设备表是空的。"
+                    : (filtered ? "没有符合条件的设备，换个关键词或切回「全部」。" : "没有匹配的设备，换个关键词试试。"),
                     12, false, C_SUB);
-            none.setPadding(0, dp(6), 0, dp(6));
+            none.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
             listBox.addView(none);
+            if (filtered) {
+                Button reset = Ui.pillButton(this, "清除筛选");
+                reset.setOnClickListener(v -> {
+                    keyword = "";
+                    mode = HaOverview.MODE_ALL;
+                    pageSize = PAGE;
+                    if (search != null) search.setText("");
+                    refreshChips();
+                    renderList();
+                });
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = Ui.dp(this, 6);
+                listBox.addView(reset, rlp);
+            }
             return;
         }
         int show = Math.min(rows.size(), pageSize);
@@ -171,7 +288,7 @@ public class HaOverviewActivity extends AppCompatActivity {
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(6);
+            lp.topMargin = Ui.dp(this, 6);
             listBox.addView(more, lp);
         }
     }
@@ -194,7 +311,7 @@ public class HaOverviewActivity extends AppCompatActivity {
         card.addView(text("被多台设备共用的实体（" + sum.shared.size() + "）", 13, true, C_WARN));
         TextView hint = text("一台 HA 实体被两台虚拟设备同时指到，回读会互相盖。多半是复制映射时没改实体名。",
                 12, false, C_SUB);
-        hint.setPadding(0, dp(4), 0, dp(6));
+        hint.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
         card.addView(hint);
         for (HaOverview.SharedEntity se : sum.shared) {
             StringBuilder names = new StringBuilder();
@@ -203,7 +320,7 @@ public class HaOverviewActivity extends AppCompatActivity {
                 names.append(se.deviceNames.get(i));
             }
             TextView line = text(se.entity + " ← " + names, 12, false, C_TEXT);
-            line.setPadding(0, dp(3), 0, dp(3));
+            line.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
             card.addView(line);
         }
         return card;
@@ -223,7 +340,7 @@ public class HaOverviewActivity extends AppCompatActivity {
 
         if (!row.mapped()) {
             TextView miss = text("这台还没绑 HA 实体。点一下进编辑页 → HA 桥接。", 12, false, C_SUB);
-            miss.setPadding(0, dp(4), 0, dp(2));
+            miss.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
             card.addView(miss);
         } else {
             for (HaOverview.Entry e : row.entries) {
@@ -241,7 +358,7 @@ public class HaOverviewActivity extends AppCompatActivity {
                 TextView warn = text("其中 " + row.broken + " 条结构有问题"
                         + (first.isEmpty() ? "" : "（例：" + first + "）")
                         + "。点进编辑页会逐条列出。", 11, false, C_WARN);
-                warn.setPadding(0, dp(4), 0, dp(2));
+                warn.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
                 card.addView(warn);
             }
         }
@@ -252,9 +369,9 @@ public class HaOverviewActivity extends AppCompatActivity {
     private LinearLayout entryLine(HaOverview.Entry e) {
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
-        line.setPadding(0, dp(3), 0, dp(3));
+        line.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
         TextView prop = text(e.prop.isEmpty() ? "—" : e.prop, 12, false, e.broken ? C_WARN : C_SUB);
-        prop.setLayoutParams(new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
+        prop.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 56), ViewGroup.LayoutParams.WRAP_CONTENT));
         line.addView(prop);
         TextView entity = text(e.entity.isEmpty() ? "（没填实体）" : e.entity, 12, false,
                 e.broken ? C_WARN : C_TEXT);
@@ -312,7 +429,4 @@ public class HaOverviewActivity extends AppCompatActivity {
         Toasts.show(this, s);
     }
 
-    private int dp(int v) {
-        return Ui.dp(this, v);
-    }
 }

@@ -70,7 +70,7 @@ public final class HaSettingsSheet {
         ScrollView scroll = new ScrollView(act);
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(6), dp(20), 0);
+        box.setPadding(Ui.dp(act, 20), Ui.dp(act, 6), Ui.dp(act, 20), 0);
         scroll.addView(box, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -80,11 +80,11 @@ public final class HaSettingsSheet {
         Ui.textSize(on, 14f);
         on.setTextColor(ContextCompat.getColor(act, R.color.ink));
         on.setChecked(cfg.haEnabled);
-        on.setPadding(0, dp(8), 0, dp(8));
+        on.setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 8));
         box.addView(on);
 
         // v534：同步健康度常驻一行 —— 以前只有点「测试连接」才知道 HA 掉没掉
-        TextView healthLine = hint("", 12f, 0, dp(8));
+        TextView healthLine = hint("", 12f, 0, Ui.dp(act, 8));
         box.addView(healthLine);
         refreshHealth(healthLine);
 
@@ -96,11 +96,11 @@ public final class HaSettingsSheet {
                 String.valueOf(cfg.haPollMs > 0 ? cfg.haPollMs : 1500L), InputType.TYPE_CLASS_NUMBER);
 
         // 测试连接：用输入框当前值直测，不依赖米家进程里的全局 token
-        TextView testHint = hint("测试连接（用上方地址与令牌，无需先保存）", 13f, dp(12), dp(2));
+        TextView testHint = hint("测试连接（用上方地址与令牌，无需先保存）", 13f, Ui.dp(act, 12), Ui.dp(act, 2));
         box.addView(testHint);
         Button btnTest = pillButton("测试连接");
         box.addView(btnTest);
-        TextView testResult = hint("200=通 · 401=令牌错 · 连不上=地址/网络问题", 12f, dp(4), dp(4));
+        TextView testResult = hint("200=通 · 401=令牌错 · 连不上=地址/网络问题", 12f, Ui.dp(act, 4), Ui.dp(act, 4));
         box.addView(testResult);
         btnTest.setOnClickListener(v -> {
             btnTest.setEnabled(false);
@@ -122,12 +122,12 @@ public final class HaSettingsSheet {
         // 手动同步所有 HA 映射设备：真正的拉取在米家进程做（回写要落那份内存状态机），
         // 这里只投递请求号，再回读流水。
         TextView syncHint = hint("同步 HA 设备状态（把所有已映射设备从 HA 拉一遍当前值，"
-                + "用于 HA 侧改过状态后立即对齐）", 13f, dp(16), dp(2));
+                + "用于 HA 侧改过状态后立即对齐）", 13f, Ui.dp(act, 16), Ui.dp(act, 2));
         box.addView(syncHint);
         Button btnSync = pillButton("立即同步 HA 设备状态");
         box.addView(btnSync);
         TextView syncResult = hint("点一次即让米家进程拉取 /api/states，并把变化写回对应假设备",
-                12f, dp(4), dp(4));
+                12f, Ui.dp(act, 4), Ui.dp(act, 4));
         box.addView(syncResult);
         btnSync.setOnClickListener(v -> {
             if (!on.isChecked()) {
@@ -258,7 +258,7 @@ public final class HaSettingsSheet {
         TextView t = new TextView(act);
         t.setText(label);
         Ui.textSize(t, 13f);
-        t.setPadding(0, dp(10), 0, dp(2));
+        t.setPadding(0, Ui.dp(act, 10), 0, Ui.dp(act, 2));
         box.addView(t);
         EditText e = new UiInput(act);
         e.setHint(hint);
@@ -282,7 +282,4 @@ public final class HaSettingsSheet {
         return Ui.pillButton(act, text);
     }
 
-    private int dp(int v) {
-        return Ui.dp(act, v);
-    }
 }

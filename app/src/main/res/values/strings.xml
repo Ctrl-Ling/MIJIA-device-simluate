@@ -270,4 +270,7 @@
     <string name="group_debug">调试与诊断</string>
     <string name="group_data">连接与数据</string>
     <string name="group_process">进程与开关</string>
+
+    <!-- v547：整机克隆的实体后缀选项 -->
+    <string name="clone_entity_suffix">同时给 HA 实体加 %1$s 后缀</string>
 </resources>

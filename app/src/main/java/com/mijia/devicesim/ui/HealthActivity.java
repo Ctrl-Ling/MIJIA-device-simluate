@@ -125,7 +125,7 @@ public class HealthActivity extends AppCompatActivity {
         scroll.setFillViewport(true);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
+        int pad = Ui.dp(this, 16);
         root.setPadding(pad, pad, pad, pad);
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -134,7 +134,7 @@ public class HealthActivity extends AppCompatActivity {
 
         root.addView(text("体检与调试", 18, true, C_ACCENT));
         TextView intro = text("绿=正常，黄=留意，红=点一下直达修复。", 12, false, C_SUB);
-        intro.setPadding(0, dp(4), 0, dp(12));
+        intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         root.addView(intro);
 
         // v334：体检与实时调试合并到同一页，排障时不用回菜单再找一次入口。
@@ -149,21 +149,21 @@ public class HealthActivity extends AppCompatActivity {
         dumpBtn = button("导出诊断包");
         dumpBtn.setOnClickListener(v -> onExportClick());
         LinearLayout.LayoutParams rp = weight(1f);
-        rp.rightMargin = dp(4);
+        rp.rightMargin = Ui.dp(this, 4);
         bar.addView(run, rp);
         LinearLayout.LayoutParams dp2 = weight(1f);
-        dp2.leftMargin = dp(4);
-        dp2.rightMargin = dp(4);
+        dp2.leftMargin = Ui.dp(this, 4);
+        dp2.rightMargin = Ui.dp(this, 4);
         bar.addView(debug, dp2);
         LinearLayout.LayoutParams bp = weight(1f);
-        bp.leftMargin = dp(4);
+        bp.leftMargin = Ui.dp(this, 4);
         bar.addView(dumpBtn, bp);
         root.addView(bar);
 
         // v422：导出位置一行 —— 显示当前目标 + 自定义目录 + 另存为二级入口。
         LinearLayout dirRow = new LinearLayout(this);
         dirRow.setOrientation(LinearLayout.HORIZONTAL);
-        dirRow.setPadding(0, dp(6), 0, dp(2));
+        dirRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
         dirLabel = text("导出位置：下载/米家设备模拟", 12, false, C_SUB);
         dirLabel.setLayoutParams(weight(1f));
         dirRow.addView(dirLabel);
@@ -178,7 +178,7 @@ public class HealthActivity extends AppCompatActivity {
         updateDirLabel();
 
         summary = text("正在检查…", 13, true, C_TEXT);
-        summary.setPadding(0, dp(12), 0, dp(6));
+        summary.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
         root.addView(summary);
 
         checksBox = card();
@@ -267,14 +267,14 @@ public class HealthActivity extends AppCompatActivity {
         } else {
             driftBox.addView(text("疑似 did 漂移（重建真设备后旧 did 失效）", 14, true, C_SUB));
             TextView hint = text("勾选后把转发目标换成新 did；按型号+房间匹配，请确认。", 12, false, C_SUB);
-            hint.setPadding(0, dp(3), 0, dp(6));
+            hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 6));
             driftBox.addView(hint);
             for (HealthCheck.Drift d : result.drifts) {
                 CheckBox cb = new CheckBox(this);
                 cb.setText(d.title() + "\n  " + d.sub());
                 Ui.textSize(cb, 12f);
                 cb.setTextColor(C_TEXT);
-                cb.setPadding(dp(2), dp(2), dp(2), dp(2));
+                cb.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
                 driftChecks.add(cb);
                 driftBox.addView(cb);
             }
@@ -297,8 +297,8 @@ public class HealthActivity extends AppCompatActivity {
         TextView tv = new TextView(this);
         tv.setText(s);
         Ui.textSize(tv, 13f);
-        tv.setLineSpacing(dp(2), 1.2f);
-        tv.setPadding(0, dp(8), 0, dp(8));
+        tv.setLineSpacing(Ui.dp(this, 2), 1.2f);
+        tv.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
         if (c.action != null) {
             tv.setOnClickListener(v -> jump(c.action));
         }
@@ -653,9 +653,6 @@ public class HealthActivity extends AppCompatActivity {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
-    private int dp(int v) {
-        return Ui.dp(this, v);
-    }
 
     private void toast(String s) {
         Toasts.show(this, s);

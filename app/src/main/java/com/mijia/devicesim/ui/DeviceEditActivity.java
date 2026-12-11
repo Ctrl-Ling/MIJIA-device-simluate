@@ -354,7 +354,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         b.spinnerType.setAdapter(a);
         b.spinnerType.setBackgroundResource(R.drawable.bg_glass_pill_input);
         b.spinnerType.setPopupBackgroundResource(R.drawable.bg_glass_popup);
-        b.spinnerType.setPadding(dp(12), 0, dp(10), 0);
+        b.spinnerType.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 10), 0);
         b.spinnerType.setSelection(Labels.typeIndex(dev.type), false);
         b.spinnerType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -372,9 +372,6 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     /* ---------- 米家三方设备转发映射卡片 ---------- */
 
-    private int dp(int v) {
-        return Ui.dp(this, v);
-    }
 
     /** 药丸形胶囊：模块里可点的筛选/开关小按钮都用它，不再出现系统 Spinner 的湖蓝大方块。*/
     private TextView chipView(String label) {
@@ -383,7 +380,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         Ui.textSize(t, 12f);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
-        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
         t.setBackgroundResource(R.drawable.bg_glass_pill);
         t.setTextColor(Ui.muted(DeviceEditActivity.this));
         return t;
@@ -408,7 +405,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         ad.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
         sp.setAdapter(ad);
         sp.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        sp.setPadding(dp(12), 0, dp(10), 0);
+        sp.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 10), 0);
         sp.setPopupBackgroundResource(R.drawable.bg_glass_popup);
     }
 
@@ -428,7 +425,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         TextView t = new TextView(this);
         t.setText(text);
         Ui.textSize(t, 11.5f);
-        t.setLineSpacing(dp(3), 1f);
+        t.setLineSpacing(Ui.dp(this, 3), 1f);
         t.setTextColor(Ui.muted(DeviceEditActivity.this));
         card.addView(t);
         return card;
@@ -454,7 +451,8 @@ public class DeviceEditActivity extends AppCompatActivity {
             } else {
                 row = new LinearLayout(DeviceEditActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(10), dp(9), dp(10), dp(9));
+                row.setPadding(Ui.dp(DeviceEditActivity.this, 10), Ui.dp(DeviceEditActivity.this, 9),
+                        Ui.dp(DeviceEditActivity.this, 10), Ui.dp(DeviceEditActivity.this, 9));
                 TextView title = new TextView(DeviceEditActivity.this);
                 title.setId(android.R.id.text1);
                 Ui.textSize(title, 14f);
@@ -466,7 +464,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 sub.setId(android.R.id.text2);
                 Ui.textSize(sub, 11f);
                 sub.setTextColor(Ui.muted(DeviceEditActivity.this));
-                sub.setPadding(0, dp(2), 0, 0);
+                sub.setPadding(0, Ui.dp(DeviceEditActivity.this, 2), 0, 0);
                 row.addView(sub);
             }
             HaEntity e = items.get(position);
@@ -539,7 +537,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 + "也可手改；留空不转发。");
         Ui.textSize(intro, 12f);
         intro.setTextColor(Ui.muted(this));
-        intro.setPadding(0, dp(2), 0, dp(6));
+        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         fwdBody.addView(intro);
 
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
@@ -553,8 +551,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         Ui.textSize(fwdTargetText, 13f);
         fwdTargetText.setTextColor(Ui.ink(this));
         fwdTargetText.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        fwdTargetText.setPadding(dp(14), dp(8), dp(14), dp(8));
-        fwdTargetText.setMinimumHeight(dp(44));
+        fwdTargetText.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        fwdTargetText.setMinimumHeight(Ui.dp(this, 44));
         fwdTargetText.setGravity(Gravity.CENTER_VERTICAL);
         fwdTargetText.setSingleLine(true);
         fwdTargetText.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -569,7 +567,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         fwdMapSummary = new TextView(this);
         Ui.textSize(fwdMapSummary, 12f);
         fwdMapSummary.setTextColor(Ui.muted(this));
-        fwdMapSummary.setPadding(0, dp(6), 0, dp(2));
+        fwdMapSummary.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
         fwdBody.addView(fwdMapSummary);
 
         // 动作映射 JSON 挪到独立容器（XML 里位于「所属房间」下方），不再挤在转发卡片里
@@ -579,7 +577,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         mapLabel.setText("动作映射 JSON（自动生成，可手改；留空=整台透传）");
         Ui.textSize(mapLabel, 12f);
         mapLabel.setTextColor(Ui.muted(this));
-        mapLabel.setPadding(0, dp(10), 0, dp(2));
+        mapLabel.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
         mapBox.addView(mapLabel);
 
         fwdMapField = new UiInput(this);
@@ -589,7 +587,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         fwdMapField.setMinLines(2);
         Ui.textSize(fwdMapField, 12f);
         fwdMapField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        fwdMapField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        fwdMapField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         mapBox.addView(fwdMapField);
 
         // 回填已有配置
@@ -668,19 +666,19 @@ public class DeviceEditActivity extends AppCompatActivity {
                 + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。");
         Ui.textSize(intro, 12f);
         intro.setTextColor(Ui.muted(this));
-        intro.setPadding(0, dp(2), 0, dp(6));
+        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         haBody.addView(intro);
 
         haMapSummary = new TextView(this);
         Ui.textSize(haMapSummary, 12f);
         haMapSummary.setTextColor(Ui.muted(this));
-        haMapSummary.setPadding(0, 0, 0, dp(6));
+        haMapSummary.setPadding(0, 0, 0, Ui.dp(this, 6));
         haBody.addView(haMapSummary);
 
         Button settings = pillButton("HA 映射设置");
         settings.setOnClickListener(v -> showHaMapDialog());
         haBody.addView(settings, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
 
         // v534：同型号多台时不用逐台重配 —— 一键把当前映射覆盖过去，并留一次撤销
         haCopyButton = pillButton("应用到同型号的其它设备");
@@ -688,12 +686,12 @@ public class DeviceEditActivity extends AppCompatActivity {
         haCopyButton.setVisibility(View.GONE);
         // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
         haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
 
         haCopyNote = new TextView(this);
         Ui.textSize(haCopyNote, 12f);
         haCopyNote.setTextColor(Ui.muted(this));
-        haCopyNote.setPadding(0, dp(6), 0, 0);
+        haCopyNote.setPadding(0, Ui.dp(this, 6), 0, 0);
         haCopyNote.setVisibility(View.GONE);
         haCopyNote.setOnClickListener(v -> haCopy.undoLast());
         haBody.addView(haCopyNote);
@@ -785,7 +783,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         prefetchHaEntities();
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(18), dp(8), dp(18), dp(4));
+        wrap.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 4));
         // 容器先抢焦点：EditText 就不会在弹窗一打开时自动获焦、把键盘弹起来
         wrap.setFocusable(true);
         wrap.setFocusableInTouchMode(true);
@@ -795,7 +793,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         TextView ownerHint = new TextView(this);
         Ui.textSize(ownerHint, 12f);
         ownerHint.setTextColor(Ui.warn(this));
-        ownerHint.setPadding(dp(4), dp(6), dp(4), dp(2));
+        ownerHint.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 2));
         wrap.addView(ownerHint);
         refreshOwnerHint(ownerHint, HaBridge.haMapOf(dev));
 
@@ -813,38 +811,38 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 能力（亮度/色温/模式/温区…）对到这台米家设备的属性上，勾选后写入 haMap。
         Button pick = pillButton("从 HA 选实体（自动反向映射米家属性）");
         LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        pickLp.topMargin = dp(10);
-        pickLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        pickLp.topMargin = Ui.dp(this, 10);
+        pickLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(pick, pickLp);
 
         // v462：一台设备一次配完 —— 按 spec 把电源/模式/档位/净化/传感器一次扫成整套 haMap
         Button auto = pillButton("整机自动识别（一台设备一次配完）");
         LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        autoLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        autoLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(auto, autoLp);
 
         // v515：配置写好以后想改某一档（米家 3 档 ↔ HA 4 档）或某个换算倍数时，
         // 以前只能整段删掉重配；这里按现有 haMap 摊开成同一个确认弹窗，逐条改。
         Button edit = pillButton("编辑当前配置（逐条调整现有 haMap）");
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        editLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        editLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(edit, editLp);
 
         // v536：v533 的「校验这条」只能逐条点，二十条要点二十次；这里一次查完（只读）。
         Button probeAll = pillButton("校验全部规则（一次查完，只读）");
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        allLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+        allLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(probeAll, allLp);
 
         TextView label = new TextView(this);
         label.setText("映射内容（可直接编辑）");
         Ui.textSize(label, 11f);
         label.setTextColor(Ui.muted(this));
-        label.setPadding(dp(4), 0, 0, dp(4));
+        label.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 4));
         wrap.addView(label);
 
         final EditText field = new UiInput(this);
@@ -856,7 +854,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         field.setBackgroundResource(R.drawable.bg_glass_input);
-        field.setPadding(dp(12), dp(10), dp(12), dp(10));
+        field.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         field.setTextColor(Ui.ink(this));
         field.setHintTextColor(Ui.muted(this));
         field.setText(HaBridge.haMapOf(dev));
@@ -1299,7 +1297,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.usableCount = idx.usable;
         k.wrap = new LinearLayout(this);
         k.wrap.setOrientation(LinearLayout.VERTICAL);
-        k.wrap.setPadding(dp(16), dp(8), dp(16), dp(2));
+        k.wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 2));
 
         // 搜索框：和编辑页每个输入格用同一张玻璃胶囊底，不再是系统带下划线的方框
         k.search = new UiInput(this);
@@ -1309,9 +1307,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.search.setHintTextColor(Ui.muted(this));
         k.search.setHint("搜名称或 entity_id，例如 客厅 / light.");
         k.search.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        k.search.setPadding(dp(14), dp(8), dp(14), dp(8));
+        k.search.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
         k.wrap.addView(k.search, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
 
         // 分组：横向可滑的胶囊条。原来是系统 Spinner，展开是一大片湖蓝方块，
         // 压在浅色玻璃弹窗上像块补丁；胶囊条跟首页筛选、语音页同一套皮肤。
@@ -1330,8 +1328,8 @@ public class DeviceEditActivity extends AppCompatActivity {
             final int pos = i;
             TextView c = chipView(k.groups[i]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-            lp.rightMargin = dp(6);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+            lp.rightMargin = Ui.dp(this, 6);
             strip.addView(c, lp);
             k.chips.add(c);
             c.setOnClickListener(v -> {
@@ -1343,8 +1341,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 辅助实体是「开关」不是单选，所以单独一颗、不参与 syncChips（可以让它和分组同时亮）
         TextView auxChip = chipView("＋辅助实体");
         LinearLayout.LayoutParams auxLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-        auxLp.rightMargin = dp(6);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+        auxLp.rightMargin = Ui.dp(this, 6);
         strip.addView(auxChip, auxLp);
         auxChip.setOnClickListener(v -> {
             k.aux[0] = !k.aux[0];
@@ -1357,8 +1355,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         hs.setHorizontalScrollBarEnabled(false);
         hs.addView(strip);
         LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        hsLp.topMargin = dp(8);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
+        hsLp.topMargin = Ui.dp(this, 8);
         k.wrap.addView(hs, hsLp);
 
         k.ad = new EntityRowAdapter();
@@ -1368,10 +1366,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.lv.setDividerHeight(0);
         k.lv.setBackgroundResource(R.drawable.bg_glass_input);
         k.lv.setClipToPadding(false);
-        k.lv.setPadding(dp(4), dp(4), dp(4), dp(4));
+        k.lv.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
-        lvLp.topMargin = dp(6);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 300));
+        lvLp.topMargin = Ui.dp(this, 6);
         k.wrap.addView(k.lv, lvLp);
 
         // 多选批量映射：长按勾一条进入多选态，底部出操作条；一次把多个实体写成一份 haMap
@@ -1392,15 +1390,15 @@ public class DeviceEditActivity extends AppCompatActivity {
         batchAction.setOrientation(LinearLayout.HORIZONTAL);
         // 外壳改用更实的底 + 更硬的描边：这层浅玻璃上，半透白胶囊的轮廓根本看不出来
         batchAction.setBackgroundResource(R.drawable.bg_seg_group);
-        batchAction.setElevation(dp(2));
-        batchAction.setPadding(dp(2), dp(2), dp(2), dp(2));
+        batchAction.setElevation(Ui.dp(this, 2));
+        batchAction.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
         k.batchClear = new TextView(this);
         k.batchClear.setText("取消多选");
         Ui.textSize(k.batchClear, 12f);
         k.batchClear.setTextColor(Ui.muted(this));
         k.batchClear.setGravity(Gravity.CENTER);
         k.batchClear.setBackgroundResource(R.drawable.bg_pill_ripple);
-        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1f);
         batchAction.addView(k.batchClear, clearLp);
         k.batchGo = new TextView(this);
         k.batchGo.setText("批量映射");
@@ -1408,15 +1406,15 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.batchGo.setTextColor(0xFFFFFFFF);
         k.batchGo.setGravity(Gravity.CENTER);
         k.batchGo.setBackgroundResource(R.drawable.bg_seg_action);
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1f);
         batchAction.addView(k.batchGo, goLp);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
-                dp(196), ViewGroup.LayoutParams.WRAP_CONTENT);
-        actLp.leftMargin = dp(6);
+                Ui.dp(this, 196), ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.leftMargin = Ui.dp(this, 6);
         k.batchBar.addView(batchAction, actLp);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        barLp.topMargin = dp(2);
+        barLp.topMargin = Ui.dp(this, 2);
         k.wrap.addView(k.batchBar, barLp);
 
         k.batchUpd = () -> {
@@ -1433,7 +1431,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.count = new TextView(this);
         Ui.textSize(k.count, 11f);
         k.count.setTextColor(Ui.muted(DeviceEditActivity.this));
-        k.count.setPadding(dp(4), dp(6), 0, 0);
+        k.count.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
         k.wrap.addView(k.count);
 
         k.dlg = new AlertDialog.Builder(this)
@@ -1699,12 +1697,12 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(16), dp(6), dp(16), dp(4));
+        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 4));
         TextView headView = new TextView(this);
         headView.setText(head);
         Ui.textSize(headView, 12f);
         headView.setTextColor(Ui.muted(this));
-        headView.setPadding(0, 0, 0, dp(6));
+        headView.setPadding(0, 0, 0, Ui.dp(this, 6));
         wrap.addView(headView);
 
         TextView summary = new TextView(this);
@@ -1712,7 +1710,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 + " · 待确认 " + needChoice + " · 无法映射 " + unsupported);
         Ui.textSize(summary, 12f);
         summary.setTextColor(Ui.ink(this));
-        summary.setPadding(0, 0, 0, dp(6));
+        summary.setPadding(0, 0, 0, Ui.dp(this, 6));
         wrap.addView(summary);
 
         final ProposalRows rows = new ProposalRows();
@@ -1766,16 +1764,16 @@ public class DeviceEditActivity extends AppCompatActivity {
             detail.setText(p.previewLine() + (p.detail.isEmpty() ? "" : "\n" + p.detail));
             Ui.textSize(detail, 11f);
             detail.setTextColor(Ui.muted(this));
-            detail.setPadding(dp(30), 0, 0, dp(2));
+            detail.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
             wrap.addView(detail);
 
             // v533：校验这条规则指向的实体与服务名（只读两查，不发写命令，点了不会把灯打开）
             if (!p.entity.trim().isEmpty()) {
                 Button probe = pillButton("校验这条规则（查实体与服务名）");
                 LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-                prLp.leftMargin = dp(30);
-                prLp.bottomMargin = dp(4);
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
+                prLp.leftMargin = Ui.dp(this, 30);
+                prLp.bottomMargin = Ui.dp(this, 4);
                 wrap.addView(probe, prLp);
                 probe.setOnClickListener(v -> probeProposal(p, probe));
             }
@@ -1788,13 +1786,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                         + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
                 Ui.textSize(srcLine, 11f);
                 srcLine.setTextColor(Ui.ink(this));
-                srcLine.setPadding(dp(30), 0, 0, dp(2));
+                srcLine.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
                 wrap.addView(srcLine);
                 Button repoint = pillButton("改挂实体…（换成别的 HA 实体 / 传感器）");
                 LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-                rpLp.leftMargin = dp(30);
-                rpLp.bottomMargin = dp(4);
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
+                rpLp.leftMargin = Ui.dp(this, 30);
+                rpLp.bottomMargin = Ui.dp(this, 4);
                 wrap.addView(repoint, rpLp);
                 repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, rows.scaleInputs, allEntities));
             }
@@ -1805,13 +1803,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                 src.setText("来源实体：未选择");
                 Ui.textSize(src, 11f);
                 src.setTextColor(Ui.ink(this));
-                src.setPadding(dp(30), 0, 0, dp(2));
+                src.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
                 wrap.addView(src);
                 Button choose = pillButton("选择实体…");
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-                lp.leftMargin = dp(30);
-                lp.bottomMargin = dp(4);
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
+                lp.leftMargin = Ui.dp(this, 30);
+                lp.bottomMargin = Ui.dp(this, 4);
                 wrap.addView(choose, lp);
                 choose.setOnClickListener(v -> chooseSourceEntity(p, allEntities, fcb, src));
             }
@@ -1824,7 +1822,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     LinearLayout row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(dp(30), 0, 0, dp(2));
+                    row.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
                     TextView mi = new TextView(this);
                     mi.setText(s.mi + "　" + s.miLabel + (s.inferred ? "（推断）" : ""));
                     Ui.textSize(mi, 12f);
@@ -1880,7 +1878,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 LinearLayout srow = new LinearLayout(this);
                 srow.setOrientation(LinearLayout.HORIZONTAL);
                 srow.setGravity(Gravity.CENTER_VERTICAL);
-                srow.setPadding(dp(30), dp(2), 0, dp(2));
+                srow.setPadding(Ui.dp(this, 30), Ui.dp(this, 2), 0, Ui.dp(this, 2));
                 TextView tip = new TextView(this);
                 Ui.textSize(tip, 11f);
                 String units = (p.haUnit.isEmpty() && p.miUnit.isEmpty()) ? ""
@@ -1907,7 +1905,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 warn.setText("⚠ " + p.warning);
                 Ui.textSize(warn, 11f);
                 warn.setTextColor(Ui.WARN_COLOR);
-                warn.setPadding(dp(30), 0, 0, dp(4));
+                warn.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 4));
                 wrap.addView(warn);
             }
         }
@@ -2077,7 +2075,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(14), dp(6), dp(14), dp(2));
+        wrap.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 2));
 
         final EditText search = new UiInput(this);
         search.setSingleLine(true);
@@ -2100,11 +2098,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         for (String d : domains) {
             Button chip = pillButton(domainLabel(d));
             Ui.textSize(chip, 11f);
-            chip.setMinHeight(dp(32));
-            chip.setMinimumHeight(dp(32));
-            chip.setPadding(dp(10), 0, dp(10), 0);
+            chip.setMinHeight(Ui.dp(this, 32));
+            chip.setMinimumHeight(Ui.dp(this, 32));
+            chip.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
             chip.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    dp(36), 1f));
+                    Ui.dp(this, 36), 1f));
             chipRow.addView(chip);
             chips.add(chip);
         }
@@ -2113,7 +2111,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         final TextView count = new TextView(this);
         Ui.textSize(count, 11f);
         count.setTextColor(Ui.muted(DeviceEditActivity.this));
-        count.setPadding(dp(2), dp(2), 0, dp(2));
+        count.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, Ui.dp(this, 2));
         wrap.addView(count);
 
         final LinearLayout listBox = new LinearLayout(this);
@@ -2121,7 +2119,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         ScrollView listScroll = new ScrollView(this);
         listScroll.addView(listBox);
         wrap.addView(listScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(340)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 340)));
 
         final AlertDialog[] holder = new AlertDialog[1];
         final Runnable[] render = new Runnable[1];
@@ -2139,7 +2137,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             for (HaEntity e : shown) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(dp(4), dp(6), dp(4), dp(6));
+                row.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
                 TextView main = new TextView(this);
                 String unit = e.attrs.optString("unit_of_measurement", "").trim();
                 boolean cur = e.id.equalsIgnoreCase(p.entity);
@@ -2265,7 +2263,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(16), dp(6), dp(16), 0);
+        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), 0);
         final EditText search = new UiInput(this);
         search.setSingleLine(true);
         search.setHint("搜实体名，例如 湿度 / humidity");
@@ -2274,7 +2272,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         final ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1);
         android.widget.ListView lv = new android.widget.ListView(this);
         lv.setAdapter(ad);
-        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(280)));
+        wrap.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 280)));
 
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("选「" + p.title + "」的来源实体")
@@ -2344,15 +2342,15 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (fwdPickButton != null && fwdTargetText != null && fwdPickRow != null) {
             if (on) {
                 fwdTargetText.setVisibility(View.VISIBLE);
-                fwdTargetText.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1f));
+                fwdTargetText.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
                 LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
-                bp.leftMargin = dp(8);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
+                bp.leftMargin = Ui.dp(this, 8);
                 fwdPickButton.setLayoutParams(bp);
             } else {
                 fwdTargetText.setVisibility(View.GONE);
                 fwdPickButton.setLayoutParams(new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
             }
         }
         if (on) {
@@ -2537,8 +2535,8 @@ public class DeviceEditActivity extends AppCompatActivity {
             ScrollView scroll = new ScrollView(this);
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            int p = dp(10);
-            box.setPadding(p, dp(4), p, dp(4));
+            int p = Ui.dp(this, 10);
+            box.setPadding(p, Ui.dp(this, 4), p, Ui.dp(this, 4));
 
             // 「不转发」置顶，跟设备库行同高，不占图
             RealRow none = new RealRow();
@@ -2574,8 +2572,8 @@ public class DeviceEditActivity extends AppCompatActivity {
             try {
                 LinearLayout fbox = new LinearLayout(this);
                 fbox.setOrientation(LinearLayout.VERTICAL);
-                int fp = dp(10);
-                fbox.setPadding(fp, dp(4), fp, dp(4));
+                int fp = Ui.dp(this, 10);
+                fbox.setPadding(fp, Ui.dp(this, 4), fp, Ui.dp(this, 4));
                 for (RealRow r : fallback) {
                     String url = "";
                     if (catalogForList != null && r.model != null && !r.model.isEmpty()) {
@@ -2621,14 +2619,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackgroundResource(R.drawable.bg_glass_card_faint);
-        row.setPadding(dp(8), dp(4), dp(12), dp(4));
+        row.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(7);
+        lp.bottomMargin = Ui.dp(this, 7);
         row.setLayoutParams(lp);
 
         ImageView icon = new ImageView(this);
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        icon.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
         icon.setBackgroundResource(R.drawable.bg_model_icon);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setContentDescription(null);
@@ -2639,7 +2637,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         textCol.setOrientation(LinearLayout.VERTICAL);
         textCol.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        textCol.setPadding(dp(10), 0, 0, 0);
+        textCol.setPadding(Ui.dp(this, 10), 0, 0, 0);
 
         TextView name = new TextView(this);
         name.setText(nameText);
@@ -2667,7 +2665,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             meta.setText(sub.toString());
             Ui.textSize(meta, 11f);
             meta.setTextColor(Ui.muted(this));
-            meta.setPadding(0, dp(2), 0, 0);
+            meta.setPadding(0, Ui.dp(this, 2), 0, 0);
             textCol.addView(meta);
         }
         row.addView(textCol);
@@ -2786,19 +2784,19 @@ public class DeviceEditActivity extends AppCompatActivity {
         intro.setText("填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。");
         Ui.textSize(intro, 12f);
         intro.setTextColor(Ui.muted(this));
-        intro.setPadding(0, dp(2), 0, dp(6));
+        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         box.addView(intro);
 
         aliasField = new UiInput(this);
         aliasField.setHint("如：除全仪,空气净化器，甲醛仪");
         Ui.textSize(aliasField, 13f);
         aliasField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        aliasField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        aliasField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         box.addView(aliasField);
 
         aliasConflictText = new TextView(this);
         Ui.textSize(aliasConflictText, 12f);
-        aliasConflictText.setPadding(0, dp(4), 0, dp(2));
+        aliasConflictText.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
         box.addView(aliasConflictText);
 
         // 回填这台设备已有的别名（键是设备名）；改名前的旧名另由 save() 迁移
@@ -2879,7 +2877,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 + "每行一条，目标须在指令表里存在。");
         Ui.textSize(intro, 12f);
         intro.setTextColor(Ui.muted(this));
-        intro.setPadding(0, dp(2), 0, dp(6));
+        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         box.addView(intro);
 
         defaultField = new UiInput(this);
@@ -2891,12 +2889,12 @@ public class DeviceEditActivity extends AppCompatActivity {
         defaultField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         defaultField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        defaultField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        defaultField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         box.addView(defaultField);
 
         defaultHintText = new TextView(this);
         Ui.textSize(defaultHintText, 12f);
-        defaultHintText.setPadding(0, dp(4), 0, dp(2));
+        defaultHintText.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
         box.addView(defaultHintText);
 
         // 回填属于这台设备的默认指令（按简称/别名认领，见 DeviceOrder）

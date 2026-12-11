@@ -146,7 +146,7 @@ public final class BottomTabs {
         View item = items[tab];
         if (dock.getWidth() <= 0 || item.getWidth() <= 0 || indicator == null) return;
 
-        int inset = dp(3);
+        int inset = Ui.dp(act, 3);
         int width = item.getWidth() - inset * 2;
         ViewGroup.LayoutParams lp = indicator.getLayoutParams();
         if (lp.width != width) {
@@ -174,7 +174,7 @@ public final class BottomTabs {
         if (tab < 0 || tab >= icons.length || icons[tab] == null) return;
         final ImageView ic = icons[tab];
         ic.animate()
-                .scaleX(1.16f).scaleY(1.16f).translationY(-dp(2))
+                .scaleX(1.16f).scaleY(1.16f).translationY(-Ui.dp(act, 2))
                 .setDuration(160L)
                 .setInterpolator(new OvershootInterpolator(3.2f))
                 .withEndAction(() -> ic.animate()
@@ -221,7 +221,7 @@ public final class BottomTabs {
         if (hidden) return;
         hidden = true;
         dock.animate()
-                .translationY(dock.getHeight() > 0 ? dock.getHeight() + dp(18) : dp(80))
+                .translationY(dock.getHeight() > 0 ? dock.getHeight() + Ui.dp(act, 18) : Ui.dp(act, 80))
                 .alpha(0.85f)
                 .setDuration(200L)
                 .start();
@@ -243,7 +243,4 @@ public final class BottomTabs {
                 .start();
     }
 
-    private int dp(int v) {
-        return Ui.dp(act, v);
-    }
 }

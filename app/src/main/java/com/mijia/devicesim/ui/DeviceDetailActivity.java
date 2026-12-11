@@ -292,7 +292,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
         }
     }
 
-    /** 流水时间戳：当天的只显示时分，隔天的带上月日。*/
+    /** 流水时间戳：当天的只显示时分秒，隔天的带上月日时分秒（与首页属性历史同一口径）。*/
     private static String timeStamp(long ts) {
         if (ts <= 0) return "--";
         java.util.Calendar now = java.util.Calendar.getInstance();
@@ -300,8 +300,8 @@ public class DeviceDetailActivity extends AppCompatActivity {
         c.setTimeInMillis(ts);
         boolean today = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
                 && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR);
-        // v546：当天显示时刻，隔天用列表短格式（跨年会自动补年份）
-        return today ? TimeFmt.clock(ts) : TimeFmt.shortDateTime(ts);
+        // v547：隔天也带秒，跟首页属性历史的 shortSec 对齐；跨年会自动补年份
+        return today ? TimeFmt.clock(ts) : TimeFmt.shortSec(ts);
     }
 
     private void renderGroup(LinearLayout list, String[][] defs, JSONObject fields) {
@@ -365,8 +365,8 @@ public class DeviceDetailActivity extends AppCompatActivity {
 
     private void showLargeImage() {
         if (iconUrl == null || iconUrl.isEmpty()) return;
-        int width = Math.max(dp(240),
-                getResources().getDisplayMetrics().widthPixels - dp(48));
+        int width = Math.max(Ui.dp(this, 240),
+                getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 48));
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -381,10 +381,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
     }
 
     private int heroPx() {
-        return Math.max(dp(180), getResources().getDisplayMetrics().widthPixels - dp(72));
+        return Math.max(Ui.dp(this, 180), getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 72));
     }
 
-    private int dp(int v) {
-        return Ui.dp(this, v);
-    }
 }

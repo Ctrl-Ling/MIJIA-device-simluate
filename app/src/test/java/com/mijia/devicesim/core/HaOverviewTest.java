@@ -184,6 +184,32 @@ public class HaOverviewTest {
         assertTrue("空列表不抛", HaOverview.filter(null, "空调").isEmpty());
     }
 
+    /** v547：筛选胶囊 —— 只看结构有问题 / 只看共用实体，可与关键词叠加。*/
+    @Test
+    public void 筛选胶囊按结构问题与共用实体过滤() {
+        List<SimDevice> ds = new ArrayList<>();
+        ds.add(dev("客厅灯", "客厅", "[{\"prop\":\"2:1\",\"entity\":\"light.kt\"}]"));
+        ds.add(dev("卧室灯", "卧室", "[{\"prop\":\"2:1\",\"entity\":\"light.kt\"}]"));
+        ds.add(dev("坏映射", "书房", "[{\"entity\":\"sensor.a\"}]"));
+        HaOverview.Summary s = HaOverview.build(ds);
+
+        assertEquals("全部", 3, HaOverview.filter(s.devices, "", HaOverview.MODE_ALL, s.shared).size());
+        List<HaOverview.DeviceRow> broken = HaOverview.filter(
+                s.devices, "", HaOverview.MODE_BROKEN, s.shared);
+        assertEquals("只有一台坏映射", 1, broken.size());
+        assertEquals("坏映射", broken.get(0).device.name);
+        List<HaOverview.DeviceRow> shared = HaOverview.filter(
+                s.devices, "", HaOverview.MODE_SHARED, s.shared);
+        assertEquals("两台抢同一个实体", 2, shared.size());
+        assertEquals("关键词和胶囊叠加",
+                1, HaOverview.filter(s.devices, "卧室", HaOverview.MODE_SHARED, s.shared).size());
+        assertEquals("坏映射没有共用实体，不该混进来",
+                0, HaOverview.filter(s.devices, "书房", HaOverview.MODE_SHARED, s.shared).size());
+        assertEquals("两参重载仍可用", 3, HaOverview.filter(s.devices, "").size());
+        assertEquals("胶囊计数按设备台数", 1, HaOverview.brokenDevices(s.devices));
+        assertEquals("空列表计数为 0", 0, HaOverview.brokenDevices(null));
+    }
+
     @Test
     public void 空设备表不抛() {
         HaOverview.Summary s = HaOverview.build(null);

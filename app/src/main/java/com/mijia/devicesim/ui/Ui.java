@@ -105,7 +105,7 @@ public final class Ui {
     /**
      * 药丸按钮（v532 收口）。
      *
-     * <p>XML 侧由 {@code @style/Widget.MijiaSim.Button.Pill} 定义：13sp、最小高 40dp、
+     * <p>XML 侧由 {@code @style/Widget.MijiaSim.Button.Pill} 定义：13sp、最小高 44dp、
      * 左右内边距 14dp、最小宽 0、去掉水波纹的状态动画。代码侧此前有 4 份各写一遍的工厂：
      * 语音页 13sp/左右 14、体检页 13sp/左右 12、设备编辑页 14sp/最小高 44、HA 设置面板
      * 只设背景不设字号。同一屏里并排就能看出宽度差；而且四份都没设最小宽，短标签
@@ -122,7 +122,7 @@ public final class Ui {
         b.setAllCaps(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setMinimumHeight(dp(ctx, 40));
+        b.setMinimumHeight(dp(ctx, 44));
         int h = dp(ctx, 14), v = dp(ctx, 6);
         b.setPadding(h, v, h, v);
         b.setStateListAnimator(null);
