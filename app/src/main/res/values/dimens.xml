@@ -24,8 +24,9 @@
     <dimen name="text_14">14sp</dimen>
     <dimen name="text_15">15sp</dimen>
     <dimen name="text_16">16sp</dimen>
-    <dimen name="text_17">17sp</dimen>
     <dimen name="text_18">18sp</dimen>
+    <!-- v534 字号阶梯：页面标题 18 / 卡片标题 16 / 卡片内小节 15 / 控件文字 14 /
+         正文 13 / 说明 12 / 辅助 11。新增文本请落在这几档，别再插 17、19。 -->
     <dimen name="text_20">20sp</dimen>
     <dimen name="text_24">24sp</dimen>
 </resources>

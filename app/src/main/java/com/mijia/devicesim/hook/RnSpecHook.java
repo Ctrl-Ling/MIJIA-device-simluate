@@ -264,11 +264,6 @@ public final class RnSpecHook {
         flushPending(Consts.isSimulatedDid(did) ? did : null);
     }
 
-    /** 本进程是否认出过模拟设备（安全密码绕过等全局 Hook 用它划安全边界）。*/
-    public static boolean hasSeenSimDevice() {
-        return sLastSimDid != null;
-    }
-
     /* ---------- 扣住 spec 回调，等认出设备再回 ---------- */
 
     private static final Object CB_LOCK = new Object();

@@ -11,10 +11,12 @@ import android.os.Build;
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
@@ -97,6 +99,15 @@ public final class HealthCheck {
      */
     public static Result run(Context ctx, SimConfig cfg, HaBridge.TestResult haResult,
                              ProcessRestarter.Result rootCheck) {
+        return run(ctx, cfg, haResult, rootCheck, null);
+    }
+
+    /**
+     * v532：多传一份 HA 实体 ID 集合，用来核对 haMap 指向的实体在 HA 里是否还在。
+     * haEntityIds 为 null（诊断包等旧调用点）就跳过这一项，不占一行。
+     */
+    public static Result run(Context ctx, SimConfig cfg, HaBridge.TestResult haResult,
+                             ProcessRestarter.Result rootCheck, Set<String> haEntityIds) {
         Result r = new Result();
         if (cfg == null) cfg = ConfigRepository.current();
 
@@ -145,6 +156,17 @@ public final class HealthCheck {
             r.checks.add(new Check(haResult.code == 401 || haResult.code == 403 ? FAIL : WARN,
                     "HA 连接失败", haResult.detail, "ha"));
         }
+
+        // ④.5 HA 映射校验（v532）：haMap 引用的实体在 HA 侧是否还在。
+        // 只测「地址通不通、令牌对不对」不够——实体改名/删除/手抄错一个字母时，
+        // 米家侧的操作会被静默丢弃：面板照常响应、HA 一动不动，旧体检却是绿灯。
+        if (haResult != null && haResult.ok && haEntityIds != null && !haEntityIds.isEmpty()) {
+            r.checks.add(haMapCheck(cfg, haEntityIds));
+        }
+
+        // ④.6 映射结构自查（v537）：不需要联网，本地就能看「缺 entity/prop、prop 重复」
+        Check structure = haMapStructureCheck(cfg);
+        if (structure != null) r.checks.add(structure);
 
         // ⑤ 转发目标 did 是否还在真设备清单里；顺带算出可一键迁移的漂移
         r.drifts.addAll(findDrifts(ctx, cfg));
@@ -273,7 +295,7 @@ public final class HealthCheck {
             Log.w("语音口令体检失败: " + t);
         }
 
-        // ⑩ 设备库是不是落后：读启动时静默检查记下的时间戳，体检本身不联网。
+        // ⑩ 型号库是不是落后：读启动时静默检查记下的时间戳，体检本身不联网。
         try {
             long remote = com.mijia.devicesim.core.CatalogUpdater.knownRemoteTs(ctx);
             com.mijia.devicesim.core.DeviceCatalog cur
@@ -283,16 +305,48 @@ public final class HealthCheck {
             if (remote > 0 && local > 0 && remote > local) {
                 long days = (remote - local) / 86400L;
                 if (days <= 0) days = 1;
-                r.checks.add(new Check(WARN, "设备库落后 " + days + " 天",
-                        "本机 " + models + " 个型号，仓库里有更新的目录；到设备库页「从仓库更新设备库」即可。",
+                r.checks.add(new Check(WARN, "型号库落后 " + days + " 天",
+                        "本机 " + models + " 个型号，仓库里有更新的目录；到型号库页「从仓库更新型号库」即可。",
                         null));
             } else if (remote > 0) {
-                r.checks.add(new Check(OK, "设备库", models + " 个型号，已经是仓库最新。", null));
+                r.checks.add(new Check(OK, "型号库", models + " 个型号，已经是仓库最新。", null));
             } else if (local > 0) {
-                r.checks.add(new Check(OK, "设备库", models + " 个型号（还没查过仓库，离线也能用）。", null));
+                r.checks.add(new Check(OK, "型号库", models + " 个型号（还没查过仓库，离线也能用）。", null));
             }
         } catch (Throwable t) {
-            Log.w("设备库体检失败: " + t);
+            Log.w("型号库体检失败: " + t);
+        }
+
+        // ⑩.5 v533：启用设备的型号是不是还在型号库里。
+        // 换源、回滚、仓库下架型号之后，设备取不到 spec，面板会空白；原来只有设备自己的
+        // 状态串提一句「无 spec（面板可能空白，需先导入）」，体检这边始终是绿的。
+        try {
+            int checked = 0;
+            int missing = 0;
+            StringBuilder bad = new StringBuilder();
+            for (SimDevice d : cfg.enabledDevices()) {
+                String model = d.model == null ? "" : d.model.trim();
+                if (model.isEmpty()) continue;
+                checked++;
+                boolean absent;
+                try {
+                    absent = com.mijia.devicesim.core.SpecRepository.forModel(ctx, model) == null;
+                } catch (Throwable t) {
+                    absent = false;      // 读失败不能当「库里没有」，否则满屏假警告
+                }
+                if (!absent) continue;
+                missing++;
+                if (bad.length() < 160) {
+                    bad.append(d.name.isEmpty() ? d.did : d.name).append(" → ").append(model).append("；");
+                }
+            }
+            if (missing > 0) {
+                r.checks.add(new Check(WARN, "型号在库里找不到 " + missing + " 台",
+                        bad + "换源 / 回滚 / 仓库下架型号之后会出现，这类设备面板会是空的。到型号库页搜这个型号，或重新导入 spec。",
+                        "library"));
+            }
+        } catch (Throwable t) {
+            Log.w("型号覆盖体检失败: " + t);
         }
 
         // ⑪ root 授权：重启作用域依赖它，也是导入配置后自动重启的前提。
@@ -378,6 +432,98 @@ public final class HealthCheck {
             return (candidate.name.isEmpty() ? candidate.model : candidate.name)
                     + (candidate.room.isEmpty() ? "" : " · " + candidate.room);
         }
+    }
+    /**
+     * v532：核对 haMap 引用的实体在 HA 里是否存在。
+     *
+     * <p>只看启用的设备（停用的设备不会下发，报它只会制造噪声）；只认 entity_id 形态的
+     * 引用，服务名（climate.set_temperature）不算实体。缺失只报 WARN 不给 FAIL：
+     * 有些实体确实是「暂时 unavailable」（HA 那边集成没起来），不代表映射写错。
+     */
+    static Check haMapCheck(SimConfig cfg, Set<String> haEntityIds) {
+        int total = 0;
+        int missing = 0;
+        String firstDid = null;
+        StringBuilder bad = new StringBuilder();
+        for (SimDevice d : cfg.enabledDevices()) {
+            List<String> refs = HaMapRefs.ofDevice(d);
+            if (refs.isEmpty()) continue;
+            total += refs.size();
+            for (String e : refs) {
+                if (haEntityIds.contains(e)) continue;
+                missing++;
+                if (firstDid == null) firstDid = d.did;
+                if (bad.length() < 160) {
+                    bad.append(d.name.isEmpty() ? d.did : d.name).append(" → ").append(e).append("；");
+                }
+            }
+        }
+        if (total == 0) {
+            return new Check(OK, "HA 映射", "没有配置 HA 映射，无需核对。", null);
+        }
+        // v535：实体允许被多台设备共用（房间温湿度这类天然共享），这里只做附注，不报警
+        String sharedNote = "";
+        try {
+            Map<String, List<String>> owners =
+                    com.mijia.devicesim.core.HaEntityOwners.index(cfg.devices, null);
+            int shared = 0;
+            for (Map.Entry<String, List<String>> e : owners.entrySet()) {
+                if (e.getValue() != null && e.getValue().size() >= 2) shared++;
+            }
+            if (shared > 0) sharedNote = "；其中 " + shared + " 个实体被多台设备共用（允许，动一台会带动另一台）";
+        } catch (Throwable ignored) {
+        }
+        if (missing == 0) {
+            return new Check(OK, "HA 映射",
+                    total + " 条映射指向的实体都在 HA 里" + sharedNote + "。", null);
+        }
+        return new Check(WARN, "HA 映射有 " + missing + " 个实体在 HA 里找不到",
+                bad + "实体可能被改名/删除，或粘贴时写错。点这一行打开对应设备的映射设置重选。",
+                firstDid == null ? null : "device:" + firstDid);
+    }
+
+
+    /**
+     * v537：haMap 的结构自查 —— 不需要 HA 在线，也不发任何请求。
+     *
+     * <p>v536 只在「设备编辑页点保存」时提示结构问题；那意味着得先打开那台设备才发现。
+     * 这里扫全部启用设备，把「第几条缺 prop / 缺 entity / prop 重复」一次列出来。
+     * 只报 WARN：结构有问题不代表一定不能用（只读规则可以只填 entity），但每一条
+     * 运行期都会被静默跳过，症状是「米家面板照常动、HA 一动不动」。
+     */
+    static Check haMapStructureCheck(SimConfig cfg) {
+        if (cfg == null) return null;
+        int badCount = 0;
+        String firstDid = null;
+        StringBuilder bad = new StringBuilder();
+        for (SimDevice d : cfg.enabledDevices()) {
+            String raw = HaBridge.haMapOf(d).trim();
+            if (raw.isEmpty()) continue;
+            String name = d.name == null || d.name.isEmpty() ? d.did : d.name;
+            JSONArray arr;
+            try {
+                arr = new JSONArray(raw);
+            } catch (Throwable t) {
+                badCount++;
+                if (firstDid == null) firstDid = d.did;
+                if (bad.length() < 200) bad.append(name).append(" → JSON 不是数组；");
+                continue;
+            }
+            List<String> issues = HaRuleProbe.issues(arr);
+            if (issues.isEmpty()) continue;
+            badCount += issues.size();
+            if (firstDid == null) firstDid = d.did;
+            if (bad.length() < 200) bad.append(name).append(" → ").append(issues.get(0))
+                    .append(issues.size() > 1 ? "（共 " + issues.size() + " 处）；" : "；");
+        }
+        if (badCount == 0) {
+            return new Check(OK, "HA 映射结构",
+                    "所有 haMap 都结构完整（entity、prop 齐，没有重复 prop）。", null);
+        }
+        return new Check(WARN, "HA 映射结构有 " + badCount + " 处问题",
+                bad + "这些条目运行期会被跳过：米家面板照常响应、HA 一动不动。"
+                        + "点这一行打开对应设备的映射设置改。",
+                firstDid == null ? null : "device:" + firstDid);
     }
 
     public static List<Drift> findDrifts(Context ctx, SimConfig cfg) {

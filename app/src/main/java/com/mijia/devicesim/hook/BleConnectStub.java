@@ -13,6 +13,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.Devices;
 
 import java.lang.reflect.Method;
 import java.util.Set;
@@ -149,8 +150,8 @@ public final class BleConnectStub {
             try {
                 String did = boundDid(param.thisObject);
                 logOnce("probe:isBluetoothOpen", did == null ? "module" : did,
-                        "蓝牙探针 isBluetoothOpen 调用, 绑定 did=" + did + ", 模拟=" + isSimDid(did));
-                probe("probe:isBluetoothOpen", did, "sim=" + isSimDid(did));
+                        "蓝牙探针 isBluetoothOpen 调用, 绑定 did=" + did + ", 模拟=" + Devices.isEnabledOwnDid(did));
+                probe("probe:isBluetoothOpen", did, "sim=" + Devices.isEnabledOwnDid(did));
             } catch (Throwable t) {
                 Log.w("蓝牙探针异常(btOpen): " + HookUtil.shortMsg(t));
             }
@@ -380,9 +381,9 @@ public final class BleConnectStub {
         for (Object a : args) {
             if (!(a instanceof String)) continue;
             String s = (String) a;
-            if (isSimMac(s) || isSimDid(s)) return true;
+            if (isSimMac(s) || Devices.isEnabledOwnDid(s)) return true;
         }
-        return isSimDid(boundDid(module));
+        return Devices.isEnabledOwnDid(boundDid(module));
     }
 
     private static Object lastArg(Object[] args) {
@@ -391,7 +392,7 @@ public final class BleConnectStub {
 
     private static String simKey(Object[] args, Object module) {
         for (Object a : args) {
-            if (a instanceof String && (isSimMac((String) a) || isSimDid((String) a))) return (String) a;
+            if (a instanceof String && (isSimMac((String) a) || Devices.isEnabledOwnDid((String) a))) return (String) a;
         }
         String did = boundDid(module);
         return did != null ? did : "sim";
@@ -402,13 +403,9 @@ public final class BleConnectStub {
         return RnSpecHook.boundDid(module);
     }
 
-    private static boolean isSimDid(String did) {
-        return Consts.isSimulatedDid(did) && ConfigRepository.current().findEnabledByDid(did) != null;
-    }
-
     /** 给其它蓝牙桩用：当前 RN 模块绑定的设备是不是「启用中的模拟设备」。*/
     static boolean isSimModule(Object module) {
-        return isSimDid(boundDid(module));
+        return Devices.isEnabledOwnDid(boundDid(module));
     }
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/

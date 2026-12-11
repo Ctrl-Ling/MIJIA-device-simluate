@@ -37,7 +37,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -139,10 +138,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 「更新日志」独立滚动块最多展示的条数，历史再长也不把弹窗拖成一本册子。*/
     private static final int CHANGELOG_SHOWN = 20;
     /**
-     * 上一步批量/整组操作的逆操作。批量改房间、批量启停、整组改名都只记"改之前是什么"，
-     * 点一下撤销就原样写回；只保留最近一次，够用且不会让人以为能无限回退。
+     * 最近几步批量/整组操作的逆操作（v529 起是栈，最多 {@link #UNDO_DEPTH} 步）。
+     *
+     * <p>批量改房间、批量启停、整组改名、拖拽排序都只记「改之前是什么」，点撤销就原样写回。
+     * 以前只留最近一步：连改两次房间，第一次就再也退不回去。现在后进先出，
+     * 每撤销一步自动把下一步的文案顶到撤销条上。
      */
-    private BatchUndo lastUndo;
+    private final java.util.ArrayDeque<BatchUndo> undoStack = new java.util.ArrayDeque<>();
+    /** 撤销最多能退几步；再深的就直接走「恢复上一版配置」。*/
+    private static final int UNDO_DEPTH = 5;
     /** 一次拖拽开始前的设备顺序；松手时和当前顺序比对，变了就给一条撤销。*/
     private List<SimDevice> dragStartOrder;
     /** 搜索输入防抖：连续敲字只重建一次列表（设备多时逐字 notifyDataSetChanged 会掉帧）。*/
@@ -213,7 +217,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         shell.addView(swipe, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         shell.addView(dock, dockLp);
+        // 底部保持透明：窗口背景就是主题里的液态渐变，手势条那块不再盖白，直接透出背景
         setContentView(shell);
+        EdgeToEdge.apply(this);
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
@@ -477,10 +483,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.batchExport.setOnClickListener(v -> batchExport());
         b.batchDelete.setOnClickListener(v -> batchDelete());
         b.undoDo.setOnClickListener(v -> doUndo());
-        b.undoClose.setOnClickListener(v -> {
-            lastUndo = null;
-            b.undoBar.setVisibility(View.GONE);
-        });
+        b.undoClose.setOnClickListener(v -> b.undoBar.setVisibility(View.GONE));
         updateSortButtons();   // 开局不排序：两颗都是空闲态，列表就是配置里存的原顺序
 
         // 「更多」页：状态块、总开关下面就是原来 ⋮ 菜单的逐行入口
@@ -490,6 +493,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 startActivity(new Intent(this, IrShellCommandActivity.class)));
         b.rowHealth.setOnClickListener(v ->
                 startActivity(new Intent(this, HealthActivity.class)));
+        b.rowHaOverview.setOnClickListener(v ->
+                startActivity(new Intent(this, HaOverviewActivity.class)));
         b.rowHaSettings.setOnClickListener(v ->
                 HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
@@ -663,27 +668,28 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 先清空墓碑：不管用户这次选什么，都不该每次 onResume 重复弹
             ConfigChannel.writeRemoved(this, "[]");
             if (hits.isEmpty()) return;
-            new AlertDialog.Builder(this)
-                    .setTitle("米家侧已删除 " + hits.size() + " 台模拟设备")
-                    .setMessage(names + "\n\n是否同步删除模块配置？删除后关联自动化会失效。")
-                    .setPositiveButton("同步删除", (d, w) -> {
-                        for (SimDevice dev : hits) {
-                            cfg.devices.remove(dev);
-                            StateBridge.resetDevice(this, dev.did);
-                            VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
-                        }
-                        persist();
-                        loadAndRefresh();
-                        toast("已同步删除 " + hits.size() + " 台");
-                    })
-                    .setNegativeButton("保留设备", null)
-                    .show();
+            Ui.confirm(this, "米家侧已删除 " + hits.size() + " 台模拟设备",
+                    names + "\n\n是否同步删除模块配置？删除后关联自动化会失效。",
+                    "同步删除", "保留设备", () -> syncDeleteRemoved(hits), null);
         } catch (Throwable t) {
             Log.w("删除墓碑处理失败: " + t);
         }
     }
 
     /* ---------- 刷新 ---------- */
+
+    /** v545：确认后同步删除米家侧已删掉的那几台（从对话框回调里抽出来，别把循环塞进 lambda）。*/
+    private void syncDeleteRemoved(java.util.List<SimDevice> hits) {
+        if (cfg == null || hits == null || hits.isEmpty()) return;
+        for (SimDevice dev : hits) {
+            cfg.devices.remove(dev);
+            StateBridge.resetDevice(this, dev.did);
+            VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
+        }
+        persist();
+        loadAndRefresh();
+        toast("已同步删除 " + hits.size() + " 台");
+    }
 
     private void loadAndRefresh() {
         UiBackend.ensure(this);
@@ -887,9 +893,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     private void confirmDelete(SimDevice d) {
-        new AlertDialog.Builder(this)
-                .setMessage(getString(R.string.confirm_delete_title) + "\n" + d.name + " / " + d.did)
-                .setPositiveButton(R.string.action_delete, (x, y) -> {
+        Ui.confirm(this, null,
+                getString(R.string.confirm_delete_title) + "\n" + d.name + " / " + d.did,
+                getString(R.string.action_delete), () -> {
                     cfg.devices.remove(d);
                     if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
                     persist();
@@ -900,9 +906,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     VoiceRuleStore.removeForDevice(this, d.did, d.name);
                     // 官方删除语义：删除 = 云端解绑，引用这台设备的自动化会失效（本地场景列表里也会消失）
                     toast(getString(R.string.msg_deleted) + "\n关联自动化会失效（官方删除语义）");
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                });
     }
 
     private void showRowMenu(SimDevice d) {
@@ -1218,11 +1222,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     private void confirmRestore(final java.io.File file, int now) {
-        new AlertDialog.Builder(this)
-                .setTitle("恢复这版配置")
-                .setMessage("恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
-                        + "当前这版会先被存成新的上一版，需要时还能再恢复回来。")
-                .setPositiveButton("恢复", (d, w) -> {
+        Ui.confirm(this, "恢复这版配置",
+                "恢复会用那份整体替换当前 " + now + " 台设备（房间、开关、别名之外的映射都按旧版），"
+                        + "当前这版会先被存成新的上一版，需要时还能再恢复回来。",
+                "恢复", () -> {
                     int n = com.mijia.devicesim.core.ConfigRepository.restoreBackupFile(this, file);
                     if (n < 0) {
                         toast("恢复失败：读不到备份或配置通道不可用");
@@ -1230,9 +1233,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     }
                     loadAndRefresh();
                     restartAfterEdit("已恢复上一版（" + n + " 台）");
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                });
     }
 
     /* ---------- 重启 ---------- */
@@ -1276,7 +1277,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         + "不会自动打开应用；下次打开才加载新 Hook，米家还会重扫一遍真设备清单。\n\n"
                         + "改完任意配置或装新版后用。未保存的编辑不会丢失，需要 root 授权。继续？")
                 .setPositiveButton("重启", (d, w) -> restartScope())
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -1327,7 +1328,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         LinearLayout card = (LinearLayout) ((ViewGroup) view).getChildAt(0);
         TextView usageTitle = new TextView(this);
         usageTitle.setText("使用说明");
-        usageTitle.setTextSize(15);
+        Ui.textSize(usageTitle, 15f);
         usageTitle.getPaint().setFakeBoldText(true);
         usageTitle.setTextColor(ContextCompat.getColor(this, R.color.ink));
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
@@ -1336,7 +1337,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         usageTitle.setLayoutParams(tp);
         TextView usageBody = new TextView(this);
         usageBody.setText(R.string.usage_text);
-        usageBody.setTextSize(13);
+        Ui.textSize(usageBody, 13f);
         usageBody.setLineSpacing(dp(4), 1.05f);
         usageBody.setTextColor(ContextCompat.getColor(this, R.color.ink));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
@@ -1465,13 +1466,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             applyMerge(planMerge(parsed, false), false);
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("这份配置是脱敏版")
-                .setMessage("HA 令牌和设备 token 被打码成 ***REDACTED***，导入后需要到「HA 连接设置」重新填令牌，"
-                        + "否则小爱发 HA 会 401。设备清单、别名、转发规则都正常导入。继续？")
-                .setPositiveButton("继续导入", (d, w) -> applyMerge(planMerge(parsed, true), true))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        Ui.confirm(this, "这份配置是脱敏版",
+                "HA 令牌和设备 token 被打码成 ***REDACTED***，导入后需要到「HA 连接设置」重新填令牌，"
+                        + "否则小爱发 HA 会 401。设备清单、别名、转发规则都正常导入。继续？",
+                "继续导入", null, () -> applyMerge(planMerge(parsed, true), true), null);
     }
 
     private void doExport(Uri uri) {
@@ -1670,7 +1668,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         adapter.reload();
                         toast("已新增副本：" + dup.name);
                     })
-                    .setNegativeButton(R.string.action_cancel, null)
+                    .setNegativeButton(Ui.cancelText(this), null)
                     .show();
         } else if (c.kind == ClipCandidate.MAP) {
             pickDeviceForMap(c.mapJson);
@@ -1697,7 +1695,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     persist();
                     toast("已写入 haMap：" + dev.name);
                 })
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -1930,10 +1928,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     "只导设备：附属数据保持现状",
                     "只导语音表：房间 / 真设备绑定保持现状"},
                     (d, which) -> commitImport(r, which));
-            ib.setNegativeButton(R.string.action_cancel, null);
+            ib.setNegativeButton(Ui.cancelText(this), null);
         } else {
             ib.setPositiveButton(R.string.action_import, (d, w) -> commitImport(r, 0));
-            ib.setNegativeButton(R.string.action_cancel, null);
+            ib.setNegativeButton(Ui.cancelText(this), null);
         }
         ib.show();
     }
@@ -2002,7 +2000,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 组头长按：整组改名，也用来把「卧室」并到「主卧」这种同义房间。 */
     private void renameRoom(final String homeId, final String room) {
         if (cfg == null || room == null) return;
-        final EditText input = new EditText(this);
+        final EditText input = new UiInput(this);
         input.setSingleLine(true);
         input.setText(room);
         input.setSelection(input.getText().length());
@@ -2035,7 +2033,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     refreshStatus();
                     adapter.reload();
                     if (ok && !undo.isEmpty()) {
-                        lastUndo = undo;
+                        pushUndo(undo);
                         showUndoBar();
                     }
                     if (ok) {
@@ -2044,7 +2042,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         toast("保存失败，房间名没有改");
                     }
                 })
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -2094,7 +2092,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             toast("先勾选设备");
             return;
         }
-        final EditText input = new EditText(this);
+        final EditText input = new UiInput(this);
         input.setHint("房间名，例如 主卧");
         input.setText(list.get(0).roomName == null ? "" : list.get(0).roomName);
         input.setSelection(input.getText().length());
@@ -2115,7 +2113,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     boolean ok = persistQuietOrdered();
                     refreshStatus();
                     if (ok) {
-                        lastUndo = undo;
+                        pushUndo(undo);
                         showUndoBar();
                     }
                     if (ok) {
@@ -2124,9 +2122,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         toast("保存失败，房间没有改（检查存储权限）");
                     }
                     exitSelection();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                });
     }
 
     private void batchEnable(boolean on) {
@@ -2143,7 +2139,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         boolean ok = persistQuiet();
         refreshStatus();
         if (ok) {
-            lastUndo = undo;
+            pushUndo(undo);
             showUndoBar();
         }
         if (ok) {
@@ -2179,6 +2175,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /** 搜索命中台数：有词时显示，没有就收起，避免"列表怎么空了"没个交代。*/
+    /**
+     * 设备页搜索命中提示，兼做「全局搜索」（v529）。
+     *
+     * <p>以前这里只数设备：「想加个灯，先看看有没有」得先切到型号库再搜一遍。
+     * 现在顺手查一眼目录，命中就在提示下面挂一条可点的跳转，点进去直接挑型号新增，
+     * 不用来回切 tab。语音表有自己的搜索框，不在这里重复。
+     */
     private void updateSearchHit() {
         if (b == null) return;
         if (filter == null || filter.isEmpty()) {
@@ -2186,9 +2189,56 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             return;
         }
         int n = adapter == null ? 0 : adapter.countShown();
-        b.searchHit.setText(n == 0 ? "没搜到「" + filter + "」相关的设备"
-                : "搜到 " + n + " 台（按名称 / 房间 / 型号 / DID 匹配）");
+        List<com.mijia.devicesim.core.DeviceCatalog.Item> models = searchCatalogModels(filter);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(
+                n == 0 ? "没搜到「" + filter + "」相关的设备"
+                        : "搜到 " + n + " 台（按名称 / 房间 / 型号 / DID 匹配）");
+        if (!models.isEmpty()) {
+            final int base = sb.length();
+            sb.append("　型号库还有 ").append(String.valueOf(models.size()))
+                    .append(" 个型号匹配，点这里挑一个新增");
+            sb.setSpan(new android.text.style.ClickableSpan() {
+                @Override
+                public void onClick(@NonNull View v) {
+                    showModelMatches();
+                }
+            }, base, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.searchHit.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            b.searchHit.setHighlightColor(android.graphics.Color.TRANSPARENT);
+        }
+        b.searchHit.setText(sb);
         b.searchHit.setVisibility(View.VISIBLE);
+    }
+
+    /** 当前搜索词在型号目录里的命中（目录还没加载就返回空，不为了搜索去同步加载）。*/
+    private List<com.mijia.devicesim.core.DeviceCatalog.Item> searchCatalogModels(String query) {
+        try {
+            com.mijia.devicesim.core.DeviceCatalog c = com.mijia.devicesim.core.DeviceCatalog.cached();
+            if (c == null || query == null || query.isEmpty()) return java.util.Collections.emptyList();
+            return c.search(query, 200);
+        } catch (Throwable t) {
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    /** 型号命中列表：点一行就直接按这个型号新增一台模拟设备。*/
+    private void showModelMatches() {
+        final List<com.mijia.devicesim.core.DeviceCatalog.Item> hits = searchCatalogModels(filter);
+        if (hits.isEmpty()) return;
+        final String[] rows = new String[hits.size()];
+        for (int i = 0; i < hits.size(); i++) {
+            com.mijia.devicesim.core.DeviceCatalog.Item it = hits.get(i);
+            rows[i] = it.name + "\n" + it.model;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("型号库匹配「" + filter + "」共 " + hits.size() + " 个")
+                .setItems(rows, (d, which) -> {
+                    String model = hits.get(which).model;
+                    ensureLibrary();
+                    if (libraryPage != null) libraryPage.createDevice(model);
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
     }
 
     /**
@@ -2209,12 +2259,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         if (list.size() > show) names.append(" 等 ").append(list.size()).append(" 台");
         final BatchUndo undo = new BatchUndo("批量删除 " + list.size() + " 台");
-        new AlertDialog.Builder(this)
-                .setTitle("删除 " + list.size() + " 台设备")
-                .setMessage("将删除：" + names + "\n\n"
+        Ui.confirm(this, "删除 " + list.size() + " 台设备",
+                "将删除：" + names + "\n\n"
                         + "删掉的只是模块里的模拟设备配置，米家那边重启后会跟着消失。"
-                        + "删错了可以点「撤销」，也可以到底部「更多」→「恢复上一版配置」。")
-                .setPositiveButton("删除", (d, w) -> {
+                        + "删错了可以点「撤销」，也可以到底部「更多」→「恢复上一版配置」。",
+                "删除", () -> {
                     for (SimDevice dev : list) {
                         int idx = cfg.devices.indexOf(dev);
                         if (idx < 0) continue;
@@ -2230,7 +2279,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     refreshStatus();
                     adapter.reload();
                     if (ok) {
-                        lastUndo = undo;
+                        pushUndo(undo);
                         showUndoBar();
                     }
                     if (ok) {
@@ -2239,26 +2288,41 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         toast("保存失败，设备没有删（配置通道不可用）");
                     }
                     exitSelection();
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                });
     }
 
-    /** 弹出撤销条。只保留最近一步，所以文案直接写清楚改了什么。*/
+    /** 记一步可撤销操作；超过 {@link #UNDO_DEPTH} 步就把最早的那步丢掉。*/
+    private void pushUndo(BatchUndo u) {
+        if (u == null) return;
+        undoStack.push(u);
+        while (undoStack.size() > UNDO_DEPTH) undoStack.removeLast();
+    }
+
+    /** 栈顶那一步；没有就返回 null。*/
+    private BatchUndo peekUndo() {
+        return undoStack.peek();
+    }
+
+    /** 弹出撤销条。文案带上还剩几步，连续改几次时知道能退多远。*/
     private void showUndoBar() {
-        if (b == null || lastUndo == null) return;
-        b.undoText.setText("刚改了：" + lastUndo.label + "　点右边可还原");
+        BatchUndo top = peekUndo();
+        if (b == null || top == null) {
+            if (b != null) b.undoBar.setVisibility(View.GONE);
+            return;
+        }
+        int rest = undoStack.size() - 1;
+        b.undoText.setText("刚改了：" + top.label
+                + (rest > 0 ? "（还能再退 " + rest + " 步）" : "") + "　点右边可还原");
         b.undoBar.setVisibility(View.VISIBLE);
     }
 
     /** 还原上一步：按 did 把房间名、启用状态写回操作之前，然后落盘。*/
     private void doUndo() {
-        if (cfg == null || lastUndo == null) {
+        if (cfg == null || peekUndo() == null) {
             toast("没有可撤销的操作");
             return;
         }
-        BatchUndo u = lastUndo;
-        lastUndo = null;
+        BatchUndo u = undoStack.pop();
         b.undoBar.setVisibility(View.GONE);
         int n = 0;
         // 先按原位置把删掉的设备插回去（从后往前插，前面的索引才不会漂）
@@ -2298,6 +2362,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         } else {
             toast("撤销没写进配置：存储读不到，改动会在重启后丢失");
         }
+        // 栈里还有更早的一步就把它顶到撤销条上，可以连着往回退
+        showUndoBar();
     }
 
     /* ---------- 列表 ---------- */
@@ -2445,8 +2511,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             if (viewType == TYPE_HEADER) {
                 TextView t = new TextView(parent.getContext());
-                t.setTextSize(13f);
-                t.setTextColor(ContextCompat.getColor(MainActivity.this, R.color.ink_muted));
+                Ui.textSize(t, 13f);
+                t.setTextColor(Ui.muted(MainActivity.this));
                 t.setPadding(dp(18), dp(12), dp(8), dp(4));
                 return new HeaderHolder(t);
             }
@@ -2527,7 +2593,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             i.deviceType.setText(Labels.typeRowLabel(MainActivity.this, d.type));
             i.deviceType.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
             i.onlineBadge.setText(d.online
-                    ? getString(R.string.lbl_online_word) : getString(R.string.lbl_offline_word));
+                    ? getString(R.string.label_online) : getString(R.string.lbl_offline_word));
             i.onlineBadge.setTextColor(ContextCompat.getColor(MainActivity.this,
                     d.online ? R.color.accent : R.color.offline));
 
@@ -2597,7 +2663,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             if (before != null && cfg != null && !before.equals(cfg.devices)) {
                 BatchUndo undo = new BatchUndo("拖拽调整顺序");
                 undo.order = before;
-                lastUndo = undo;
+                pushUndo(undo);
                 showUndoBar();
             }
             // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人

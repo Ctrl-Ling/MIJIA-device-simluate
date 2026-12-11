@@ -1,8 +1,7 @@
 package com.mijia.devicesim.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.graphics.Typeface;
+import androidx.appcompat.app.AlertDialog;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
@@ -20,6 +19,7 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.HaHealth;
 import com.mijia.devicesim.core.SimConfig;
 
 import org.json.JSONArray;
@@ -77,11 +77,16 @@ public final class HaSettingsSheet {
         // 开关风格跟模块全局一致（浅灰关 / 主色绿开），不用系统 CheckBox 方框
         SwitchCompat on = new SwitchCompat(act);
         on.setText("启用 HA 双向同步");
-        on.setTextSize(14f);
+        Ui.textSize(on, 14f);
         on.setTextColor(ContextCompat.getColor(act, R.color.ink));
         on.setChecked(cfg.haEnabled);
         on.setPadding(0, dp(8), 0, dp(8));
         box.addView(on);
+
+        // v534：同步健康度常驻一行 —— 以前只有点「测试连接」才知道 HA 掉没掉
+        TextView healthLine = hint("", 12f, 0, dp(8));
+        box.addView(healthLine);
+        refreshHealth(healthLine);
 
         EditText url = field(box, "HA 地址", "http://192.168.1.10:8123",
                 cfg.haBaseUrl, InputType.TYPE_TEXT_VARIATION_URI);
@@ -109,6 +114,7 @@ public final class HaSettingsSheet {
                     btnTest.setEnabled(true);
                     testResult.setText(r.detail);
                     testResult.setTextColor(r.ok ? Ui.OK_COLOR : Ui.ERR_COLOR);
+                    refreshHealth(healthLine);
                 });
             }, "ha-state-sync").start();
         });
@@ -138,7 +144,7 @@ public final class HaSettingsSheet {
                 syncResult.setText("已通知米家进程同步，正在等待结果…");
                 syncResult.setTextColor(Ui.DIM_COLOR);
                 refresh.run();
-                awaitHaSyncResult(syncResult);
+                awaitHaSyncResult(syncResult, healthLine);
             } else {
                 syncResult.setText("投递失败：模块 Provider 不可达，"
                         + "请确认模块已在 LSPosed 启用作用域并重启作用域");
@@ -160,8 +166,15 @@ public final class HaSettingsSheet {
                     cfg.haPollMs = 1500L;
                     persist.run();
                 })
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(act), null)
                 .show();
+    }
+
+    /** 读流水里的健康条目并刷到那一行；读不到就是「未知」，不报错。*/
+    private void refreshHealth(TextView out) {
+        HaHealth.Status st = HaHealth.read(System.currentTimeMillis(), ConfigChannel.readCallLog(act));
+        out.setText(HaHealth.describe(st));
+        out.setTextColor(st.known && !st.ok ? Ui.ERR_COLOR : Ui.DIM_COLOR);
     }
 
     private void applyFields(SwitchCompat on, EditText url, EditText token, EditText poll) {
@@ -175,12 +188,13 @@ public final class HaSettingsSheet {
         }
     }
 
-    private void awaitHaSyncResult(final TextView out) {
+    private void awaitHaSyncResult(final TextView out, final TextView health) {
         awaitHaSync(act, System.currentTimeMillis(), hit -> {
             if (hit != null) {
                 out.setText("同步完成：" + hit);
                 out.setTextColor(Ui.OK_COLOR);
                 refresh.run();
+                refreshHealth(health);
             } else {
                 out.setText("已投递请求，但没等到米家进程的回应。"
                         + "确认米家正在运行（可点首页「打开米家」），"
@@ -243,10 +257,10 @@ public final class HaSettingsSheet {
     private EditText field(LinearLayout box, String label, String hint, String value, int inputType) {
         TextView t = new TextView(act);
         t.setText(label);
-        t.setTextSize(13f);
+        Ui.textSize(t, 13f);
         t.setPadding(0, dp(10), 0, dp(2));
         box.addView(t);
-        EditText e = new EditText(act);
+        EditText e = new UiInput(act);
         e.setHint(hint);
         e.setInputType(inputType);
         if (value != null) e.setText(value);
@@ -257,20 +271,15 @@ public final class HaSettingsSheet {
     private TextView hint(String text, float size, int pt, int pb) {
         TextView t = new TextView(act);
         t.setText(text);
-        t.setTextSize(size);
+        Ui.textSize(t, size);
         t.setTextColor(Ui.NOTE_COLOR);
         t.setPadding(0, pt, 0, pb);
         return t;
     }
 
+    /** 药丸按钮：统一由 {@link Ui#pillButton} 构建（v532）。*/
     private Button pillButton(String text) {
-        Button b = new Button(act);
-        b.setText(text);
-        b.setBackgroundResource(R.drawable.bg_glass_pill);
-        b.setTextColor(ContextCompat.getColorStateList(act, R.color.button_text));
-        b.setAllCaps(false);
-        b.setTypeface(Typeface.DEFAULT);
-        return b;
+        return Ui.pillButton(act, text);
     }
 
     private int dp(int v) {

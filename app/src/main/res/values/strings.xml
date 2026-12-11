@@ -28,7 +28,7 @@
     </string-array>
 
     <string name="title_edit_device">编辑模拟设备</string>
-    <string name="title_model_library">设备库</string>
+    <string name="title_model_library">型号库</string>
     <string name="title_debug_panel">实时调试</string>
 
     <string name="action_add">新增设备</string>
@@ -96,7 +96,7 @@
     <string name="hint_room">点右侧「选房间」，从米家的真实房间列表里选</string>
     <string name="hint_parent_did">父网关 did（子设备才填）</string>
 
-    <string name="action_pick_model">设备库</string>
+    <string name="action_pick_model">型号库</string>
     <string name="action_pick_gateway">选网关</string>
     <string name="action_pick_room">选房间</string>
     <string name="title_pick_room">选择所属房间</string>
@@ -106,7 +106,6 @@
     <string name="action_reset_state">重置实时状态</string>
 
     <!-- 关于页 -->
-    <string name="about_app_name">米家设备模拟</string>
     <string name="about_subtitle">MIJIA DEVICE SIMLUATE</string>
     <string name="about_version_short">%1$s · versionCode %2$d</string>
     <string name="about_changelog_title">更新日志</string>
@@ -138,12 +137,11 @@
     <string name="desc_auto_launch">默认关，开启后收到控制命令而米家没在跑时，用 root 自动把米家拉起来执行；需要授予 su。</string>
 
     <string name="action_search_online">搜索</string>
-    <string name="action_import_spec_file">导入设备库</string>
-    <string name="action_export_specs">导出设备库</string>
+    <string name="action_import_spec_file">导入型号库</string>
+    <string name="action_export_specs">导出型号库</string>
     <string name="action_delete_spec">删除已导入的 spec</string>
 
     <string name="action_clear_calls">清空流水</string>
-    <string name="action_dump_debug">导出调试包</string>
     <string name="action_clear_override">清掉覆盖值</string>
     <string name="title_live_state">属性实时状态</string>
     <string name="title_recent_calls">最近控制调用</string>
@@ -157,7 +155,7 @@
     <string name="msg_need_model">先填型号（model）</string>
     <string name="msg_row_invalid">未参与注入：型号为空</string>
     <string name="msg_blank_dropped">没填型号就退出了，这台半成品已删掉（空型号本来也不会注入）</string>
-    <string name="msg_spec_missing">还没有 spec：点「在线取 spec」或去设备库导入</string>
+    <string name="msg_spec_missing">还没有 spec：点「在线取 spec」或去型号库导入</string>
     <string name="msg_imported">导入成功</string>
     <string name="msg_import_failed">导入失败：不是合法 JSON 或写入被拒</string>
     <string name="msg_exported">已导出</string>
@@ -168,7 +166,7 @@
     <string name="label_none_gateway">不挂网关</string>
     <string name="confirm_delete_title">删除这台模拟设备？保存后米家列表立刻少一台。</string>
     <string name="lbl_root_hint">同名文件（/data/local/tmp/mijia_devicesim）Hook 优先读，界面保存可能被盖。</string>
-    <string name="usage_text">底部四个 tab：模拟设备 / 设备库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，逐行排列：生成米家Shell命令 / 生成红外Shell命令 / 体检与调试 / HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置 / 重启小爱 / 重启米家 / 更多开关 / 使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启小爱」或「重启米家」——只停对应进程，下次打开才加载新 Hook；两路都改了就先小爱再米家各点一次。\n\n② 加设备：模拟设备页「新增设备」→ 选型号（设备库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏；长按行可复制 / 导出此设备 / 看属性历史 / 重置 / 批量多选；拖拽条调顺序。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成」→ 选「只补齐缺失」或「整表覆盖」，可导出 JSON / CSV、导入、回退备份；对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置，可选存文件 / 剪贴板与脱敏 / 完整；完整备份含语音表、房间、真设备绑定，换机一个文件；「恢复上一版配置」保留最近 3 版可选。\n\n⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
+    <string name="usage_text">底部四个 tab：模拟设备 / 型号库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，按用途分四段：脚本与红外抓码（生成米家Shell命令 / 生成红外Shell命令）、调试与诊断（体检与调试）、连接与数据（HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置）、进程与开关（重启小爱 / 重启米家 / 更多开关），最后是使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启小爱」或「重启米家」——只停对应进程，下次打开才加载新 Hook；两路都改了就先小爱再米家各点一次。\n\n② 加设备：模拟设备页「新增设备」→ 选型号（型号库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏；长按行可复制 / 导出此设备 / 看属性历史 / 重置 / 批量多选；拖拽条调顺序。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成」→ 选「只补齐缺失」或「整表覆盖」，可导出 JSON / CSV、导入、回退备份；对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置，可选存文件 / 剪贴板与脱敏 / 完整；完整备份含语音表、房间、真设备绑定，换机一个文件；「恢复上一版配置」保留最近 3 版可选。\n\n⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>
@@ -193,7 +191,6 @@
     <string name="lbl_ok">通</string>
     <string name="lbl_fail">不通</string>
     <string name="lbl_devices">模拟设备</string>
-    <string name="lbl_online_word">在线</string>
     <string name="lbl_offline_word">离线</string>
     <string name="lbl_hit_ok">挂上</string>
     <string name="lbl_hit_skip">跳过</string>
@@ -201,7 +198,7 @@
     <string name="lbl_process">进程</string>
     <string name="lbl_version">模块版本</string>
 
-    <!-- 设备库：米家官方分类目录 -->
+    <!-- 型号库：米家官方分类目录 -->
     <string name="hint_model_search">搜索中文名、型号、品牌、类型、子类</string>
     <string name="filter_all">全部</string>
     <string name="filter_all_brands">全部品牌</string>
@@ -218,23 +215,23 @@
     <string name="action_ok">确定</string>
     <string name="msg_catalog_brand">品牌 %1$s · 设备数量 %2$d</string>
     <string name="msg_catalog_filter">%1$s · 设备数量 %2$d</string>
-    <string name="msg_catalog_loading">正在装载米家设备库…</string>
+    <string name="msg_catalog_loading">正在装载米家型号库…</string>
     <string name="msg_catalog_failed">型号目录读取失败：%1$s\n先按已导入 / 内置的型号用</string>
     <string name="msg_catalog_ready">设备数量 %1$d · 更新日期 %2$s · 来源 %3$s</string>
     <string name="msg_catalog_search">搜到 %1$d 个（最多 300）</string>
     <string name="msg_catalog_search_scoped">在 %1$s 里搜到 %2$d 个（最多 300）</string>
     <string name="msg_catalog_search_empty">没搜到「%1$s」· 换个叫法试试（扫地 / 扫拖、插座 / 排插算同一组）</string>
     <string name="msg_catalog_search_empty_scoped">%1$s 里没搜到「%2$s」· 清空筛选再试</string>
-    <string name="action_sync_mijia">从米家更新设备库</string>
-    <string name="action_restore_builtin">恢复内置设备库</string>
-    <string name="action_update_catalog">从仓库更新设备库</string>
-    <string name="action_catalog_source">设备库更新源</string>
-    <string name="action_check_on_start">启动时检查设备库更新</string>
+    <string name="action_sync_mijia">从米家更新型号库</string>
+    <string name="action_restore_builtin">恢复内置型号库</string>
+    <string name="action_update_catalog">从仓库更新型号库</string>
+    <string name="action_catalog_source">型号库更新源</string>
+    <string name="action_check_on_start">启动时检查型号库更新</string>
     <string name="action_restore_previous_config">恢复上一版配置</string>
     <string name="msg_catalog_syncing">正在读米家自带的型号目录（约 17MB，几秒）…</string>
     <string name="msg_catalog_synced">已同步 %1$d 个型号（米家 %2$s）</string>
     <string name="msg_catalog_sync_failed">同步失败：%1$s</string>
-    <string name="msg_catalog_restored">已恢复内置设备库</string>
+    <string name="msg_catalog_restored">已恢复内置型号库</string>
     <string name="msg_catalog_builtin_already">当前就是内置目录，没有同步快照要恢复</string>
     <string name="action_create_with_model">用这个型号新建设备</string>
 
@@ -249,16 +246,17 @@
     <string name="sort_asc_word">正序</string>
     <string name="sort_desc_word">倒序</string>
 
-    <!-- 设备详情：设备库原始字段全量展示 -->
-    <string name="title_device_detail">设备详情</string>
+    <!-- 设备详情：型号库原始字段全量展示 -->
+    <string name="title_device_detail">型号详情</string>
     <string name="action_more">更多操作</string>
     <string name="action_more_glyph">⋮</string>
     <string name="msg_spec_not_imported">这个型号还没有导入过 spec，没有可删的</string>
-    <string name="msg_detail_loading">正在读取设备库字段…</string>
-    <string name="msg_detail_not_found">设备库里没有这个型号的字段（可能来自旧配置或手填型号）</string>
+    <string name="msg_detail_loading">正在读取型号库字段…</string>
+    <string name="msg_detail_not_found">型号库里没有这个型号的字段（可能来自旧配置或手填型号）</string>
     <string name="msg_detail_no_model">这台设备还没填型号，先去编辑页挑一个</string>
     <string name="title_detail_basic">设备与型号</string>
     <string name="title_detail_product">商品与运营</string>
+    <string name="title_detail_usage">模拟使用情况</string>
     <string name="title_detail_net">配网与连接</string>
     <string name="label_detail_empty">（空）</string>
     <string name="hint_detail_tap_image">点图片看大图</string>
@@ -267,4 +265,9 @@
     <string name="status_arrow_closed">▸</string>
     <string name="status_arrow_open">▾</string>
 
+    <!-- v537：更多页分组小标题 -->
+    <string name="group_scripts">脚本与红外抓码</string>
+    <string name="group_debug">调试与诊断</string>
+    <string name="group_data">连接与数据</string>
+    <string name="group_process">进程与开关</string>
 </resources>

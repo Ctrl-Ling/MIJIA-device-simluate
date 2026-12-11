@@ -13,6 +13,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.Devices;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -120,7 +121,7 @@ public final class DevicePinVerifyBypass {
             try {
                 Object arg = param.args != null && param.args.length > 1 ? param.args[1] : null;
                 String did = didFromBundle(arg);
-                if (!isSim(did)) return;
+                if (!Devices.isEnabledOwnDid(did)) return;
 
                 mark("openVerfyPincode 判断点跳过", did);
                 param.setResult(null);
@@ -142,7 +143,7 @@ public final class DevicePinVerifyBypass {
                 if (a.isFinishing() || sPassed.put(act, Boolean.TRUE) != null) return;
                 android.content.Intent it = a.getIntent();
                 String did = it == null ? null : it.getStringExtra(EXTRA_DID);
-                if (!isSim(did)) {
+                if (!Devices.isEnabledOwnDid(did)) {
                     sPassed.remove(act);
                     return;
                 }
@@ -163,11 +164,6 @@ public final class DevicePinVerifyBypass {
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    private static boolean isSim(String did) {
-        return Consts.isSimulatedDid(did)
-                && ConfigRepository.current().findEnabledByDid(did) != null;
     }
 
     private static void mark(String where, String did) {

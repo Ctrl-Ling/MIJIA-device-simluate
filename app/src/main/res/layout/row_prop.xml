@@ -32,6 +32,7 @@
             android:visibility="gone" />
 
         <EditText
+            android:importantForAutofill="no"
             android:id="@+id/prop_input"
             android:layout_width="110dp"
             android:layout_height="44dp"
@@ -39,8 +40,8 @@
             android:gravity="center_vertical"
             android:inputType="numberDecimal|numberSigned"
             android:maxLines="1"
-            android:paddingLeft="@dimen/space_14"
-            android:paddingRight="@dimen/space_14"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_14"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13"
             android:visibility="gone" />

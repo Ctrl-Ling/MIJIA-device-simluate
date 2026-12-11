@@ -18,8 +18,8 @@
     android:gravity="center_vertical"
     android:minHeight="64dp"
     android:orientation="horizontal"
-    android:paddingLeft="@dimen/space_6"
-    android:paddingRight="@dimen/space_4">
+    android:paddingStart="@dimen/space_6"
+    android:paddingEnd="@dimen/space_4">
 
     <!-- 按住这里才会进入拖拽排序：整行长按留给「复制 / 删除 / 重置状态」菜单 -->
     <!-- 行尾那一排（拖拽条 / 三点 / 开关）尽量收窄，宽度全让给设备名与型号 -->
@@ -48,8 +48,8 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingLeft="@dimen/space_6"
-        android:paddingRight="@dimen/space_2">
+        android:paddingStart="@dimen/space_6"
+        android:paddingEnd="@dimen/space_2">
 
         <TextView
             android:id="@+id/device_name"
@@ -94,7 +94,7 @@
         android:id="@+id/online_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:paddingRight="@dimen/space_2"
+        android:paddingEnd="@dimen/space_2"
         android:textSize="@dimen/text_12" />
 
     <!-- 行尾三点：和长按整行弹的是同一个菜单，手短也够得着 -->

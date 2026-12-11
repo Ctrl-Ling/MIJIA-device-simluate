@@ -1001,11 +1001,4 @@ public final class DeviceCatalog {
         return c != 0 ? c : COLL.compare(a.name, b.name);
     }
 
-    public Sub subOf(String cat, String sub) {
-        for (Cat c : cats) {
-            if (!c.name.equals(cat)) continue;
-            for (Sub s : c.subs) if (s.name.equals(sub)) return s;
-        }
-        return null;
-    }
 }

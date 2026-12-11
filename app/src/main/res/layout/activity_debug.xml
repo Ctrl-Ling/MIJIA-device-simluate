@@ -43,13 +43,6 @@
             android:layout_marginStart="@dimen/space_8"
             android:text="@string/action_clear_calls" />
 
-        <Button
-            android:id="@+id/btn_dump"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/space_8"
-            android:text="@string/action_dump_debug" />
     </LinearLayout>
 
     <TextView

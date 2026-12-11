@@ -236,14 +236,4 @@ public final class DeviceBeanMirror {
         }
     }
 
-    /** 仅供诊断：当前镜像里还活着多少个 Bean。 */
-    public static int aliveCount() {
-        int n = 0;
-        for (List<WeakReference<Object>> list : BEANS.values()) {
-            synchronized (list) {
-                for (WeakReference<Object> r : list) if (r.get() != null) n++;
-            }
-        }
-        return n;
-    }
 }

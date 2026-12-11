@@ -28,15 +28,184 @@ public final class Ui {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
+
+    /**
+     * 正文主色（v533）：{@code Ui.ink(this)} 在设备编辑页写过 42 次，
+     * 换色值时得逐处找；统一从这里取。
+     */
+    public static int ink(Context ctx) {
+        return androidx.core.content.ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.ink);
+    }
+
+    /** 次级文字色（v534）：以前 29 处直接 getColor(R.color.ink_muted)，和 ink 一样收口到这里。 */
+    public static int muted(Context ctx) {
+        return androidx.core.content.ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.ink_muted);
+    }
+
+    /**
+     * 警告色（v537）：琥珀 #B26A00。
+     *
+     * <p>以前体检页、语音页的 C_WARN 都取 {@code R.color.call_set}（#C62828，红），
+     * 和失败色 {@link #ERR_COLOR} 完全同值 —— 黄色警告项显示成红色，黄红分不开。
+     * v535 只把失败那一半改了名字，警告这半边一直是红的；这里补上真正的警告色。
+     */
+    public static int warn(Context ctx) {
+        return WARN_COLOR;
+    }
+
+    /* v535：主色收口 —— 体检页、语音页各抄了一套 C_ACCENT 常量，取的是同一个资源。
+       其余语义色（ok/warn/err）本来就是 Ui 里的常量，页面直接用，不用再取一次。 */
+    public static int accent(Context ctx) {
+        return androidx.core.content.ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.accent);
+    }
+
+    /** 深主色（accent_deep）：标题、强调文字用的那一档。 */
+    public static int accentDeep(Context ctx) {
+        return androidx.core.content.ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.accent_deep);
+    }
+
+    /**
+     * 弹窗「取消」按钮的文案（v533）：以前 21 处在各自类里写死字面量「取消」，
+     * 只有这里走 {@code android.R.string.cancel}；系统语言是英文时，同一个流程里
+     * 可能一个按钮写着 Cancel、另一个写着「取消」。统一取系统资源。
+     */
+    public static CharSequence cancelText(Context ctx) {
+        if (ctx == null) return "取消";
+        return ctx.getResources().getText(android.R.string.cancel);
+    }
+
+    /**
+     * 页面里的「玻璃卡」容器（v529 收口）。
+     *
+     * <p>体检页和语音页各自写了一份一模一样的：{@code bg_glass_card_faint} 底、
+     * 14dp 内边距、10dp 卡间距。两处只要有一边改刻度，同一屏里就会出现两种卡片。
+     */
+    public static android.widget.LinearLayout card(Context ctx) {
+        android.widget.LinearLayout c = new android.widget.LinearLayout(ctx);
+        c.setOrientation(android.widget.LinearLayout.VERTICAL);
+        c.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_card_faint);
+        int p = dp(ctx, 14);
+        c.setPadding(p, p, p, p);
+        android.widget.LinearLayout.LayoutParams lp2 =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.bottomMargin = dp(ctx, 10);
+        c.setLayoutParams(lp2);
+        return c;
+    }
+
+    /**
+     * 药丸按钮（v532 收口）。
+     *
+     * <p>XML 侧由 {@code @style/Widget.MijiaSim.Button.Pill} 定义：13sp、最小高 40dp、
+     * 左右内边距 14dp、最小宽 0、去掉水波纹的状态动画。代码侧此前有 4 份各写一遍的工厂：
+     * 语音页 13sp/左右 14、体检页 13sp/左右 12、设备编辑页 14sp/最小高 44、HA 设置面板
+     * 只设背景不设字号。同一屏里并排就能看出宽度差；而且四份都没设最小宽，短标签
+     * （「删」「保存」）会被 Button 默认的最小宽撑到 88dp 附近，跟 XML 药丸对不上。
+     * 现在照 style 逐项复现一份，四处统一调用这里。
+     */
+    public static android.widget.Button pillButton(Context ctx, CharSequence label) {
+        android.widget.Button b = new android.widget.Button(ctx);
+        b.setText(label);
+        textSize(b, 13f);
+        b.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill);
+        b.setTextColor(androidx.core.content.ContextCompat.getColorStateList(
+                ctx, com.mijia.devicesim.R.color.button_text));
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(ctx, 40));
+        int h = dp(ctx, 14), v = dp(ctx, 6);
+        b.setPadding(h, v, h, v);
+        b.setStateListAnimator(null);
+        return b;
+    }
+    /**
+     * 破坏性操作的确认框（v530 收口）。
+     *
+     * <p>删设备、清空抓码、整表覆盖导入这类「一步点错就丢数据」的动作，以前各处手写
+     * {@code AlertDialog.Builder}：有的只放一个正按钮、有的把「取消」放右边、有的忘了
+     * 加负按钮，样式和语义都靠各人记。统一到这里：取消在左、动作在右、点外面不关闭。
+     * 普通的选择/输入框不收，调用点太多且样式本来就各异。
+     */
+    public static void confirm(android.app.Activity act, CharSequence title, CharSequence msg,
+                              CharSequence okText, Runnable onOk) {
+        confirm(act, title, msg, okText, onOk, null);
+    }
+
+    /** 同上，另带「取消/关闭」时的回调（比如中断导入队列）。 */
+    public static void confirm(android.app.Activity act, CharSequence title, CharSequence msg,
+                              CharSequence okText, Runnable onOk, Runnable onCancel) {
+        confirm(act, title, msg, okText, null, onOk, onCancel);
+    }
+
+    /**
+     * v545：负按钮文案可定的版本。
+     *
+     * <p>「返回修改」「保留设备」「换回原设置」这些比「取消」更贴切的收尾，以前只能绕开
+     * {@link #confirm} 手写一遍 Builder；结果同一类对话框一半走这里、一半各写各的。
+     * {@code cancelLabel} 为 null/空时仍取系统的「取消」。</p>
+     */
+    public static void confirm(android.app.Activity act, CharSequence title, CharSequence msg,
+                              CharSequence okText, CharSequence cancelLabel,
+                              Runnable onOk, Runnable onCancel) {
+        androidx.appcompat.app.AlertDialog.Builder b =
+                new androidx.appcompat.app.AlertDialog.Builder(act);
+        if (title != null && title.length() > 0) b.setTitle(title);
+        b.setMessage(msg)
+                .setPositiveButton(okText, (d, w) -> {
+                    if (onOk != null) onOk.run();
+                })
+                .setNegativeButton(cancelLabel == null || cancelLabel.length() == 0
+                        ? cancelText(act) : cancelLabel, (d, w) -> {
+                    if (onCancel != null) onCancel.run();
+                })
+                .setCancelable(true);
+        b.show();
+    }
+
     /** 统一的小标题/说明文字工厂：字号（sp）、是否加粗、颜色。*/
     public static android.widget.TextView text(Context ctx, String s, int sp, boolean bold, int color) {
         android.widget.TextView tv = new android.widget.TextView(ctx);
         tv.setText(s);
-        tv.setTextSize(sp);
+        textSize(tv, sp);
         tv.setTextColor(color);
         tv.getPaint().setFakeBoldText(bold);
         tv.setGravity(android.view.Gravity.START);
         return tv;
+    }
+
+    /**
+     * v545：字号阶梯的唯一入口（对应 {@code res/values/dimens.xml} 的 text_10…text_24）。
+     *
+     * <p>此前代码里散着 68 处 {@code setTextSize}，其中 11.5、10.5 这种半档值在
+     * 12sp 的说明文字旁边一眼能看出大小不一；而 dimens 里那十档只有 XML 在用。
+     * 现在所有代码侧字号都过这里：先归到最近档位，再按 SP 设上去，档位表只此一份。</p>
+     */
+    public static void textSize(android.widget.TextView tv, float sp) {
+        if (tv == null) return;
+        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, snapSp(sp));
+    }
+
+    /** 字号档位（与 dimens 的 text_10…text_24 一一对应）。*/
+    private static final int[] SP_STEPS = {10, 11, 12, 13, 14, 15, 16, 18, 20, 24};
+
+    /** 归到最近档位；正好卡在两档中间时取大一档（宁可稍大也别糊）。*/
+    public static int snapSp(float sp) {
+        if (sp <= SP_STEPS[0]) return SP_STEPS[0];
+        int last = SP_STEPS.length - 1;
+        if (sp >= SP_STEPS[last]) return SP_STEPS[last];
+        int best = SP_STEPS[0];
+        float bestGap = Math.abs(sp - best);
+        for (int s : SP_STEPS) {
+            float gap = Math.abs(sp - s);
+            if (gap < bestGap || (gap == bestGap && s > best)) {
+                best = s;
+                bestGap = gap;
+            }
+        }
+        return best;
     }
 
 }
