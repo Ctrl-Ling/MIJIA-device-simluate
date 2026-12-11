@@ -491,13 +491,6 @@ public final class DeviceStateStore {
         schedulePersist(ctx);
     }
 
-    public static void clearAll(Context ctx) {
-        sState.clear();
-        sWriteSeq.incrementAndGet();   // v423
-        sFullPersist = true;   // v419：清空同理
-        schedulePersist(ctx);
-    }
-
     /* ---------- 持久化：合并连续滑动，400ms 落一次盘 ---------- */
 
     private static final long FLUSH_DELAY_MS = 400L;

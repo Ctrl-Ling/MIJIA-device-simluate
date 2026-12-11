@@ -107,17 +107,6 @@ public final class HookUtil {
         return count;
     }
 
-    /** 类名版本：找不到类只记 SKIP，不记 FAIL —— 米家不同版本类可能整体不存在。*/
-    public static boolean hookByClassName(String group, ClassLoader loader, String className,
-                                          String methodName, XC_MethodHook callback, Object... paramTypes) {
-        Class<?> clazz = findClassQuiet(className, loader);
-        if (clazz == null) {
-            HookReport.skip(group, className + "#" + methodName, "类不存在");
-            return false;
-        }
-        return hookMethod(group, clazz, methodName, callback, paramTypes);
-    }
-
     public static Object readFieldQuiet(Object target, String name) {
         if (target == null || name == null) return null;
         // v484：先查「这个类确定没有这个字段」的否定缓存。设备列表/真设备采集/TCA 补数据
@@ -189,6 +178,26 @@ public final class HookUtil {
     }
 
     /** 系统 API（Instrumentation / Application）挂不上时单独记一条，便于定位。*/
+    /**
+     * 调 {@code callback.onSuccess(payload)}，优先走 XposedHelpers，失败再反射兜底（v529 收口）。
+     *
+     * <p>以前 {@code HostApiPanelHook} 与 {@code SpecPanelHook} 各写一份一模一样的实现，
+     * 两处都回调同一个 RN 约定，合成一份避免只改一处。
+     */
+    public static void success(Object callback, Object payload) {
+        if (callback == null) return;
+        try {
+            XposedHelpers.callMethod(callback, "onSuccess", payload);
+        } catch (Throwable t) {
+            try {
+                Method m = callback.getClass().getMethod("onSuccess", Object.class);
+                m.invoke(callback, payload);
+            } catch (Throwable ignored) {
+                Log.e("回调 onSuccess 失败", t);
+            }
+        }
+    }
+
     public static void hookFailed(String group, String sig, Throwable t) {
         HookReport.fail(group, sig, shortMsg(t));
     }

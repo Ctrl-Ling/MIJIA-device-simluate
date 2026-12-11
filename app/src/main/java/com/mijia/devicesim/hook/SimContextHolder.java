@@ -13,7 +13,6 @@ import android.content.Context;
 import com.mijia.devicesim.core.Log;
 
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
@@ -117,14 +116,4 @@ public final class SimContextHolder {
         return null;
     }
 
-    /** 兜底：用模块自己的宿主上下文以外的任何 Context 都行（Hook 回调里传进来的 thisObject）。*/
-    public static void offer(Object maybeContext) {
-        if (sApp != null || !(maybeContext instanceof Context)) return;
-        try {
-            Context c = ((Context) maybeContext).getApplicationContext();
-            sApp = c != null ? c : (Context) maybeContext;
-            XposedBridge.log("[MIJIA] context 由 thisObject 兜底获得");
-        } catch (Throwable ignored) {
-        }
-    }
 }

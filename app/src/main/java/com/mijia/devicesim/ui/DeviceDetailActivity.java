@@ -141,6 +141,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         b = ActivityDeviceDetailBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
+        EdgeToEdge.apply(this);
         setTitle(R.string.title_device_detail);
 
         model = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_MODEL);
@@ -210,6 +211,101 @@ public class DeviceDetailActivity extends AppCompatActivity {
         renderGroup(b.listBasic, BASIC, f);
         renderGroup(b.listProduct, PRODUCT, f);
         renderGroup(b.listNet, NET, f);
+        renderUsage();
+    }
+
+    /**
+     * 这个型号在本机的模拟使用情况（v531）。
+     *
+     * <p>以前「这台到底被米家调用过没有」只能去调试页翻全量流水，还得自己找型号。
+     * 调用流水只存在米家进程的内存里，应用进程能拿到的是 Provider 落盘的那份快照，
+     * 所以这里读 {@link UiBackend#readCallLog} 再按 model 过滤。
+     */
+    private void renderUsage() {
+        b.listUsage.removeAllViews();
+        java.util.List<com.mijia.devicesim.core.SimDevice> same = new java.util.ArrayList<>();
+        int enabled = 0;
+        try {
+            com.mijia.devicesim.core.SimConfig cfg = com.mijia.devicesim.core.ConfigRepository.current();
+            if (cfg != null) {
+                for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
+                    if (model.equals(d.model)) {
+                        same.add(d);
+                        if (d.enabled) enabled++;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 流水按时间倒序取前 5 条；同时统计 24 小时内的调用次数
+        java.util.List<JSONObject> hits = new java.util.ArrayList<>();
+        long dayAgo = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+        com.mijia.devicesim.core.CallStats.Tally tally = null;
+        try {
+            String rawLog = UiBackend.readCallLog(this);
+            // v535：顺带统计 HA 下发成败 —— 以前只报次数，失败要自己翻最近 5 条才看得出
+            tally = com.mijia.devicesim.core.CallStats.ofModel(rawLog, model, dayAgo);
+            JSONArray arr = new JSONArray(rawLog);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || !model.equals(o.optString("model", ""))) continue;
+                if (hits.size() < 5) hits.add(o);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        java.util.List<String[]> rows = new java.util.ArrayList<>();
+        if (same.isEmpty()) {
+            rows.add(new String[]{"模拟设备", "count", "还没建过这个型号的模拟设备"});
+        } else {
+            rows.add(new String[]{"模拟设备", "count", same.size() + " 台（启用 " + enabled + " 台）"});
+        }
+        if (hits.isEmpty()) {
+            rows.add(new String[]{"最近调用", "log",
+                    same.isEmpty() ? "没有调用记录" : "24 小时 0 次；调用一次后这里会出现时间与结果"});
+        } else {
+            rows.add(new String[]{"最近调用", "log",
+                    com.mijia.devicesim.core.CallStats.describe(tally) + "；下面是最近 5 条"});
+            for (JSONObject o : hits) {
+                String key = o.optString("key", "");
+                String in = o.optString("in", "");
+                String out = o.optString("out", "");
+                String detail = (key.isEmpty() ? "" : key + " = ") + in;
+                if (!out.isEmpty()) detail += " → " + out;
+                long ms = o.optLong("ms", 0);
+                if (ms > 0) detail += "  " + ms + "ms";
+                rows.add(new String[]{timeStamp(o.optLong("ts", 0)),
+                        com.mijia.devicesim.core.CallStats.opLabel(o.optString("op", "")), detail});
+            }
+        }
+
+        LayoutInflater inf = LayoutInflater.from(this);
+        for (int i = 0; i < rows.size(); i++) {
+            RowDetailFieldBinding row = RowDetailFieldBinding.inflate(inf, b.listUsage, false);
+            row.fieldLabel.setText(rows.get(i)[0]);
+            row.fieldKey.setText(rows.get(i)[1]);
+            row.fieldValue.setText(rows.get(i)[2]);
+            final String label = rows.get(i)[0];
+            row.getRoot().setOnLongClickListener(v -> {
+                copyValue(label, row.fieldValue.getText().toString());
+                return true;
+            });
+            row.fieldDivider.setVisibility(i == rows.size() - 1 ? View.GONE : View.VISIBLE);
+            b.listUsage.addView(row.getRoot());
+        }
+    }
+
+    /** 流水时间戳：当天的只显示时分，隔天的带上月日。*/
+    private static String timeStamp(long ts) {
+        if (ts <= 0) return "--";
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ts);
+        boolean today = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
+                && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR);
+        String pattern = today ? "HH:mm:ss" : "MM-dd HH:mm";
+        return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date(ts));
     }
 
     private void renderGroup(LinearLayout list, String[][] defs, JSONObject fields) {

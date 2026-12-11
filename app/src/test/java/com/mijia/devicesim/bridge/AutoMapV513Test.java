@@ -48,13 +48,13 @@ public class AutoMapV513Test {
 
     @Test
     public void 中文名与显示串() {
-        assertEquals("自动", HaAutoMapper.zhOf("auto"));
-        assertEquals("送风", HaAutoMapper.zhOf("fan_only"));
-        assertEquals("关闭", HaAutoMapper.zhOf("off"));
-        assertEquals("制冷", HaAutoMapper.zhOf("cool"));
-        assertEquals("自动（auto）", HaAutoMapper.displayOf("auto"));
-        assertEquals("1档", HaAutoMapper.displayOf("1档"));
-        assertEquals("", HaAutoMapper.zhOf("weird_mode"));
+        assertEquals("自动", HaText.zhOf("auto"));
+        assertEquals("送风", HaText.zhOf("fan_only"));
+        assertEquals("关闭", HaText.zhOf("off"));
+        assertEquals("制冷", HaText.zhOf("cool"));
+        assertEquals("自动（auto）", HaText.displayOf("auto"));
+        assertEquals("1档", HaText.displayOf("1档"));
+        assertEquals("", HaText.zhOf("weird_mode"));
     }
 
     @Test
@@ -64,7 +64,7 @@ public class AutoMapV513Test {
         p.slots.get(0).inferred = true;
         p.slots.get(1).ha = "1档";
         p.slots.get(2).ha = "2档";
-        HaAutoMapper.normalizeGearSlots(p);
+        HaSlotFill.normalizeGearSlots(p);
         assertEquals("1档", p.slots.get(0).ha);
         assertEquals("2档", p.slots.get(1).ha);
         assertEquals("3档", p.slots.get(2).ha);
@@ -77,7 +77,7 @@ public class AutoMapV513Test {
         p.slots.get(0).ha = "1档";
         p.slots.get(1).ha = "2档";
         p.slots.get(2).ha = "3档";
-        HaAutoMapper.normalizeGearSlots(p);
+        HaSlotFill.normalizeGearSlots(p);
         assertEquals("1档", p.slots.get(0).ha);
         assertEquals("3档", p.slots.get(2).ha);
     }

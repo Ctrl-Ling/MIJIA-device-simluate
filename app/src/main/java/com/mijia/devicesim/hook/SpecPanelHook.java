@@ -15,7 +15,6 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -115,7 +114,7 @@ public final class SpecPanelHook {
                 if (params == null || params.isEmpty()) {
                     filled = snapshotValues(dev, spec);
                 }
-                succeed(callback, filled);
+                HookUtil.success(callback, filled);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_GET, did, dev.model,
                         params == null ? "all" : String.valueOf(params.size()),
@@ -198,7 +197,7 @@ public final class SpecPanelHook {
                     com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
                             Consts.propKey(siid, piid) + "=" + brief(want),
                             com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
-                    succeed(param.args[2], pp);
+                    HookUtil.success(param.args[2], pp);
                     param.setResult(null);
                     return;
                 }
@@ -214,7 +213,7 @@ public final class SpecPanelHook {
 
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
-                succeed(param.args[2], pp);
+                HookUtil.success(param.args[2], pp);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_SET, did, dev.model,
                         Consts.propKey(siid, piid), 1, 1, 0, "setSpecProperty " + brief(want) + " -> " + brief(stored));
@@ -248,7 +247,7 @@ public final class SpecPanelHook {
                     com.mijia.devicesim.bridge.ForwardBridge.record(DeviceListHook.context(), dev, did,
                             Consts.actionKey(siid, aiid),
                             com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
-                    succeed(param.args[2], ap);
+                    HookUtil.success(param.args[2], ap);
                     param.setResult(null);
                     return;
                 }
@@ -266,7 +265,7 @@ public final class SpecPanelHook {
                 applyActionEffect(dev, did, siid, aiid, ap);
                 // 米家 -> HA：动作也下发（toggle 翻转的开关状态由 applyActionEffect 写入后带上）。
                 com.mijia.devicesim.bridge.HaBridge.onAction(DeviceListHook.context(), did, siid, aiid);
-                succeed(param.args[2], ap);
+                HookUtil.success(param.args[2], ap);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_ACTION, did, dev.model,
                         siid + ":" + aiid, 1, 1, 0, "doAction");
@@ -298,7 +297,7 @@ public final class SpecPanelHook {
                 } else {
                     out = snapshotValues(dev, spec);
                 }
-                succeed(param.args[2], out);
+                HookUtil.success(param.args[2], out);
                 param.setResult(null);
                 CallLog.record(DeviceListHook.context(), CallLog.OP_SUBSCRIBE, did, dev.model,
                         String.valueOf(out.size()), out.size(), out.size(), 0, "subscribeProperty");
@@ -395,21 +394,6 @@ public final class SpecPanelHook {
         if (v instanceof Boolean) return (Boolean) v;
         if (v instanceof Number) return ((Number) v).doubleValue() != 0;
         return !"0".equals(String.valueOf(v)) && !"false".equalsIgnoreCase(String.valueOf(v));
-    }
-
-    private static void succeed(Object callback, Object payload) {
-        if (callback == null) return;
-        try {
-            XposedHelpers.callMethod(callback, "onSuccess", payload);
-        } catch (Throwable t) {
-            // onSuccess(Object) 有的实现是重载，找不到就试无类型版本
-            try {
-                Method m = callback.getClass().getMethod("onSuccess", Object.class);
-                m.invoke(callback, payload);
-            } catch (Throwable ignored) {
-                Log.e("回调 onSuccess 失败", t);
-            }
-        }
     }
 
     private static String didOf(Object controller) {

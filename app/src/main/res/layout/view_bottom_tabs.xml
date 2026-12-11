@@ -94,7 +94,7 @@
                 android:layout_marginTop="@dimen/space_2"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
-                android:text="设备库"
+                android:text="型号库"
                 android:textColor="@color/tab_item_color"
                 android:textSize="@dimen/text_tab" />
         </LinearLayout>

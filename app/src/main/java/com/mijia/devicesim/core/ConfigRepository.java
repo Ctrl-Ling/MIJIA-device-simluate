@@ -171,23 +171,6 @@ public final class ConfigRepository {
         }
     }
 
-    /** 有没有可恢复的上一版（界面用来置灰菜单）。*/
-    public static boolean hasBackup(Context ctx) {
-        return !backupFiles(ctx).isEmpty();
-    }
-
-    public static long backupTime(Context ctx) {
-        java.util.List<java.io.File> files = backupFiles(ctx);
-        return files.isEmpty() ? 0L : files.get(0).lastModified();
-    }
-
-    /** 恢复最新一版。*/
-    public static int restoreBackup(Context ctx) {
-        java.util.List<java.io.File> files = backupFiles(ctx);
-        if (files.isEmpty()) return -1;
-        return restoreBackupFile(ctx, files.get(0));
-    }
-
     /** 恢复指定那一版：写回配置通道，并让本进程立刻读到。返回设备数，-1 表示失败。
      *  恢复前先把当前配置留成新的一版，所以「恢复」这一步本身也能再撤回来。*/
     public static int restoreBackupFile(Context ctx, java.io.File f) {
@@ -252,12 +235,6 @@ public final class ConfigRepository {
     public static void addListener(Runnable r) {
         synchronized (sListeners) {
             if (r != null && !sListeners.contains(r)) sListeners.add(r);
-        }
-    }
-
-    public static void removeListener(Runnable r) {
-        synchronized (sListeners) {
-            sListeners.remove(r);
         }
     }
 

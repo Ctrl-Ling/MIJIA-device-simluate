@@ -14,6 +14,7 @@ import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiioCode;
 import com.mijia.devicesim.core.MiotSpec;import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.Txt;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -169,7 +170,7 @@ public final class RnCloudStub {
         synchronized (sAnswered) {
             if (!sAnswered.add(key)) return;
         }
-        Log.d("RN 本地应答 " + path + " → " + shorten(body));
+        Log.d("RN 本地应答 " + path + " → " + Txt.ellipsis(body));
     }
 
     /* ---------- /device/batchdevicedatas：隐私授权 + 已写属性回读 ---------- */
@@ -369,7 +370,7 @@ public final class RnCloudStub {
             JSONObject one = obj.optJSONObject("params");
             if (one == null) return null;
             if (!Consts.isSimulatedDid(one.optString("did", ""))) return null;
-            Log.d("RN 动作请求: " + shorten(params));
+            Log.d("RN 动作请求: " + Txt.ellipsis(params));
             // 夺舍转发（v207）：RN /miotspec/action 单动作通道也要触发主动下发。
             try {
                 String did = one.optString("did", "");
@@ -395,7 +396,7 @@ public final class RnCloudStub {
             if (o == null) continue;
             if (!Consts.isSimulatedDid(o.optString("did", ""))) return null;
         }
-        Log.d("RN 动作请求: " + shorten(params));
+        Log.d("RN 动作请求: " + Txt.ellipsis(params));
         // 夺舍转发（v207）：RN /miotspec/action 批量动作通道也要触发主动下发。
         for (int i = 0; i < req.length(); i++) {
             JSONObject o = req.optJSONObject(i);
@@ -776,11 +777,6 @@ public final class RnCloudStub {
             if (Consts.isSimulatedDid(did)) return did;
         }
         return null;
-    }
-
-    private static String shorten(String text) {
-        if (text == null) return "null";
-        return text.length() <= 220 ? text : text.substring(0, 220) + "…";
     }
 
     /** 按 RN 回调约定 {@code Reflect.invoke(Object[])} 回值；回不去返回 false 让原方法继续跑。*/

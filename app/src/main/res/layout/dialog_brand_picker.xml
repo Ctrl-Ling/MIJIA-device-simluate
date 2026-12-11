@@ -17,6 +17,7 @@
     android:paddingBottom="@dimen/space_4">
 
     <EditText
+        android:importantForAutofill="no"
         android:id="@+id/input_brand_search"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -25,9 +26,9 @@
         android:inputType="text"
         android:maxLines="1"
         android:minHeight="44dp"
-        android:paddingLeft="@dimen/space_14"
+        android:paddingStart="@dimen/space_14"
         android:paddingTop="@dimen/space_10"
-        android:paddingRight="@dimen/space_14"
+        android:paddingEnd="@dimen/space_14"
         android:paddingBottom="@dimen/space_10"
         android:textColor="@color/ink"
         android:textColorHint="@color/ink_muted"

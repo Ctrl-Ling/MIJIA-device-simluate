@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.Devices;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -152,7 +153,7 @@ public final class BleGatewayStub {
                 if (param.args == null || param.args.length < 3) return;
                 String did = asString(param.args[0]);
                 Object cb = param.args[2];
-                if (!isSimDid(did)) return;
+                if (!Devices.isEnabledOwnDid(did)) return;
                 Object body = connectedMap(param);
                 if (body == null) return;
                 if (Reflect.invoke(cb, Boolean.TRUE, body)) {
@@ -189,10 +190,6 @@ public final class BleGatewayStub {
 
     /* ---------- 假设备识别 ---------- */
 
-    private static boolean isSimDid(String did) {
-        return Consts.isSimulatedDid(did) && ConfigRepository.current().findEnabledByDid(did) != null;
-    }
-
     /**
      * 页面问网关状态时认设备：先认 mac（老配置里带 mac 的），再认页面 did。
      *
@@ -202,7 +199,7 @@ public final class BleGatewayStub {
     private static boolean isSimPage(String mac) {
         if (isSimMac(mac)) return true;
         String did = sPageDid;
-        return did != null && isSimDid(did);
+        return did != null && Devices.isEnabledOwnDid(did);
     }
 
     /** mac 按「只留十六进制、转小写」比对；配置里启用中的设备才算。*/

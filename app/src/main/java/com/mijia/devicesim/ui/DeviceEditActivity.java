@@ -42,11 +42,16 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.ForwardAligner;
 import com.mijia.devicesim.bridge.ForwardBridge;
 import com.mijia.devicesim.bridge.HaAutoMapper;
+import com.mijia.devicesim.bridge.HaText;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.bridge.HaEntity;
+import com.mijia.devicesim.bridge.HaRuleProbe;
+import com.mijia.devicesim.bridge.HaSlotFill;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
+import com.mijia.devicesim.core.HaEntityOwners;
+import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -117,6 +122,10 @@ public class DeviceEditActivity extends AppCompatActivity {
     /** 生成映射成功后的收尾动作（关弹窗 + 回编辑页）。由 HA 映射弹窗建立，用完即清。*/
     private Runnable haMapAfterWrite;
     private TextView haMapSummary;
+    /* v534：同型号批量复制映射 —— 按钮、结果行、撤销快照（did → 覆盖前的 haMap） */
+    private Button haCopyButton;
+    private TextView haCopyNote;
+    private final Map<String, String> haCopyUndo = new LinkedHashMap<>();
 
     /* 语音别名卡片 */
     private EditText aliasField;
@@ -156,6 +165,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         b = ActivityDeviceEditBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
+        EdgeToEdge.apply(this);
 
         String did = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_DID);
         dev = did == null ? null : cfg.findByDid(did);
@@ -369,12 +379,12 @@ public class DeviceEditActivity extends AppCompatActivity {
     private TextView chipView(String label) {
         TextView t = new TextView(this);
         t.setText(label);
-        t.setTextSize(12f);
+        Ui.textSize(t, 12f);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
         t.setPadding(dp(12), dp(6), dp(12), dp(6));
         t.setBackgroundResource(R.drawable.bg_glass_pill);
-        t.setTextColor(getColor(R.color.ink_muted));
+        t.setTextColor(Ui.muted(DeviceEditActivity.this));
         return t;
     }
 
@@ -404,19 +414,19 @@ public class DeviceEditActivity extends AppCompatActivity {
     /** 勾选框的勾换成主色绿，文字回到模块的 12sp 墨色，不再跟系统走湖蓝。*/
     private void tintCheck(android.widget.CheckBox cb) {
         int[][] states = new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}};
-        int[] colors = new int[]{getColor(R.color.accent), getColor(R.color.ink_muted)};
+        int[] colors = new int[]{Ui.accent(this), Ui.muted(this)};
         cb.setButtonTintList(new android.content.res.ColorStateList(states, colors));
-        cb.setTextSize(12f);
-        cb.setTextColor(getColor(R.color.ink));
+        Ui.textSize(cb, 12f);
+        cb.setTextColor(Ui.ink(this));
     }
 
     /** 说明文字装进淡玻璃卡片：弹窗里不再是一大段裸灰字贴在标题下面。*/
     private TextView helpCard(String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextSize(11.5f);
+        Ui.textSize(t, 11.5f);
         t.setLineSpacing(dp(3), 1f);
-        t.setTextColor(getColor(R.color.ink_muted));
+        t.setTextColor(Ui.muted(DeviceEditActivity.this));
         t.setBackgroundResource(R.drawable.bg_glass_card_faint);
         t.setPadding(dp(14), dp(11), dp(14), dp(11));
         return t;
@@ -427,6 +437,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         final List<HaEntity> items = new ArrayList<HaEntity>();
         /** 多选批量映射时勾中的实体 id。*/
         final java.util.Set<String> selected = new java.util.HashSet<String>();
+        /** v535：实体 id → 已映射它的其它设备名，行尾提示「已被谁映射」。*/
+        Map<String, List<String>> owners = java.util.Collections.emptyMap();
 
         @Override public int getCount() { return items.size(); }
         @Override public Object getItem(int i) { return i >= 0 && i < items.size() ? items.get(i) : null; }
@@ -443,15 +455,15 @@ public class DeviceEditActivity extends AppCompatActivity {
                 row.setPadding(dp(10), dp(9), dp(10), dp(9));
                 TextView title = new TextView(DeviceEditActivity.this);
                 title.setId(android.R.id.text1);
-                title.setTextSize(14f);
-                title.setTextColor(getColor(R.color.ink));
+                Ui.textSize(title, 14f);
+                title.setTextColor(Ui.ink(DeviceEditActivity.this));
                 title.setSingleLine(true);
                 title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(title);
                 TextView sub = new TextView(DeviceEditActivity.this);
                 sub.setId(android.R.id.text2);
-                sub.setTextSize(11f);
-                sub.setTextColor(getColor(R.color.ink_muted));
+                Ui.textSize(sub, 11f);
+                sub.setTextColor(Ui.muted(DeviceEditActivity.this));
                 sub.setPadding(0, dp(2), 0, 0);
                 row.addView(sub);
             }
@@ -459,10 +471,14 @@ public class DeviceEditActivity extends AppCompatActivity {
             boolean picked = selected.contains(e.id);
             TextView title = row.findViewById(android.R.id.text1);
             title.setText(picked ? "✓ " + e.displayName() : e.displayName());
-            title.setTextColor(getColor(picked ? R.color.accent_deep : R.color.ink));
+            title.setTextColor(picked ? Ui.accentDeep(DeviceEditActivity.this)
+                    : Ui.ink(DeviceEditActivity.this));
             String cap = e.capabilitySummary();
+            java.util.List<String> owned = owners.get(e.id);
+            String ownerMark = owned == null || owned.isEmpty() ? ""
+                    : "\u3000· 已被" + HaEntityOwners.ownersText(owned);
             ((TextView) row.findViewById(android.R.id.text2)).setText(
-                    "[" + e.groupKey() + "] " + e.id + (cap.isEmpty() ? "" : "\u3000" + cap));
+                    "[" + e.groupKey() + "] " + e.id + (cap.isEmpty() ? "" : "\u3000" + cap) + ownerMark);
             return row;
         }
     }
@@ -503,8 +519,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("米家三方设备映射（可选）");
-        title.setTextSize(15f);
-        title.setTextColor(getColor(R.color.ink));
+        Ui.textSize(title, 15f);
+        title.setTextColor(Ui.ink(this));
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(title);
         fwdSwitch = new androidx.appcompat.widget.SwitchCompat(this);
@@ -519,8 +535,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         TextView intro = new TextView(this);
         intro.setText("把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
                 + "也可手改；留空不转发。");
-        intro.setTextSize(12f);
-        intro.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(intro, 12f);
+        intro.setTextColor(Ui.muted(this));
         intro.setPadding(0, dp(2), 0, dp(6));
         fwdBody.addView(intro);
 
@@ -532,8 +548,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 选中真设备后：左边是药丸输入框（显示已选设备），右边是药丸按钮，
         // 跟本页「所属家庭 / 所属房间」两行完全同款：44dp 高、14sp、同一张药丸底。
         fwdTargetText = new TextView(this);
-        fwdTargetText.setTextSize(13f);
-        fwdTargetText.setTextColor(getColor(R.color.ink));
+        Ui.textSize(fwdTargetText, 13f);
+        fwdTargetText.setTextColor(Ui.ink(this));
         fwdTargetText.setBackgroundResource(R.drawable.bg_glass_pill_input);
         fwdTargetText.setPadding(dp(14), dp(8), dp(14), dp(8));
         fwdTargetText.setMinimumHeight(dp(44));
@@ -549,8 +565,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         fwdBody.addView(row);
 
         fwdMapSummary = new TextView(this);
-        fwdMapSummary.setTextSize(12f);
-        fwdMapSummary.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(fwdMapSummary, 12f);
+        fwdMapSummary.setTextColor(Ui.muted(this));
         fwdMapSummary.setPadding(0, dp(6), 0, dp(2));
         fwdBody.addView(fwdMapSummary);
 
@@ -559,17 +575,17 @@ public class DeviceEditActivity extends AppCompatActivity {
         mapBox.removeAllViews();
         TextView mapLabel = new TextView(this);
         mapLabel.setText("动作映射 JSON（自动生成，可手改；留空=整台透传）");
-        mapLabel.setTextSize(12f);
-        mapLabel.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(mapLabel, 12f);
+        mapLabel.setTextColor(Ui.muted(this));
         mapLabel.setPadding(0, dp(10), 0, dp(2));
         mapBox.addView(mapLabel);
 
-        fwdMapField = new EditText(this);
+        fwdMapField = new UiInput(this);
         fwdMapField.setHint("[{\"from\":\"2:1\",\"to\":\"2:1\",\"kind\":\"property\"}]");
         fwdMapField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         fwdMapField.setMinLines(2);
-        fwdMapField.setTextSize(12f);
+        Ui.textSize(fwdMapField, 12f);
         fwdMapField.setBackgroundResource(R.drawable.bg_glass_pill_input);
         fwdMapField.setPadding(dp(12), dp(10), dp(12), dp(10));
         mapBox.addView(fwdMapField);
@@ -633,8 +649,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
         title.setText("HA 映射（Home Assistant）");
-        title.setTextSize(15f);
-        title.setTextColor(getColor(R.color.ink));
+        Ui.textSize(title, 15f);
+        title.setTextColor(Ui.ink(this));
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(title);
         haSwitch = new androidx.appcompat.widget.SwitchCompat(this);
@@ -648,14 +664,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         TextView intro = new TextView(this);
         intro.setText("把模拟设备和 Home Assistant 实体双向映射：HA 改了会回写米家，"
                 + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。");
-        intro.setTextSize(12f);
-        intro.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(intro, 12f);
+        intro.setTextColor(Ui.muted(this));
         intro.setPadding(0, dp(2), 0, dp(6));
         haBody.addView(intro);
 
         haMapSummary = new TextView(this);
-        haMapSummary.setTextSize(12f);
-        haMapSummary.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(haMapSummary, 12f);
+        haMapSummary.setTextColor(Ui.muted(this));
         haMapSummary.setPadding(0, 0, 0, dp(6));
         haBody.addView(haMapSummary);
 
@@ -663,6 +679,22 @@ public class DeviceEditActivity extends AppCompatActivity {
         settings.setOnClickListener(v -> showHaMapDialog());
         haBody.addView(settings, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        // v534：同型号多台时不用逐台重配 —— 一键把当前映射覆盖过去，并留一次撤销
+        haCopyButton = pillButton("应用到同型号的其它设备");
+        haCopyButton.setOnClickListener(v -> showCopyToSameModel());
+        haCopyButton.setVisibility(View.GONE);
+        // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
+        haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+
+        haCopyNote = new TextView(this);
+        Ui.textSize(haCopyNote, 12f);
+        haCopyNote.setTextColor(Ui.muted(this));
+        haCopyNote.setPadding(0, dp(6), 0, 0);
+        haCopyNote.setVisibility(View.GONE);
+        haCopyNote.setOnClickListener(v -> undoCopyToSameModel());
+        haBody.addView(haCopyNote);
 
         filling = true;
         haSwitch.setChecked(HaBridge.isDeviceSwitchOn(dev));
@@ -697,18 +729,160 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (haBody != null) haBody.setVisibility(haOn ? View.VISIBLE : View.GONE);
 
         if (haOn) prefetchHaEntities();
+        String haRaw = HaBridge.haMapOf(dev);
+        int haCount = 0;
+        int readOnly = 0;
+        int badCount = 0;
+        if (!haRaw.trim().isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(haRaw);
+                haCount = arr.length();
+                // v538：摘要以前只报条数，结构有问题也照样「已配置 N 条」，看着像都能用
+                for (int i = 0; i < haCount; i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if ("false".equalsIgnoreCase(o.optString("read", "true").trim())) readOnly++;
+                }
+                badCount = HaRuleProbe.issues(arr).size();
+            } catch (Throwable ignored) { }
+        }
         if (haMapSummary != null) {
-            String raw = HaBridge.haMapOf(dev);
-            int n = 0;
-            if (!raw.trim().isEmpty()) {
-                try { n = new JSONArray(raw).length(); } catch (Throwable ignored) { }
-            }
-            if (n == 0) {
+            if (haCount == 0) {
                 haMapSummary.setText("还没有映射：点下面按钮填 haMap（Home Assistant 实体和属性的对应表）。");
+                haMapSummary.setTextColor(Ui.muted(this));
             } else {
-                haMapSummary.setText("已配置 " + n + " 条映射；打开开关并保存后生效。");
+                StringBuilder sb = new StringBuilder("已配置 ").append(haCount).append(" 条映射");
+                if (readOnly > 0) sb.append("（").append(readOnly).append(" 条不回读）");
+                if (badCount > 0) {
+                    sb.append("，其中 ").append(badCount).append(" 处结构有问题、运行时不生效");
+                }
+                sb.append("；打开开关并保存后生效。");
+                haMapSummary.setText(sb);
+                haMapSummary.setTextColor(badCount > 0 ? Ui.warn(this) : Ui.muted(this));
             }
         }
+        syncCopyButton(curCfg, haCount);
+    }
+
+    /** v534：只在「已有映射 + 存在同型号的其它设备」时露出批量复制入口。*/
+    private void syncCopyButton(SimConfig cfgNow, int entries) {
+        if (haCopyButton == null) return;
+        List<SimDevice> others = cfgNow == null ? new ArrayList<>()
+                : HaMapCopy.sameModelOthers(cfgNow.devices, dev.did, dev.model);
+        boolean show = entries > 0 && !others.isEmpty();
+        haCopyButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) haCopyButton.setText(HaMapCopy.buttonLabel(others.size()));
+    }
+
+    /** v534：勾选同型号的其它设备，确认后整份覆盖。*/
+    private void showCopyToSameModel() {
+        SimConfig cfgNow = UiBackend.config();
+        String raw = HaBridge.haMapOf(dev);
+        int n = 0;
+        try { n = new JSONArray(raw).length(); } catch (Throwable ignored) { }
+        final List<SimDevice> others = HaMapCopy.sameModelOthers(
+                cfgNow == null ? null : cfgNow.devices, dev.did, dev.model);
+        if (n == 0 || others.isEmpty()) {
+            toast("这台还没有映射，或没有同型号的其它设备");
+            return;
+        }
+
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(18), dp(4), dp(18), dp(4));
+        final List<android.widget.CheckBox> boxes = new ArrayList<>();
+        for (SimDevice d : others) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(HaMapCopy.rowLabel(d.name, d.did));
+            Ui.textSize(cb, 14f);
+            cb.setTextColor(Ui.ink(this));
+            cb.setChecked(true);
+            cb.setPadding(0, dp(6), 0, dp(6));
+            wrap.addView(cb);
+            boxes.add(cb);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(wrap);
+
+        Map<String, List<String>> owners = HaEntityOwners.index(
+                cfgNow == null ? null : cfgNow.devices, dev.did);
+        String sharedHint = HaEntityOwners.hint(owners, HaEntityOwners.shared(raw, owners));
+        String msg = HaMapCopy.confirmMessage(n, others.size())
+                + (sharedHint.isEmpty() ? "" : "\n\n" + sharedHint);
+
+        new AlertDialog.Builder(this)
+                .setTitle("覆盖同型号设备")
+                .setMessage(msg)
+                .setView(sv)
+                .setPositiveButton("覆盖", (d, w) -> {
+                    List<SimDevice> picked = new ArrayList<>();
+                    for (int i = 0; i < boxes.size(); i++) {
+                        if (boxes.get(i).isChecked()) picked.add(others.get(i));
+                    }
+                    applyCopyToSameModel(picked);
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    /** v534：写入 + 立即落盘（页面里未保存的文本框不受影响，只有映射会写出去）。*/
+    private void applyCopyToSameModel(List<SimDevice> targets) {
+        if (targets == null || targets.isEmpty()) {
+            toast("没有勾选设备");
+            return;
+        }
+        String json = HaBridge.haMapOf(dev).trim();
+        if (json.isEmpty()) {
+            toast("当前设备没有可复制的映射");
+            return;
+        }
+        haCopyUndo.clear();
+        for (SimDevice t : targets) {
+            haCopyUndo.put(t.did, HaBridge.haMapOf(t));
+            HaBridge.setHaMap(t, json);
+        }
+        SimConfig cfgNow = UiBackend.config();
+        boolean saved = cfgNow != null && UiBackend.save(this, cfgNow);
+        refreshMappingSections();
+        if (haCopyNote != null) {
+            haCopyNote.setText(HaMapCopy.appliedNote(targets.size()));
+            haCopyNote.setVisibility(View.VISIBLE);
+        }
+        toast(saved ? "已覆盖 " + targets.size() + " 台并保存"
+                : "已覆盖 " + targets.size() + " 台，保存失败");
+    }
+
+    /** v534：撤销上一次批量覆盖（只保留一次，快照用完即清）。*/
+    private void undoCopyToSameModel() {
+        if (haCopyUndo.isEmpty()) return;
+        SimConfig cfgNow = UiBackend.config();
+        if (cfgNow == null) return;
+        int n = 0;
+        for (Map.Entry<String, String> e : haCopyUndo.entrySet()) {
+            for (SimDevice d : cfgNow.devices) {
+                if (d != null && e.getKey().equals(d.did)) {
+                    HaBridge.setHaMap(d, e.getValue());
+                    n++;
+                    break;
+                }
+            }
+        }
+        haCopyUndo.clear();
+        UiBackend.save(this, cfgNow);
+        if (haCopyNote != null) haCopyNote.setVisibility(View.GONE);
+        refreshMappingSections();
+        toast("已撤销 " + n + " 台");
+    }
+
+    /** v535：算「当前 haMap 里哪些实体已被别的设备映射」，写进提醒行；没有就隐藏。*/
+    private void refreshOwnerHint(TextView out, String haMapRaw) {
+        if (out == null) return;
+        SimConfig cfgNow = UiBackend.config();
+        Map<String, List<String>> idx = HaEntityOwners.index(
+                cfgNow == null ? null : cfgNow.devices, dev.did);
+        String text = HaEntityOwners.hint(idx, HaEntityOwners.shared(haMapRaw, idx));
+        out.setText(text);
+        out.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /**
@@ -729,10 +903,23 @@ public class DeviceEditActivity extends AppCompatActivity {
         wrap.setFocusable(true);
         wrap.setFocusableInTouchMode(true);
 
+        // v535：一个实体允许多台设备映射（房间温湿度这类天然共享），但第 2 台打开这里时
+        // 要能看见「已经被谁用过」，否则两台假设备一起动会被当成设备联动
+        TextView ownerHint = new TextView(this);
+        Ui.textSize(ownerHint, 12f);
+        ownerHint.setTextColor(Ui.warn(this));
+        ownerHint.setPadding(dp(4), dp(6), dp(4), dp(2));
+        wrap.addView(ownerHint);
+        refreshOwnerHint(ownerHint, HaBridge.haMapOf(dev));
+
         wrap.addView(helpCard("haMap 是 JSON 数组，每项一条映射。常用字段："
                 + "prop（米家属性 siid:piid）、entity（HA 实体 id）、attr（读哪个属性，默认 state）、"
                 + "on / off（开关服务）、numService / numAttr（数值下发）、"
-                + "actionService / actionPayload（动作）。"), new LinearLayout.LayoutParams(
+                + "actionService / actionPayload（动作）。"
+                // v537：补上两个「自动映射生成、手工编辑最看不懂」的字段
+                + "\n高级字段：caseMap（枚举档位映射，米家一个值对多个 HA 实体，"
+                + "写成 [{值, entity, on/off}]；自动识别生成的规则里就是它）、"
+                + "read（默认 true；写 \"false\" 表示 HA 侧变化不再回写到米家面板，米家下发照旧）。"), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // v433：实体优先的反向映射 —— 先选 HA 实体，再按 MIoT-Spec-V2 把它的
@@ -759,15 +946,22 @@ public class DeviceEditActivity extends AppCompatActivity {
         editLp.bottomMargin = dp(10);
         wrap.addView(edit, editLp);
 
+        // v536：v533 的「校验这条」只能逐条点，二十条要点二十次；这里一次查完（只读）。
+        Button probeAll = pillButton("校验全部规则（一次查完，只读）");
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        allLp.bottomMargin = dp(10);
+        wrap.addView(probeAll, allLp);
+
         TextView label = new TextView(this);
         label.setText("映射内容（可直接编辑）");
-        label.setTextSize(11f);
-        label.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(label, 11f);
+        label.setTextColor(Ui.muted(this));
         label.setPadding(dp(4), 0, 0, dp(4));
         wrap.addView(label);
 
-        final EditText field = new EditText(this);
-        field.setTextSize(11.5f);
+        final EditText field = new UiInput(this);
+        Ui.textSize(field, 11.5f);
         field.setTypeface(android.graphics.Typeface.MONOSPACE);
         field.setMinLines(6);
         field.setMaxLines(12);   // 再长就在框内滚动，弹窗本身不跟着长到屏幕外
@@ -776,8 +970,8 @@ public class DeviceEditActivity extends AppCompatActivity {
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         field.setBackgroundResource(R.drawable.bg_glass_input);
         field.setPadding(dp(12), dp(10), dp(12), dp(10));
-        field.setTextColor(getColor(R.color.ink));
-        field.setHintTextColor(getColor(R.color.ink_muted));
+        field.setTextColor(Ui.ink(this));
+        field.setHintTextColor(Ui.muted(this));
         field.setText(HaBridge.haMapOf(dev));
         field.setHint("[{\"prop\":\"2:1\",\"entity\":\"light.xxx\"}]");
         wrap.addView(field, new LinearLayout.LayoutParams(
@@ -786,6 +980,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         pick.setOnClickListener(v -> startEntityPicker(field));
         auto.setOnClickListener(v -> startAutoMap(field));
         edit.setOnClickListener(v -> startEditCurrentMap(field));
+        final Button probeAllBtn = probeAll;
+        probeAll.setOnClickListener(v -> probeAllRules(field, probeAllBtn));
 
         ScrollView sv = new ScrollView(this);
         sv.addView(wrap);
@@ -795,7 +991,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 .setView(sv)
                 .setPositiveButton("保存", null)     // 点下去先别关，校验通过才算数
                 .setNeutralButton("清空映射", null)
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .create();
         haMapDialog = dlg;
         haMapAfterWrite = () -> {
@@ -815,18 +1011,27 @@ public class DeviceEditActivity extends AppCompatActivity {
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 String text = field.getText().toString().trim();
                 if (!text.isEmpty()) {
+                    JSONArray arr;
                     try {
-                        new JSONArray(text);
+                        arr = new JSONArray(text);
                     } catch (Throwable t) {
                         toast("haMap 不是合法的 JSON 数组，先别保存");
                         return;      // 不关弹窗，就地改
                     }
+                    // v536：结构问题（缺 entity/prop、prop 重复）本地就能看出来，
+                    // 以前直接放行，运行期静默跳过 → 面板动、HA 不动。
+                    java.util.List<String> issues = HaRuleProbe.issues(arr);
+                    if (!issues.isEmpty()) {
+                        StringBuilder sb = new StringBuilder("这些条目运行起来不会生效：\n");
+                        int n = Math.min(issues.size(), 6);
+                        for (int i = 0; i < n; i++) sb.append("· ").append(issues.get(i)).append('\n');
+                        if (issues.size() > n) sb.append("· 还有 ").append(issues.size() - n).append(" 处");
+                        Ui.confirm(this, "映射结构有问题", sb.toString().trim(), "仍要保存",
+                                () -> applyHaMap(text, dlg));
+                        return;
+                    }
                 }
-                HaBridge.setHaMap(dev, text);
-                refreshMappingSections();
-                toast(text.isEmpty() ? "已清空 HA 映射（保存页面后生效）"
-                        : "HA 映射已写入（保存页面后生效）");
-                dlg.dismiss();
+                applyHaMap(text, dlg);
             });
             dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
                 HaBridge.setHaMap(dev, "");
@@ -835,6 +1040,88 @@ public class DeviceEditActivity extends AppCompatActivity {
             });
         });
         dlg.show();
+    }
+
+    /** v536：把弹窗里那份文本落盘 + 关窗（保存与「结构有问题仍要保存」共用）。*/
+    private void applyHaMap(String text, AlertDialog dlg) {
+        HaBridge.setHaMap(dev, text);
+        refreshMappingSections();
+        toast(text.isEmpty() ? "已清空 HA 映射（保存页面后生效）"
+                : "HA 映射已写入（保存页面后生效）");
+        if (dlg != null && dlg.isShowing()) dlg.dismiss();
+    }
+
+    /**
+     * v536：一次校验整份 haMap —— 走 {@link HaBridge#probeAll}，只拉一次实体清单、
+     * 一次服务清单，再逐条本地比对，网络请求数与规则条数无关。只读，不会把灯打开。
+     */
+    private void probeAllRules(EditText field, Button btn) {
+        String text = field.getText().toString().trim();
+        if (text.isEmpty()) {
+            toast("还没有配映射，先选实体或整机自动识别");
+            return;
+        }
+        JSONArray arr;
+        try {
+            arr = new JSONArray(text);
+        } catch (Throwable t) {
+            toast("haMap 不是合法的 JSON 数组，先改对格式再校验");
+            return;
+        }
+        java.util.List<String> issues = HaRuleProbe.issues(arr);
+        SimConfig cfg = UiBackend.config();
+        String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
+        if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
+            toast("先在 底部「更多」tab → HA 连接设置 里填好地址、令牌与桥接开关");
+            return;
+        }
+        java.util.ArrayList<HaRuleProbe.Plan> plans = new java.util.ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) plans.add(HaRuleProbe.of(arr.optJSONObject(i)));
+        final int total = plans.size();
+        btn.setEnabled(false);
+        btn.setText("校验中…（共 " + total + " 条）");
+        MAP_POOL.execute(() -> {
+            java.util.List<String> lines = HaBridge.probeAll(url, token, plans);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                btn.setEnabled(true);
+                btn.setText("校验全部规则（一次查完，只读）");
+                showProbeAllResult(lines, total, issues);
+            });
+        });
+    }
+
+    /** v536：批量校验的结果汇总 —— 通过几条 / 要改几条，再逐条列出问题。*/
+    private void showProbeAllResult(java.util.List<String> lines, int total,
+                                    java.util.List<String> issues) {
+        StringBuilder sb = new StringBuilder();
+        if (issues != null && !issues.isEmpty()) {
+            sb.append("结构问题 ").append(issues.size()).append(" 处（不联网也能看出）：\n");
+            int n = Math.min(issues.size(), 6);
+            for (int i = 0; i < n; i++) sb.append("· ").append(issues.get(i)).append('\n');
+            if (issues.size() > n) sb.append("· 还有 ").append(issues.size() - n).append(" 处");
+            sb.append('\n');
+        }
+        boolean netError = lines.size() == 1 && !lines.get(0).startsWith("第 ");
+        if (netError) {
+            sb.append(lines.get(0));
+        } else {
+            int ok = 0, bad = 0;
+            for (String l : lines) {
+                if (l.contains("✗")) bad++;
+                else if (l.contains("✓")) ok++;
+            }
+            sb.append("共 ").append(total).append(" 条：").append(ok).append(" 条通过");
+            if (bad > 0) sb.append("，").append(bad).append(" 条要改");
+            sb.append("（只读校验，没下发任何命令）\n\n");
+            for (String l : lines) sb.append(l).append('\n');
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("校验结果（全部 " + total + " 条）")
+                .setMessage(sb.toString().trim())
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     /* ---------- HA 实体选择器：实体 → 米家属性反向映射 ---------- */
@@ -859,7 +1146,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
-            toast("先在 底部「更多」tab → HA 连接设置 里填好地址、令牌，并打开 HA 桥接");
+            toast("先去「更多 → HA 连接设置」填地址、令牌并打开桥接");
             return;
         }
         Toasts.show(this, "正在读取 HA 实体并自动匹配…");
@@ -970,7 +1257,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                         .setMessage(error + "\n\n编辑现有映射要先读回实体清单，"
                                 + "连不上就展不开档位候选。")
                         .setPositiveButton("重试", (d, w) -> fetchHaEntitiesForEdit(field, spec, url, token, false))
-                        .setNegativeButton("取消", null)
+                        .setNegativeButton(Ui.cancelText(this), null)
                         .show();
                 return;
             }
@@ -990,7 +1277,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             head.append("　（").append(plan.notes.get(0)).append("）");
         }
         head.append("\n改完点「写入 haMap」，只覆盖这些同名属性，其它条目原样保留");
-        showProposalList(field, spec, plan.items, head.toString(), all, "编辑当前配置");
+        showProposalList(field, plan.items, head.toString(), all, "编辑当前配置");
     }
 
     private void startEntityPicker(final EditText field) {
@@ -1038,7 +1325,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 toast("HA 已经连上，但里面没有任何实体");
                 return;
             }
-            showEntityPicker(field, spec, list, url, token);
+            showEntityPicker(field, spec, list);
         });
     }
 
@@ -1053,18 +1340,41 @@ public class DeviceEditActivity extends AppCompatActivity {
                         + "· 长期访问令牌是否被删除或过期\n"
                         + "· HA 服务本身是否在运行")
                 .setPositiveButton("重试", (d, w) -> fetchHaEntities(field, spec, url, token, false))
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
     /** ② 选 HA 实体：分组胶囊 + 搜索 + 可选辅助实体；控件一律走模块的玻璃皮肤。 */
+    /**
+     * v532：拆成三步 —— 排序预分桶、搭弹窗视图、接事件。原来 239 行一口气写完，
+     * 改一处事件要在两百行里找变量，也说不清哪些状态是给谁用的。
+     *
+     * <p>实体一多（2000+），三处开销最贵：排序里反复拼字符串、每次键入全表重算搜索串、
+     * 切分组时全表扫。这里分别用「最近列表缓存」「防抖」「预分桶」压掉。
+     */
     private void showEntityPicker(final EditText field, final MiotSpec spec,
-                                  final List<HaEntity> all, final String url, final String token) {
-        // 实体一多（2000+），三处开销最贵：排序里反复拼字符串、每次键入全表重算搜索串、
-        // 切分组时全表扫。这里分别用「缓存」「防抖」「预分桶」压掉。
+                                  final List<HaEntity> all) {
         final Map<String, Integer> recentIdx = recentIndex();
-        final List<HaEntity> sorted = new ArrayList<HaEntity>(all);
-        java.util.Collections.sort(sorted, (a, b) -> {
+        final EntityIndex idx = indexEntities(all, recentIdx);
+        final PickerKit kit = buildPicker(spec, idx);
+        SimConfig cfgNow = UiBackend.config();
+        kit.ad.owners = HaEntityOwners.index(cfgNow == null ? null : cfgNow.devices, dev.did);
+        kit.recentIdx = recentIdx;
+        wirePicker(kit, field, spec, all);
+        kit.dlg.show();
+    }
+
+    /** 实体清单的排序列 + 预分桶 + 可用条数。排序：最近用过的置顶、掉线沉底，再按分组/名称。*/
+    private static final class EntityIndex {
+        final List<HaEntity> sorted = new ArrayList<HaEntity>();
+        final Map<String, List<HaEntity>> byGroup = new java.util.HashMap<String, List<HaEntity>>();
+        int usable;
+    }
+
+    private EntityIndex indexEntities(List<HaEntity> all, Map<String, Integer> recentIdx) {
+        EntityIndex idx = new EntityIndex();
+        idx.sorted.addAll(all);
+        java.util.Collections.sort(idx.sorted, (a, b) -> {
             int ra = rankOf(recentIdx, a.id);
             int rb = rankOf(recentIdx, b.id);
             if (ra != rb) return ra - rb;            // 最近用过的置顶
@@ -1074,62 +1384,90 @@ public class DeviceEditActivity extends AppCompatActivity {
             int g = a.groupKey().compareTo(b.groupKey());
             return g != 0 ? g : a.displayName().compareToIgnoreCase(b.displayName());
         });
-        final Map<String, List<HaEntity>> byGroup = new java.util.HashMap<String, List<HaEntity>>();
-        int usable = 0;
-        for (HaEntity e : sorted) {
-            if (!e.hiddenByDefault()) usable++;
+        for (HaEntity e : idx.sorted) {
+            if (!e.hiddenByDefault()) idx.usable++;
             String k = e.groupKey();
-            List<HaEntity> bucket = byGroup.get(k);
+            List<HaEntity> bucket = idx.byGroup.get(k);
             if (bucket == null) {
                 bucket = new ArrayList<HaEntity>();
-                byGroup.put(k, bucket);
+                idx.byGroup.put(k, bucket);
             }
             bucket.add(e);
         }
-        final int usableCount = usable;
-        final List<HaEntity> shown = new ArrayList<HaEntity>();
+        return idx;
+    }
 
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(16), dp(8), dp(16), dp(2));
+    /** 弹窗的视图与共享状态：搭视图、接事件两边都要用，集中放一处，免得靠十几个局部变量传。*/
+    private static final class PickerKit {
+        LinearLayout wrap;
+        EditText search;
+        String[] groups;
+        int[] selGroup;
+        boolean[] aux;
+        List<TextView> chips;
+        Runnable[] refillRef;
+        EntityRowAdapter ad;
+        android.widget.ListView lv;
+        LinearLayout batchBar;
+        TextView batchText;
+        TextView batchClear;
+        TextView batchGo;
+        Runnable batchUpd;
+        TextView count;
+        AlertDialog dlg;
+        final List<HaEntity> shown = new ArrayList<HaEntity>();
+        EntityIndex idx;
+        Map<String, Integer> recentIdx;
+        java.util.Set<String> recDomains;
+        int usableCount;
+    }
+
+    /** 搭出弹窗的全部视图（搜索框、分组胶囊、列表、批量操作条、计数、弹窗壳），不接事件。*/
+    private PickerKit buildPicker(MiotSpec spec, EntityIndex idx) {
+        final PickerKit k = new PickerKit();
+        k.idx = idx;
+        k.usableCount = idx.usable;
+        k.wrap = new LinearLayout(this);
+        k.wrap.setOrientation(LinearLayout.VERTICAL);
+        k.wrap.setPadding(dp(16), dp(8), dp(16), dp(2));
 
         // 搜索框：和编辑页每个输入格用同一张玻璃胶囊底，不再是系统带下划线的方框
-        final EditText search = new EditText(this);
-        search.setSingleLine(true);
-        search.setTextSize(13f);
-        search.setTextColor(getColor(R.color.ink));
-        search.setHintTextColor(getColor(R.color.ink_muted));
-        search.setHint("搜名称或 entity_id，例如 客厅 / light.");
-        search.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        search.setPadding(dp(14), dp(8), dp(14), dp(8));
-        wrap.addView(search, new LinearLayout.LayoutParams(
+        k.search = new UiInput(this);
+        k.search.setSingleLine(true);
+        Ui.textSize(k.search, 13f);
+        k.search.setTextColor(Ui.ink(this));
+        k.search.setHintTextColor(Ui.muted(this));
+        k.search.setHint("搜名称或 entity_id，例如 客厅 / light.");
+        k.search.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        k.search.setPadding(dp(14), dp(8), dp(14), dp(8));
+        k.wrap.addView(k.search, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         // 分组：横向可滑的胶囊条。原来是系统 Spinner，展开是一大片湖蓝方块，
         // 压在浅色玻璃弹窗上像块补丁；胶囊条跟首页筛选、语音页同一套皮肤。
         // 「推荐」排第一并默认选中：从 spec 反推这台米家设备能用上的 domain，
         // 2000+ 条先压成几十条，找不到再切到「全部」。
-        final java.util.Set<String> recDomains = HaAutoMapper.candidateDomains(spec);
-        final String[] groups = {"推荐", "全部", "最近", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
-        final int[] selGroup = {0};
-        final boolean[] aux = {false};
-        final List<TextView> chips = new ArrayList<TextView>();
-        final Runnable[] refillRef = new Runnable[1];
+        k.recDomains = HaAutoMapper.candidateDomains(spec);
+        k.groups = new String[]{"推荐", "全部", "最近", "灯", "空调", "开关插座", "风扇", "窗帘", "传感器", "媒体", "其他"};
+        k.selGroup = new int[]{0};
+        k.aux = new boolean[]{false};
+        k.chips = new ArrayList<TextView>();
+        k.refillRef = new Runnable[1];
 
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < groups.length; i++) {
-            final int idx = i;
-            TextView c = chipView(groups[i]);
+        for (int i = 0; i < k.groups.length; i++) {
+            final int pos = i;
+            TextView c = chipView(k.groups[i]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
             lp.rightMargin = dp(6);
             strip.addView(c, lp);
-            chips.add(c);
+            k.chips.add(c);
             c.setOnClickListener(v -> {
-                selGroup[0] = idx;
-                syncChips(chips, selGroup[0]);
-                if (refillRef[0] != null) refillRef[0].run();
+                k.selGroup[0] = pos;
+                syncChips(k.chips, k.selGroup[0]);
+                if (k.refillRef[0] != null) k.refillRef[0].run();
             });
         }
         // 辅助实体是「开关」不是单选，所以单独一颗、不参与 syncChips（可以让它和分组同时亮）
@@ -1139,11 +1477,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         auxLp.rightMargin = dp(6);
         strip.addView(auxChip, auxLp);
         auxChip.setOnClickListener(v -> {
-            aux[0] = !aux[0];
-            styleChip(auxChip, aux[0]);
-            if (refillRef[0] != null) refillRef[0].run();
+            k.aux[0] = !k.aux[0];
+            styleChip(auxChip, k.aux[0]);
+            if (k.refillRef[0] != null) k.refillRef[0].run();
         });
-        syncChips(chips, selGroup[0]);
+        syncChips(k.chips, k.selGroup[0]);
 
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -1151,33 +1489,32 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
         hsLp.topMargin = dp(8);
-        wrap.addView(hs, hsLp);
+        k.wrap.addView(hs, hsLp);
 
-
-        final EntityRowAdapter ad = new EntityRowAdapter();
-        android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setAdapter(ad);
-        lv.setDivider(null);
-        lv.setDividerHeight(0);
-        lv.setBackgroundResource(R.drawable.bg_glass_input);
-        lv.setClipToPadding(false);
-        lv.setPadding(dp(4), dp(4), dp(4), dp(4));
+        k.ad = new EntityRowAdapter();
+        k.lv = new android.widget.ListView(this);
+        k.lv.setAdapter(k.ad);
+        k.lv.setDivider(null);
+        k.lv.setDividerHeight(0);
+        k.lv.setBackgroundResource(R.drawable.bg_glass_input);
+        k.lv.setClipToPadding(false);
+        k.lv.setPadding(dp(4), dp(4), dp(4), dp(4));
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
         lvLp.topMargin = dp(6);
-        wrap.addView(lv, lvLp);
+        k.wrap.addView(k.lv, lvLp);
 
         // 多选批量映射：长按勾一条进入多选态，底部出操作条；一次把多个实体写成一份 haMap
-        final LinearLayout batchBar = new LinearLayout(this);
-        batchBar.setOrientation(LinearLayout.HORIZONTAL);
-        batchBar.setGravity(Gravity.CENTER_VERTICAL);
-        batchBar.setVisibility(View.GONE);
-        final TextView batchText = new TextView(this);
-        batchText.setTextSize(12f);
-        batchText.setTextColor(getColor(R.color.ink));
-        batchText.setLayoutParams(new LinearLayout.LayoutParams(0,
+        k.batchBar = new LinearLayout(this);
+        k.batchBar.setOrientation(LinearLayout.HORIZONTAL);
+        k.batchBar.setGravity(Gravity.CENTER_VERTICAL);
+        k.batchBar.setVisibility(View.GONE);
+        k.batchText = new TextView(this);
+        Ui.textSize(k.batchText, 12f);
+        k.batchText.setTextColor(Ui.ink(this));
+        k.batchText.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        batchBar.addView(batchText);
+        k.batchBar.addView(k.batchText);
         // v449：取消多选 / 批量映射不是两颗各自为政的按钮，而是一颗胶囊里的左右两段 ——
         // 外层描边把两段框成整体，左段透明走水波、右段绿色实心，等宽等高、中间不留缝。
         // 这样「退出多选」和「执行批量」在视觉上是同一个控件上的两个分区，逻辑相近但不是同一个动作。
@@ -1187,72 +1524,77 @@ public class DeviceEditActivity extends AppCompatActivity {
         batchAction.setBackgroundResource(R.drawable.bg_seg_group);
         batchAction.setElevation(dp(2));
         batchAction.setPadding(dp(2), dp(2), dp(2), dp(2));
-        TextView batchClear = new TextView(this);
-        batchClear.setText("取消多选");
-        batchClear.setTextSize(12f);
-        batchClear.setTextColor(getColor(R.color.ink_muted));
-        batchClear.setGravity(Gravity.CENTER);
-        batchClear.setBackgroundResource(R.drawable.bg_pill_ripple);
+        k.batchClear = new TextView(this);
+        k.batchClear.setText("取消多选");
+        Ui.textSize(k.batchClear, 12f);
+        k.batchClear.setTextColor(Ui.muted(this));
+        k.batchClear.setGravity(Gravity.CENTER);
+        k.batchClear.setBackgroundResource(R.drawable.bg_pill_ripple);
         LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
-        batchAction.addView(batchClear, clearLp);
-        TextView batchGo = new TextView(this);
-        batchGo.setText("批量映射");
-        batchGo.setTextSize(12f);
-        batchGo.setTextColor(0xFFFFFFFF);
-        batchGo.setGravity(Gravity.CENTER);
-        batchGo.setBackgroundResource(R.drawable.bg_seg_action);
+        batchAction.addView(k.batchClear, clearLp);
+        k.batchGo = new TextView(this);
+        k.batchGo.setText("批量映射");
+        Ui.textSize(k.batchGo, 12f);
+        k.batchGo.setTextColor(0xFFFFFFFF);
+        k.batchGo.setGravity(Gravity.CENTER);
+        k.batchGo.setBackgroundResource(R.drawable.bg_seg_action);
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, dp(30), 1f);
-        batchAction.addView(batchGo, goLp);
+        batchAction.addView(k.batchGo, goLp);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
                 dp(196), ViewGroup.LayoutParams.WRAP_CONTENT);
         actLp.leftMargin = dp(6);
-        batchBar.addView(batchAction, actLp);
+        k.batchBar.addView(batchAction, actLp);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.topMargin = dp(2);
-        wrap.addView(batchBar, barLp);
+        k.wrap.addView(k.batchBar, barLp);
 
-        final Runnable batchUpd = () -> {
-            int n = ad.selected.size();
-            batchBar.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
-            if (n > 0) batchText.setText("已选 " + n + " 条");
+        k.batchUpd = () -> {
+            int n = k.ad.selected.size();
+            k.batchBar.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
+            if (n > 0) k.batchText.setText("已选 " + n + " 条");
         };
-        batchClear.setOnClickListener(v -> {
-            ad.selected.clear();
-            ad.notifyDataSetChanged();
-            batchUpd.run();
+        k.batchClear.setOnClickListener(v -> {
+            k.ad.selected.clear();
+            k.ad.notifyDataSetChanged();
+            k.batchUpd.run();
         });
 
-        final TextView count = new TextView(this);
-        count.setTextSize(11f);
-        count.setTextColor(getColor(R.color.ink_muted));
-        count.setPadding(dp(4), dp(6), 0, 0);
-        wrap.addView(count);
+        k.count = new TextView(this);
+        Ui.textSize(k.count, 11f);
+        k.count.setTextColor(Ui.muted(DeviceEditActivity.this));
+        k.count.setPadding(dp(4), dp(6), 0, 0);
+        k.wrap.addView(k.count);
 
-        final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("② 选 HA 实体（共 " + sorted.size() + " 条）")
-                .setView(wrap)
-                .setNegativeButton("取消", null)
+        k.dlg = new AlertDialog.Builder(this)
+                .setTitle("② 选 HA 实体（共 " + idx.sorted.size() + " 条）")
+                .setView(k.wrap)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .create();
+        return k;
+    }
 
+    /** 接事件：搜索防抖、分组重填、单击进属性映射、长按多选、批量映射、软键盘收起。*/
+    private void wirePicker(final PickerKit k, final EditText field, final MiotSpec spec,
+                            final List<HaEntity> all) {
         final Runnable refill = new Runnable() {
             @Override
             public void run() {
-                String q = search.getText().toString().trim();
-                fillEntityList(ad, shown, sorted, byGroup, recentIdx, recDomains,
-                        q, groups[Math.max(0, selGroup[0])], aux[0]);
-                String more = shown.size() >= usableCount ? "" : "（已按分组/搜索收窄）";
-                count.setText("当前 " + shown.size() + " 条 / 可选 " + usableCount + " 条" + more
+                String q = k.search.getText().toString().trim();
+                fillEntityList(k.ad, k.shown, k.idx.sorted, k.idx.byGroup, k.recentIdx,
+                        k.recDomains, q, k.groups[Math.max(0, k.selGroup[0])], k.aux[0]);
+                String more = k.shown.size() >= k.usableCount ? "" : "（已按分组/搜索收窄）";
+                k.count.setText("当前 " + k.shown.size() + " 条 / 可选 " + k.usableCount + " 条" + more
                         + "；点一条进入属性映射确认");
-                batchUpd.run();
+                k.batchUpd.run();
             }
         };
-        refillRef[0] = refill;
+        k.refillRef[0] = refill;
         refill.run();
 
         // 2000+ 实体时每敲一个字就全表过滤一次会卡输入框；停手 180ms 再算
         final Handler debounce = new Handler(Looper.getMainLooper());
-        search.addTextChangedListener(new TextWatcher() {
+        k.search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s1, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s1, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable e) {
@@ -1260,42 +1602,40 @@ public class DeviceEditActivity extends AppCompatActivity {
                 debounce.postDelayed(refill, 180);
             }
         });
-        lv.setOnItemClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= shown.size()) return;
-            HaEntity hit = shown.get(position);
-            if (!ad.selected.isEmpty()) {         // 已在多选态：单击即勾选
-                togglePick(ad, hit, batchUpd);
+        k.lv.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= k.shown.size()) return;
+            HaEntity hit = k.shown.get(position);
+            if (!k.ad.selected.isEmpty()) {         // 已在多选态：单击即勾选
+                togglePick(k.ad, hit, k.batchUpd);
                 return;
             }
             rememberRecent(hit.id);
             showProposalDialog(field, spec, hit, all);
-            dlg.dismiss();
+            k.dlg.dismiss();
         });
-        lv.setOnItemLongClickListener((parent, view, position, id) -> {
-            if (position < 0 || position >= shown.size()) return true;
-            togglePick(ad, shown.get(position), batchUpd);
+        k.lv.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= k.shown.size()) return true;
+            togglePick(k.ad, k.shown.get(position), k.batchUpd);
             return true;
         });
-        batchGo.setOnClickListener(v -> {
+        k.batchGo.setOnClickListener(v -> {
             List<HaEntity> picked = new ArrayList<HaEntity>();
-            for (HaEntity e : shown) {
-                if (ad.selected.contains(e.id)) picked.add(e);
+            for (HaEntity e : k.shown) {
+                if (k.ad.selected.contains(e.id)) picked.add(e);
             }
             if (picked.isEmpty()) {
                 toast("先长按勾选要映射的实体");
                 return;
             }
-            applyBatchMap(field, spec, picked, dlg);
+            applyBatchMap(field, spec, picked, k.dlg);
         });
-        dlg.setOnShowListener(x -> {
-            if (dlg.getWindow() != null) {
-                dlg.getWindow().setSoftInputMode(
+        k.dlg.setOnShowListener(x -> {
+            if (k.dlg.getWindow() != null) {
+                k.dlg.getWindow().setSoftInputMode(
                         android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             }
         });
-        dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
-
-        dlg.show();
+        k.dlg.setOnDismissListener(x -> debounce.removeCallbacksAndMessages(null));
     }
 
     /**
@@ -1473,14 +1813,14 @@ public class DeviceEditActivity extends AppCompatActivity {
                     .show();
             return;
         }
-        showProposalList(field, spec, proposals, head, allEntities, "③ 确认映射");
+        showProposalList(field, proposals, head, allEntities, "③ 确认映射");
     }
 
     /**
      * v515：确认弹窗的统一入口 —— 自动识别的候选、批量勾选后的单条、以及
      * 「编辑当前配置」按现有 haMap 还原出的条目，都走这套界面。
      */
-    private void showProposalList(final EditText field, final MiotSpec spec,
+    private void showProposalList(final EditText field,
                                   final List<HaAutoMapper.Proposal> proposals, final String head,
                                   final List<HaEntity> allEntities, final String titleBase) {
         int needChoice = 0;
@@ -1495,33 +1835,52 @@ public class DeviceEditActivity extends AppCompatActivity {
         wrap.setPadding(dp(16), dp(6), dp(16), dp(4));
         TextView headView = new TextView(this);
         headView.setText(head);
-        headView.setTextSize(12f);
-        headView.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(headView, 12f);
+        headView.setTextColor(Ui.muted(this));
         headView.setPadding(0, 0, 0, dp(6));
         wrap.addView(headView);
 
         TextView summary = new TextView(this);
         summary.setText("共 " + proposals.size() + " 条：已匹配 " + (proposals.size() - needChoice - unsupported)
                 + " · 待确认 " + needChoice + " · 无法映射 " + unsupported);
-        summary.setTextSize(12f);
-        summary.setTextColor(getColor(R.color.ink));
+        Ui.textSize(summary, 12f);
+        summary.setTextColor(Ui.ink(this));
         summary.setPadding(0, 0, 0, dp(6));
         wrap.addView(summary);
 
+        final ProposalRows rows = new ProposalRows();
+        buildProposalRows(wrap, proposals, allEntities, rows);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(wrap);
+
+        new AlertDialog.Builder(this)
+                .setTitle(titleBase + (needChoice > 0
+                        ? "（" + needChoice + " 条待确认）"
+                        : "（" + proposals.size() + " 条）"))
+                .setView(sv)
+                .setPositiveButton("写入 haMap", (d, w) -> applyProposals(field, rows))
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    /** 映射清单弹窗里的「行状态」：勾选框、档位下拉、换算输入框三张表按位置对齐，写回时一起读。*/
+    private static final class ProposalRows {
         final List<android.widget.CheckBox> boxes = new ArrayList<android.widget.CheckBox>();
         final List<HaAutoMapper.Proposal> boxed = new ArrayList<HaAutoMapper.Proposal>();
         final java.util.Map<HaAutoMapper.Proposal, List<android.widget.Spinner>> slotSpinners =
                 new java.util.HashMap<HaAutoMapper.Proposal, List<android.widget.Spinner>>();
-        final java.util.Map<android.widget.Spinner, List<String>> spinnerOptions =
-                new java.util.HashMap<android.widget.Spinner, List<String>>();
-        // v513：下拉里同时混着「本实体的模式值」和「改挂到别的开关/下拉」，两张表按位置对齐
         final java.util.Map<android.widget.Spinner, List<String>> spinnerRaw =
                 new java.util.HashMap<android.widget.Spinner, List<String>>();
-        final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs =
-                new java.util.IdentityHashMap<HaAutoMapper.Proposal, EditText>();
         final java.util.Map<android.widget.Spinner, List<String[]>> spinnerAlt =
                 new java.util.HashMap<android.widget.Spinner, List<String[]>>();
+        final java.util.Map<HaAutoMapper.Proposal, EditText> scaleInputs =
+                new java.util.IdentityHashMap<HaAutoMapper.Proposal, EditText>();
+    }
 
+    /** 逐条把映射画成一行：勾选 + 预览 + 改挂/选实体按钮 + 档位下拉 + 换算框 + 警告。*/
+    private void buildProposalRows(LinearLayout wrap, List<HaAutoMapper.Proposal> proposals,
+                                   List<HaEntity> allEntities, ProposalRows rows) {
         for (HaAutoMapper.Proposal p : proposals) {
             android.widget.CheckBox cb = new android.widget.CheckBox(this);
             tintCheck(cb);
@@ -1529,19 +1888,30 @@ public class DeviceEditActivity extends AppCompatActivity {
             if (p.status == HaAutoMapper.Status.NEEDS_CHOICE) suffix += "（待确认）";
             if (p.status == HaAutoMapper.Status.UNSUPPORTED) suffix += "（无法映射）";
             cb.setText(p.title + "　" + p.prop + suffix);
-            cb.setTextSize(13f);
+            Ui.textSize(cb, 13f);
             cb.setChecked(p.status == HaAutoMapper.Status.OK && p.supported);
             cb.setEnabled(p.supported && !p.needsEntity);
             wrap.addView(cb);
-            boxes.add(cb);
-            boxed.add(p);
+            rows.boxes.add(cb);
+            rows.boxed.add(p);
 
             TextView detail = new TextView(this);
             detail.setText(p.previewLine() + (p.detail.isEmpty() ? "" : "\n" + p.detail));
-            detail.setTextSize(11f);
-            detail.setTextColor(getColor(R.color.ink_muted));
+            Ui.textSize(detail, 11f);
+            detail.setTextColor(Ui.muted(this));
             detail.setPadding(dp(30), 0, 0, dp(2));
             wrap.addView(detail);
+
+            // v533：校验这条规则指向的实体与服务名（只读两查，不发写命令，点了不会把灯打开）
+            if (!p.entity.trim().isEmpty()) {
+                Button probe = pillButton("校验这条规则（查实体与服务名）");
+                LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+                prLp.leftMargin = dp(30);
+                prLp.bottomMargin = dp(4);
+                wrap.addView(probe, prLp);
+                probe.setOnClickListener(v -> probeProposal(p, probe));
+            }
 
             // v516：数值/开关类映射也能换来源实体 —— 米家的甲醛、温度这些在 HA 里常常
             // 挂错地方（挂在 climate 属性上、或名字对不上），这里直接改挂到别的 sensor。
@@ -1549,8 +1919,8 @@ public class DeviceEditActivity extends AppCompatActivity {
                 final TextView srcLine = new TextView(this);
                 srcLine.setText("来源实体　" + p.entity
                         + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
-                srcLine.setTextSize(11f);
-                srcLine.setTextColor(getColor(R.color.ink));
+                Ui.textSize(srcLine, 11f);
+                srcLine.setTextColor(Ui.ink(this));
                 srcLine.setPadding(dp(30), 0, 0, dp(2));
                 wrap.addView(srcLine);
                 Button repoint = pillButton("改挂实体…（换成别的 HA 实体 / 传感器）");
@@ -1559,15 +1929,15 @@ public class DeviceEditActivity extends AppCompatActivity {
                 rpLp.leftMargin = dp(30);
                 rpLp.bottomMargin = dp(4);
                 wrap.addView(repoint, rpLp);
-                repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, scaleInputs, allEntities));
+                repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, rows.scaleInputs, allEntities));
             }
 
             if (p.needsEntity) {
                 final android.widget.CheckBox fcb = cb;
                 final TextView src = new TextView(this);
                 src.setText("来源实体：未选择");
-                src.setTextSize(11f);
-                src.setTextColor(getColor(R.color.ink));
+                Ui.textSize(src, 11f);
+                src.setTextColor(Ui.ink(this));
                 src.setPadding(dp(30), 0, 0, dp(2));
                 wrap.addView(src);
                 Button choose = pillButton("选择实体…");
@@ -1590,7 +1960,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     row.setPadding(dp(30), 0, 0, dp(2));
                     TextView mi = new TextView(this);
                     mi.setText(s.mi + "　" + s.miLabel + (s.inferred ? "（推断）" : ""));
-                    mi.setTextSize(12f);
+                    Ui.textSize(mi, 12f);
                     mi.setLayoutParams(new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0.45f));
                     row.addView(mi);
@@ -1602,7 +1972,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     raws.add("");
                     alts.add(null);
                     for (String hv : s.options) {
-                        shown.add(HaAutoMapper.displayOf(hv));
+                        shown.add(HaText.displayOf(hv));
                         raws.add(hv);
                         alts.add(null);
                     }
@@ -1631,11 +2001,10 @@ public class DeviceEditActivity extends AppCompatActivity {
                     row.addView(sp);
                     wrap.addView(row);
                     sps.add(sp);
-                    spinnerOptions.put(sp, shown);
-                    spinnerRaw.put(sp, raws);
-                    spinnerAlt.put(sp, alts);
+                    rows.spinnerRaw.put(sp, raws);
+                    rows.spinnerAlt.put(sp, alts);
                 }
-                slotSpinners.put(p, sps);
+                rows.slotSpinners.put(p, sps);
             }
             // v514：只读数值（甲醛浓度这类）给一个换算系数输入框。
             // 米家值 = HA 值 ÷ 倍数；HA 用 µg/m³、米家按 mg/m³ 时填 1000，反了填 0.001。
@@ -1646,7 +2015,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 srow.setGravity(Gravity.CENTER_VERTICAL);
                 srow.setPadding(dp(30), dp(2), 0, dp(2));
                 TextView tip = new TextView(this);
-                tip.setTextSize(11f);
+                Ui.textSize(tip, 11f);
                 String units = (p.haUnit.isEmpty() && p.miUnit.isEmpty()) ? ""
                         : "（HA " + (p.haUnit.isEmpty() ? "无单位" : p.haUnit)
                         + " → 米家 " + (p.miUnit.isEmpty() ? "无单位" : p.miUnit) + "）";
@@ -1654,138 +2023,177 @@ public class DeviceEditActivity extends AppCompatActivity {
                 tip.setLayoutParams(new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
                 srow.addView(tip);
-                EditText et = new EditText(this);
+                EditText et = new UiInput(this);
                 et.setSingleLine(true);
                 et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
                         | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
                 et.setText(String.valueOf(p.numScale));
-                et.setTextSize(12f);
+                Ui.textSize(et, 12f);
                 et.setLayoutParams(new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0.4f));
                 srow.addView(et);
                 wrap.addView(srow);
-                scaleInputs.put(p, et);
+                rows.scaleInputs.put(p, et);
             }
             if (!p.warning.isEmpty()) {
                 TextView warn = new TextView(this);
                 warn.setText("⚠ " + p.warning);
-                warn.setTextSize(11f);
+                Ui.textSize(warn, 11f);
                 warn.setTextColor(Ui.WARN_COLOR);
                 warn.setPadding(dp(30), 0, 0, dp(4));
                 wrap.addView(warn);
             }
         }
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(wrap);
-
-        new AlertDialog.Builder(this)
-                .setTitle(titleBase + (needChoice > 0
-                        ? "（" + needChoice + " 条待确认）"
-                        : "（" + proposals.size() + " 条）"))
-                .setView(sv)
-                .setPositiveButton("写入 haMap", (d, w) -> {
-                    List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
-                    // 勾了但生成不出来的（没选来源实体 / 枚举全忽略）：旧规则要一起删，
-                    // 不然旧的错映射原地留着，用户以为没生效
-                    java.util.Set<String> superseded = new java.util.HashSet<String>();
-                    int skipped = 0;
-                    int mergedSlots = 0;
-                    for (int i = 0; i < boxes.size(); i++) {
-                        if (!boxes.get(i).isChecked()) continue;
-                        HaAutoMapper.Proposal p = boxed.get(i);
-                        if (p.needsEntity) {   // 还没选来源实体，不能写
-                            skipped++;
-                            superseded.add(p.prop);
-                            continue;
-                        }
-                        EditText scaleBox = scaleInputs.get(p);
-                        if (scaleBox != null) {
-                            try {
-                                double sc = Double.parseDouble(scaleBox.getText().toString().trim());
-                                if (sc > 0d) p.numScale = sc;
-                            } catch (Throwable ignored) {
-                                // 填坏了就保持原值，不拦保存
-                            }
-                        }
-                        List<android.widget.Spinner> sps = slotSpinners.get(p);
-                        if (sps != null && !sps.isEmpty()) {
-                            for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
-                                android.widget.Spinner sp = sps.get(j);
-                                HaAutoMapper.Slot s = p.slots.get(j);
-                                List<String> raws = spinnerRaw.get(sp);
-                                List<String[]> alts = spinnerAlt.get(sp);
-                                int pos = sp.getSelectedItemPosition();
-                                if (raws == null || pos <= 0 || pos >= raws.size()) {
-                                    s.ignored = true;
-                                    s.ha = "";
-                                    s.altEntity = "";
-                                    s.altService = "";
-                                    s.altOff = "";
-                                    s.altParams = "";
-                                } else if (alts != null && alts.get(pos) != null) {
-                                    String[] a = alts.get(pos);
-                                    s.ignored = false;
-                                    s.ha = "";
-                                    s.altEntity = a[1];
-                                    s.altService = a[2];
-                                    s.altOff = a[3];
-                                    s.altParams = a[4];
-                                } else {
-                                    s.ignored = false;
-                                    s.ha = raws.get(pos);
-                                    s.altEntity = "";
-                                    s.altService = "";
-                                    s.altOff = "";
-                                    s.altParams = "";
-                                }
-                            }
-                            // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
-                            // 按剩下的档位重算百分比落点，避免两个米家档同一个百分比互相跳
-                            if (p.round) {
-                                int mergedCount = HaAutoMapper.refitPercent(p);
-                                if (mergedCount > 0) mergedSlots += mergedCount;
-                            }
-                            // v513：有档改挂到别的实体就写成 caseMap；否则清掉旧 caseMap
-                            String cm = p.caseMapOfSlots();
-                            p.caseMap = cm;
-                            if (!cm.isEmpty()) p.enumMap = "";
-                            // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
-                            if (p.enumMapOfSlots().isEmpty() && p.caseMap.isEmpty()
-                                    && (!p.numService.isEmpty() || !p.on.isEmpty())) {
-                                skipped++;
-                                superseded.add(p.prop);
-                                continue;
-                            }
-                        }
-                        chosen.add(p);
-                    }
-                    if (chosen.isEmpty()) {
-                        toast(skipped > 0 ? "没有可写入的映射（" + skipped + " 条未确认）" : "没有勾选任何映射");
-                        return;
-                    }
-                    try {
-                        String merged = HaAutoMapper.merge(field.getText().toString(), chosen, superseded);
-                        field.setText(merged);
-                        // 生成完直接落到这台设备上，并关掉映射弹窗回编辑页：
-                        // v437 之前只改了弹窗里的文本框，人还得再点弹窗「保存」、
-                        // 再点页面「保存」，看上去既不结束也不回退。
-                        HaBridge.setHaMap(dev, merged);
-                        refreshMappingSections();
-                        toast("已生成 " + chosen.size() + " 条映射并写入设备"
-                                + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
-                                + (mergedSlots > 0 ? "（其中 " + mergedSlots + " 档 HA 分不出，已并到相邻档）" : "")
-                                + "，点右上「保存」生效");
-                        Runnable after = haMapAfterWrite;
-                        haMapAfterWrite = null;   // 只收尾一次
-                        if (after != null) after.run();
-                    } catch (Throwable t) {
-                        toast("生成 haMap 失败：" + t.getMessage());
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
+
+    /**
+     * 校验一条映射：先查实体在不在，再查服务名拼没拼对（v533）。
+     *
+     * <p>只读、不下发：用户配错时最怕「面板点了没反应」，这里点一次就能指出是实体改名、
+     * 还是服务名写错，不用再去 HA 开发者工具里对着抄。
+     */
+    private void probeProposal(final HaAutoMapper.Proposal p, final Button btn) {
+        SimConfig curCfg = UiBackend.config();
+        final String url = curCfg == null || curCfg.haBaseUrl == null ? "" : curCfg.haBaseUrl;
+        final String token = curCfg == null || curCfg.haToken == null ? "" : curCfg.haToken;
+        if (url.trim().isEmpty() || token.trim().isEmpty()) {
+            toast("先到「更多 → HA 连接设置」填地址与长期令牌");
+            return;
+        }
+        final HaRuleProbe.Plan plan = HaRuleProbe.ofProposal(p);
+        btn.setEnabled(false);
+        btn.setText("校验中…");
+        new Thread(() -> {
+            String out;
+            try {
+                out = HaBridge.probeRule(url, token, plan);
+            } catch (Throwable t) {
+                out = "✗ 校验异常：" + t;
+            }
+            final String res = out == null ? "✗ 没有返回结果" : out;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                btn.setEnabled(true);
+                boolean ok = res.startsWith("✓");
+                btn.setText(ok ? "✓ 校验通过" : "✗ 未通过，点看详情");
+                if (ok) {
+                    toast(res);
+                } else {
+                    new AlertDialog.Builder(this)
+                            .setTitle("校验结果（这一条）")
+                            .setMessage(res)
+                            .setPositiveButton("知道了", null)
+                            .show();
+                }
+            });
+        }).start();
+    }
+
+    /**
+     * 「写入 haMap」：把勾选项、档位下拉、换算框的最终结果合并进 field，并直接落到这台设备上。
+     * 返回前会 toast 汇总（跳过几条、并了几档），点右上「保存」才真正生效。
+     */
+    private void applyProposals(EditText field, ProposalRows rows) {
+        List<HaAutoMapper.Proposal> chosen = new ArrayList<HaAutoMapper.Proposal>();
+        // 勾了但生成不出来的（没选来源实体 / 枚举全忽略）：旧规则要一起删，
+        // 不然旧的错映射原地留着，用户以为没生效
+        java.util.Set<String> superseded = new java.util.HashSet<String>();
+        int skipped = 0;
+        int mergedSlots = 0;
+        for (int i = 0; i < rows.boxes.size(); i++) {
+            if (!rows.boxes.get(i).isChecked()) continue;
+            HaAutoMapper.Proposal p = rows.boxed.get(i);
+            if (p.needsEntity) {   // 还没选来源实体，不能写
+                skipped++;
+                superseded.add(p.prop);
+                continue;
+            }
+            EditText scaleBox = rows.scaleInputs.get(p);
+            if (scaleBox != null) {
+                try {
+                    double sc = Double.parseDouble(scaleBox.getText().toString().trim());
+                    if (sc > 0d) p.numScale = sc;
+                } catch (Throwable ignored) {
+                    // 填坏了就保持原值，不拦保存
+                }
+            }
+            List<android.widget.Spinner> sps = rows.slotSpinners.get(p);
+            if (sps != null && !sps.isEmpty()) {
+                for (int j = 0; j < sps.size() && j < p.slots.size(); j++) {
+                    android.widget.Spinner sp = sps.get(j);
+                    HaAutoMapper.Slot s = p.slots.get(j);
+                    List<String> raws = rows.spinnerRaw.get(sp);
+                    List<String[]> alts = rows.spinnerAlt.get(sp);
+                    int pos = sp.getSelectedItemPosition();
+                    if (raws == null || pos <= 0 || pos >= raws.size()) {
+                        s.ignored = true;
+                        s.ha = "";
+                        s.altEntity = "";
+                        s.altService = "";
+                        s.altOff = "";
+                        s.altParams = "";
+                    } else if (alts != null && alts.get(pos) != null) {
+                        String[] a = alts.get(pos);
+                        s.ignored = false;
+                        s.ha = "";
+                        s.altEntity = a[1];
+                        s.altService = a[2];
+                        s.altOff = a[3];
+                        s.altParams = a[4];
+                    } else {
+                        s.ignored = false;
+                        s.ha = raws.get(pos);
+                        s.altEntity = "";
+                        s.altService = "";
+                        s.altOff = "";
+                        s.altParams = "";
+                    }
+                }
+                // v464：剔掉面板上不存在的档（如规格里写了但面板不显示的「Max 档」）后，
+                // 按剩下的档位重算百分比落点，避免两个米家档同一个百分比互相跳
+                if (p.round) {
+                    int mergedCount = HaSlotFill.refitPercent(p);
+                    if (mergedCount > 0) mergedSlots += mergedCount;
+                }
+                // v513：有档改挂到别的实体就写成 caseMap；否则清掉旧 caseMap
+                String cm = p.caseMapOfSlots();
+                p.caseMap = cm;
+                if (!cm.isEmpty()) p.enumMap = "";
+                // 枚举全被忽略但又有下发服务：写出去会变成把数字塞进 hvac_mode
+                if (p.enumMapOfSlots().isEmpty() && p.caseMap.isEmpty()
+                        && (!p.numService.isEmpty() || !p.on.isEmpty())) {
+                    skipped++;
+                    superseded.add(p.prop);
+                    continue;
+                }
+            }
+            chosen.add(p);
+        }
+        if (chosen.isEmpty()) {
+            toast(skipped > 0 ? "没有可写入的映射（" + skipped + " 条未确认）" : "没有勾选任何映射");
+            return;
+        }
+        try {
+            String merged = HaAutoMapper.merge(field.getText().toString(), chosen, superseded);
+            field.setText(merged);
+            // 生成完直接落到这台设备上，并关掉映射弹窗回编辑页：
+            // v437 之前只改了弹窗里的文本框，人还得再点弹窗「保存」、
+            // 再点页面「保存」，看上去既不结束也不回退。
+            HaBridge.setHaMap(dev, merged);
+            refreshMappingSections();
+            toast("已生成 " + chosen.size() + " 条映射并写入设备"
+                    + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
+                    + (mergedSlots > 0 ? "（其中 " + mergedSlots + " 档 HA 分不出，已并到相邻档）" : "")
+                    + "，点右上「保存」生效");
+            Runnable after = haMapAfterWrite;
+            haMapAfterWrite = null;   // 只收尾一次
+            if (after != null) after.run();
+        } catch (Throwable t) {
+            toast("生成 haMap 失败：" + t.getMessage());
+        }
+    }
+
 
     /**
      * v516 / v517：改挂来源实体。
@@ -1808,10 +2216,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(14), dp(6), dp(14), dp(2));
 
-        final EditText search = new EditText(this);
+        final EditText search = new UiInput(this);
         search.setSingleLine(true);
         search.setHint("搜实体 ID 或名称，例如 甲醛 / pm25 / hai_xin");
-        search.setTextSize(12f);
+        Ui.textSize(search, 12f);
         wrap.addView(search, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1828,7 +2236,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         for (String d : domains) {
             Button chip = pillButton(domainLabel(d));
-            chip.setTextSize(11f);
+            Ui.textSize(chip, 11f);
             chip.setMinHeight(dp(32));
             chip.setMinimumHeight(dp(32));
             chip.setPadding(dp(10), 0, dp(10), 0);
@@ -1840,8 +2248,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         wrap.addView(chipRow);
 
         final TextView count = new TextView(this);
-        count.setTextSize(11f);
-        count.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(count, 11f);
+        count.setTextColor(Ui.muted(DeviceEditActivity.this));
         count.setPadding(dp(2), dp(2), 0, dp(2));
         wrap.addView(count);
 
@@ -1880,13 +2288,13 @@ public class DeviceEditActivity extends AppCompatActivity {
                 }
                 main.setText((cur ? "✔ " : "") + e.name + "　" + shownVal
                         + (unit.isEmpty() ? "" : " " + unit));
-                main.setTextSize(13f);
-                main.setTextColor(getColor(R.color.ink));
+                Ui.textSize(main, 13f);
+                main.setTextColor(Ui.ink(this));
                 row.addView(main);
                 TextView sub = new TextView(this);
                 sub.setText(e.id + (attr.isEmpty() ? "" : "　读 attributes." + attr));
-                sub.setTextSize(10.5f);
-                sub.setTextColor(getColor(R.color.ink_muted));
+                Ui.textSize(sub, 10.5f);
+                sub.setTextColor(Ui.muted(DeviceEditActivity.this));
                 row.addView(sub);
                 row.setOnClickListener(v -> {
                     applyRepoint(p, e, srcLine, scaleInputs);
@@ -1920,7 +2328,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         holder[0] = new AlertDialog.Builder(this)
                 .setTitle("改挂实体（" + (p.propName.isEmpty() ? p.prop : p.propName) + "）")
                 .setView(outer)
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -1987,7 +2395,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             }
         }
         if (candidates.isEmpty()) {
-            toast("HA 里没有 number / input_number / sensor 实体可当来源");
+            toast("HA 里没有 number / input_number / sensor 实体");
             return;
         }
         java.util.Collections.sort(candidates, (a, b) -> a.id.compareToIgnoreCase(b.id));
@@ -1995,7 +2403,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(16), dp(6), dp(16), 0);
-        final EditText search = new EditText(this);
+        final EditText search = new UiInput(this);
         search.setSingleLine(true);
         search.setHint("搜实体名，例如 湿度 / humidity");
         wrap.addView(search);
@@ -2008,7 +2416,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("选「" + p.title + "」的来源实体")
                 .setView(wrap)
-                .setNegativeButton("取消", null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .create();
 
         final Runnable refill = new Runnable() {
@@ -2060,18 +2468,9 @@ public class DeviceEditActivity extends AppCompatActivity {
         dlg.show();
     }
 
-    /** 跟 XML 里 @style/Widget.MijiaSim.Button.Pill 一致的药丸按钮：代码构建不能靠 defStyleAttr 指 style。 */
+    /** 药丸按钮：跟 XML 的 Button.Pill 样式同源，统一由 {@link Ui#pillButton} 构建（v532）。 */
     private Button pillButton(String label) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(14f);
-        b.setBackgroundResource(R.drawable.bg_glass_pill);
-        b.setTextColor(androidx.core.content.ContextCompat.getColorStateList(this, R.color.button_text));
-        b.setAllCaps(false);
-        b.setMinimumHeight(dp(44));
-        b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        b.setStateListAnimator(null);
-        return b;
+        return Ui.pillButton(this, label);
     }
 
     /** 刷新卡片上的目标摘要与转发状态行。*/
@@ -2297,7 +2696,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             pickDialog = new AlertDialog.Builder(this)
                     .setTitle(title)
                     .setView(scroll)
-                    .setNegativeButton(R.string.action_cancel, null)
+                    .setNegativeButton(Ui.cancelText(this), null)
                     .create();
             pickDialog.show();
         } catch (Throwable t) {
@@ -2328,7 +2727,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 pickDialog = new AlertDialog.Builder(this)
                         .setTitle(title)
                         .setView(fs)
-                        .setNegativeButton(R.string.action_cancel, null)
+                        .setNegativeButton(Ui.cancelText(this), null)
                         .create();
                 pickDialog.show();
             } catch (Throwable t2) {
@@ -2342,7 +2741,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 new AlertDialog.Builder(this)
                         .setTitle(title)
                         .setItems(labels, (dd, w) -> applyRealDevice(fallback.get(w)))
-                        .setNegativeButton(R.string.action_cancel, null)
+                        .setNegativeButton(Ui.cancelText(this), null)
                         .show();
             }
         }
@@ -2381,8 +2780,8 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         TextView name = new TextView(this);
         name.setText(nameText);
-        name.setTextSize(15f);
-        name.setTextColor(getColor(R.color.ink));
+        Ui.textSize(name, 15f);
+        name.setTextColor(Ui.ink(this));
         name.getPaint().setFakeBoldText(true);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2403,8 +2802,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (sub.length() > 0) {
             TextView meta = new TextView(this);
             meta.setText(sub.toString());
-            meta.setTextSize(11f);
-            meta.setTextColor(getColor(R.color.ink_muted));
+            Ui.textSize(meta, 11f);
+            meta.setTextColor(Ui.muted(this));
             meta.setPadding(0, dp(2), 0, 0);
             textCol.addView(meta);
         }
@@ -2516,26 +2915,26 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         TextView title = new TextView(this);
         title.setText("语音别名（喊别名也能控制这台）");
-        title.setTextSize(15f);
-        title.setTextColor(getColor(R.color.ink));
+        Ui.textSize(title, 15f);
+        title.setTextColor(Ui.ink(this));
         box.addView(title);
 
         TextView intro = new TextView(this);
         intro.setText("填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。");
-        intro.setTextSize(12f);
-        intro.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(intro, 12f);
+        intro.setTextColor(Ui.muted(this));
         intro.setPadding(0, dp(2), 0, dp(6));
         box.addView(intro);
 
-        aliasField = new EditText(this);
+        aliasField = new UiInput(this);
         aliasField.setHint("如：除全仪,空气净化器，甲醛仪");
-        aliasField.setTextSize(13f);
+        Ui.textSize(aliasField, 13f);
         aliasField.setBackgroundResource(R.drawable.bg_glass_pill_input);
         aliasField.setPadding(dp(12), dp(10), dp(12), dp(10));
         box.addView(aliasField);
 
         aliasConflictText = new TextView(this);
-        aliasConflictText.setTextSize(12f);
+        Ui.textSize(aliasConflictText, 12f);
         aliasConflictText.setPadding(0, dp(4), 0, dp(2));
         box.addView(aliasConflictText);
 
@@ -2556,19 +2955,19 @@ public class DeviceEditActivity extends AppCompatActivity {
         List<String> vals = AliasUtil.splitAliases(aliasField.getText().toString());
         if (vals.isEmpty()) {
             aliasConflictText.setText("未填别名：小爱只能用设备名「" + dev.name + "」喊它。");
-            aliasConflictText.setTextColor(getColor(R.color.ink_muted));
+            aliasConflictText.setTextColor(Ui.muted(DeviceEditActivity.this));
             return;
         }
         List<AliasUtil.Conflict> conflicts = checkAliasConflicts(vals);
         if (conflicts.isEmpty()) {
             aliasConflictText.setText("✓ 无冲突：" + vals.size() + " 个别名都可用。");
-            aliasConflictText.setTextColor(getColor(R.color.accent_deep));
+            aliasConflictText.setTextColor(Ui.accentDeep(this));
         } else {
             StringBuilder sb = new StringBuilder("⚠ 检测到 " + conflicts.size() + " 处冲突：\n");
             for (AliasUtil.Conflict c : conflicts) sb.append("· ").append(c.detail).append('\n');
             sb.append("保存时会再次提醒；建议换个别名避免喊错设备。");
             aliasConflictText.setText(sb.toString().trim());
-            aliasConflictText.setTextColor(getColor(R.color.call_set));
+            aliasConflictText.setTextColor(Ui.warn(this));   // v537 警示用琥珀
         }
     }
 
@@ -2608,21 +3007,21 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         TextView title = new TextView(this);
         title.setText("默认指令（喊通用口令时执行哪条）");
-        title.setTextSize(15f);
-        title.setTextColor(getColor(R.color.ink));
+        Ui.textSize(title, 15f);
+        title.setTextColor(Ui.ink(this));
         box.addView(title);
 
         TextView intro = new TextView(this);
         intro.setText("没说模式时按这里指定的执行。例：打开除醛仪=除醛仪智能模式。"
                 + "每行一条，目标须在指令表里存在。");
-        intro.setTextSize(12f);
-        intro.setTextColor(getColor(R.color.ink_muted));
+        Ui.textSize(intro, 12f);
+        intro.setTextColor(Ui.muted(this));
         intro.setPadding(0, dp(2), 0, dp(6));
         box.addView(intro);
 
-        defaultField = new EditText(this);
+        defaultField = new UiInput(this);
         defaultField.setHint("如：打开除醛仪=除醛仪智能模式");
-        defaultField.setTextSize(13f);
+        Ui.textSize(defaultField, 13f);
         defaultField.setSingleLine(false);
         defaultField.setHorizontallyScrolling(false);
         defaultField.setGravity(Gravity.TOP | Gravity.START);
@@ -2633,7 +3032,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         box.addView(defaultField);
 
         defaultHintText = new TextView(this);
-        defaultHintText.setTextSize(12f);
+        Ui.textSize(defaultHintText, 12f);
         defaultHintText.setPadding(0, dp(4), 0, dp(2));
         box.addView(defaultHintText);
 
@@ -2664,7 +3063,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         }
         if (lines == 0) {
             defaultHintText.setText("未填默认指令：喊通用口令按原样执行。");
-            defaultHintText.setTextColor(getColor(R.color.ink_muted));
+            defaultHintText.setTextColor(Ui.muted(DeviceEditActivity.this));
             return;
         }
         // 目标是否在指令表：只提示，不阻断（用户可能先填默认指令、后生成指令表）
@@ -2683,10 +3082,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (targetMissing > 0) {
             defaultHintText.setText("已填 " + lines + " 条；其中 " + targetMissing
                     + " 条旧目标不在表里，保存时会以输入框为准。");
-            defaultHintText.setTextColor(getColor(R.color.call_set));
+            defaultHintText.setTextColor(Ui.warn(this));   // v537 警示用琥珀
         } else {
             defaultHintText.setText("✓ " + lines + " 条默认指令。");
-            defaultHintText.setTextColor(getColor(R.color.accent_deep));
+            defaultHintText.setTextColor(Ui.accentDeep(this));
         }
     }
 
@@ -2999,12 +3398,8 @@ public class DeviceEditActivity extends AppCompatActivity {
             StringBuilder sb = new StringBuilder();
             for (AliasUtil.Conflict c : hard) sb.append("· ").append(c.detail).append('\n');
             sb.append("继续保存会让这些别名指向不确定，建议改名或返回修改。");
-            new AlertDialog.Builder(this)
-                    .setTitle("别名与其它设备冲突")
-                    .setMessage(sb.toString().trim())
-                    .setPositiveButton("仍然保存", (d, w) -> checkForwardThenSave())
-                    .setNegativeButton("返回修改", null)
-                    .show();
+            Ui.confirm(this, "别名与其它设备冲突", sb.toString().trim(),
+                    "仍然保存", "返回修改", this::checkForwardThenSave, null);
             return;
         }
         checkForwardThenSave();
@@ -3027,12 +3422,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         for (String s : issues) sb.append("· ").append(s).append('\n');
         sb.append("\n这些问题会让转发不生效或打错设备，建议先修；仍要保存也可以。");
-        new AlertDialog.Builder(this)
-                .setTitle("动作映射预检：" + issues.size() + " 处可疑")
-                .setMessage(sb.toString().trim())
-                .setPositiveButton("仍然保存", (d, w) -> doSave())
-                .setNegativeButton("返回修改", null)
-                .show();
+        Ui.confirm(this, "动作映射预检：" + issues.size() + " 处可疑", sb.toString().trim(),
+                "仍然保存", "返回修改", this::doSave, null);
     }
 
     /** 真正落库：设备配置 + 语音别名（两份文件）。*/

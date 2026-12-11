@@ -173,8 +173,4 @@ public final class SpecRepository {
         return ConfigChannel.deleteSpec(ctx, model);
     }
 
-    /** 这份 spec 是来自 Provider（可删）还是只存在于内置 assets（不可删）。*/
-    public static boolean isImported(Context ctx, String model) {
-        return ConfigChannel.readSpec(ctx, model) != null;
-    }
 }

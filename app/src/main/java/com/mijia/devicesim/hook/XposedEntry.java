@@ -380,8 +380,4 @@ public class XposedEntry implements IXposedHookLoadPackage {
         }
     }
 
-    /** 保留旧调用点，界面推荐直接用 {@link ActivationProbe#isActive()}。*/
-    public static boolean isModuleActiveInThisProcess() {
-        return ActivationProbe.isActive();
-    }
 }
