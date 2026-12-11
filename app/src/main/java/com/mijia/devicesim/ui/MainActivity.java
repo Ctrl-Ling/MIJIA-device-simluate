@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.DeviceClone;
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
 import android.content.ClipData;
@@ -917,6 +919,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
+                "整机克隆一份",
                 "导出此设备配置",
                 "属性历史",
                 getString(R.string.action_reset_state),
@@ -928,14 +931,46 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) openDetail(d.model, d.name);
                     else if (which == 1) copyDevice(d);
-                    else if (which == 2) exportDevice(d);
-                    else if (which == 3) showHistory(d);
-                    else if (which == 4) {
+                    else if (which == 2) cloneDevice(d);
+                    else if (which == 3) exportDevice(d);
+                    else if (which == 4) showHistory(d);
+                    else if (which == 5) {
                         if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
-                    } else if (which == 5) enterSelection(d.did);
-                    else if (which == 6) confirmDelete(d);
+                    } else if (which == 6) enterSelection(d.did);
+                    else if (which == 7) confirmDelete(d);
                 })
                 .show();
+    }
+
+    /**
+     * v546：整台克隆 —— 型号、房间、初始属性、HA 映射都带走，DID / 令牌 / MAC 重新生成。
+     *
+     * <p>以前同型号配十几台要一台台新增、再对着第一台抄一遍。这里克隆完直接进编辑页，
+     * 改个名字和房间即可落库。</p>
+     */
+    private void cloneDevice(SimDevice src) {
+        if (src == null) return;
+        Set<String> taken = new HashSet<>();
+        for (SimDevice d : cfg.devices) taken.add(d.did);
+        final SimDevice copy = DeviceClone.of(src, taken);
+        if (copy == null) {
+            toast("这台还没有型号，先把型号补好再克隆");
+            return;
+        }
+        String haNote = src.extra.containsKey("haMap")
+                ? "\n\nHA 映射会一起带过来；两台指同一个实体时回读会互相盖，"
+                + "克隆后记得改实体名（映射总览页会把它们列成共用实体）。"
+                : "";
+        Ui.confirm(this, "克隆「" + src.name + "」",
+                "会复制型号、房间、初始属性和 HA 映射；DID、令牌、MAC 重新生成，原设备不受影响。"
+                        + haNote,
+                "克隆", () -> {
+                    cfg.devices.add(copy);
+                    copy.sort = cfg.size();
+                    persist();
+                    loadAndRefresh();
+                    openEditor(copy.did);
+                });
     }
 
     /** 单设备配置导出：复制到剪贴板，粘回来即按 DID 判定新增/覆盖/跳过。 */
@@ -945,14 +980,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 JSONObject o = d.toJson();
                 if (redact) o.put("token", "***REDACTED***");
                 String json = o.toString(2);
-                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                if (cm == null) {
-                    toast("复制失败：拿不到剪贴板");
-                    return;
-                }
-                cm.setPrimaryClip(ClipData.newPlainText("米家单设备配置", json));
-                toast("已复制「" + (d.name.isEmpty() ? d.model : d.name)
-                        + "」配置到剪贴板" + (redact ? "（令牌已脱敏）" : "（完整）"));
+                UiKit.copy(this, json, "复制失败：没有内容", "米家单设备配置",
+                        "已复制「" + (d.name.isEmpty() ? d.model : d.name)
+                                + "」配置到剪贴板" + (redact ? "（令牌已脱敏）" : "（完整）"));
             } catch (Throwable t) {
                 toast("复制失败：" + t.getMessage());
             }
@@ -967,22 +997,17 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             toast("这台设备还没有历史记录；在面板上改过属性后会按秒采样");
             return;
         }
-        java.text.SimpleDateFormat fmt =
-                new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.CHINA);
+
         StringBuilder sb = new StringBuilder();
         int from = Math.max(0, list.size() - 80);
         for (int i = from; i < list.size(); i++) {
             DeviceHistory.Entry e = list.get(i);
-            sb.append(fmt.format(new java.util.Date(e.time)))
+            sb.append(TimeFmt.shortSec(e.time))
                     .append("  ").append(e.key).append(" = ").append(e.valueText())
                     .append('\n');
         }
         sb.append("\n本地保留上限：1000 条 / 185 天");
-        new AlertDialog.Builder(this)
-                .setTitle("属性历史 · " + d.name)
-                .setMessage(sb.toString())
-                .setPositiveButton("知道了", null)
-                .show();
+        Ui.info(this, "属性历史 · " + d.name, sb.toString());
     }
 
     /** 详情页只认型号和名字：字段从型号库快照里现查，不依赖配置里存了什么。*/
@@ -1206,13 +1231,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             toast("还没有上一版：改过设备并保存一次之后就会留一份");
             return;
         }
-        java.text.SimpleDateFormat fmt =
-                new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT);
+
         String[] labels = new String[files.size()];
         for (int i = 0; i < files.size(); i++) {
             java.io.File f = files.get(i);
             labels[i] = (i == 0 ? "最新一版" : "更早一版") + " · "
-                    + fmt.format(new java.util.Date(f.lastModified()))
+                    + TimeFmt.shortDateTime(f.lastModified())
                     + " · " + Math.max(1, (int) (f.length() / 1024)) + " KB";
         }
         new AlertDialog.Builder(this)
@@ -1433,14 +1457,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     private void copyUrl(String target, int copiedMsgRes) {
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) return;
-            cm.setPrimaryClip(ClipData.newPlainText("GitHub", target));
-            toast(getString(copiedMsgRes));
-        } catch (Throwable t) {
-            toast("复制失败：" + t.getMessage());
-        }
+        UiKit.copy(this, target, "没有可复制的链接", "GitHub", getString(copiedMsgRes));
     }
 
     /**
@@ -1593,14 +1610,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (cfg == null) return;
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) {
-                toast("复制失败：拿不到剪贴板");
-                return;
-            }
             String json = exportJson(redact);
-            cm.setPrimaryClip(ClipData.newPlainText("米家设备模拟配置", json));
-            toast("配置已复制到剪贴板（" + cfg.size() + " 台设备，"
-                    + (redact ? "令牌已脱敏" : "完整备份") + "）");
+            UiKit.copy(this, json, "复制失败：没有内容", "米家设备模拟配置",
+                    "配置已复制到剪贴板（" + cfg.size() + " 台设备，"
+                            + (redact ? "令牌已脱敏" : "完整备份") + "）");
         } catch (Throwable t) {
             toast("复制失败：" + t.getMessage());
         }
@@ -2163,12 +2176,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             JSONObject root = new JSONObject();
             root.put("devices", arr);
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) {
-                toast("导出失败：拿不到剪贴板");
-                return;
-            }
-            cm.setPrimaryClip(ClipData.newPlainText("米家设备配置", root.toString(2)));
-            toast("已复制 " + list.size() + " 台配置到剪贴板（含令牌）");
+            UiKit.copy(this, root.toString(2), "导出失败：没有内容", "米家设备配置",
+                    "已复制 " + list.size() + " 台配置到剪贴板（含令牌）");
         } catch (Throwable t) {
             toast("导出失败：" + t.getMessage());
         }

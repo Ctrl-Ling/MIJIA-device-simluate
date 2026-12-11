@@ -1,0 +1,184 @@
+/*
+ * Author: WorkBuddy
+ * Last Modified At: 2026-12-12
+ */
+package com.mijia.devicesim.ui;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.mijia.devicesim.R;
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.HaEntityOwners;
+import com.mijia.devicesim.core.HaMapCopy;
+import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.Toasts;
+
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * v546：设备编辑页的「HA 映射复制到同型号」一族（从 3400 行的 DeviceEditActivity 拆出）。
+ *
+ * <p>这一段自带完整状态：按钮什么时候露出、勾选弹窗、整份覆盖、一次性撤销、共用实体提醒。
+ * 之前埋在编辑页里跟设备身份、属性行、转发卡片混在一起，改复制逻辑要在三千行里找。
+ * 现在独立成对象，编辑页只负责建按钮、把「刷新」回调传进来。</p>
+ */
+final class HaCopySection {
+
+    private final AppCompatActivity act;
+    private final SimDevice dev;
+    private final Button copyButton;
+    private final TextView copyNote;
+    /** 覆盖/撤销之后通知页面重算摘要与按钮。*/
+    private final Runnable onChanged;
+    /** 上一次覆盖前的快照，只留一次，撤销完即清。*/
+    private final Map<String, String> undo = new LinkedHashMap<>();
+
+    HaCopySection(AppCompatActivity act, SimDevice dev, Button copyButton, TextView copyNote,
+                  Runnable onChanged) {
+        this.act = act;
+        this.dev = dev;
+        this.copyButton = copyButton;
+        this.copyNote = copyNote;
+        this.onChanged = onChanged;
+    }
+
+    /** 只在「已有映射 + 存在同型号的其它设备」时露出批量复制入口。*/
+    void sync(SimConfig cfgNow, int entries) {
+        if (copyButton == null) return;
+        List<SimDevice> others = cfgNow == null ? new ArrayList<SimDevice>()
+                : HaMapCopy.sameModelOthers(cfgNow.devices, dev.did, dev.model);
+        boolean show = entries > 0 && !others.isEmpty();
+        copyButton.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) copyButton.setText(HaMapCopy.buttonLabel(others.size()));
+    }
+
+    /** 勾选同型号的其它设备，确认后整份覆盖。*/
+    void showCopyToSameModel() {
+        SimConfig cfgNow = UiBackend.config();
+        String raw = HaBridge.haMapOf(dev);
+        int n = 0;
+        try {
+            n = new JSONArray(raw).length();
+        } catch (Throwable ignored) {
+        }
+        final List<SimDevice> others = HaMapCopy.sameModelOthers(
+                cfgNow == null ? null : cfgNow.devices, dev.did, dev.model);
+        if (n == 0 || others.isEmpty()) {
+            Toasts.show(act, "这台还没有映射，或没有同型号的其它设备");
+            return;
+        }
+
+        LinearLayout wrap = new LinearLayout(act);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(act, 18);
+        wrap.setPadding(p, Ui.dp(act, 4), p, Ui.dp(act, 4));
+        final List<CheckBox> boxes = new ArrayList<>();
+        for (SimDevice d : others) {
+            CheckBox cb = new CheckBox(act);
+            cb.setText(HaMapCopy.rowLabel(d.name, d.did));
+            Ui.textSize(cb, 14f);
+            cb.setTextColor(Ui.ink(act));
+            cb.setChecked(true);
+            cb.setPadding(0, Ui.dp(act, 6), 0, Ui.dp(act, 6));
+            wrap.addView(cb);
+            boxes.add(cb);
+        }
+        ScrollView sv = new ScrollView(act);
+        sv.addView(wrap);
+
+        Map<String, List<String>> owners = HaEntityOwners.index(
+                cfgNow == null ? null : cfgNow.devices, dev.did);
+        String sharedHint = HaEntityOwners.hint(owners, HaEntityOwners.shared(raw, owners));
+        String msg = HaMapCopy.confirmMessage(n, others.size())
+                + (sharedHint.isEmpty() ? "" : "\n\n" + sharedHint);
+
+        new AlertDialog.Builder(act)
+                .setTitle("覆盖同型号设备")
+                .setMessage(msg)
+                .setView(sv)
+                .setPositiveButton("覆盖", (d, w) -> {
+                    List<SimDevice> picked = new ArrayList<>();
+                    for (int i = 0; i < boxes.size(); i++) {
+                        if (boxes.get(i).isChecked()) picked.add(others.get(i));
+                    }
+                    apply(picked);
+                })
+                .setNegativeButton(Ui.cancelText(act), null)
+                .show();
+    }
+
+    /** 写入 + 立即落盘（页面里未保存的文本框不受影响，只有映射会写出去）。*/
+    private void apply(List<SimDevice> targets) {
+        if (targets == null || targets.isEmpty()) {
+            Toasts.show(act, "没有勾选设备");
+            return;
+        }
+        String json = HaBridge.haMapOf(dev).trim();
+        if (json.isEmpty()) {
+            Toasts.show(act, "当前设备没有可复制的映射");
+            return;
+        }
+        undo.clear();
+        for (SimDevice t : targets) {
+            undo.put(t.did, HaBridge.haMapOf(t));
+            HaBridge.setHaMap(t, json);
+        }
+        SimConfig cfgNow = UiBackend.config();
+        boolean saved = UiBackend.save(act, cfgNow);
+        if (onChanged != null) onChanged.run();
+        if (copyNote != null) {
+            copyNote.setText(HaMapCopy.appliedNote(targets.size()));
+            copyNote.setVisibility(View.VISIBLE);
+        }
+        Toasts.show(act, saved ? "已覆盖 " + targets.size() + " 台并保存"
+                : "已覆盖 " + targets.size() + " 台，保存失败");
+    }
+
+    /** 撤销上一次批量覆盖（只保留一次，快照用完即清）。*/
+    void undoLast() {
+        if (undo.isEmpty()) return;
+        SimConfig cfgNow = UiBackend.config();
+        if (cfgNow == null) return;
+        int n = 0;
+        for (Map.Entry<String, String> e : undo.entrySet()) {
+            for (SimDevice d : cfgNow.devices) {
+                if (d != null && e.getKey().equals(d.did)) {
+                    HaBridge.setHaMap(d, e.getValue());
+                    n++;
+                    break;
+                }
+            }
+        }
+        undo.clear();
+        UiBackend.save(act, cfgNow);
+        if (copyNote != null) copyNote.setVisibility(View.GONE);
+        if (onChanged != null) onChanged.run();
+        Toasts.show(act, "已撤销 " + n + " 台");
+    }
+
+    /** 算「当前 haMap 里哪些实体已被别的设备映射」，写进提醒行；没有就隐藏。*/
+    static void ownerHint(AppCompatActivity act, SimDevice dev, TextView out, String haMapRaw) {
+        if (out == null) return;
+        SimConfig cfgNow = UiBackend.config();
+        Map<String, List<String>> idx = HaEntityOwners.index(
+                cfgNow == null ? null : cfgNow.devices, dev.did);
+        String text = HaEntityOwners.hint(idx, HaEntityOwners.shared(haMapRaw, idx));
+        out.setText(text);
+        out.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+}

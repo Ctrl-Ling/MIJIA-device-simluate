@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.logic.ImportKind;
 
@@ -47,10 +48,8 @@ import com.mijia.devicesim.voice.VoiceRuleStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -877,7 +876,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         try {
             String raw = ConfigChannel.readCallLog(this);
             JSONArray arr = new JSONArray(TextUtils.isEmpty(raw) ? "[]" : raw);
-            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
+
             int shown = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
@@ -893,7 +892,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                         int cut = hp.indexOf("（");
                         if (cut > 0) hp = hp.substring(0, cut);
                         lastHit = hp;
-                        lastHitAt = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
+                        lastHitAt = TimeFmt.clock(o.optLong("ts", System.currentTimeMillis()));
                     }
                 }
                 if ("VOICE".equals(op)) {
@@ -905,7 +904,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 }
                 if (shown >= 5) continue; // v331：明细最多列最近 5 条，多了看不过来
                 shown++;
-                String t = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
+                String t = TimeFmt.clock(o.optLong("ts", System.currentTimeMillis()));
                 String in = o.optString("in", "");
                 String out = o.optString("out", "");
                 // 失败 / 异常 / 冲突 / 没命中，统一加 ⚠，折叠时也能靠结论区看到状态
@@ -1393,7 +1392,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType(mime);
         i.putExtra(Intent.EXTRA_TITLE, "mijia-voice-rules-"
-                + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ext);
+                + TimeFmt.stamp(System.currentTimeMillis()) + ext);
         try {
             startActivityForResult(i, reqCode);
             return true;
@@ -1962,7 +1961,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     private String fmtTime(long ms) {
-        return new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(ms));
+        return TimeFmt.shortDateTime(ms);
     }
 
     private void confirmRestoreFile(final java.io.File f, final String label) {
@@ -2050,13 +2049,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     extra.append("已自动区分重名口令：\n").append(fixedUp).append("\n\n");
                 }
                 if (extra.length() > 0) {
-                    new androidx.appcompat.app.AlertDialog.Builder(this)
-                            .setTitle(conflicts.length() > 0 ? "生成完成，有口令需要处理" : "生成完成")
-                            .setMessage(msg + "\n\n" + extra
+                    Ui.info(host, conflicts.length() > 0 ? "生成完成，有口令需要处理" : "生成完成",
+                            msg + "\n\n" + extra
                                     + "想改说法：在「已注入设备 → 编辑设备」里加别名，"
-                                    + "或在上面的「默认指令」里做改派；改完用「试一句」复测。")
-                            .setPositiveButton("知道了", null)
-                            .show();
+                                    + "或在上面的「默认指令」里做改派；改完用「试一句」复测。");
                 } else {
                     Toasts.show(this, msg);
                 }

@@ -125,7 +125,8 @@ public class DeviceEditActivity extends AppCompatActivity {
     /* v534：同型号批量复制映射 —— 按钮、结果行、撤销快照（did → 覆盖前的 haMap） */
     private Button haCopyButton;
     private TextView haCopyNote;
-    private final Map<String, String> haCopyUndo = new LinkedHashMap<>();
+    /** v546：同型号复制一族拆到 HaCopySection。*/
+    private HaCopySection haCopy;
 
     /* 语音别名卡片 */
     private EditText aliasField;
@@ -420,16 +421,17 @@ public class DeviceEditActivity extends AppCompatActivity {
         cb.setTextColor(Ui.ink(this));
     }
 
-    /** 说明文字装进淡玻璃卡片：弹窗里不再是一大段裸灰字贴在标题下面。*/
-    private TextView helpCard(String text) {
+    /** 说明文字装进淡玻璃卡片：弹窗里不再是一大段裸灰字贴在标题下面。
+     * v546：改走 {@link Ui#card}，内边距/圆角/卡间距跟体检页、语音页同一刻度。*/
+    private View helpCard(String text) {
+        LinearLayout card = Ui.card(this);
         TextView t = new TextView(this);
         t.setText(text);
         Ui.textSize(t, 11.5f);
         t.setLineSpacing(dp(3), 1f);
         t.setTextColor(Ui.muted(DeviceEditActivity.this));
-        t.setBackgroundResource(R.drawable.bg_glass_card_faint);
-        t.setPadding(dp(14), dp(11), dp(14), dp(11));
-        return t;
+        card.addView(t);
+        return card;
     }
 
     /** 实体列表的一行：名称一行、[分组] entity_id + 能力摘要一行，跟模块设备行同一套排版。*/
@@ -682,7 +684,7 @@ public class DeviceEditActivity extends AppCompatActivity {
 
         // v534：同型号多台时不用逐台重配 —— 一键把当前映射覆盖过去，并留一次撤销
         haCopyButton = pillButton("应用到同型号的其它设备");
-        haCopyButton.setOnClickListener(v -> showCopyToSameModel());
+        haCopyButton.setOnClickListener(v -> haCopy.showCopyToSameModel());
         haCopyButton.setVisibility(View.GONE);
         // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
         haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
@@ -693,7 +695,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         haCopyNote.setTextColor(Ui.muted(this));
         haCopyNote.setPadding(0, dp(6), 0, 0);
         haCopyNote.setVisibility(View.GONE);
-        haCopyNote.setOnClickListener(v -> undoCopyToSameModel());
+        haCopyNote.setOnClickListener(v -> haCopy.undoLast());
         haBody.addView(haCopyNote);
 
         filling = true;
@@ -714,6 +716,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             refreshMappingSections();
         });
 
+        haCopy = new HaCopySection(this, dev, haCopyButton, haCopyNote, this::refreshMappingSections);
         refreshMappingSections();
     }
 
@@ -761,128 +764,12 @@ public class DeviceEditActivity extends AppCompatActivity {
                 haMapSummary.setTextColor(badCount > 0 ? Ui.warn(this) : Ui.muted(this));
             }
         }
-        syncCopyButton(curCfg, haCount);
-    }
-
-    /** v534：只在「已有映射 + 存在同型号的其它设备」时露出批量复制入口。*/
-    private void syncCopyButton(SimConfig cfgNow, int entries) {
-        if (haCopyButton == null) return;
-        List<SimDevice> others = cfgNow == null ? new ArrayList<>()
-                : HaMapCopy.sameModelOthers(cfgNow.devices, dev.did, dev.model);
-        boolean show = entries > 0 && !others.isEmpty();
-        haCopyButton.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) haCopyButton.setText(HaMapCopy.buttonLabel(others.size()));
-    }
-
-    /** v534：勾选同型号的其它设备，确认后整份覆盖。*/
-    private void showCopyToSameModel() {
-        SimConfig cfgNow = UiBackend.config();
-        String raw = HaBridge.haMapOf(dev);
-        int n = 0;
-        try { n = new JSONArray(raw).length(); } catch (Throwable ignored) { }
-        final List<SimDevice> others = HaMapCopy.sameModelOthers(
-                cfgNow == null ? null : cfgNow.devices, dev.did, dev.model);
-        if (n == 0 || others.isEmpty()) {
-            toast("这台还没有映射，或没有同型号的其它设备");
-            return;
-        }
-
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(dp(18), dp(4), dp(18), dp(4));
-        final List<android.widget.CheckBox> boxes = new ArrayList<>();
-        for (SimDevice d : others) {
-            android.widget.CheckBox cb = new android.widget.CheckBox(this);
-            cb.setText(HaMapCopy.rowLabel(d.name, d.did));
-            Ui.textSize(cb, 14f);
-            cb.setTextColor(Ui.ink(this));
-            cb.setChecked(true);
-            cb.setPadding(0, dp(6), 0, dp(6));
-            wrap.addView(cb);
-            boxes.add(cb);
-        }
-        ScrollView sv = new ScrollView(this);
-        sv.addView(wrap);
-
-        Map<String, List<String>> owners = HaEntityOwners.index(
-                cfgNow == null ? null : cfgNow.devices, dev.did);
-        String sharedHint = HaEntityOwners.hint(owners, HaEntityOwners.shared(raw, owners));
-        String msg = HaMapCopy.confirmMessage(n, others.size())
-                + (sharedHint.isEmpty() ? "" : "\n\n" + sharedHint);
-
-        new AlertDialog.Builder(this)
-                .setTitle("覆盖同型号设备")
-                .setMessage(msg)
-                .setView(sv)
-                .setPositiveButton("覆盖", (d, w) -> {
-                    List<SimDevice> picked = new ArrayList<>();
-                    for (int i = 0; i < boxes.size(); i++) {
-                        if (boxes.get(i).isChecked()) picked.add(others.get(i));
-                    }
-                    applyCopyToSameModel(picked);
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
-    }
-
-    /** v534：写入 + 立即落盘（页面里未保存的文本框不受影响，只有映射会写出去）。*/
-    private void applyCopyToSameModel(List<SimDevice> targets) {
-        if (targets == null || targets.isEmpty()) {
-            toast("没有勾选设备");
-            return;
-        }
-        String json = HaBridge.haMapOf(dev).trim();
-        if (json.isEmpty()) {
-            toast("当前设备没有可复制的映射");
-            return;
-        }
-        haCopyUndo.clear();
-        for (SimDevice t : targets) {
-            haCopyUndo.put(t.did, HaBridge.haMapOf(t));
-            HaBridge.setHaMap(t, json);
-        }
-        SimConfig cfgNow = UiBackend.config();
-        boolean saved = cfgNow != null && UiBackend.save(this, cfgNow);
-        refreshMappingSections();
-        if (haCopyNote != null) {
-            haCopyNote.setText(HaMapCopy.appliedNote(targets.size()));
-            haCopyNote.setVisibility(View.VISIBLE);
-        }
-        toast(saved ? "已覆盖 " + targets.size() + " 台并保存"
-                : "已覆盖 " + targets.size() + " 台，保存失败");
-    }
-
-    /** v534：撤销上一次批量覆盖（只保留一次，快照用完即清）。*/
-    private void undoCopyToSameModel() {
-        if (haCopyUndo.isEmpty()) return;
-        SimConfig cfgNow = UiBackend.config();
-        if (cfgNow == null) return;
-        int n = 0;
-        for (Map.Entry<String, String> e : haCopyUndo.entrySet()) {
-            for (SimDevice d : cfgNow.devices) {
-                if (d != null && e.getKey().equals(d.did)) {
-                    HaBridge.setHaMap(d, e.getValue());
-                    n++;
-                    break;
-                }
-            }
-        }
-        haCopyUndo.clear();
-        UiBackend.save(this, cfgNow);
-        if (haCopyNote != null) haCopyNote.setVisibility(View.GONE);
-        refreshMappingSections();
-        toast("已撤销 " + n + " 台");
+        if (haCopy != null) haCopy.sync(curCfg, haCount);
     }
 
     /** v535：算「当前 haMap 里哪些实体已被别的设备映射」，写进提醒行；没有就隐藏。*/
     private void refreshOwnerHint(TextView out, String haMapRaw) {
-        if (out == null) return;
-        SimConfig cfgNow = UiBackend.config();
-        Map<String, List<String>> idx = HaEntityOwners.index(
-                cfgNow == null ? null : cfgNow.devices, dev.did);
-        String text = HaEntityOwners.hint(idx, HaEntityOwners.shared(haMapRaw, idx));
-        out.setText(text);
-        out.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        HaCopySection.ownerHint(this, dev, out, haMapRaw);
     }
 
     /**
@@ -1117,11 +1004,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             sb.append("（只读校验，没下发任何命令）\n\n");
             for (String l : lines) sb.append(l).append('\n');
         }
-        new AlertDialog.Builder(this)
-                .setTitle("校验结果（全部 " + total + " 条）")
-                .setMessage(sb.toString().trim())
-                .setPositiveButton("知道了", null)
-                .show();
+        Ui.info(this, "校验结果（全部 " + total + " 条）", sb.toString().trim());
     }
 
     /* ---------- HA 实体选择器：实体 → 米家属性反向映射 ---------- */
@@ -1211,11 +1094,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             sb.append("\n\n没认出的属性（可手动补）：\n");
             for (String n : plan.notes) sb.append("· ").append(n).append('\n');
         }
-        new AlertDialog.Builder(this)
-                .setTitle("整机自动识别")
-                .setMessage(sb.toString().trim())
-                .setPositiveButton("知道了", null)
-                .show();
+        Ui.info(this, "整机自动识别", sb.toString().trim());
     }
 
     /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/
@@ -1229,13 +1108,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
-            new AlertDialog.Builder(this)
-                    .setTitle("还没连上 Home Assistant")
-                    .setMessage("编辑现有映射要先从 HA 读回这些实体（档位候选、单位都取自实体属性）。"
+            Ui.info(this, "还没连上 Home Assistant",
+                    "编辑现有映射要先从 HA 读回这些实体（档位候选、单位都取自实体属性）。"
                             + "\n\n打开底部「更多」tab → HA 连接设置，填好地址和长期访问令牌，"
-                            + "并打开「启用 HA 桥接」，保存后回来再试。")
-                    .setPositiveButton("知道了", null)
-                    .show();
+                            + "并打开「启用 HA 桥接」，保存后回来再试。");
             return;
         }
         String text = field.getText() == null ? "" : field.getText().toString().trim();
@@ -1290,23 +1166,17 @@ public class DeviceEditActivity extends AppCompatActivity {
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("还没配置 HA 连接")
-                    .setMessage("从 HA 选实体需要先连上你的 Home Assistant。\n\n"
+            Ui.info(this, "还没配置 HA 连接",
+                    "从 HA 选实体需要先连上你的 Home Assistant。\n\n"
                             + "打开底部「更多」tab → HA 连接设置，填好 HA 地址"
-                            + "（例如 http://192.168.1.10:8123）和长期访问令牌，保存后回来再试。")
-                    .setPositiveButton("知道了", null)
-                    .show();
+                            + "（例如 http://192.168.1.10:8123）和长期访问令牌，保存后回来再试。");
             return;
         }
         if (!cfg.haEnabled) {
-            new AlertDialog.Builder(this)
-                    .setTitle("HA 桥接未启用")
-                    .setMessage("地址和令牌已经有了，但 HA 桥接总开关还关着。\n\n"
+            Ui.info(this, "HA 桥接未启用",
+                    "地址和令牌已经有了，但 HA 桥接总开关还关着。\n\n"
                             + "打开底部「更多」tab → HA 连接设置，打开「启用 HA 桥接」并保存，"
-                            + "再回来选实体。")
-                    .setPositiveButton("知道了", null)
-                    .show();
+                            + "再回来选实体。");
             return;
         }
         fetchHaEntities(field, spec, url, token, true);
@@ -1804,13 +1674,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         String head = entity.id + "　[" + entity.state + "]"
                 + (entity.capabilitySummary().isEmpty() ? "" : "\n" + entity.capabilitySummary());
         if (proposals.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("对不上米家属性")
-                    .setMessage(head + "\n\n这个实体的能力（domain=" + entity.domain
+            Ui.info(this, "对不上米家属性",
+                    head + "\n\n这个实体的能力（domain=" + entity.domain
                             + "）和当前型号的 MIoT spec 没有可自动对应的属性。\n"
-                            + "可以换个实体，或手工在 haMap 里写规则。")
-                    .setPositiveButton("知道了", null)
-                    .show();
+                            + "可以换个实体，或手工在 haMap 里写规则。");
             return;
         }
         showProposalList(field, proposals, head, allEntities, "③ 确认映射");
@@ -2080,11 +1947,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 if (ok) {
                     toast(res);
                 } else {
-                    new AlertDialog.Builder(this)
-                            .setTitle("校验结果（这一条）")
-                            .setMessage(res)
-                            .setPositiveButton("知道了", null)
-                            .show();
+                    Ui.info(this, "校验结果（这一条）", res);
                 }
             });
         }).start();

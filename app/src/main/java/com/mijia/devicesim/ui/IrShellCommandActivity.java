@@ -18,6 +18,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.Toasts;
@@ -28,9 +29,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -73,7 +72,7 @@ public class IrShellCommandActivity extends AppCompatActivity {
         }
 
         static String clock(long t) {
-            return new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(t));
+            return TimeFmt.clock(t);
         }
     }
 
@@ -206,8 +205,7 @@ public class IrShellCommandActivity extends AppCompatActivity {
                 .append(String.format(Locale.ROOT, "%.1f", c.freq / 1000f)).append(" kHz）\n");
         detail.append("段数 ").append(c.pattern.length).append(" · 估算时长 ")
                 .append(String.format(Locale.ROOT, "%.2f", IrCommand.durationMs(c.pattern) / 1000f)).append(" 秒\n");
-        detail.append("抓取时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
-                .format(new Date(c.time))).append('\n');
+        detail.append("抓取时间 ").append(TimeFmt.dateTimeSec(c.time)).append('\n');
         detail.append("波形前 12 段：");
         int n = Math.min(12, c.pattern.length);
         for (int i = 0; i < n; i++) {

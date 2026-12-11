@@ -19,6 +19,9 @@ import android.graphics.drawable.Drawable;
  * Last Modified By: Ctrl-Ling
  * Last Modified At: 2026-12-08 09:00:00 +08:00
  *
+ * <p>与 {@link Ui} 的分工（v546）：Ui 负责造骨架（text / card / pillButton / confirm / info、
+ * dp / 颜色 / 字号），这里只负责把已有控件调成统一皮肤，以及复制到剪贴板这类一次性交互。</p>
+ *
  * <p>胶囊皮肤的唯一出口。v451 之前首页筛选、实体选择器的类型/分组胶囊各自写了一份
  * styleChip，同一个皮肤改一次要改两三个文件，v450 把选中态统一成绿色实心时就是改了两遍，
  * 下次再调又得同步。这里只留一处定义，调用方只负责传「未选中时应该长什么样」。

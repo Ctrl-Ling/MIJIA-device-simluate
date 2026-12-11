@@ -245,30 +245,13 @@ public final class HaRuleProbe {
      * 面板照常响应、HA 一动不动，用户只能怀疑人生。
      */
     public static List<String> issues(JSONArray rules) {
-        List<String> out = new ArrayList<>();
-        if (rules == null) return out;
-        java.util.Set<String> props = new java.util.LinkedHashSet<>();
-        for (int i = 0; i < rules.length(); i++) {
-            int no = i + 1;
-            JSONObject o = rules.optJSONObject(i);
-            if (o == null) {
-                out.add("第 " + no + " 条：不是 JSON 对象");
-                continue;
-            }
-            String entity = o.optString("entity", "").trim();
-            String prop = o.optString("prop", "").trim();
-            if (entity.isEmpty()) {
-                out.add("第 " + no + " 条：缺 entity");
-            } else if (entity.indexOf('.') <= 0 || entity.startsWith(".") || entity.endsWith(".")) {
-                out.add("第 " + no + " 条：entity 不是 domain.object 形态（" + entity + "）");
-            }
-            if (prop.isEmpty()) {
-                out.add("第 " + no + " 条：缺 prop（米家属性 siid:piid）");
-            } else if (!props.add(prop)) {
-                out.add("第 " + no + " 条：prop " + prop + " 重复映射，只有最后一条会生效");
-            }
-        }
-        return out;
+        // v546：判定搬到 core.HaMapRule，跟「HA 映射总览」共用同一套口径
+        return com.mijia.devicesim.core.HaMapRule.issues(rules);
+    }
+
+    /** v546：单条规则的结构问题（不含跨条重复检测），空列表表示这条没问题。*/
+    public static List<String> issuesOf(JSONObject o) {
+        return com.mijia.devicesim.core.HaMapRule.issuesOf(o);
     }
 
 }

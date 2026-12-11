@@ -4,7 +4,14 @@ import android.content.Context;
 import android.util.TypedValue;
 
 /**
- * 界面换算的唯一入口。
+ * 界面构件与换算的统一入口（Ui）。
+ *
+ * <p>v546 划清与 {@link UiKit} 的分工，避免新代码放错地方：</p>
+ * <ul>
+ *   <li><b>Ui</b>：造界面骨架 —— dp / 颜色 / 字号阶梯 / text / card / pillButton / confirm / info；</li>
+ *   <li><b>UiKit</b>：改现有控件的样子 —— 胶囊皮肤（styleChip）、图标着色、下拉皮肤、复制到剪贴板。</li>
+ * </ul>
+ * <p>判断标准：新建一个视图走 Ui；把一个已有视图套成统一皮肤、或做一次性交互走 UiKit。</p>
  *
  * <p>v507 收口：这个模块里 {@code dp()} 曾在 8 个类里各写一份，算法还有三种变体
  * （{@code density * v}、{@code TypedValue.applyDimension}、{@code v * density + 0.5f}）。
@@ -206,6 +213,36 @@ public final class Ui {
             }
         }
         return best;
+    }
+
+    /**
+     * v546：单按钮提示框 —— 只告知，不产生分支。
+     *
+     * <p>「知道了」「确定」「关闭」这类只有一个按钮的弹窗，以前 14 处各写一遍 Builder，
+     * 标题有没有、按钮文案、点外面关不关全看当时心情。统一到：一个正按钮、点外面可关、
+     * 关掉时可带一个回调（比如「提示看完再刷新」）。</p>
+     */
+    public static void info(android.app.Activity act, CharSequence title, CharSequence msg) {
+        info(act, title, msg, null, null);
+    }
+
+    /** 同上，按钮文案可定，关闭（含点外面）时回调。 */
+    public static void info(android.app.Activity act, CharSequence title, CharSequence msg,
+                            CharSequence okText, Runnable onDismiss) {
+        if (act == null || act.isFinishing()) return;
+        androidx.appcompat.app.AlertDialog.Builder b =
+                new androidx.appcompat.app.AlertDialog.Builder(act);
+        if (title != null && title.length() > 0) b.setTitle(title);
+        b.setMessage(msg)
+                .setPositiveButton(okText == null || okText.length() == 0 ? "知道了" : okText,
+                        (d, w) -> {
+                            if (onDismiss != null) onDismiss.run();
+                        })
+                .setOnCancelListener(d -> {
+                    if (onDismiss != null) onDismiss.run();
+                })
+                .setCancelable(true);
+        b.show();
     }
 
 }

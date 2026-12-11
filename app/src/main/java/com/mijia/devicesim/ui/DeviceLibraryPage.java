@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
 import android.annotation.SuppressLint;
@@ -54,9 +55,7 @@ import com.mijia.devicesim.databinding.ItemModelBinding;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -120,8 +119,6 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
 
     /** 品牌名按中文拼音比：排序和 chip 顺序都用它。*/
     private final java.text.Collator coll = java.text.Collator.getInstance(Locale.CHINA);
-    /** 型号行上的认证时间格式：精确到分（目录里 verified_time 带时分）。*/
-    private final SimpleDateFormat listStamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     DeviceLibraryPage(Activity host, boolean pickMode,
                       ActivityResultLauncher<String> importFile,
@@ -695,7 +692,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             b.libraryHint.setText(getString(R.string.msg_catalog_filter, scope, shown.size()));
             return;
         }
-        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(catalog.stamp() * 1000L));
+        String date = TimeFmt.date(catalog.stamp() * 1000L);
         b.libraryHint.setText(getString(R.string.msg_catalog_ready, catalog.size(), date,
                 CatalogUpdater.lastOrigin(this)));
     }
@@ -1246,7 +1243,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         String model = item.model;
         String title = item.name.isEmpty() ? model : item.name + "\n" + model;
         String released = item.releasedAt > 0
-                ? "\n认证时间" + listStamp.format(new Date(item.releasedAt * 1000L)) : "";
+                ? "\n认证时间" + TimeFmt.dateTime(item.releasedAt * 1000L) : "";
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_create_with_model),
@@ -1397,7 +1394,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (!it.brand.isEmpty()) desc.append(it.brand).append(" · ");
             desc.append(it.model);
             if (it.releasedAt > 0) {
-                desc.append('\n').append("认证时间").append(listStamp.format(new Date(it.releasedAt * 1000L)));
+                desc.append('\n').append("认证时间").append(TimeFmt.dateTime(it.releasedAt * 1000L));
             }
             i.modelDesc.setText(desc.toString());
             ModelIconLoader.load(i.modelIcon, it.icon);

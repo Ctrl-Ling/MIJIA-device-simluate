@@ -1,40 +1,50 @@
 /*
  * Author: WorkBuddy
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-11
+ * Last Modified At: 2026-12-12
  */
 package com.mijia.devicesim.ui;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.Toasts;
+
+import java.util.List;
 
 /**
  * v544：HA 映射总览。
  *
  * <p>映射以前只能一台台设备点进编辑页核对：哪台漏绑、哪条结构坏了、哪个实体被两台设备同时指到，
  * 都要靠人肉翻整张表。这一页把这些摊平，点任意一行直达那台设备的编辑页去改。</p>
+ *
+ * <p>v546：顶部加搜索（设备名 / 房间 / 实体 / 属性都能搜），设备多时按页加载，
+ * 不再用一句灰字把后面的设备藏起来；结构问题的原因直接显示，跟编辑页保存前的自查同一套文案。</p>
  */
 public class HaOverviewActivity extends AppCompatActivity {
 
-    /** 设备表上百台时一页全铺会卡，先列前 40 台，余下的靠搜索/编辑页兜。*/
-    private static final int DEVICE_LIMIT = 40;
+    /** 一页多少台：先铺 20 台，剩下的点「加载更多」追加。*/
+    private static final int PAGE = 20;
 
     private LinearLayout root;
+    private LinearLayout listBox;
+    private HaOverview.Summary sum;
+    private String keyword = "";
+    private int pageSize = PAGE;
     private int C_TEXT, C_SUB, C_WARN, C_OK;
 
     @Override
@@ -62,7 +72,7 @@ public class HaOverviewActivity extends AppCompatActivity {
 
     private void render() {
         SimConfig cfg = ConfigRepository.current();
-        HaOverview.Summary sum = HaOverview.build(cfg == null ? null : cfg.devices);
+        sum = HaOverview.build(cfg == null ? null : cfg.devices);
 
         root.addView(text("HA 映射总览", 18, true, C_OK));
         TextView intro = text("每台设备绑了哪些 HA 实体、哪台漏了、哪个实体被多台抢着绑。点一行进那台设备改。",
@@ -92,19 +102,77 @@ public class HaOverviewActivity extends AppCompatActivity {
             return;
         }
 
+        root.addView(searchBox());
+
         if (!sum.shared.isEmpty()) root.addView(sharedCard(sum));
 
-        int shown = 0;
-        for (HaOverview.DeviceRow row : sum.devices) {
-            if (shown >= DEVICE_LIMIT) break;
-            root.addView(deviceCard(row));
-            shown++;
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+        renderList();
+    }
+
+    /** 搜索框：设备名、房间、实体、属性一起匹配，输入即过滤（本地数据，不需要防抖）。*/
+    private EditText searchBox() {
+        EditText search = new UiInput(this);
+        search.setSingleLine(true);
+        search.setHint("搜设备名、房间、HA 实体或米家属性");
+        search.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        int h = dp(14);
+        search.setPadding(h, dp(8), h, dp(8));
+        Ui.textSize(search, 13);
+        search.setTextColor(C_TEXT);
+        search.setHintTextColor(C_SUB);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        search.setLayoutParams(lp);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                keyword = e == null ? "" : e.toString();
+                pageSize = PAGE;
+                renderList();
+            }
+        });
+        return search;
+    }
+
+    /** 按当前关键词渲染列表；每页 PAGE 台，底部按钮追加下一页。*/
+    private void renderList() {
+        if (listBox == null || sum == null) return;
+        listBox.removeAllViews();
+        List<HaOverview.DeviceRow> rows = HaOverview.filter(sum.devices, keyword);
+        if (rows.isEmpty()) {
+            TextView none = text(sum.devices.isEmpty() ? "设备表是空的。" : "没有匹配的设备，换个关键词试试。",
+                    12, false, C_SUB);
+            none.setPadding(0, dp(6), 0, dp(6));
+            listBox.addView(none);
+            return;
         }
-        if (sum.devices.size() > shown) {
-            TextView more = text("还有 " + (sum.devices.size() - shown) + " 台没列出来（设备太多），"
-                    + "可在首页搜索或直接进设备编辑页查看。", 12, false, C_SUB);
-            more.setPadding(0, dp(4), 0, 0);
-            root.addView(more);
+        int show = Math.min(rows.size(), pageSize);
+        for (int i = 0; i < show; i++) {
+            listBox.addView(deviceCard(rows.get(i)));
+        }
+        int rest = rows.size() - show;
+        if (rest > 0) {
+            Button more = Ui.pillButton(this, "加载更多（还有 " + rest + " 台）");
+            more.setOnClickListener(v -> {
+                pageSize += PAGE;
+                renderList();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            listBox.addView(more, lp);
         }
     }
 
@@ -162,8 +230,17 @@ public class HaOverviewActivity extends AppCompatActivity {
                 card.addView(entryLine(e));
             }
             if (row.broken > 0) {
-                TextView warn = text("其中 " + row.broken + " 条结构有问题：key 要写成 siid:piid，"
-                        + "实体要写成 domain.object_id，否则保存后也不生效。", 11, false, C_WARN);
+                // v546：直接给一条具体原因，跟编辑页保存前自查同一套文案
+                String first = "";
+                for (HaOverview.Entry e : row.entries) {
+                    if (e.broken && !e.issue.isEmpty()) {
+                        first = e.issue;
+                        break;
+                    }
+                }
+                TextView warn = text("其中 " + row.broken + " 条结构有问题"
+                        + (first.isEmpty() ? "" : "（例：" + first + "）")
+                        + "。点进编辑页会逐条列出。", 11, false, C_WARN);
                 warn.setPadding(0, dp(4), 0, dp(2));
                 card.addView(warn);
             }
@@ -176,9 +253,9 @@ public class HaOverviewActivity extends AppCompatActivity {
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setPadding(0, dp(3), 0, dp(3));
-        TextView key = text(e.key.isEmpty() ? "—" : e.key, 12, false, e.broken ? C_WARN : C_SUB);
-        key.setLayoutParams(new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
-        line.addView(key);
+        TextView prop = text(e.prop.isEmpty() ? "—" : e.prop, 12, false, e.broken ? C_WARN : C_SUB);
+        prop.setLayoutParams(new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
+        line.addView(prop);
         TextView entity = text(e.entity.isEmpty() ? "（没填实体）" : e.entity, 12, false,
                 e.broken ? C_WARN : C_TEXT);
         entity.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -205,7 +282,7 @@ public class HaOverviewActivity extends AppCompatActivity {
             }
             sb.append("\n").append(row.title()).append("：\n");
             for (HaOverview.Entry e : row.entries) {
-                sb.append("  ").append(e.key.isEmpty() ? "—" : e.key).append(" → ").append(e.entity);
+                sb.append("  ").append(e.prop.isEmpty() ? "—" : e.prop).append(" → ").append(e.entity);
                 if (e.broken) sb.append("  [结构有问题]");
                 else if (e.readOnly) sb.append("  [不回读]");
                 sb.append('\n');
@@ -222,13 +299,9 @@ public class HaOverviewActivity extends AppCompatActivity {
                 sb.append('\n');
             }
         }
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) {
-            toast("剪贴板不可用");
-            return;
-        }
-        cm.setPrimaryClip(ClipData.newPlainText("HA 映射总览", sb.toString()));
-        toast("已复制，可以直接贴出来");
+        // v546：统一走 UiKit.copy（顺带处理拿不到剪贴板和异常）
+        UiKit.copy(this, sb.toString(), "没有可复制的内容", "HA 映射总览",
+                "已复制，可以直接贴出来");
     }
 
     private TextView text(String s, int sp, boolean bold, int color) {

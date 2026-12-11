@@ -5,10 +5,9 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.LayoutInflater;
@@ -28,8 +27,6 @@ import com.mijia.devicesim.databinding.RowDetailFieldBinding;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -134,7 +131,6 @@ public class DeviceDetailActivity extends AppCompatActivity {
     private String displayName;
     private String iconUrl;
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
-    private final SimpleDateFormat stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -197,7 +193,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
         long released = f.optLong("verified_time", 0);
         if (released > 0) {
             if (meta.length() > 0) meta.append(" · ");
-            meta.append("认证时间").append(stamp.format(new Date(released * 1000L)));
+            meta.append("认证时间").append(TimeFmt.dateTime(released * 1000L));
         }
         b.detailMeta.setText(meta);
 
@@ -304,8 +300,8 @@ public class DeviceDetailActivity extends AppCompatActivity {
         c.setTimeInMillis(ts);
         boolean today = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
                 && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR);
-        String pattern = today ? "HH:mm:ss" : "MM-dd HH:mm";
-        return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date(ts));
+        // v546：当天显示时刻，隔天用列表短格式（跨年会自动补年份）
+        return today ? TimeFmt.clock(ts) : TimeFmt.shortDateTime(ts);
     }
 
     private void renderGroup(LinearLayout list, String[][] defs, JSONObject fields) {
@@ -330,11 +326,9 @@ public class DeviceDetailActivity extends AppCompatActivity {
 
     /** 值复制到剪贴板；空值没意义，静默跳过。*/
     private void copyValue(String label, String value) {
-        if (value == null || value.isEmpty()) return;
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) return;
-        cm.setPrimaryClip(ClipData.newPlainText(label, value));
-        Toasts.show(this, getString(R.string.msg_copied_field, label));
+        // v546：剪贴板收口到 UiKit.copy，空值给一句提示而不是静默——用户点了一下没反应更迷惑
+        UiKit.copy(this, value, "这个字段是空的，没有可复制的内容", label,
+                getString(R.string.msg_copied_field, label));
     }
 
     /** 原值怎么显示：时间字段转成可读日期，数组拼成逗号串，空值标「（空）」。*/
@@ -360,7 +354,7 @@ public class DeviceDetailActivity extends AppCompatActivity {
         if (v instanceof Number) {
             long n = ((Number) v).longValue();
             if (("verified_time".equals(key) || "change_time".equals(key)) && n > 0) {
-                return stamp.format(new Date(n * 1000L));
+                return TimeFmt.dateTime(n * 1000L);
             }
             return String.valueOf(v);
         }

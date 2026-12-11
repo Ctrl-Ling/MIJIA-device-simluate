@@ -9,6 +9,7 @@ import android.content.Context;
 import android.net.Uri;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
@@ -19,8 +20,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
 
 /**
@@ -295,12 +294,12 @@ final class UiBackend {
 
     /** 导出文件名带上时间，省得每次覆盖。*/
     static String stamp() {
-        return new SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(new Date());
+        return TimeFmt.stamp(System.currentTimeMillis());
     }
 
     static String timeText(long ts) {
         if (ts <= 0) return "—";
-        return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(ts));
+        return TimeFmt.shortSec(ts);
     }
 
     /** Hook 侧回传的两份 JSON（报告 / 调用流水）：界面进程自己那份内存是空的，只能读 Provider。*/

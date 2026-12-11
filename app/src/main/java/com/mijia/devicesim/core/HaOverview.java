@@ -25,18 +25,22 @@ public final class HaOverview {
 
     /** 一条映射：米家属性 → HA 实体。*/
     public static final class Entry {
-        public final String key;
+        /** 米家属性 siid:piid，对应 haMap 条目里的 prop 字段。*/
+        public final String prop;
         public final String entity;
         /** read=false：只下发不回读。*/
         public final boolean readOnly;
-        /** 结构有问题，运行时不生效（缺 key / 格式不对 / 实体不是 domain.object）。*/
+        /** 结构有问题，运行时不生效（缺 prop / 格式不对 / 实体不是 domain.object / prop 重复）。*/
         public final boolean broken;
+        /** 具体原因（与编辑页保存前自查同一套文案），没问题时为空串。*/
+        public final String issue;
 
-        Entry(String key, String entity, boolean readOnly, boolean broken) {
-            this.key = key;
+        Entry(String prop, String entity, boolean readOnly, boolean broken, String issue) {
+            this.prop = prop;
             this.entity = entity;
             this.readOnly = readOnly;
             this.broken = broken;
+            this.issue = issue;
         }
     }
 
@@ -134,6 +138,36 @@ public final class HaOverview {
     }
 
     /**
+     * v546：按关键词过滤设备行 —— 设备名 / 房间 / 实体 / 属性都参与匹配。
+     *
+     * <p>纯函数，方便单测；空关键词（含 null）原样返回。</p>
+     */
+    public static List<DeviceRow> filter(List<DeviceRow> rows, String keyword) {
+        List<DeviceRow> out = new ArrayList<>();
+        if (rows == null) return out;
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(java.util.Locale.ROOT);
+        if (q.isEmpty()) {
+            out.addAll(rows);
+            return out;
+        }
+        for (DeviceRow r : rows) {
+            if (matches(r, q)) out.add(r);
+        }
+        return out;
+    }
+
+    private static boolean matches(DeviceRow r, String q) {
+        if (r == null) return false;
+        if (r.title().toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        for (Entry e : r.entries) {
+            if (e.entity.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+            if (e.prop.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+            if (!e.issue.isEmpty() && e.issue.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        }
+        return false;
+    }
+
+    /**
      * 解析单台设备的 haMap。
      *
      * <p>兼容 v392 前的旧字段：没有 haMap 但有 {@code haEntityId} 时，按「没写属性名」的一条算 —
@@ -144,43 +178,27 @@ public final class HaOverview {
         if (raw == null || raw.trim().isEmpty()) return out;
         try {
             JSONArray arr = new JSONArray(raw.trim());
+            java.util.Set<String> props = new java.util.HashSet<>();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                String key = o.optString("key", "").trim();
+                // v546：字段名以 HaAutoMapper 实际写入的为准 —— prop，不是 key。
+                // 之前读 key，导致每条映射都被判成结构有问题，和编辑页口径也对不上。
+                String prop = o.optString("prop", "").trim();
                 String entity = o.optString("entity", "").trim();
                 boolean readOnly = "false".equalsIgnoreCase(o.optString("read", "true").trim());
-                boolean broken = !validKey(key) || !validEntity(entity);
-                out.add(new Entry(key, entity, readOnly, broken));
+                List<String> issues = HaMapRule.issuesOf(o);
+                String issue = issues.isEmpty() ? "" : issues.get(0);
+                if (issue.isEmpty() && !prop.isEmpty() && props.contains(prop)) {
+                    issue = "prop " + prop + " 重复映射，只有最后一条会生效";
+                }
+                if (!prop.isEmpty()) props.add(prop);
+                out.add(new Entry(prop, entity, readOnly, !issue.isEmpty(), issue));
             }
         } catch (Throwable ignored) {
             // 宽 JSON 解析失败当「没配」，跟模块其它地方对 haMap 的宽松口径一致
         }
         return out;
-    }
-
-    /** key 必须是 siid:piid 两段数字（动作类走 siid:aiid，也在这套格式里）。*/
-    static boolean validKey(String key) {
-        if (key == null) return false;
-        String[] p = key.split(":");
-        if (p.length != 2) return false;
-        return digits(p[0]) && digits(p[1]);
-    }
-
-    /** 实体必须是 domain.object_id 形态，空串/服务名/占位符都不算。*/
-    static boolean validEntity(String entity) {
-        if (entity == null) return false;
-        String t = entity.trim();
-        int dot = t.indexOf('.');
-        return dot > 0 && dot < t.length() - 1;
-    }
-
-    private static boolean digits(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (int i = 0; i < s.length(); i++) {
-            if (!Character.isDigit(s.charAt(i))) return false;
-        }
-        return true;
     }
 
     /** 取设备的 haMap 原文（不引入 bridge 包依赖的薄封装）。*/
@@ -193,7 +211,7 @@ public final class HaOverview {
             if (legacy == null || legacy.trim().isEmpty()) return "";
             try {
                 JSONObject o = new JSONObject();
-                o.put("key", "");
+                o.put("prop", "");
                 o.put("entity", legacy.trim());
                 JSONArray arr = new JSONArray();
                 arr.put(o);

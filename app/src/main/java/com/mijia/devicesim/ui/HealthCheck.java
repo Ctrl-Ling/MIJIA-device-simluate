@@ -14,6 +14,7 @@ import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.HaHealth;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HaMapRefs;
@@ -155,6 +156,23 @@ public final class HealthCheck {
         } else {
             r.checks.add(new Check(haResult.code == 401 || haResult.code == 403 ? FAIL : WARN,
                     "HA 连接失败", haResult.detail, "ha"));
+        }
+
+        // ④.2 HA 同步流水（v546）：即时 ping 只说明「这一刻能连上」，
+        // 令牌过期、HA 重启后轮询连续失败时，看的是米家进程写的健康条目。
+        // 分开成一行，避免出现「体检绿、实际一直同步失败」或反过来的口径打架。
+        if (haResult != null) {
+            HaHealth.Status hs = HaHealth.read(System.currentTimeMillis(),
+                    ConfigChannel.readCallLog(ctx));
+            if (hs.known && hs.ok) {
+                r.checks.add(new Check(OK, "HA 同步流水", HaHealth.describe(hs), "ha"));
+            } else if (hs.known) {
+                r.checks.add(new Check(hs.streak >= 3 ? FAIL : WARN, "HA 同步流水有失败",
+                        HaHealth.describe(hs), "ha"));
+            } else {
+                r.checks.add(new Check(WARN, "HA 同步流水未知",
+                        "还没跑过一次同步；点「测试连接」或在设置面板保存一次即可。", "ha"));
+            }
         }
 
         // ④.5 HA 映射校验（v532）：haMap 引用的实体在 HA 侧是否还在。
