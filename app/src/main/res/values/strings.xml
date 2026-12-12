@@ -267,6 +267,16 @@
     <string name="status_arrow_open">▾</string>
 
     <!-- v537：更多页分组小标题 -->
+    <string name="group_appearance">外观</string>
+    <string name="action_theme">主题与底栏</string>
+    <string name="title_theme">主题</string>
+    <string name="theme_blur">模糊</string>
+    <string name="theme_blur_desc">在支持的设备上使用模糊表面；View 体系下用磨砂层近似</string>
+    <string name="theme_floating">悬浮底栏</string>
+    <string name="theme_floating_desc">将底部导航栏替换为悬浮样式</string>
+    <string name="theme_glass">液态玻璃</string>
+    <string name="theme_glass_desc">为悬浮底栏应用半透明玻璃效果</string>
+    <string name="theme_hint">改动即时保存，回到主界面生效。关闭悬浮底栏后，玻璃和模糊不再生效；关闭液态玻璃后，模糊也不再生效。</string>
     <string name="group_scripts">脚本与红外抓码</string>
     <string name="group_debug">调试与诊断</string>
     <string name="group_data">连接与数据</string>

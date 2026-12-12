@@ -113,6 +113,14 @@
             android:label="@string/title_debug_panel"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
+        <!-- v551：底栏外观（悬浮 / 液态玻璃 / 磨砂），照 AppMarket 的主题页 -->
+        <activity
+            android:name="com.mijia.devicesim.ui.ThemeActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="@string/title_theme"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
         <!-- 语音指令表可视化：口令→效果对照 + Hook 实测诊断 -->
 
         <!-- 一键体检：把配了没生效的常见原因做成自动检查 -->

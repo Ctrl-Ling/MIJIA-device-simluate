@@ -476,6 +476,54 @@
                     android:paddingTop="@dimen/space_10"
                     android:paddingEnd="@dimen/space_14"
                     android:paddingBottom="@dimen/space_4"
+                    android:text="@string/group_appearance"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_12"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/row_theme"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:background="@drawable/bg_pill_ripple"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_6">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/action_theme"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <TextView
+                        android:layout_width="32dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="›"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="@dimen/text_20" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="@dimen/space_14"
+                    android:layout_marginEnd="@dimen/space_14"
+                    android:background="@color/glass_divider" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingTop="@dimen/space_10"
+                    android:paddingEnd="@dimen/space_14"
+                    android:paddingBottom="@dimen/space_4"
                     android:text="@string/group_scripts"
                     android:textColor="@color/ink_muted"
                     android:textSize="@dimen/text_12"

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 关掉「悬浮底栏」后的经典底栏（v551）：全宽、直角、顶部一条极淡分隔线。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#F7FFFFFF" />
+        </shape>
+    </item>
+    <item android:height="1dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/glass_divider" />
+        </shape>
+    </item>
+</layer-list>

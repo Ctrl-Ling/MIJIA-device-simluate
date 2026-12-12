@@ -167,6 +167,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private static boolean catalogChecked;
     /** 首页搜索词：只在 reload 时过滤，空串表示不过滤。*/
     private String filter = "";
+    /** 底部浮条本体：主题页改完回来要重新套一遍边距/背景。*/
+    private View dock;
 
     private final ActivityResultLauncher<Intent> editorLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
@@ -196,7 +198,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
         // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
         // 浮条先从根里摘出来，留在外层不跟着滑：四页共用同一条，滑动时它应该纹丝不动
-        final View dock = b.bottomTabs.getRoot();
+        dock = b.bottomTabs.getRoot();
         final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
         ((ViewGroup) dock.getParent()).removeView(dock);
         TabSwipeLayout swipe = new TabSwipeLayout(this);
@@ -227,6 +229,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
+        DockStyle.apply(this, dock);
         bindListAndGestures();
         bindActions();
         restoreViewState(savedInstanceState);
@@ -542,6 +545,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.rowHaSettings.setOnClickListener(v ->
                 HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
+        b.rowTheme.setOnClickListener(v -> startActivity(new Intent(this, ThemeActivity.class)));
         b.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
         b.rowRestartScope.setOnClickListener(v -> confirmRestartScope());
         b.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
@@ -579,6 +583,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     protected void onResume() {
         super.onResume();
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
+        if (dock != null) DockStyle.apply(this, dock); // 主题页改完回来立刻生效
         // 语音页的回前台重画（含诊断轮询）；别的页不受影响
         if (tabs != null && tabs.currentTab() == BottomTabs.TAB_VOICE && voicePage != null) {
             voicePage.onShown();
