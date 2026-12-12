@@ -276,7 +276,7 @@
     <string name="theme_floating_desc">将底部导航栏替换为悬浮样式</string>
     <string name="theme_glass">液态玻璃</string>
     <string name="theme_glass_desc">为悬浮底栏应用半透明玻璃效果</string>
-    <string name="theme_hint">改动即时保存，回到主界面生效。关闭悬浮底栏后，玻璃和模糊不再生效；关闭液态玻璃后，模糊也不再生效。</string>
+    <string name="theme_hint">改动即时保存，回到主界面生效。悬浮只决定形态；液态玻璃和模糊对悬浮/全宽两种形态都生效。关闭液态玻璃后，模糊置灰。</string>
     <string name="group_scripts">脚本与红外抓码</string>
     <string name="group_debug">调试与诊断</string>
     <string name="group_data">连接与数据</string>

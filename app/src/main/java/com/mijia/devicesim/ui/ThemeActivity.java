@@ -87,11 +87,9 @@ public final class ThemeActivity extends AppCompatActivity {
         return row;
     }
 
-    /** 按依赖关系置灰：玻璃依赖悬浮，模糊依赖玻璃。*/
+    /** 按依赖关系置灰：悬浮不影响玻璃，只有模糊依赖玻璃（没有玻璃层就没有可磨的）。*/
     private void syncRows() {
-        boolean floating = floatSw != null && floatSw.isChecked();
-        setRowEnabled(glassRow, floating);
-        boolean glass = floating && glassSw != null && glassSw.isChecked();
+        boolean glass = glassSw != null && glassSw.isChecked();
         setRowEnabled(blurRow, glass);
     }
 

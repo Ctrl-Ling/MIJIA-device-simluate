@@ -12,8 +12,8 @@ import com.mijia.devicesim.R;
  * 底栏外观（v551）：悬浮 / 液态玻璃 / 磨砂三个开关的唯一读写与套用入口。
  *
  * <p>只影响界面，不进 devices.json、不进配置备份；换机/清数据后回到默认（三个都开）。
- * 三个开关的依赖关系和 AppMarket 一致：关掉「悬浮底栏」后，玻璃与模糊都没有意义；
- * 关掉「液态玻璃」后，模糊也没有可作用的玻璃层。ThemeActivity 里会把不可用的行置灰。
+ * 「悬浮底栏」只决定形态（悬浮药丸 / 全宽底栏），玻璃与模糊对两种形态都生效；
+ * 关掉「液态玻璃」后，模糊没有可作用的玻璃层，ThemeActivity 里会把这一行置灰。
  */
 public final class DockStyle {
 
@@ -67,8 +67,11 @@ public final class DockStyle {
         }
 
         if (!floating) {
-            dock.setBackgroundResource(R.drawable.bg_tab_dock_classic);
-            dock.setElevation(0f);
+            // 全宽形态也吃「液态玻璃」：否则关掉悬浮就只剩一条死白条，和设置里的开关对不上
+            dock.setBackgroundResource(glassOn
+                    ? R.drawable.bg_tab_dock_classic_glass
+                    : R.drawable.bg_tab_dock_classic);
+            dock.setElevation(Ui.dp(ctx, glassOn ? 12 : 4));
         } else if (!glassOn) {
             dock.setBackgroundResource(R.drawable.bg_tab_dock_solid);
             dock.setElevation(Ui.dp(ctx, 12));
@@ -79,7 +82,10 @@ public final class DockStyle {
 
         View frost = dock.findViewById(R.id.tab_frost);
         if (frost != null) {
-            frost.setVisibility(floating && glassOn && blurOn ? View.VISIBLE : View.GONE);
+            // 磨砂层跟着玻璃走，不再只管悬浮形态；全宽时换成直角，别在下沿露出圆角缺口
+            frost.setBackgroundResource(floating
+                    ? R.drawable.bg_tab_frost : R.drawable.bg_tab_frost_flat);
+            frost.setVisibility(glassOn && blurOn ? View.VISIBLE : View.GONE);
         }
     }
 }
