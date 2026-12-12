@@ -350,7 +350,7 @@
 
         <!--
           列表块：配色和描边跟编辑页那张表单卡一致。
-          paddingBottom 80dp + clipToPadding=false：最后几行能滚到浮条上方，
+          paddingBottom 88dp + clipToPadding=false：最后几行能滚到浮条上方，
           浮条收起时也不会把内容截在半空。
         -->
         <androidx.recyclerview.widget.RecyclerView
@@ -362,7 +362,7 @@
             android:background="@drawable/bg_glass_list_faint"
             android:clipToPadding="false"
             android:padding="@dimen/space_4"
-            android:paddingBottom="80dp" />
+            android:paddingBottom="88dp" />
 
         <TextView
             android:id="@+id/empty_hint"
@@ -370,7 +370,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:paddingTop="@dimen/space_20"
-            android:paddingBottom="88dp"
+            android:paddingBottom="96dp"
             android:text="@string/hint_no_device"
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_14" />
@@ -391,7 +391,7 @@
             android:paddingStart="@dimen/space_14"
             android:paddingTop="5dp"
             android:paddingEnd="@dimen/space_14"
-            android:paddingBottom="88dp">
+            android:paddingBottom="96dp">
 
             <TextView
                 android:layout_width="wrap_content"
@@ -940,10 +940,10 @@
         android:id="@+id/bottom_tabs"
         layout="@layout/view_bottom_tabs"
         android:layout_width="match_parent"
-        android:layout_height="62dp"
+        android:layout_height="64dp"
         android:layout_gravity="bottom"
-        android:layout_marginStart="@dimen/space_14"
-        android:layout_marginEnd="@dimen/space_14"
-        android:layout_marginBottom="@dimen/space_8" />
+        android:layout_marginStart="@dimen/space_16"
+        android:layout_marginEnd="@dimen/space_16"
+        android:layout_marginBottom="@dimen/space_12" />
 
 </FrameLayout>

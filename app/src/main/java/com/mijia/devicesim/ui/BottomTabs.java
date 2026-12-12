@@ -7,7 +7,6 @@ package com.mijia.devicesim.ui;
 
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
 import android.widget.ScrollView;
@@ -51,11 +50,15 @@ public final class BottomTabs {
 
     private final AppCompatActivity act;
     private final View dock;
-    private final View indicator;
+    private final View bubble;
+    private final ImageView bubbleIcon;
     private final View inner;
     private final View[] items;
     private final ImageView[] icons;
     private final TextView libraryLabel;
+    private final int[] iconRes = {
+            R.drawable.ic_tab_devices, R.drawable.ic_tab_library,
+            R.drawable.ic_tab_voice, R.drawable.ic_tab_more};
     private final int[] tabs = {TAB_DEVICES, TAB_LIBRARY, TAB_VOICE, TAB_MORE};
     private final String libraryText;
     private int current;
@@ -65,7 +68,8 @@ public final class BottomTabs {
     private BottomTabs(AppCompatActivity act, View dock, int current) {
         this.act = act;
         this.dock = dock;
-        this.indicator = dock.findViewById(R.id.tab_indicator);
+        this.bubble = dock.findViewById(R.id.tab_bubble);
+        this.bubbleIcon = dock.findViewById(R.id.tab_bubble_icon);
         this.items = new View[]{
                 dock.findViewById(R.id.tab_item_devices),
                 dock.findViewById(R.id.tab_item_library),
@@ -88,9 +92,9 @@ public final class BottomTabs {
         dock.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (!placed) {
                 placed = true;
-                placeIndicator(current, false);
+                placeBubble(current, false);
             } else if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                placeIndicator(current, false);
+                placeBubble(current, false);
             }
         });
         select(current);
@@ -113,14 +117,16 @@ public final class BottomTabs {
     public void select(int tab) {
         current = tab;
         for (int i = 0; i < items.length; i++) {
-            items[i].setSelected(tabs[i] == tab);
+            boolean on = tabs[i] == tab;
+            items[i].setSelected(on);
+            // 选中项的图标藏起来，只留圆块里那一枚，避免一里一外两个图标
+            if (icons[i] != null) icons[i].setAlpha(on ? 0f : 1f);
         }
         if (placed) {
-            placeIndicator(tab, true);
-            bounceIcon(tab);
+            placeBubble(tab, true);
+            bounceBubble();
         } else {
-            placeIndicator(tab, false);
-            resetIcons();
+            placeBubble(tab, false);
         }
         show();
     }
@@ -139,60 +145,45 @@ public final class BottomTabs {
         }
     }
 
-    /* ---------- 选中胶囊与图标吸附 ---------- */
+    /* ---------- 选中圆块 ---------- */
 
-    private void placeIndicator(int tab, boolean smooth) {
-        if (tab < 0 || tab >= items.length) return;
+    /** 把 40dp 圆块贴到目标 item 的中间；圆块比药丸高，顶端会露在药丸外面。*/
+    private void placeBubble(int tab, boolean smooth) {
+        if (tab < 0 || tab >= items.length || bubble == null) return;
         View item = items[tab];
-        if (dock.getWidth() <= 0 || item.getWidth() <= 0 || indicator == null) return;
+        if (dock.getWidth() <= 0 || item.getWidth() <= 0) return;
 
-        int inset = Ui.dp(act, 3);
-        int width = item.getWidth() - inset * 2;
-        ViewGroup.LayoutParams lp = indicator.getLayoutParams();
-        if (lp.width != width) {
-            lp.width = width;
-            indicator.setLayoutParams(lp);
+        bubble.setVisibility(View.VISIBLE);
+        if (bubbleIcon != null && tab < iconRes.length) {
+            bubbleIcon.setImageResource(iconRes[tab]);
         }
-        // item 与 inner 同处浮条内边距里，两者左边重合，所以位移直接用 item.getLeft()
-        float target = item.getLeft() + inset;
-        indicator.animate().cancel();
+        int width = bubble.getWidth() > 0 ? bubble.getWidth() : Ui.dp(act, 40);
+        // 圆块 layout_gravity=start，基准 x 已经是 dock 的左内边距；item.getLeft() 相对的是同一层内边距
+        float target = item.getLeft() + (item.getWidth() - width) / 2f;
+        bubble.animate().cancel();
         if (!smooth) {
-            indicator.setTranslationX(target);
-            indicator.setScaleX(1f);
+            bubble.setTranslationX(target);
+            bubble.setScaleX(1f);
+            bubble.setScaleY(1f);
             return;
         }
-        indicator.animate()
+        bubble.animate()
                 .translationX(target)
                 .setDuration(300L)
-                .setInterpolator(new OvershootInterpolator(1.35f))
+                .setInterpolator(new OvershootInterpolator(1.2f))
                 .start();
     }
 
-    /** 新选中的图标弹起约 2dp 再落回；其余图标立即归位，避免两个一起晃。*/
-    private void bounceIcon(int tab) {
-        resetIcons();
-        if (tab < 0 || tab >= icons.length || icons[tab] == null) return;
-        final ImageView ic = icons[tab];
-        ic.animate()
-                .scaleX(1.16f).scaleY(1.16f).translationY(-Ui.dp(act, 2))
-                .setDuration(160L)
-                .setInterpolator(new OvershootInterpolator(3.2f))
-                .withEndAction(() -> ic.animate()
-                        .scaleX(1f).scaleY(1f).translationY(0f)
-                        .setDuration(160L)
-                        .setInterpolator(new DecelerateInterpolator())
-                        .start())
+    /** 圆块落到新位置后弹一下，代替原来图标的弹起。*/
+    private void bounceBubble() {
+        if (bubble == null) return;
+        bubble.setScaleX(0.86f);
+        bubble.setScaleY(0.86f);
+        bubble.animate()
+                .scaleX(1f).scaleY(1f)
+                .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(2.6f))
                 .start();
-    }
-
-    private void resetIcons() {
-        for (ImageView ic : icons) {
-            if (ic == null) continue;
-            ic.animate().cancel();
-            ic.setScaleX(1f);
-            ic.setScaleY(1f);
-            ic.setTranslationY(0f);
-        }
     }
 
     /* ---------- 滚动收放 ---------- */
