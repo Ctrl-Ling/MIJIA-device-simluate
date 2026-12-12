@@ -547,32 +547,26 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
         b.rowImportConfig.setOnClickListener(v -> {
             // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
-            new AlertDialog.Builder(this)
-                    .setTitle("从哪里导入")
-                    .setItems(new String[]{"从文件", "从剪贴板"}, (d, which) -> {
-                        if (which == 0) importLauncher.launch("application/json");
-                        else importFromClipboard();
-                    })
-                    .show();
+            Ui.list(this, "从哪里导入", new String[]{"从文件", "从剪贴板"}, (d, which) -> {
+                if (which == 0) importLauncher.launch("application/json");
+                else importFromClipboard();
+            });
         });
         b.rowExportConfig.setOnClickListener(v ->
-                new AlertDialog.Builder(this)
-                        .setTitle("导出到哪里")
-                        .setItems(new String[]{
-                                "保存到文件 · 脱敏（分享用）",
-                                "保存到文件 · 完整（自己备份）",
-                                "复制到剪贴板 · 脱敏",
-                                "复制到剪贴板 · 完整"}, (d, which) -> {
-                            boolean redact = which < 2 ? which == 0 : which == 2;
-                            exportRedacted = redact;
-                            if (which < 2) {
-                                exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
-                                        + (redact ? "-shared" : "-backup") + ".json");
-                            } else {
-                                copyConfig(redact);
-                            }
-                        })
-                        .show());
+                Ui.list(this, "导出到哪里", new String[]{
+                        "保存到文件 · 脱敏（分享用）",
+                        "保存到文件 · 完整（自己备份）",
+                        "复制到剪贴板 · 脱敏",
+                        "复制到剪贴板 · 完整"}, (d, which) -> {
+                    boolean redact = which < 2 ? which == 0 : which == 2;
+                    exportRedacted = redact;
+                    if (which < 2) {
+                        exportLauncher.launch("mijia-devicesim-config-" + UiBackend.stamp()
+                                + (redact ? "-shared" : "-backup") + ".json");
+                    } else {
+                        copyConfig(redact);
+                    }
+                }));
 
         b.switchInject.setOnCheckedChangeListener((v, checked) -> {
             if (cfg == null || cfg.injectEnabled == checked) return;
@@ -925,28 +919,33 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         editorLauncher.launch(i);
     }
 
-    private void copyDevice(SimDevice src) {
-        cfg.devices.add(src.copyAsNew(cfg.devices));
-        persist();
-        // 复制出来的是新行，必须重载适配器，否则要退出重进才看得见
-        adapter.reload();
-        toast(getString(R.string.msg_copied));
-    }
-
-    private void confirmDelete(SimDevice d) {
+    private void confirmDelete(final SimDevice d) {
+        final int idx = cfg.devices.indexOf(d);
         Ui.confirm(this, null,
-                getString(R.string.confirm_delete_title) + "\n" + d.name + " / " + d.did,
+                getString(R.string.confirm_delete_title) + "\n" + d.name + " / " + d.did
+                        + "\n\n删除 = 云端解绑，关联自动化会失效；删错了可点「撤销」，设备和关联口令会一起回来。",
                 getString(R.string.action_delete), () -> {
+                    // v549：单台删除也进撤销栈，和批量删除同一套语义
+                    final BatchUndo undo = new BatchUndo("删除「" + d.name + "」");
+                    undo.restoreVoice = VoiceRuleStore.rawSnapshot(this);
+                    undo.removed.add(d);
+                    undo.removedAt.add(idx);
                     cfg.devices.remove(d);
                     if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
-                    persist();
-                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
-                    adapter.reload();
                     // 删除级联：本地状态机 + HA/转发映射（随 extra 一起消失）+ 语音口令/别名
                     StateBridge.resetDevice(this, d.did);
-                    VoiceRuleStore.removeForDevice(this, d.did, d.name);
-                    // 官方删除语义：删除 = 云端解绑，引用这台设备的自动化会失效（本地场景列表里也会消失）
-                    toast(getString(R.string.msg_deleted) + "\n关联自动化会失效（官方删除语义）");
+                    if (VoiceRuleStore.removeForDevice(this, d.did, d.name)) undo.voiceRemoved = true;
+                    boolean ok = persistQuietOrdered();
+                    refreshStatus();
+                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
+                    adapter.reload();
+                    if (ok) {
+                        pushUndo(undo);
+                        showUndoBar();
+                        restartAfterEdit("已删除「" + d.name + "」");
+                    } else {
+                        toast("保存失败，设备没有真正删掉（配置通道不可用）");
+                    }
                 });
     }
 
@@ -954,10 +953,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
         // v473：危险项（删除）沉到最后，常用项（复制、导出）提前，
-        // 顺序＝看 → 拷 → 导 → 查历史 → 重置 → 批量 → 删
+        // 顺序＝看 → 复制 → 导 → 查历史 → 重置 → 批量 → 删
+        // v549：「复制」与「复制到…」本来就是同一件事，旧入口走 copyAsNew 会绕过
+        // v547 的副本编号 / 实体后缀 / 共用提醒，这里只留统一入口。
         String[] items = {
                 getString(R.string.title_device_detail),
-                getString(R.string.action_copy),
                 "复制到…（新设备 / 同型号已有）",
                 "导出此设备配置",
                 "属性历史",
@@ -965,20 +965,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 "多选（批量操作）",
                 getString(R.string.action_delete),
         };
-        new AlertDialog.Builder(this)
-                .setTitle(d.name + "\n" + d.did)
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) openDetail(d.model, d.name);
-                    else if (which == 1) copyDevice(d);
-                    else if (which == 2) showCopyMenu(d);
-                    else if (which == 3) exportDevice(d);
-                    else if (which == 4) showHistory(d);
-                    else if (which == 5) {
-                        if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
-                    } else if (which == 6) enterSelection(d.did);
-                    else if (which == 7) confirmDelete(d);
-                })
-                .show();
+        Ui.list(this, d.name + "\n" + d.did, items, (dialog, which) -> {
+            if (which == 0) openDetail(d.model, d.name);
+            else if (which == 1) showCopyMenu(d);
+            else if (which == 2) exportDevice(d);
+            else if (which == 3) showHistory(d);
+            else if (which == 4) {
+                if (StateBridge.resetDevice(this, d.did)) toast(getString(R.string.msg_state_reset));
+            } else if (which == 5) enterSelection(d.did);
+            else if (which == 6) confirmDelete(d);
+        });
     }
 
     /**
@@ -987,23 +983,19 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      */
     private void showCopyMenu(final SimDevice d) {
         String[] opts = {"新建设备（整机克隆）", "同型号已有设备（只推 HA 映射）"};
-        new AlertDialog.Builder(this)
-                .setTitle("复制「" + d.name + "」到…")
-                .setItems(opts, (dialog, which) -> {
-                    if (which == 0) {
-                        cloneDevice(d);
-                    } else if (d.extra == null || d.extra.get("haMap") == null
-                            || d.extra.get("haMap").trim().isEmpty()) {
-                        toast("这台还没有 HA 映射，先到编辑页配好再复制");
-                    } else {
-                        Intent i = new Intent(this, DeviceEditActivity.class);
-                        i.putExtra(DeviceEditActivity.EXTRA_DID, d.did);
-                        i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
-                        editorLauncher.launch(i);
-                    }
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "复制「" + d.name + "」到…", opts, (dialog, which) -> {
+            if (which == 0) {
+                cloneDevice(d);
+            } else if (d.extra == null || d.extra.get("haMap") == null
+                    || d.extra.get("haMap").trim().isEmpty()) {
+                toast("这台还没有 HA 映射，先到编辑页配好再复制");
+            } else {
+                Intent i = new Intent(this, DeviceEditActivity.class);
+                i.putExtra(DeviceEditActivity.EXTRA_DID, d.did);
+                i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
+                editorLauncher.launch(i);
+            }
+        });
     }
 
     /**
@@ -1356,10 +1348,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     + TimeFmt.shortDateTime(f.lastModified())
                     + " · " + Math.max(1, (int) (f.length() / 1024)) + " KB";
         }
-        new AlertDialog.Builder(this)
-                .setTitle("恢复哪一版配置")
-                .setItems(labels, (d, which) -> confirmRestore(files.get(which), now))
-                .show();
+        Ui.list(this, "恢复哪一版配置", labels, (d, which) -> confirmRestore(files.get(which), now));
     }
 
     private void confirmRestore(final java.io.File file, int now) {
@@ -1816,17 +1805,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             SimDevice d = cfg.devices.get(i);
             names[i] = (d.name.isEmpty() ? d.model : d.name) + " / " + d.did;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("把映射写到哪台设备？")
-                .setItems(names, (d, which) -> {
-                    SimDevice dev = cfg.devices.get(which);
-                    if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
-                    dev.extra.put("haMap", mapJson);
-                    persist();
-                    toast("已写入 haMap：" + dev.name);
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "把映射写到哪台设备？", names, (d, which) -> {
+            SimDevice dev = cfg.devices.get(which);
+            if (dev.extra == null) dev.extra = new java.util.LinkedHashMap<>();
+            dev.extra.put("haMap", mapJson);
+            persist();
+            toast("已写入 haMap：" + dev.name);
+        });
     }
 
     /** 脱敏占位符不能当真令牌落库，否则 HA 请求会带着 ***REDACTED*** 发出去。*/
@@ -2388,15 +2373,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             com.mijia.devicesim.core.DeviceCatalog.Item it = hits.get(i);
             rows[i] = it.name + "\n" + it.model;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("型号库匹配「" + filter + "」共 " + hits.size() + " 个")
-                .setItems(rows, (d, which) -> {
-                    String model = hits.get(which).model;
-                    ensureLibrary();
-                    if (libraryPage != null) libraryPage.createDevice(model);
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "型号库匹配「" + filter + "」共 " + hits.size() + " 个", rows, (d, which) -> {
+            String model = hits.get(which).model;
+            ensureLibrary();
+            if (libraryPage != null) libraryPage.createDevice(model);
+        });
     }
 
     /**
@@ -2422,6 +2403,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         + "删掉的只是模块里的模拟设备配置，米家那边重启后会跟着消失。"
                         + "删错了可以点「撤销」，也可以到底部「更多」→「恢复上一版配置」。",
                 "删除", () -> {
+                    // v549：删除前先留一份语音表原样，撤销时连口令/别名一起还原
+                    undo.restoreVoice = VoiceRuleStore.rawSnapshot(this);
                     for (SimDevice dev : list) {
                         int idx = cfg.devices.indexOf(dev);
                         if (idx < 0) continue;
@@ -2431,7 +2414,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         // 和单台删除保持一致：状态机复位 + 语音口令/别名一并清掉，
                         // 否则批量删完会留下一堆指向已不存在设备的死口令
                         StateBridge.resetDevice(this, dev.did);
-                        VoiceRuleStore.removeForDevice(this, dev.did, dev.name);
+                        if (VoiceRuleStore.removeForDevice(this, dev.did, dev.name)) undo.voiceRemoved = true;
                     }
                     boolean ok = persistQuietOrdered();
                     refreshStatus();
@@ -2513,11 +2496,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             }
         }
         boolean ok = persistQuietOrdered();
+        int voice = 0;
+        if (ok && u.restoreVoice != null) {
+            voice = VoiceRuleStore.restoreRaw(this, u.restoreVoice) ? 1 : 0;
+        }
         refreshStatus();
         adapter.reload();
         if (ok && !u.removed.isEmpty()) {
-            toast("已撤销「" + u.label + "」：设备都已插回原位。\n"
-                    + "但删除时连带清掉的语音口令不会自动回来，需要到语音页「生成语音指令表 → 只补齐缺失口令」重生成一次。");
+            String tail;
+            if (!u.voiceRemoved) tail = "。";
+            else if (voice > 0) tail = "，关联的语音口令 / 别名也一并还原。";
+            else tail = "。\n语音表快照没取到，口令需要到语音页重新生成。";
+            toast("已撤销「" + u.label + "」：设备已插回原位" + tail);
             restartAfterEdit(null);
         } else if (ok) {
             restartAfterEdit("已撤销「" + u.label + "」（" + n + " 处改动）");
@@ -2586,6 +2576,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String restoreJson;
         /** 附属数据（语音表 / 房间 / 真绑定）导入前的快照；key 与导出时的 extras 一致。*/
         String restoreExtras;
+        /** v549：删除设备前的语音表原样（含口令 / 别名 / 默认指令），撤销时写回。*/
+        String restoreVoice;
+        /** 这次删除是否真的动过语音表；没动过就不必提示「快照没取到」。*/
+        boolean voiceRemoved;
 
         BatchUndo(String label) {
             this.label = label;

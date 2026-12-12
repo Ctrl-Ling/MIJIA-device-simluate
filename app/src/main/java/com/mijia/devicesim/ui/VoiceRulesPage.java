@@ -110,7 +110,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private String mFilter = "";
     private final List<View> mFilterViews = new ArrayList<View>();
     private final List<String> mFilterTexts = new ArrayList<String>();
-    private TextView mFilterCount;
+    private Ui.SearchRow mSearch;
     private boolean mAliasEditing = false;
     private boolean mDefaultsEditing = false;
     private final Handler mUi = new Handler(Looper.getMainLooper());
@@ -338,27 +338,15 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
 
         // v428：口令上百条时翻找很累。搜索只切卡片可见性，不重建列表，
         // 所以输入时不会丢焦点，也不会把整页重画一遍。
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        EditText search = new UiInput(this);
-        search.setSingleLine(true);
-        Ui.textSize(search, 13f);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_SUB);
-        search.setHint("搜口令 / 房间 / 设备名");
-        search.setBackgroundResource(R.drawable.bg_glass_pill);
-        search.setPadding(Ui.dp(host, 12), Ui.dp(host, 6), Ui.dp(host, 12), Ui.dp(host, 6));
-        search.setText(mFilter);
-        mFilterCount = text("", 12, false, C_SUB);
-        searchBar.addView(search, weight(1f));
-        searchBar.addView(mFilterCount);
+        // v549：搜索框统一走 Ui.searchRow（与首页、HA 总览同一套外壳 / 字号 / 清除）
+        mSearch = Ui.searchRow(this, "搜口令 / 房间 / 设备名");
+        mSearch.box.setText(mFilter);
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         searchLp.bottomMargin = Ui.dp(host, 8);
-        searchBar.setLayoutParams(searchLp);
-        mList.addView(searchBar);
-        search.addTextChangedListener(new android.text.TextWatcher() {
+        mSearch.row.setLayoutParams(searchLp);
+        mList.addView(mSearch.row);
+        mSearch.box.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
             }
@@ -428,8 +416,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             mFilterViews.get(i).setVisibility(hit ? View.VISIBLE : View.GONE);
             if (hit) shown++;
         }
-        if (mFilterCount != null) {
-            mFilterCount.setText(q.isEmpty() ? "" : shown + " / " + mFilterViews.size());
+        if (mSearch != null) {
+            mSearch.count.setText(q.isEmpty() ? "" : shown + " / " + mFilterViews.size());
+            mSearch.count.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -1855,47 +1844,35 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     /** 生成按钮现在承载两种模式：整表重生成 / 只补缺失。*/
     private void pickGenerateMode() {
         int cur = VoiceRuleStore.read(this).rules.size();
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("生成语音指令表（当前 " + cur + " 条）")
-                // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
-                .setItems(new String[]{
-                        "只补齐缺失口令（保留现有，只追加新设备的）",
-                        "重新生成（整表覆盖，生成前自动备份）"
-                }, (d, w) -> regenerate(w == 0))
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
+        Ui.list(this, "生成语音指令表（当前 " + cur + " 条）", new String[]{
+                "只补齐缺失口令（保留现有，只追加新设备的）",
+                "重新生成（整表覆盖，生成前自动备份）"
+        }, (d, w) -> regenerate(w == 0));
     }
 
     private void pickExportFormat() {
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("导出")
-                .setItems(new String[]{
-                        "指令表（voice.json，可再导入回来）",
-                        "可读表（CSV，Excel 直接打开）",
-                        "全部（两个都导：先存指令表，接着存可读表）"
-                }, (d, w) -> {
-                    if (w == 0) startExportVoice();
-                    else if (w == 1) startExportCsv();
-                    else startExportBoth();
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "导出", new String[]{
+                "指令表（voice.json，可再导入回来）",
+                "可读表（CSV，Excel 直接打开）",
+                "全部（两个都导：先存指令表，接着存可读表）"
+        }, (d, w) -> {
+            if (w == 0) startExportVoice();
+            else if (w == 1) startExportCsv();
+            else startExportBoth();
+        });
     }
 
     private void pickImportFormat() {
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("导入")
-                .setItems(new String[]{
-                        "指令表（voice.json / JSON）",
-                        "可读表（CSV）",
-                        "全部（一次选多个文件，按顺序逐个导入）"
-                }, (d, w) -> {
-                    if (w == 0) startImportVoice();
-                    else if (w == 1) startImportCsv();
-                    else startImportAll();
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "导入", new String[]{
+                "指令表（voice.json / JSON）",
+                "可读表（CSV）",
+                "全部（一次选多个文件，按顺序逐个导入）"
+        }, (d, w) -> {
+            if (w == 0) startImportVoice();
+            else if (w == 1) startImportCsv();
+            else startImportAll();
+        });
     }
 
     /**
@@ -1927,14 +1904,11 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             Toasts.show(this, "还没有备份：生成或导入时会自动留一份");
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）")
-                .setItems(labels.toArray(new String[0]), (d, w) -> {
+        Ui.list(this, "回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）",
+                labels.toArray(new String[0]), (d, w) -> {
                     if (files.get(w) == null) undoLastChange();
                     else confirmRestoreFile(files.get(w), labels.get(w));
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+                });
     }
 
     /** 撤销上一次整表写入：改一条口令、删一条、切总开关都走这条路。*/

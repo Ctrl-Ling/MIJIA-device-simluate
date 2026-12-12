@@ -2408,9 +2408,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             String nm = homeNames.get(h);
             familyLabels.add(nm == null || nm.isEmpty() ? "家庭 " + h : nm);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("选择家庭")
-                .setItems(familyLabels.toArray(new String[0]), (d, which) -> {
+        Ui.list(this, "选择家庭", familyLabels.toArray(new String[0]), (d, which) -> {
                     final String hid = ordered.get(which);
                     final String picked = familyLabels.get(which);
                     // 关键：先把家庭对话框关掉，等这一轮点击完全结束再弹设备列表。
@@ -2442,8 +2440,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                             toast("打开设备列表失败：" + HookMsg(t));
                         }
                     });
-                })
-                .show();
+        });
     }
 
     /** 读 homes.json 的 homeId → 家庭名。*/
@@ -2577,11 +2574,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                     labels[i] = (r.name == null ? "" : r.name)
                             + (r.model == null || r.model.isEmpty() ? "" : "　" + r.model);
                 }
-                new AlertDialog.Builder(this)
-                        .setTitle(title)
-                        .setItems(labels, (dd, w) -> applyRealDevice(fallback.get(w)))
-                        .setNegativeButton(Ui.cancelText(this), null)
-                        .show();
+                Ui.list(this, title, labels, (dd, w) -> applyRealDevice(fallback.get(w)));
             }
         }
     }
@@ -3002,13 +2995,10 @@ public class DeviceEditActivity extends AppCompatActivity {
             SimDevice d = cands.get(i);
             names[i + 1] = d.name + " / " + d.did;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_pick_gateway)
-                .setItems(names, (d, which) -> {
-                    dev.parentDid = which == 0 ? "" : cands.get(which - 1).did;
-                    b.inputParentDid.setText(dev.parentDid);
-                })
-                .show();
+        Ui.list(this, getString(R.string.title_pick_gateway), names, (d, which) -> {
+            dev.parentDid = which == 0 ? "" : cands.get(which - 1).did;
+            b.inputParentDid.setText(dev.parentDid);
+        });
     }
 
     /**
@@ -3040,19 +3030,16 @@ public class DeviceEditActivity extends AppCompatActivity {
         if (names.size() == 1) {
             Toasts.show(this, R.string.msg_homes_empty);
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_pick_home)
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    dev.homeId = ids.get(which);
-                    b.inputHome.setText(dev.homeId);
-                    // 换了家庭，原来填的房间可能不在新家庭里：清空并提示重新选
-                    if (which > 0 && !dev.roomName.isEmpty()) {
-                        dev.roomName = "";
-                        dev.roomId = "";
-                        b.inputRoom.setText("");
-                    }
-                })
-                .show();
+        Ui.list(this, getString(R.string.title_pick_home), names.toArray(new String[0]), (d, which) -> {
+            dev.homeId = ids.get(which);
+            b.inputHome.setText(dev.homeId);
+            // 换了家庭，原来填的房间可能不在新家庭里：清空并提示重新选
+            if (which > 0 && !dev.roomName.isEmpty()) {
+                dev.roomName = "";
+                dev.roomId = "";
+                b.inputRoom.setText("");
+            }
+        });
     }
 
     /**
@@ -3109,15 +3096,12 @@ public class DeviceEditActivity extends AppCompatActivity {
             Toasts.show(this, R.string.msg_rooms_empty);
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_pick_room)
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    dev.roomName = names.get(which);
-                    // 程序化回填不触发 TextWatcher（filling 闸），回填后再落 id
-                    b.inputRoom.setText(dev.roomName);
-                    dev.roomId = ids.get(which) == null ? "" : ids.get(which);
-                })
-                .show();
+        Ui.list(this, getString(R.string.title_pick_room), names.toArray(new String[0]), (d, which) -> {
+            dev.roomName = names.get(which);
+            // 程序化回填不触发 TextWatcher（filling 闸），回填后再落 id
+            b.inputRoom.setText(dev.roomName);
+            dev.roomId = ids.get(which) == null ? "" : ids.get(which);
+        });
     }
 
     /* ---------- 属性初值区折叠（默认收起，减少长 spec 设备的滑动卡顿） ---------- */

@@ -120,7 +120,7 @@
             android:name="com.mijia.devicesim.ui.HealthActivity"
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:label="一键体检"
+            android:label="@string/title_health"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
         <!-- v544：HA 映射总览（每台设备绑了哪些实体、坏条目、跨设备共用实体） -->

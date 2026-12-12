@@ -71,7 +71,7 @@ public class HealthActivity extends AppCompatActivity {
     private SimConfig cfg;
     private final List<CheckBox> driftChecks = new ArrayList<CheckBox>();
 
-    private int C_TEXT, C_SUB, C_ACCENT, C_WARN, C_FAIL, C_OK;
+    private int C_TEXT, C_SUB, C_WARN, C_FAIL, C_OK;
 
     /** v422：体检 / 导出各用一条单线程执行器，串行避免重入，daemon 不拖进程退出。*/
     private static final ExecutorService CHECK_EXEC = namedSingle("health-check");
@@ -115,7 +115,6 @@ public class HealthActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         C_TEXT = Ui.ink(this);
         C_SUB = Ui.muted(this);
-        C_ACCENT = Ui.accentDeep(this);
         C_WARN = Ui.warn(this);   // v537：琥珀警告色，不再和失败红撞色
         C_FAIL = Ui.ERR_COLOR;
         C_OK = Ui.accentDeep(this);
@@ -132,7 +131,7 @@ public class HealthActivity extends AppCompatActivity {
         setContentView(scroll);
         EdgeToEdge.apply(this);
 
-        root.addView(text("体检与调试", 18, true, C_ACCENT));
+        // v549：页面标题交给 ActionBar（带返回箭头），页内不再重复一遍同名大标题
         TextView intro = text("绿=正常，黄=留意，红=点一下直达修复。", 12, false, C_SUB);
         intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         root.addView(intro);

@@ -437,6 +437,19 @@ public final class VoiceRuleStore {
         return (m == null || m.isEmpty()) ? null : m;
     }
 
+    /** v549：给「删除设备」撤销用的原始快照（按 read 的优先级取当前生效那份）。*/
+    public static String rawSnapshot(Context ctx) {
+        return currentRaw(ctx);
+    }
+
+    /** v549：把快照原样写回（含口令、别名、默认指令），并通知小爱侧重读。*/
+    public static boolean restoreRaw(Context ctx, String json) {
+        if (json == null || json.isEmpty()) return false;
+        boolean ok = writeRaw(ctx, json);
+        if (ok) notifyChanged(ctx);
+        return ok;
+    }
+
     /** 真正落盘：Provider + root 文件 + 本进程镜像三处同步，和 write() 原来那套一致。*/
     private static boolean writeRaw(Context ctx, String json) {
         boolean ok = ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);

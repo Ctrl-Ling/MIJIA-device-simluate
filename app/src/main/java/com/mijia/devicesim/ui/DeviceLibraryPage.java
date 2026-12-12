@@ -1253,18 +1253,15 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 "匹配更多该型号版本",
                 getString(R.string.action_delete_spec),
         };
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(SpecRepository.describe(this, model) + "\nurn=" + SpecRepository.urnFor(this, model)
-                        + released)
-                .setItems(items, (d, which) -> {
+        Ui.list(this, title,
+                SpecRepository.describe(this, model) + "\nurn=" + SpecRepository.urnFor(this, model) + released,
+                items, (d, which) -> {
                     if (which == 0) openDetail(item);
                     else if (which == 1) createDeviceWith(model);
                     else if (which == 2) fetchOneSpec(model);
                     else if (which == 3) listOnlineCandidates(model);
                     else if (which == 4) deleteImportedSpec(model);
-                })
-                .show();
+                });
     }
 
     /**
@@ -1276,13 +1273,10 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_delete_spec),
         };
-        new AlertDialog.Builder(this)
-                .setTitle(item.name.isEmpty() ? item.model : item.name)
-                .setItems(items, (d, which) -> {
-                    if (which == 0) openDetail(item);
-                    else deleteImportedSpec(item.model);
-                })
-                .show();
+        Ui.list(this, item.name.isEmpty() ? item.model : item.name, items, (d, which) -> {
+            if (which == 0) openDetail(item);
+            else deleteImportedSpec(item.model);
+        });
     }
 
     private void openDetail(DeviceCatalog.Item item) {

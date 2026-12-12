@@ -175,6 +175,97 @@ public final class Ui {
     }
 
     /**
+     * v549：搜索框的统一构件 —— 首页、HA 映射总览、语音指令表原先各写一份。
+     *
+     * <p>外壳统一半透白输入底、内边距 14/8，输入 13sp，右侧「清除」12sp 随有无内容显隐，
+     * 命中/筛出计数 12sp 挂在末尾。调用方只管往 {@link Holder#row} 里放，
+     * 再给 {@link Holder#box} 挂自己的过滤逻辑。</p>
+     */
+    public static final class SearchRow {
+        public final android.widget.LinearLayout row;
+        public final android.widget.EditText box;
+        public final android.widget.TextView clear;
+        public final android.widget.TextView count;
+
+        SearchRow(android.widget.LinearLayout row, android.widget.EditText box,
+                  android.widget.TextView clear, android.widget.TextView count) {
+            this.row = row;
+            this.box = box;
+            this.clear = clear;
+            this.count = count;
+        }
+    }
+
+    public static SearchRow searchRow(Context ctx, String hint) {
+        android.widget.LinearLayout row = new android.widget.LinearLayout(ctx);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill_input);
+        row.setPadding(dp(ctx, 14), 0, dp(ctx, 8), 0);
+
+        UiInput box = new UiInput(ctx);
+        box.setSingleLine(true);
+        box.setHint(hint);
+        box.setBackground(null);
+        box.setTextSize(13);
+        box.setTextColor(ink(ctx));
+        box.setHintTextColor(muted(ctx));
+        box.setPadding(0, dp(ctx, 8), 0, dp(ctx, 8));
+        row.addView(box, new android.widget.LinearLayout.LayoutParams(
+                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.TextView clear = text(ctx, "清除", 12, false, muted(ctx));
+        clear.setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6));
+        clear.setClickable(true);
+        clear.setVisibility(android.view.View.GONE);
+        row.addView(clear);
+
+        android.widget.TextView count = text(ctx, "", 12, false, muted(ctx));
+        count.setPadding(dp(ctx, 6), 0, 0, 0);
+        count.setVisibility(android.view.View.GONE);
+        row.addView(count);
+
+        clear.setOnClickListener(v -> box.setText(""));
+        box.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable e) {
+                clear.setVisibility(e != null && e.length() > 0
+                        ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+        });
+        return new SearchRow(row, box, clear, count);
+    }
+
+    /**
+     * v549：单选列表弹窗的唯一入口。
+     *
+     * <p>行菜单、选择家庭/房间/网关、恢复哪一版、导入来源……原先 18 处各写一份
+     * {@code new AlertDialog.Builder(...).setItems(...)}，有的加取消、有的不加，
+     * 标题字号与关闭行为也各不相同。这里统一成「标题 + 列表 + 取消」，列表项回调
+     * 仍拿到 dialog，方便需要「先关再弹下一层」的调用点自己 {@code dismiss()}。</p>
+     */
+    public static void list(android.content.Context act, CharSequence title, CharSequence[] items,
+                            android.content.DialogInterface.OnClickListener onClick) {
+        list(act, title, null, items, onClick);
+    }
+
+    /** 同上，列表上面再带一段说明文字（型号库长按菜单要先把 spec 概况摆出来）。*/
+    public static void list(android.content.Context act, CharSequence title, CharSequence msg,
+                            CharSequence[] items,
+                            android.content.DialogInterface.OnClickListener onClick) {
+        if (act == null || items == null) return;
+        androidx.appcompat.app.AlertDialog.Builder b =
+                new androidx.appcompat.app.AlertDialog.Builder(act);
+        if (title != null && title.length() > 0) b.setTitle(title);
+        if (msg != null && msg.length() > 0) b.setMessage(msg);
+        b.setItems(items, onClick)
+                .setNegativeButton(cancelText(act), null)
+                .setCancelable(true)
+                .show();
+    }
+
+    /**
      * v548：筛选胶囊的唯一工厂。首页分段控件、映射总览、编辑页原先各写一份，
      * 字号 12/13sp、高度 30/32dp、未选中底色也不一样；现在尺寸与皮肤只在这里定。
      *
@@ -189,19 +280,18 @@ public final class Ui {
         t.setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0);
         t.setMinHeight(dp(ctx, 32));
         t.setMinimumHeight(dp(ctx, 32));
-        t.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill);
-        t.setTextColor(ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.ink_muted));
         t.setClickable(true);
+        // 选中/未选中皮肤只有 UiKit.chip 一处实现，这里不再自己设背景与字色
+        UiKit.chip(t, false, com.mijia.devicesim.R.drawable.bg_glass_pill,
+                com.mijia.devicesim.R.color.ink_muted);
         return t;
     }
 
-    /** 胶囊选中 / 未选中两态（跟首页分段控件同一套配色）。*/
+    /** 胶囊选中 / 未选中两态；皮肤实现统一在 {@link UiKit#chip}。*/
     public static void chipState(android.widget.TextView t, boolean on) {
         if (t == null) return;
-        t.setBackgroundResource(on ? com.mijia.devicesim.R.drawable.bg_seg_action
-                : com.mijia.devicesim.R.drawable.bg_glass_pill);
-        t.setTextColor(on ? android.graphics.Color.WHITE
-                : ContextCompat.getColor(t.getContext(), com.mijia.devicesim.R.color.ink_muted));
+        UiKit.chip(t, on, com.mijia.devicesim.R.drawable.bg_glass_pill,
+                com.mijia.devicesim.R.color.ink_muted);
     }
 
     /** 统一的小标题/说明文字工厂：字号（sp）、是否加粗、颜色。*/

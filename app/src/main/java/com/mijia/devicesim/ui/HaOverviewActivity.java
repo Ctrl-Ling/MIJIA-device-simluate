@@ -48,12 +48,11 @@ public class HaOverviewActivity extends AppCompatActivity {
     private int pageSize = PAGE;
     /** v547：全部 / 只看结构有问题 / 只看共用实体。*/
     private int mode = HaOverview.MODE_ALL;
-    private EditText search;
-    private TextView clearButton;
+    private Ui.SearchRow searchRow;
     private TextView chipAll, chipBroken, chipShared, chipUnmapped, countLabel;
     /** onCreate 之后第一次 onResume 不重建，之后每次回来都重读配置（v548）。*/
     private boolean resumedOnce;
-    private int C_TEXT, C_SUB, C_WARN, C_OK;
+    private int C_TEXT, C_SUB, C_WARN;
 
     private static final String KEY_Q = "haOverview.q";
     private static final String KEY_PAGE = "haOverview.page";
@@ -65,7 +64,6 @@ public class HaOverviewActivity extends AppCompatActivity {
         C_TEXT = Ui.ink(this);
         C_SUB = Ui.muted(this);
         C_WARN = Ui.warn(this);
-        C_OK = Ui.accentDeep(this);
 
         if (savedInstanceState != null) {
             // v547：转屏 / 页面重建后搜索词、筛选胶囊和已加载页数都还在，不用从头翻
@@ -119,7 +117,7 @@ public class HaOverviewActivity extends AppCompatActivity {
         SimConfig cfg = ConfigRepository.current();
         sum = HaOverview.build(cfg == null ? null : cfg.devices);
 
-        root.addView(text("HA 映射总览", 18, true, C_OK));
+        // v549：页面标题交给 ActionBar（带返回箭头），页内不再重复一遍同名大标题
         TextView intro = text("每台设备绑了哪些 HA 实体、哪台漏了、哪个实体被多台抢着绑。点一行进那台设备改。",
                 12, false, C_SUB);
         intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
@@ -163,39 +161,13 @@ public class HaOverviewActivity extends AppCompatActivity {
 
     /** 搜索框 + 一键清除；设备名、房间、实体、属性一起匹配，输入即过滤（本地数据，不需要防抖）。*/
     private LinearLayout searchBox() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        searchRow = Ui.searchRow(this, "搜设备名、房间、HA 实体或米家属性");
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.bottomMargin = Ui.dp(this, 8);
-        row.setLayoutParams(rlp);
-
-        search = new UiInput(this);
-        search.setSingleLine(true);
-        search.setHint("搜设备名、房间、HA 实体或米家属性");
-        search.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        int h = Ui.dp(this, 14);
-        search.setPadding(h, Ui.dp(this, 8), h, Ui.dp(this, 8));
-        Ui.textSize(search, 13);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_SUB);
-        search.setText(keyword);
-        search.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // v547：清空按钮。以前想退回到全部只能一个字一个字删
-        clearButton = text("清除", 12, false, C_SUB);
-        clearButton.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
-        clearButton.setOnClickListener(v -> {
-            search.setText("");
-            keyword = "";
-            pageSize = PAGE;
-            renderList();
-        });
-        clearButton.setVisibility(keyword.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-
-        search.addTextChangedListener(new TextWatcher() {
+        searchRow.row.setLayoutParams(rlp);
+        searchRow.box.setText(keyword);
+        searchRow.box.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
@@ -208,16 +180,10 @@ public class HaOverviewActivity extends AppCompatActivity {
             public void afterTextChanged(Editable e) {
                 keyword = e == null ? "" : e.toString();
                 pageSize = PAGE;
-                if (clearButton != null) {
-                    clearButton.setVisibility(keyword.isEmpty()
-                            ? android.view.View.GONE : android.view.View.VISIBLE);
-                }
                 renderList();
             }
         });
-        row.addView(search);
-        row.addView(clearButton);
-        return row;
+        return searchRow.row;
     }
 
     /** v547 / v548：四颗筛选胶囊（全部 / 结构有问题 / 共用实体 / 未绑定），横向可滚。*/
@@ -294,7 +260,7 @@ public class HaOverviewActivity extends AppCompatActivity {
                     keyword = "";
                     mode = HaOverview.MODE_ALL;
                     pageSize = PAGE;
-                    if (search != null) search.setText("");
+                    if (searchRow != null) searchRow.box.setText("");
                     refreshChips();
                     renderList();
                 });
