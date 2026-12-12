@@ -84,6 +84,13 @@ public class TabSwipeLayout extends FrameLayout {
         return false;
     }
 
+    /** 无障碍：自定义手势容器要显式实现 performClick，读屏的双击才会落到它身上。*/
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
@@ -95,6 +102,8 @@ public class TabSwipeLayout extends FrameLayout {
                 boolean fire = dragging && Math.abs(dx) >= threshold;
                 settle();
                 dragging = false;
+                // 无障碍：抬手算一次点击，读屏的双击才有个落点
+                performClick();
                 if (fire && listener != null) {
                     if (dx < 0) listener.onSwipeLeft();
                     else listener.onSwipeRight();

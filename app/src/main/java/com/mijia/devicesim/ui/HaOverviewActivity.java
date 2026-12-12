@@ -50,7 +50,9 @@ public class HaOverviewActivity extends AppCompatActivity {
     private int mode = HaOverview.MODE_ALL;
     private EditText search;
     private TextView clearButton;
-    private TextView chipAll, chipBroken, chipShared;
+    private TextView chipAll, chipBroken, chipShared, chipUnmapped, countLabel;
+    /** onCreate 之后第一次 onResume 不重建，之后每次回来都重读配置（v548）。*/
+    private boolean resumedOnce;
     private int C_TEXT, C_SUB, C_WARN, C_OK;
 
     private static final String KEY_Q = "haOverview.q";
@@ -84,6 +86,24 @@ public class HaOverviewActivity extends AppCompatActivity {
         setContentView(scroll);
         EdgeToEdge.apply(this);
 
+        render();
+    }
+
+    /** v548：从设备编辑页改完映射返回时重读配置，列表/计数/共用提醒立刻反映改动。*/
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!resumedOnce) {
+            resumedOnce = true;
+            return;
+        }
+        reload();
+    }
+
+    private void reload() {
+        if (root == null) return;
+        root.removeAllViews();
+        listBox = null;
         render();
     }
 
@@ -129,6 +149,9 @@ public class HaOverviewActivity extends AppCompatActivity {
 
         root.addView(searchBox());
         root.addView(filterChips());
+        countLabel = text("", 12, false, C_SUB);
+        countLabel.setPadding(0, 0, 0, Ui.dp(this, 6));
+        root.addView(countLabel);
 
         if (!sum.shared.isEmpty()) root.addView(sharedCard(sum));
 
@@ -197,41 +220,41 @@ public class HaOverviewActivity extends AppCompatActivity {
         return row;
     }
 
-    /** v547：三个筛选胶囊，跟首页排序胶囊同一套皮肤（选中绿实心、未选中半透白）。*/
-    private LinearLayout filterChips() {
+    /** v547 / v548：四颗筛选胶囊（全部 / 结构有问题 / 共用实体 / 未绑定），横向可滚。*/
+    private android.view.View filterChips() {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setPadding(0, 0, 0, Ui.dp(this, 10));
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(0, 0, 0, Ui.dp(this, 10));
 
-        chipAll = chip("全部 " + sum.devices.size(), () -> HaOverview.MODE_ALL);
+        chipAll = chip("全部 " + sum.devices.size(), HaOverview.MODE_ALL);
         chipBroken = chip("结构有问题 " + HaOverview.brokenDevices(sum.devices) + " 台",
-                () -> HaOverview.MODE_BROKEN);
-        chipShared = chip("共用实体 " + sum.shared.size() + " 个", () -> HaOverview.MODE_SHARED);
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp1.rightMargin = Ui.dp(this, 6);
-        bar.addView(chipAll, lp1);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp2.rightMargin = Ui.dp(this, 6);
-        bar.addView(chipBroken, lp2);
-        bar.addView(chipShared);
-
-        chipAll.setTag(HaOverview.MODE_ALL);
-        chipBroken.setTag(HaOverview.MODE_BROKEN);
-        chipShared.setTag(HaOverview.MODE_SHARED);
+                HaOverview.MODE_BROKEN);
+        chipShared = chip("共用实体 " + sum.shared.size() + " 个", HaOverview.MODE_SHARED);
+        chipUnmapped = chip("未绑定 " + HaOverview.unmappedDevices(sum.devices) + " 台",
+                HaOverview.MODE_UNMAPPED);
+        addChip(bar, chipAll);
+        addChip(bar, chipBroken);
+        addChip(bar, chipShared);
+        addChip(bar, chipUnmapped);
         refreshChips();
-        return bar;
+        hs.addView(bar);
+        return hs;
     }
 
-    /** 一颗筛选胶囊：点一下切到对应模式，已选中的那颗亮绿底。*/
-    private TextView chip(String label, final IntSupplier modeOf) {
-        TextView t = text(label, 12, false, C_SUB);
-        t.setBackgroundResource(R.drawable.bg_glass_pill);
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
-        t.setClickable(true);
+    private void addChip(LinearLayout bar, TextView chip) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Ui.dp(this, 6);
+        bar.addView(chip, lp);
+    }
+
+    /** 一颗筛选胶囊：点一下切到对应模式，已选中的那颗亮绿底。皮肤统一走 {@link Ui#chip}。*/
+    private TextView chip(String label, final int targetMode) {
+        TextView t = Ui.chip(this, label);
         t.setOnClickListener(v -> {
-            mode = modeOf.getAsInt();
+            mode = targetMode;
             pageSize = PAGE;
             refreshChips();
             renderList();
@@ -241,9 +264,10 @@ public class HaOverviewActivity extends AppCompatActivity {
 
     private void refreshChips() {
         if (chipAll == null) return;
-        UiKit.chip(chipAll, mode == HaOverview.MODE_ALL, R.drawable.bg_glass_pill, R.color.ink_muted);
-        UiKit.chip(chipBroken, mode == HaOverview.MODE_BROKEN, R.drawable.bg_glass_pill, R.color.ink_muted);
-        UiKit.chip(chipShared, mode == HaOverview.MODE_SHARED, R.drawable.bg_glass_pill, R.color.ink_muted);
+        Ui.chipState(chipAll, mode == HaOverview.MODE_ALL);
+        Ui.chipState(chipBroken, mode == HaOverview.MODE_BROKEN);
+        Ui.chipState(chipShared, mode == HaOverview.MODE_SHARED);
+        Ui.chipState(chipUnmapped, mode == HaOverview.MODE_UNMAPPED);
     }
 
     /** 按当前关键词和筛选胶囊渲染列表；每页 PAGE 台，底部按钮追加下一页。*/
@@ -251,6 +275,12 @@ public class HaOverviewActivity extends AppCompatActivity {
         if (listBox == null || sum == null) return;
         listBox.removeAllViews();
         List<HaOverview.DeviceRow> rows = HaOverview.filter(sum.devices, keyword, mode, sum.shared);
+        if (countLabel != null) {
+            boolean filtered = !keyword.trim().isEmpty() || mode != HaOverview.MODE_ALL;
+            countLabel.setText(filtered
+                    ? "筛出 " + rows.size() + " 台 / 共 " + sum.devices.size() + " 台"
+                    : "共 " + sum.devices.size() + " 台设备");
+        }
         if (rows.isEmpty()) {
             boolean filtered = !keyword.trim().isEmpty() || mode != HaOverview.MODE_ALL;
             TextView none = text(sum.devices.isEmpty() ? "设备表是空的。"

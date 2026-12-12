@@ -81,6 +81,8 @@ import java.util.TreeMap;
 public class DeviceEditActivity extends AppCompatActivity {
 
     static final String EXTRA_DID = "did";
+    /** v548：从首页「复制到… → 同型号已有设备」进来时，自动打开批量复制映射的弹窗。*/
+    static final String EXTRA_AUTO_HA_COPY = "auto_ha_copy";
     /** 从型号库新建设备时带上：进来就自动把 spec 拉下来，不用再点「在线取 spec」。*/
     static final String EXTRA_AUTO_SPEC = "autoSpec";
     private static final String EXTRA_MODEL = "model";
@@ -191,6 +193,12 @@ public class DeviceEditActivity extends AppCompatActivity {
         reloadSpec();
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_AUTO_SPEC, false)) {
             autoFetchSpecIfMissing();
+        }
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_AUTO_HA_COPY, false)) {
+            // 等布局完成再弹：复制入口的显隐由 refreshMappingSections 决定
+            b.getRoot().post(() -> {
+                if (haCopy != null) haCopy.open();
+            });
         }
 
         // 进页面先把「干净」的指纹记下来；之后返回时跟它比，改过就弹二次确认
@@ -517,10 +525,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("米家三方设备映射（可选）");
-        Ui.textSize(title, 15f);
-        title.setTextColor(Ui.ink(this));
+        TextView title = Ui.text(this, "米家三方设备映射（可选）", 15, false, Ui.ink(this));
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(title);
         fwdSwitch = new androidx.appcompat.widget.SwitchCompat(this);
@@ -532,11 +537,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         fwdBody.setOrientation(LinearLayout.VERTICAL);
         box.addView(fwdBody);
 
-        TextView intro = new TextView(this);
-        intro.setText("把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
-                + "也可手改；留空不转发。");
-        Ui.textSize(intro, 12f);
-        intro.setTextColor(Ui.muted(this));
+        TextView intro = Ui.text(this, "把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
+                + "也可手改；留空不转发。", 12, false, Ui.muted(this));
         intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         fwdBody.addView(intro);
 
@@ -573,10 +575,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 动作映射 JSON 挪到独立容器（XML 里位于「所属房间」下方），不再挤在转发卡片里
         android.widget.LinearLayout mapBox = b.fwdMapContainer;
         mapBox.removeAllViews();
-        TextView mapLabel = new TextView(this);
-        mapLabel.setText("动作映射 JSON（自动生成，可手改；留空=整台透传）");
-        Ui.textSize(mapLabel, 12f);
-        mapLabel.setTextColor(Ui.muted(this));
+        TextView mapLabel = Ui.text(this, "动作映射 JSON（自动生成，可手改；留空=整台透传）", 12, false, Ui.muted(this));
         mapLabel.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
         mapBox.addView(mapLabel);
 
@@ -647,10 +646,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("HA 映射（Home Assistant）");
-        Ui.textSize(title, 15f);
-        title.setTextColor(Ui.ink(this));
+        TextView title = Ui.text(this, "HA 映射（Home Assistant）", 15, false, Ui.ink(this));
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         head.addView(title);
         haSwitch = new androidx.appcompat.widget.SwitchCompat(this);
@@ -661,11 +657,8 @@ public class DeviceEditActivity extends AppCompatActivity {
         haBody.setOrientation(LinearLayout.VERTICAL);
         box.addView(haBody);
 
-        TextView intro = new TextView(this);
-        intro.setText("把模拟设备和 Home Assistant 实体双向映射：HA 改了会回写米家，"
-                + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。");
-        Ui.textSize(intro, 12f);
-        intro.setTextColor(Ui.muted(this));
+        TextView intro = Ui.text(this, "把模拟设备和 Home Assistant 实体双向映射：HA 改了会回写米家，"
+                + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。", 12, false, Ui.muted(this));
         intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         haBody.addView(intro);
 
@@ -838,10 +831,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         allLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(probeAll, allLp);
 
-        TextView label = new TextView(this);
-        label.setText("映射内容（可直接编辑）");
-        Ui.textSize(label, 11f);
-        label.setTextColor(Ui.muted(this));
+        TextView label = Ui.text(this, "映射内容（可直接编辑）", 11, false, Ui.muted(this));
         label.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 4));
         wrap.addView(label);
 
@@ -1403,7 +1393,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         k.batchGo = new TextView(this);
         k.batchGo.setText("批量映射");
         Ui.textSize(k.batchGo, 12f);
-        k.batchGo.setTextColor(0xFFFFFFFF);
+        k.batchGo.setTextColor(androidx.core.content.ContextCompat.getColor(this, android.R.color.white));
         k.batchGo.setGravity(Gravity.CENTER);
         k.batchGo.setBackgroundResource(R.drawable.bg_seg_action);
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1f);
@@ -1698,18 +1688,12 @@ public class DeviceEditActivity extends AppCompatActivity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 4));
-        TextView headView = new TextView(this);
-        headView.setText(head);
-        Ui.textSize(headView, 12f);
-        headView.setTextColor(Ui.muted(this));
+        TextView headView = Ui.text(this, head, 12, false, Ui.muted(this));
         headView.setPadding(0, 0, 0, Ui.dp(this, 6));
         wrap.addView(headView);
 
-        TextView summary = new TextView(this);
-        summary.setText("共 " + proposals.size() + " 条：已匹配 " + (proposals.size() - needChoice - unsupported)
-                + " · 待确认 " + needChoice + " · 无法映射 " + unsupported);
-        Ui.textSize(summary, 12f);
-        summary.setTextColor(Ui.ink(this));
+        TextView summary = Ui.text(this, "共 " + proposals.size() + " 条：已匹配 " + (proposals.size() - needChoice - unsupported)
+                + " · 待确认 " + needChoice + " · 无法映射 " + unsupported, 12, false, Ui.ink(this));
         summary.setPadding(0, 0, 0, Ui.dp(this, 6));
         wrap.addView(summary);
 
@@ -1760,10 +1744,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             rows.boxes.add(cb);
             rows.boxed.add(p);
 
-            TextView detail = new TextView(this);
-            detail.setText(p.previewLine() + (p.detail.isEmpty() ? "" : "\n" + p.detail));
-            Ui.textSize(detail, 11f);
-            detail.setTextColor(Ui.muted(this));
+            TextView detail = Ui.text(this, p.previewLine() + (p.detail.isEmpty() ? "" : "\n" + p.detail), 11, false, Ui.muted(this));
             detail.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
             wrap.addView(detail);
 
@@ -1901,10 +1882,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 rows.scaleInputs.put(p, et);
             }
             if (!p.warning.isEmpty()) {
-                TextView warn = new TextView(this);
-                warn.setText("⚠ " + p.warning);
-                Ui.textSize(warn, 11f);
-                warn.setTextColor(Ui.WARN_COLOR);
+                TextView warn = Ui.text(this, "⚠ " + p.warning, 11, false, Ui.WARN_COLOR);
                 warn.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 4));
                 wrap.addView(warn);
             }
@@ -2639,10 +2617,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         textCol.setPadding(Ui.dp(this, 10), 0, 0, 0);
 
-        TextView name = new TextView(this);
-        name.setText(nameText);
-        Ui.textSize(name, 15f);
-        name.setTextColor(Ui.ink(this));
+        TextView name = Ui.text(this, nameText, 15, false, Ui.ink(this));
         name.getPaint().setFakeBoldText(true);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2661,10 +2636,7 @@ public class DeviceEditActivity extends AppCompatActivity {
             sub.append("共享");
         }
         if (sub.length() > 0) {
-            TextView meta = new TextView(this);
-            meta.setText(sub.toString());
-            Ui.textSize(meta, 11f);
-            meta.setTextColor(Ui.muted(this));
+            TextView meta = Ui.text(this, sub.toString(), 11, false, Ui.muted(this));
             meta.setPadding(0, Ui.dp(this, 2), 0, 0);
             textCol.addView(meta);
         }
@@ -2774,16 +2746,10 @@ public class DeviceEditActivity extends AppCompatActivity {
         android.widget.LinearLayout box = b.aliasContainer;
         box.removeAllViews();
 
-        TextView title = new TextView(this);
-        title.setText("语音别名（喊别名也能控制这台）");
-        Ui.textSize(title, 15f);
-        title.setTextColor(Ui.ink(this));
+        TextView title = Ui.text(this, "语音别名（喊别名也能控制这台）", 15, false, Ui.ink(this));
         box.addView(title);
 
-        TextView intro = new TextView(this);
-        intro.setText("填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。");
-        Ui.textSize(intro, 12f);
-        intro.setTextColor(Ui.muted(this));
+        TextView intro = Ui.text(this, "填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。", 12, false, Ui.muted(this));
         intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         box.addView(intro);
 
@@ -2866,17 +2832,11 @@ public class DeviceEditActivity extends AppCompatActivity {
         android.widget.LinearLayout box = b.defaultContainer;
         box.removeAllViews();
 
-        TextView title = new TextView(this);
-        title.setText("默认指令（喊通用口令时执行哪条）");
-        Ui.textSize(title, 15f);
-        title.setTextColor(Ui.ink(this));
+        TextView title = Ui.text(this, "默认指令（喊通用口令时执行哪条）", 15, false, Ui.ink(this));
         box.addView(title);
 
-        TextView intro = new TextView(this);
-        intro.setText("没说模式时按这里指定的执行。例：打开除醛仪=除醛仪智能模式。"
-                + "每行一条，目标须在指令表里存在。");
-        Ui.textSize(intro, 12f);
-        intro.setTextColor(Ui.muted(this));
+        TextView intro = Ui.text(this, "没说模式时按这里指定的执行。例：打开除醛仪=除醛仪智能模式。"
+                + "每行一条，目标须在指令表里存在。", 12, false, Ui.muted(this));
         intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
         box.addView(intro);
 

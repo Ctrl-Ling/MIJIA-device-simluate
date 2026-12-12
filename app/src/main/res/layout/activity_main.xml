@@ -133,26 +133,51 @@
                 android:textSize="@dimen/text_13" />
         </LinearLayout>
 
-        <!-- 首页搜索：点计数行「搜索」才展开，只切可见性不重建列表 -->
-        <EditText
-            android:importantForAutofill="no"
-            android:id="@+id/search_box"
+        <!-- 首页搜索：点计数行「搜索」才展开，只切可见性不重建列表（v548：加清除、字号与总览统一为 13sp） -->
+        <LinearLayout
+            android:id="@+id/search_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_6"
             android:background="@drawable/bg_glass_pill_input"
-            android:hint="搜设备名 / 房间 / 型号 / DID"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingStart="@dimen/space_14"
-            android:paddingTop="@dimen/space_8"
-            android:paddingEnd="@dimen/space_14"
-            android:paddingBottom="@dimen/space_8"
-            android:singleLine="true"
-            android:textColor="@color/ink"
-            android:textColorHint="@color/ink_muted"
-            android:textSize="@dimen/text_14"
-            android:visibility="gone" />
+            android:paddingEnd="@dimen/space_8"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/search_box"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@null"
+                android:importantForAutofill="no"
+                android:hint="搜设备名 / 房间 / 型号 / DID"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingTop="@dimen/space_8"
+                android:paddingBottom="@dimen/space_8"
+                android:singleLine="true"
+                android:textColor="@color/ink"
+                android:textColorHint="@color/ink_muted"
+                android:textSize="@dimen/text_13" />
+
+            <TextView
+                android:id="@+id/search_clear"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="@dimen/space_8"
+                android:paddingTop="@dimen/space_6"
+                android:paddingEnd="@dimen/space_6"
+                android:paddingBottom="@dimen/space_6"
+                android:text="清除"
+                android:textColor="@color/ink_muted"
+                android:textSize="@dimen/text_12"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- 搜索命中数：有搜索词时才出现，避免列表变了却没个交代 -->
         <TextView

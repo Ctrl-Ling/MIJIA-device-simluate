@@ -67,6 +67,11 @@ final class HaCopySection {
         if (show) copyButton.setText(HaMapCopy.buttonLabel(others.size()));
     }
 
+    /** v548：供首页「复制到…」入口远程触发（从编辑页打开时自动弹这个框）。*/
+    void open() {
+        showCopyToSameModel();
+    }
+
     /** 勾选同型号的其它设备，确认后整份覆盖。*/
     void showCopyToSameModel() {
         SimConfig cfgNow = UiBackend.config();

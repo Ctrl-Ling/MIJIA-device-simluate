@@ -982,6 +982,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     }
 
     /** 右侧导览条：只列当前结果里出现过的首字母；点或上下滑都能跳过去。*/
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private void rebuildCheckIndex(LinearLayout bar, final ListView list, final CheckAdapter adapter) {
         bar.removeAllViews();
         final List<Character> letters = new ArrayList<>(adapter.sections.keySet());
@@ -1011,6 +1012,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (idx >= letters.size()) idx = letters.size() - 1;
             Integer pos = adapter.sections.get(letters.get(idx));
             if (pos != null) list.setSelection(pos);
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) v.performClick();
             return true;
         });
     }

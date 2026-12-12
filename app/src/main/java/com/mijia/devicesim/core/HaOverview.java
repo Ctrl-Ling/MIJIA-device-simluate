@@ -151,6 +151,8 @@ public final class HaOverview {
     public static final int MODE_BROKEN = 1;
     /** 只看映射里有「被多台设备共用实体」的设备。*/
     public static final int MODE_SHARED = 2;
+    /** 只看还没绑任何 HA 实体的设备（v548）。*/
+    public static final int MODE_UNMAPPED = 3;
 
     /**
      * v547：关键词 + 筛选胶囊组合过滤。
@@ -173,9 +175,18 @@ public final class HaOverview {
             if (!q.isEmpty() && !matches(r, q)) continue;
             if (mode == MODE_BROKEN && r.broken <= 0) continue;
             if (mode == MODE_SHARED && !touches(r, sharedEntities)) continue;
+            if (mode == MODE_UNMAPPED && r.mapped()) continue;
             out.add(r);
         }
         return out;
+    }
+
+    /** 一条映射都没绑的设备台数。*/
+    public static int unmappedDevices(List<DeviceRow> rows) {
+        int n = 0;
+        if (rows == null) return 0;
+        for (DeviceRow r : rows) if (r != null && !r.mapped()) n++;
+        return n;
     }
 
     /** 至少有一条结构问题的设备台数（胶囊上的计数用这个，不用条目数）。*/

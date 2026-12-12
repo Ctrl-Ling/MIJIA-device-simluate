@@ -210,6 +210,21 @@ public class HaOverviewTest {
         assertEquals("空列表计数为 0", 0, HaOverview.brokenDevices(null));
     }
 
+    /** v548：未绑定胶囊 —— 只列一条映射都没绑的设备。*/
+    @Test
+    public void 未绑定胶囊只列没映射的设备() {
+        List<SimDevice> ds = new ArrayList<>();
+        ds.add(dev("客厅灯", "客厅", "[{\"prop\":\"2:1\",\"entity\":\"light.kt\"}]"));
+        ds.add(dev("还没配", "书房", null));
+        HaOverview.Summary s = HaOverview.build(ds);
+        List<HaOverview.DeviceRow> rows = HaOverview.filter(
+                s.devices, "", HaOverview.MODE_UNMAPPED, s.shared);
+        assertEquals(1, rows.size());
+        assertEquals("还没配", rows.get(0).device.name);
+        assertEquals(1, HaOverview.unmappedDevices(s.devices));
+        assertEquals(0, HaOverview.unmappedDevices(null));
+    }
+
     @Test
     public void 空设备表不抛() {
         HaOverview.Summary s = HaOverview.build(null);

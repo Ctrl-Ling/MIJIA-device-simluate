@@ -3,6 +3,8 @@ package com.mijia.devicesim.ui;
 import android.content.Context;
 import android.util.TypedValue;
 
+import androidx.core.content.ContextCompat;
+
 /**
  * 界面构件与换算的统一入口（Ui）。
  *
@@ -170,6 +172,36 @@ public final class Ui {
                 })
                 .setCancelable(true);
         b.show();
+    }
+
+    /**
+     * v548：筛选胶囊的唯一工厂。首页分段控件、映射总览、编辑页原先各写一份，
+     * 字号 12/13sp、高度 30/32dp、未选中底色也不一样；现在尺寸与皮肤只在这里定。
+     *
+     * <p>未选中用半透白药丸，选中态由 {@link #chipState} 切成主色实心 + 白字。</p>
+     */
+    public static android.widget.TextView chip(Context ctx, CharSequence label) {
+        android.widget.TextView t = new android.widget.TextView(ctx);
+        t.setText(label);
+        textSize(t, 13);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0);
+        t.setMinHeight(dp(ctx, 32));
+        t.setMinimumHeight(dp(ctx, 32));
+        t.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill);
+        t.setTextColor(ContextCompat.getColor(ctx, com.mijia.devicesim.R.color.ink_muted));
+        t.setClickable(true);
+        return t;
+    }
+
+    /** 胶囊选中 / 未选中两态（跟首页分段控件同一套配色）。*/
+    public static void chipState(android.widget.TextView t, boolean on) {
+        if (t == null) return;
+        t.setBackgroundResource(on ? com.mijia.devicesim.R.drawable.bg_seg_action
+                : com.mijia.devicesim.R.drawable.bg_glass_pill);
+        t.setTextColor(on ? android.graphics.Color.WHITE
+                : ContextCompat.getColor(t.getContext(), com.mijia.devicesim.R.color.ink_muted));
     }
 
     /** 统一的小标题/说明文字工厂：字号（sp）、是否加粗、颜色。*/

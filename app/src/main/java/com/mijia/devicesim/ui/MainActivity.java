@@ -229,6 +229,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
         bindListAndGestures();
         bindActions();
+        restoreViewState(savedInstanceState);
         applyTabIntent(getIntent());
 
         restartAt = getPreferences(MODE_PRIVATE).getLong(KEY_RESTART_AT, 0L);
@@ -424,6 +425,36 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
         if (voicePage != null) voicePage.saveState(outState);
+        // v548：首页自己的浏览状态也存下来 —— 以前转屏后搜索收起、关键词清空、
+        // 排序回默认，而映射总览已经能保留，两页口径不一致。
+        if (b == null) return;
+        outState.putString(KEY_Q, b.searchBox.getText().toString());
+        outState.putBoolean(KEY_Q_OPEN, b.searchRow.getVisibility() == View.VISIBLE);
+        outState.putInt(KEY_SORT, sortField);
+        outState.putBoolean(KEY_SORT_DESC, sortDesc);
+        outState.putBoolean(KEY_ROOM, roomView);
+    }
+
+    private static final String KEY_Q = "main.q";
+    private static final String KEY_Q_OPEN = "main.qOpen";
+    private static final String KEY_SORT = "main.sortField";
+    private static final String KEY_SORT_DESC = "main.sortDesc";
+    private static final String KEY_ROOM = "main.roomView";
+
+    /** 恢复搜索词 / 展开状态 / 排序 / 房间视图；@param st 为 null 时什么都不做。*/
+    private void restoreViewState(Bundle st) {
+        if (st == null || b == null) return;
+        sortField = st.getInt(KEY_SORT, 0);
+        sortDesc = st.getBoolean(KEY_SORT_DESC, false);
+        roomView = st.getBoolean(KEY_ROOM, false);
+        String q = st.getString(KEY_Q, "");
+        filter = q == null ? "" : q.trim();
+        b.searchBox.setText(filter);
+        b.searchRow.setVisibility(st.getBoolean(KEY_Q_OPEN, false)
+                ? View.VISIBLE : View.GONE);
+        b.searchClear.setVisibility(filter.isEmpty() ? View.GONE : View.VISIBLE);
+        syncFilterChips();
+        updateSearchHit();
     }
 
     /**
@@ -447,13 +478,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.btnSortName.setOnClickListener(v -> toggleSort(1));
         b.btnSortTime.setOnClickListener(v -> toggleSort(2));
         b.btnSearch.setOnClickListener(v -> {
-            boolean open = b.searchBox.getVisibility() != View.VISIBLE;
-            b.searchBox.setVisibility(open ? View.VISIBLE : View.GONE);
+            boolean open = b.searchRow.getVisibility() != View.VISIBLE;
+            b.searchRow.setVisibility(open ? View.VISIBLE : View.GONE);
             syncFilterChips();
             if (open) {
                 b.searchBox.requestFocus();
             } else {
                 b.searchBox.setText("");
+                b.searchClear.setVisibility(View.GONE);
                 updateSearchHit();
             }
         });
@@ -462,10 +494,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             @Override public void onTextChanged(CharSequence s1, int a, int b2, int c) { }
             @Override public void afterTextChanged(android.text.Editable e) {
                 filter = e == null ? "" : e.toString().trim();
+                if (b.searchClear != null) {
+                    b.searchClear.setVisibility(filter.isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 // 150ms 内的连续输入合成一次重建；长度短时体感无差别，设备多时不掉帧
                 searchUi.removeCallbacks(searchApply);
                 searchUi.postDelayed(searchApply, 150L);
             }
+        });
+        // v548：清除按钮与总览页一致，不用再点一次「搜索」收起才清空
+        b.searchClear.setOnClickListener(v -> {
+            b.searchBox.setText("");
+            updateSearchHit();
         });
         b.btnRoom.setOnClickListener(v -> {
             roomView = !roomView;
@@ -918,7 +958,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_copy),
-                "整机克隆一份",
+                "复制到…（新设备 / 同型号已有）",
                 "导出此设备配置",
                 "属性历史",
                 getString(R.string.action_reset_state),
@@ -930,7 +970,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) openDetail(d.model, d.name);
                     else if (which == 1) copyDevice(d);
-                    else if (which == 2) cloneDevice(d);
+                    else if (which == 2) showCopyMenu(d);
                     else if (which == 3) exportDevice(d);
                     else if (which == 4) showHistory(d);
                     else if (which == 5) {
@@ -938,6 +978,31 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     } else if (which == 6) enterSelection(d.did);
                     else if (which == 7) confirmDelete(d);
                 })
+                .show();
+    }
+
+    /**
+     * v548：把「整机克隆」和「复制映射到同型号」合成一个入口 —— 两者都是「把现成配置搬给另一台」，
+     * 以前一个在行菜单、一个在编辑页，用户得先想清楚走哪条路。
+     */
+    private void showCopyMenu(final SimDevice d) {
+        String[] opts = {"新建设备（整机克隆）", "同型号已有设备（只推 HA 映射）"};
+        new AlertDialog.Builder(this)
+                .setTitle("复制「" + d.name + "」到…")
+                .setItems(opts, (dialog, which) -> {
+                    if (which == 0) {
+                        cloneDevice(d);
+                    } else if (d.extra == null || d.extra.get("haMap") == null
+                            || d.extra.get("haMap").trim().isEmpty()) {
+                        toast("这台还没有 HA 映射，先到编辑页配好再复制");
+                    } else {
+                        Intent i = new Intent(this, DeviceEditActivity.class);
+                        i.putExtra(DeviceEditActivity.EXTRA_DID, d.did);
+                        i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
+                        editorLauncher.launch(i);
+                    }
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -966,7 +1031,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 && src.extra.get("haMap") != null && !src.extra.get("haMap").trim().isEmpty();
         final CheckBox suffixBox = new CheckBox(this);
         suffixBox.setText(getString(R.string.clone_entity_suffix, DeviceClone.entitySuffix(index)));
-        suffixBox.setTextSize(13);
+        Ui.textSize(suffixBox, 13);
         // 默认不加：一个实体映射到多台虚拟设备是允许的（比如两台面板控同一盏灯），
         // 但两台同时回读会互相盖，所以把选择权交给用户，并在下面列出已经在用的设备。
         suffixBox.setChecked(false);
@@ -1167,7 +1232,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         styleChip(b.btnSortName, sortField == 1);
         styleChip(b.btnSortTime, sortField == 2);
         styleChip(b.btnRoom, roomView);
-        styleChip(b.btnSearch, b.searchBox.getVisibility() == View.VISIBLE);
+        styleChip(b.btnSearch, b.searchRow.getVisibility() == View.VISIBLE);
     }
 
     private void styleChip(TextView v, boolean on) {
@@ -1892,6 +1957,26 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         return ex.length() > 0 ? ex : null;
     }
 
+    /** v548：撤销用的附属数据快照。与导出不同，空值也记成 [] —— 撤销时要把导入写进去的内容清掉。*/
+    private JSONObject snapshotExtras() {
+        JSONObject ex = new JSONObject();
+        snapshotExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
+        snapshotExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
+        snapshotExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
+        return ex;
+    }
+
+    private void snapshotExtra(JSONObject ex, String key, String getMethod) {
+        String payload = ConfigChannel.providerGet(this, getMethod, null);
+        // 读失败（null）就不记这一 key：撤销时宁可保留导入值，也不能把原本有内容的表清空
+        if (payload == null) return;
+        if (payload.trim().isEmpty()) payload = "[]";
+        try {
+            ex.put(key, payload);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void putExtra(JSONObject ex, String key, String getMethod) {
         String payload = ConfigChannel.providerGet(this, getMethod, null);
         if (payload == null || payload.trim().isEmpty() || "[]".equals(payload.trim())) return;
@@ -1911,6 +1996,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v547：导入前整份设备配置留个快照，落盘成功后挂一条「撤销本次导入」。
         // 以前导入覆盖错了只能去「上一版备份」里翻三代备份，分不清哪一份是导入前的。
         final String undoJson = cfg == null ? null : cfg.toJsonString();
+        // v548：语音表 / 房间 / 真设备绑定也要能一起退回去，只留设备快照等于半截撤销
+        final String undoExtras = mode == 1 ? null : snapshotExtras().toString();
         if (!UiBackend.save(this, r.config)) {
             toast(getString(R.string.msg_save_failed));
             return;
@@ -1927,6 +2014,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (undoJson != null && (r.added > 0 || r.replaced > 0)) {
             BatchUndo undo = new BatchUndo("导入配置");
             undo.restoreJson = undoJson;
+            undo.restoreExtras = undoExtras;
             pushUndo(undo);
             showUndoBar();
         }
@@ -2440,6 +2528,26 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         showUndoBar();
     }
 
+    /** 把快照里的附属数据原样写回（包括 []，用来清掉导入写进去的内容）。*/
+    private int restoreSnapshotExtras(String json) {
+        if (json == null || json.trim().isEmpty()) return 0;
+        int n = 0;
+        try {
+            JSONObject ex = new JSONObject(json);
+            n += restoreExtraRaw(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
+            n += restoreExtraRaw(ex, "rooms", Consts.CALL_PUT_ROOMS);
+            n += restoreExtraRaw(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
+        } catch (Throwable ignored) {
+        }
+        return n;
+    }
+
+    private int restoreExtraRaw(JSONObject ex, String key, String putMethod) {
+        String payload = ex.optString(key, null);
+        if (payload == null) return 0;
+        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
+    }
+
     /** v547：撤销导入 —— 用导入前的整份快照覆盖回去，再落盘重载。*/
     private void undoImport(BatchUndo u) {
         SimConfig snap = SimConfig.parse(u.restoreJson);
@@ -2450,10 +2558,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         cfg = snap;
         boolean ok = persistQuietOrdered();
+        int extras = restoreSnapshotExtras(u.restoreExtras);
         loadAndRefresh();
         if (ok) {
-            toast("已撤销导入：设备配置回到导入前\n"
-                    + "语音指令表、房间、真设备绑定这类附属数据是单独写的，可能没跟着回退，需要的话去对应页面再改一次");
+            toast("已撤销导入：设备配置" + (extras > 0 ? "和 " + extras + " 份附属数据" : "")
+                    + "回到导入前");
         } else {
             toast("撤销没写进配置：存储读不到，改动会在重启后丢失");
         }
@@ -2475,6 +2584,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         boolean renamed;
         /** 整份配置导入前的快照；非空时撤销走「整份还原」而不是逐字段回填。*/
         String restoreJson;
+        /** 附属数据（语音表 / 房间 / 真绑定）导入前的快照；key 与导出时的 extras 一致。*/
+        String restoreExtras;
 
         BatchUndo(String label) {
             this.label = label;
@@ -2616,6 +2727,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             return new RowHolder(ItemDeviceBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
         }
 
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int position) {
             Row r = rows.get(position);
@@ -2659,6 +2771,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 // 房间视图里行的位置由房间决定，批量模式下这一行是勾选框，两种情况都不许拖
                 if (roomView || selectionMode) return false;
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchHelper.startDrag(this);
+                // TalkBack / 无障碍：触摸拖动也要走一次 performClick，否则读屏点不动这颗把手
+                if (event.getActionMasked() == MotionEvent.ACTION_UP) v.performClick();
                 return false;
             });
             i.getRoot().setOnClickListener(v -> {

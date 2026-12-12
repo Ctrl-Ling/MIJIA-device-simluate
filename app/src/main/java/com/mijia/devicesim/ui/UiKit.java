@@ -59,7 +59,7 @@ public final class UiKit {
         }
         if (white) {
             d = DrawableCompat.wrap(d).mutate();
-            DrawableCompat.setTint(d, 0xFFFFFFFF);
+            DrawableCompat.setTint(d, android.graphics.Color.WHITE);
         }
         v.setCompoundDrawablesWithIntrinsicBounds(null, null, d, null);
     }
