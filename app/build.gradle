@@ -70,6 +70,12 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    packagingOptions {
+        dex {
+            useLegacyPackaging = true
+        }
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false

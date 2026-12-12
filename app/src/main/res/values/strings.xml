@@ -35,7 +35,6 @@
     <string name="action_open_mijia">打开米家</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
-    <string name="action_copy">复制</string>
     <string name="action_delete">删除</string>
     <string name="action_export">导出配置</string>
     <string name="action_import">导入配置</string>

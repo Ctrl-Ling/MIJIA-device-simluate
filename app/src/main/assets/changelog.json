@@ -1,5 +1,15 @@
 [
   {
+    "label": "v554",
+    "date": "2026-12-12",
+    "items": [
+      "出包改为压缩 dex（packagingOptions.dex.useLegacyPackaging）：classes.dex 从 APK 里 6.9MB 未压缩降到约 2.58MB，整包 10.47MB → 约 6.16MB，代码一行没动",
+      "清理 lint 报出的两处无用资源：R.color.call_set（只剩注释里提到值）和 R.string.action_copy（复制入口 v549 收口后已无引用）",
+      "全量扫了一遍顶层类：173 个类都能从 Manifest / xposed_init / 主界面走到，没有整类孤儿；UnusedResources 清零",
+      "372 例单测全过，lint 0 error（191 warning）"
+    ]
+  },
+  {
     "label": "v553",
     "date": "2026-12-12",
     "items": [
