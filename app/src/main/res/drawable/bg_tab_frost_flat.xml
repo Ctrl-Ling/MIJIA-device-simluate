@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 全宽底栏的磨砂层（v552）：直角，避免在下边缘露出两个圆角缺口。 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <gradient
-        android:angle="270"
-        android:endColor="#59FFFFFF"
-        android:startColor="#8CFFFFFF" />
-</shape>

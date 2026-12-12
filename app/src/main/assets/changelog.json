@@ -1,5 +1,15 @@
 [
   {
+    "label": "v553",
+    "date": "2026-12-12",
+    "items": [
+      "底栏只保留一种形态：固定悬浮玻璃药丸（64dp、两侧 16dp、离手势条 12dp），删除「关闭悬浮」后的全宽样式及其全部分支",
+      "模糊与液态玻璃固定开启：底栏恒用 bg_tab_dock + bg_tab_frost，不再读 SharedPreferences；「主题」页三开关与整个入口一并下线，设置页回到「更多」原有分组",
+      "删掉 DockStyle / ThemeActivity / activity_theme 及 bg_tab_dock_classic、bg_tab_dock_classic_glass、bg_tab_dock_solid、bg_tab_frost_flat 五个只服务开关的类与资源",
+      "MainActivity 去掉 dock 字段和 onResume 重套逻辑，浮条几何交回 activity_main.xml；372 例单测全过，lint 0 error"
+    ]
+  },
+  {
     "label": "v552",
     "date": "2026-12-12",
     "items": [

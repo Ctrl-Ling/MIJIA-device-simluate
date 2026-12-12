@@ -5,11 +5,11 @@
   Last Modified At: 2026-12-12 09:40:00 +08:00
 -->
 <!--
-  底部四 tab 浮条（v551，按 AppMarket「软件」页的观感收口）：
+  底部四 tab 浮条（v553：固定悬浮玻璃形态）：
   · 64dp 高的白色玻璃药丸，两侧 16dp、离手势条 12dp；
   · 选中态只留一枚很淡的玻璃镜片（tab_indicator）+ 图标/文字变主题绿，
     不再用 v550 那种直径 40dp 的实心圆块；
-  · tab_frost 是「模糊」开关的磨砂遮罩：View 体系拿不到真正的背景模糊，
+  · tab_frost 是固定磨砂遮罩：View 体系拿不到真正的背景模糊，
     用一层半透白把下层内容压柔，观感接近，成本为零；
   · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开。
 -->
@@ -24,7 +24,7 @@
     android:elevation="12dp"
     android:padding="4dp">
 
-    <!-- 「模糊」打开时的磨砂遮罩；关掉就 GONE，露出更透的玻璃 -->
+    <!-- v553：磨砂层固定开启，不再跟设置走 -->
     <View
         android:id="@+id/tab_frost"
         android:layout_width="match_parent"
