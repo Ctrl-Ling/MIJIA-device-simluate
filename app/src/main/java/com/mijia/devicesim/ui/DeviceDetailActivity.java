@@ -8,26 +8,37 @@ package com.mijia.devicesim.ui;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
-import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
+import com.mijia.devicesim.core.MiotLabels;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.databinding.ActivityDeviceDetailBinding;
 import com.mijia.devicesim.databinding.RowDetailFieldBinding;
+import com.mijia.devicesim.databinding.RowPropBinding;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.Locale;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,10 +52,18 @@ import java.util.concurrent.Executors;
  * <p>排版照苹果技术规格页：顶部产品大图 + 名称，下面按「设备与型号 / 商品与运营 / 配网与连接」
  * 分三张卡片，每行左边中文名 + 英文键，右边原值；值太长就右对齐换行。图能点开看大图。
  */
-public class DeviceDetailActivity extends AppCompatActivity {
+public class DeviceDetailActivity extends SimActivity {
 
     static final String EXTRA_MODEL = "model";
     static final String EXTRA_NAME = "name";
+    /** v555：从设备列表进来时带 did，详情页统计和动作都按这一台，不再只按型号。*/
+    static final String EXTRA_DID = "did";
+    /** v557：删除回执，回首页接进同一套撤销栈。 */
+    public static final String EXTRA_DELETED = "deleted";
+    public static final String EXTRA_DELETED_JSON = "deleted_json";
+    public static final String EXTRA_DELETED_INDEX = "deleted_index";
+    public static final String EXTRA_VOICE_SNAPSHOT = "voice_snapshot";
+    public static final String EXTRA_VOICE_REMOVED = "voice_removed";
 
     /** 分组一：这台设备是谁。*/
     private static final String[][] BASIC = {
@@ -129,7 +148,16 @@ public class DeviceDetailActivity extends AppCompatActivity {
     private ActivityDeviceDetailBinding b;
     private String model;
     private String displayName;
+    private String did;
     private String iconUrl;
+    private MiotSpec spec;
+    private boolean specExpanded;
+    private boolean statusFilling;
+    private boolean statusPropsExpanded;
+    private boolean statusPropsInited;
+    private List<MiotSpec.Prop> statusPropList;
+    private SimDevice statusDevice;
+    private static final int DETAIL_SPEC_COUNT = 68;
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
 
     @Override
@@ -142,13 +170,26 @@ public class DeviceDetailActivity extends AppCompatActivity {
 
         model = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_MODEL);
         displayName = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_NAME);
+        did = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_DID);
         if (model == null) model = "";
         if (displayName == null) displayName = "";
+        if (did == null) did = "";
 
         b.detailName.setText(displayName.isEmpty() ? model : displayName);
         b.detailModel.setText(model.isEmpty() ? getString(R.string.msg_detail_no_model) : model);
 
         b.detailImage.setOnClickListener(v -> showLargeImage());
+        setupActions();
+        setupStatusCard();
+
+        if (did == null || did.trim().isEmpty()) {
+            b.statusCard.setVisibility(View.GONE);
+        }
+        b.specToggle.setOnClickListener(v -> {
+            specExpanded = !specExpanded;
+            applySpecFold();
+        });
+        applySpecFold();
 
         if (model.trim().isEmpty()) {
             b.detailState.setText(R.string.msg_detail_no_model);
@@ -160,6 +201,12 @@ public class DeviceDetailActivity extends AppCompatActivity {
             JSONObject fields = DeviceCatalog.detailFields(this, model);
             runOnUiThread(() -> applyFields(fields));
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        renderStatusCard();
     }
 
     @Override
@@ -208,6 +255,294 @@ public class DeviceDetailActivity extends AppCompatActivity {
         renderGroup(b.listProduct, PRODUCT, f);
         renderGroup(b.listNet, NET, f);
         renderUsage();
+        renderStatusCard();
+    }
+
+    /** v555：从列表进来时给「编辑 / 克隆 / 删除」，从型号库进来没有 did，就不显示动作条。*/
+    private void setupActions() {
+        if (did == null || did.trim().isEmpty()) {
+            b.detailActions.setVisibility(View.GONE);
+            return;
+        }
+        b.detailActions.removeAllViews();
+        b.detailActions.setVisibility(View.VISIBLE);
+        addAction("编辑", false, this::editThis);
+        addAction("克隆", false, this::cloneThis);
+        addAction("更多", false, this::showMore);
+        addAction("删除", true, this::deleteThis);
+    }
+
+    private void addAction(String label, boolean danger, Runnable task) {
+        Button btn = Ui.pillButton(this, label);
+        if (danger) btn.setTextColor(Ui.ERR_COLOR);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 44), 1f);
+        lp.setMarginStart(Ui.dp(this, 4));
+        lp.setMarginEnd(Ui.dp(this, 4));
+        btn.setLayoutParams(lp);
+        btn.setOnClickListener(v -> task.run());
+        b.detailActions.addView(btn);
+    }
+
+    /* ---------- v557 状态与控制 ---------- */
+
+    private void setupStatusCard() {
+        b.statusEnable.setOnCheckedChangeListener((v, checked) -> {
+            if (statusFilling) return;
+            setEnabled(checked);
+        });
+        b.statusHa.setOnClickListener(v -> editThis());
+        b.statusInitial.setOnClickListener(v -> editThis());
+        b.statusPropToggle.setOnClickListener(v -> {
+            statusPropsExpanded = !statusPropsExpanded;
+            renderStatusProps();
+        });
+    }
+
+    private void setEnabled(boolean checked) {
+        SimConfig cfg = UiBackend.config();
+        SimDevice dev = cfg == null ? null : cfg.findByDid(did);
+        if (dev == null) return;
+        boolean before = dev.enabled;
+        dev.enabled = checked;
+        if (!UiBackend.save(this, cfg)) {
+            dev.enabled = before;
+            statusFilling = true;
+            b.statusEnable.setChecked(before);
+            statusFilling = false;
+            Toasts.show(this, "保存失败，启用状态没有改");
+            return;
+        }
+        ConfigChannel.notifyConfigChanged(this);
+        b.statusSummary.setText(checked ? R.string.detail_status_enabled
+                : R.string.detail_status_disabled);
+    }
+
+    private void applySpecFold() {
+        b.specToggle.setText(getString(specExpanded ? R.string.detail_spec_close
+                : R.string.detail_spec_open, DETAIL_SPEC_COUNT));
+        int vis = specExpanded ? View.VISIBLE : View.GONE;
+        b.groupBasic.setVisibility(vis);
+        b.groupProduct.setVisibility(vis);
+        b.groupNet.setVisibility(vis);
+    }
+
+    /**
+     * 刷新状态卡。只在从设备列表进来（有 did）时调用；从型号库进来没有可写的运行时状态。
+     */
+    private void renderStatusCard() {
+        if (b == null || did == null || did.trim().isEmpty()) return;
+        SimConfig cfg = UiBackend.config();
+        SimDevice dev = cfg == null ? null : cfg.findByDid(did);
+        statusDevice = dev;
+        if (dev == null) {
+            b.statusSummary.setText(R.string.detail_status_gone);
+            b.statusEnable.setEnabled(false);
+            b.statusHa.setText(R.string.detail_ha_none);
+            b.statusInitial.setText("");
+            b.statusProps.removeAllViews();
+            b.statusPropToggle.setText(getString(R.string.detail_props_open, 0));
+            return;
+        }
+        statusFilling = true;
+        b.statusEnable.setEnabled(true);
+        b.statusEnable.setChecked(dev.enabled);
+        statusFilling = false;
+        b.statusSummary.setText(dev.enabled ? R.string.detail_status_enabled
+                : R.string.detail_status_disabled);
+
+        int ha = 0;
+        try {
+            String raw = dev.extra == null ? null : dev.extra.get("haMap");
+            if (raw != null && !raw.trim().isEmpty()) ha = new JSONArray(raw).length();
+        } catch (Throwable ignored) {
+        }
+        b.statusHa.setText(ha > 0 ? getString(R.string.detail_ha_map, ha)
+                : getString(R.string.detail_ha_none));
+        b.statusInitial.setText(getString(R.string.detail_initial_summary,
+                dev.initialProps == null ? 0 : dev.initialProps.size()));
+
+        spec = SpecRepository.forModel(this, model);
+        if (spec == null) {
+            statusPropList = null;
+            statusPropsExpanded = false;
+            statusPropsInited = true;
+            b.statusProps.removeAllViews();
+            b.statusPropToggle.setText(getString(R.string.detail_props_open, 0));
+            TextView tv = Ui.text(this, getString(R.string.detail_no_spec), 12, false, Ui.muted(this));
+            tv.setPadding(0, Ui.dp(this, 6), 0, 0);
+            b.statusProps.addView(tv);
+            return;
+        }
+        List<MiotSpec.Prop> props = spec.editableProps();
+        if (props.isEmpty()) props = spec.allProps();
+        statusPropList = props;
+        if (!statusPropsInited) {
+            statusPropsExpanded = props.size() <= 8;
+            statusPropsInited = true;
+        }
+        renderStatusProps();
+    }
+
+    private void renderStatusProps() {
+        if (b == null) return;
+        b.statusProps.removeAllViews();
+        if (statusDevice == null || statusPropList == null) {
+            b.statusPropToggle.setText(getString(R.string.detail_props_open, 0));
+            b.statusProps.setVisibility(View.GONE);
+            return;
+        }
+        int n = statusPropList.size();
+        b.statusPropToggle.setText(getString(statusPropsExpanded
+                ? R.string.detail_props_close : R.string.detail_props_open, n));
+        b.statusProps.setVisibility(statusPropsExpanded ? View.VISIBLE : View.GONE);
+        if (!statusPropsExpanded) return;
+
+        Map<String, Object> live = StateBridge.readDevice(this, statusDevice.did);
+        for (MiotSpec.Prop p : statusPropList) {
+            final boolean ha = statusDevice.hasHaMapping(p.key());
+            final boolean readOnly = !p.writable() || ha;
+            Object v = live.get(p.key());
+            if (v == null && statusDevice.initialProps != null) {
+                v = statusDevice.initialProps.get(p.key());
+            }
+            if (v == null) v = spec.defaultValue(p);
+            final RowPropBinding[] rowRef = new RowPropBinding[1];
+            rowRef[0] = PropRows.add(b.statusProps, this, spec, p, v, (prop, value) -> {
+                if (readOnly) return;
+                boolean ok = StateBridge.writeProp(this, statusDevice.did, prop.key(), value);
+                if (!ok) {
+                    Toasts.show(this, "写回失败，检查米家进程是否在跑");
+                    return;
+                }
+                if (rowRef[0] != null) {
+                    rowRef[0].propValue.setText(PropRows.display(prop, value));
+                }
+            });
+            RowPropBinding row = rowRef[0];
+            String label = MiotLabels.propLabel(p);
+            if (ha) label += " · " + getString(R.string.detail_prop_ha);
+            else if (!p.writable()) label += " · " + getString(R.string.detail_prop_ro);
+            row.propLabel.setText(label);
+            if (readOnly) {
+                row.propSwitch.setEnabled(false);
+                row.propSpinner.setEnabled(false);
+                row.propInput.setEnabled(false);
+                row.propSeek.setEnabled(false);
+                row.getRoot().setAlpha(0.72f);
+            }
+        }
+    }
+
+    private void showMore() {
+        SimConfig cfg = UiBackend.config();
+        final SimDevice dev = cfg == null ? null : cfg.findByDid(did);
+        if (dev == null) {
+            Toasts.show(this, "这台设备已不在配置里");
+            return;
+        }
+        Ui.list(this, getString(R.string.detail_more_title), new String[]{
+                getString(R.string.action_history),
+                getString(R.string.action_reset_state),
+                getString(R.string.action_sync_map),
+                getString(R.string.action_export_device)
+        }, (dialog, which) -> {
+            if (which == 0) {
+                DeviceHistoryDialog.show(this, dev);
+            } else if (which == 1) {
+                Ui.confirm(this, getString(R.string.action_reset_state),
+                        "只清本地状态，不动配置和 HA 映射；重启米家后会按初始值重新起。",
+                        getString(R.string.action_reset_state), () -> {
+                            if (StateBridge.resetDevice(this, dev.did)) {
+                                renderStatusCard();
+                                Toasts.show(this, getString(R.string.msg_detail_state_reset));
+                            } else {
+                                Toasts.show(this, "重置失败：读不到本地状态");
+                            }
+                        }, null);
+            } else if (which == 2) {
+                if (!DeviceActions.hasHaMap(dev)) {
+                    Toasts.show(this, getString(R.string.msg_no_ha_map));
+                    return;
+                }
+                Intent i = new Intent(this, DeviceEditActivity.class);
+                i.putExtra(DeviceEditActivity.EXTRA_DID, dev.did);
+                i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
+                startActivity(i);
+            } else if (which == 3) {
+                exportThis(dev);
+            }
+        });
+    }
+
+    private void exportThis(final SimDevice dev) {
+        Ui.list(this, "导出配置：要脱敏吗？", new String[]{
+                "完整（含令牌）", "脱敏（令牌替换为 ***）"
+        }, (dialog, which) -> {
+            try {
+                JSONObject o = dev.toJson();
+                if (which == 1) o.put("token", "***REDACTED***");
+                UiKit.copy(this, o.toString(2), "复制失败：没有内容", "米家单设备配置",
+                        "已复制「" + (dev.name.isEmpty() ? dev.model : dev.name)
+                                + "」配置" + (which == 1 ? "（令牌已脱敏）" : "（完整）"));
+            } catch (Throwable t) {
+                Toasts.show(this, "复制失败：" + t.getMessage());
+            }
+        });
+    }
+
+    private void editThis() {
+        Intent i = new Intent(this, DeviceEditActivity.class);
+        i.putExtra(DeviceEditActivity.EXTRA_DID, did);
+        startActivity(i);
+    }
+
+    private void cloneThis() {
+        SimConfig cfg = UiBackend.config();
+        SimDevice src = cfg == null ? null : cfg.findByDid(did);
+        if (src == null) {
+            Toasts.show(this, "这台设备已不在配置里");
+            return;
+        }
+        CloneDeviceDialog.show(this, cfg, src, created -> {
+            if (created.isEmpty()) return;
+            if (created.size() == 1) {
+                Intent i = new Intent(this, DeviceEditActivity.class);
+                i.putExtra(DeviceEditActivity.EXTRA_DID, created.get(0).did);
+                startActivity(i);
+            } else {
+                Toasts.show(this, "已克隆 " + created.size() + " 台「"
+                        + SimDevice.plainName(src.name, src.model) + "」");
+            }
+        });
+    }
+
+    private void deleteThis() {
+        SimConfig cfg = UiBackend.config();
+        SimDevice src = cfg == null ? null : cfg.findByDid(did);
+        if (src == null) {
+            Toasts.show(this, "这台设备已不在配置里");
+            return;
+        }
+        Ui.confirm(this, "删除「" + src.name + "」",
+                "会从模块配置里移除这台模拟设备，并清掉本地状态和指向它的语音口令；"
+                        + "删错了可回列表点「撤销」。",
+                "删除", null, () -> {
+                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, src);
+                    if (receipt == null) {
+                        Toasts.show(this, "删除失败：配置写不进去");
+                        return;
+                    }
+                    Intent data = new Intent();
+                    data.putExtra(EXTRA_DELETED, true);
+                    data.putExtra(EXTRA_DELETED_JSON, receipt.device.toJsonSafe().toString());
+                    data.putExtra(EXTRA_DELETED_INDEX, receipt.index);
+                    data.putExtra(EXTRA_VOICE_SNAPSHOT, receipt.voiceSnapshot);
+                    data.putExtra(EXTRA_VOICE_REMOVED, receipt.voiceRemoved);
+                    setResult(RESULT_OK, data);
+                    Toasts.show(this, "已删除「" + src.name + "」，可在列表撤销");
+                    finish();
+                });
     }
 
     /**
@@ -219,16 +554,19 @@ public class DeviceDetailActivity extends AppCompatActivity {
      */
     private void renderUsage() {
         b.listUsage.removeAllViews();
-        java.util.List<com.mijia.devicesim.core.SimDevice> same = new java.util.ArrayList<>();
+        final String selfDid = did == null ? "" : did.trim();
+        java.util.List<SimDevice> same = new java.util.ArrayList<>();
+        SimDevice self = null;
         int enabled = 0;
         try {
-            com.mijia.devicesim.core.SimConfig cfg = com.mijia.devicesim.core.ConfigRepository.current();
+            SimConfig cfg = ConfigRepository.current();
             if (cfg != null) {
-                for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
+                for (SimDevice d : cfg.devices) {
                     if (model.equals(d.model)) {
                         same.add(d);
                         if (d.enabled) enabled++;
                     }
+                    if (!selfDid.isEmpty() && selfDid.equals(d.did)) self = d;
                 }
             }
         } catch (Throwable ignored) {
@@ -240,22 +578,34 @@ public class DeviceDetailActivity extends AppCompatActivity {
         com.mijia.devicesim.core.CallStats.Tally tally = null;
         try {
             String rawLog = UiBackend.readCallLog(this);
-            // v535：顺带统计 HA 下发成败 —— 以前只报次数，失败要自己翻最近 5 条才看得出
-            tally = com.mijia.devicesim.core.CallStats.ofModel(rawLog, model, dayAgo);
+            // v555：带 did 时按这一台统计；从型号库进来没有 did，才退回同型号合计
+            tally = selfDid.isEmpty()
+                    ? com.mijia.devicesim.core.CallStats.ofModel(rawLog, model, dayAgo)
+                    : com.mijia.devicesim.core.CallStats.ofDevice(rawLog, selfDid, dayAgo);
             JSONArray arr = new JSONArray(rawLog);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o == null || !model.equals(o.optString("model", ""))) continue;
+                if (o == null) continue;
+                if (!selfDid.isEmpty()) {
+                    if (!selfDid.equals(o.optString("did", ""))) continue;
+                } else if (!model.equals(o.optString("model", ""))) {
+                    continue;
+                }
                 if (hits.size() < 5) hits.add(o);
             }
         } catch (Throwable ignored) {
         }
 
         java.util.List<String[]> rows = new java.util.ArrayList<>();
+        if (!selfDid.isEmpty()) {
+            String name = self == null ? "这台已不在配置里" : self.name;
+            rows.add(new String[]{"这台设备", "did",
+                    name + (self == null ? "" : (self.enabled ? "（启用）" : "（停用）"))});
+        }
         if (same.isEmpty()) {
-            rows.add(new String[]{"模拟设备", "count", "还没建过这个型号的模拟设备"});
+            rows.add(new String[]{"同型号", "count", "还没建过这个型号的模拟设备"});
         } else {
-            rows.add(new String[]{"模拟设备", "count", same.size() + " 台（启用 " + enabled + " 台）"});
+            rows.add(new String[]{"同型号", "count", same.size() + " 台（启用 " + enabled + " 台）"});
         }
         if (hits.isEmpty()) {
             rows.add(new String[]{"最近调用", "log",

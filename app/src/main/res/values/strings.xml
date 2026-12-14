@@ -36,7 +36,7 @@
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="action_delete">删除</string>
-    <string name="action_export">导出配置</string>
+    <string name="action_export">导出中心</string>
     <string name="action_import">导入配置</string>
     <string name="action_refresh">刷新</string>
     <string name="action_discard">放弃修改</string>
@@ -273,4 +273,58 @@
 
     <!-- v547：整机克隆的实体后缀选项 -->
     <string name="clone_entity_suffix">同时给 HA 实体加 %1$s 后缀</string>
+
+    <!-- v555：主界面固定文案从 layout 搬进资源，避免「xml 一半硬编码、Java 一半」-->
+    <string name="row_room">房间</string>
+    <string name="action_search_short">搜索</string>
+    <string name="action_clear_short">清除</string>
+    <string name="batch_count_placeholder">已选 0 台</string>
+    <string name="batch_select_all">全选</string>
+    <string name="action_done">完成</string>
+    <string name="batch_change_room">改房间</string>
+    <string name="action_enable">启用</string>
+    <string name="action_disable">停用</string>
+    <string name="action_export_short">导出</string>
+    <string name="action_undo">撤销</string>
+    <string name="glyph_close">×</string>
+    <string name="tab_more">更多</string>
+    <string name="more_subtitle">状态、开关与全部功能入口</string>
+    <string name="group_features">功能</string>
+    <string name="row_shell_command">生成米家Shell命令</string>
+    <string name="row_ir_shell_command">生成红外Shell命令</string>
+    <string name="row_ha_overview">HA 映射总览</string>
+    <string name="row_ha_settings">HA 连接设置</string>
+    <string name="row_restart_scope">重启作用域</string>
+    <string name="row_check_update">检查更新</string>
+    <string name="row_about">使用说明与关于</string>
+
+    <!-- v557 详情页状态与控制 -->
+    <string name="title_detail_status">状态与控制</string>
+    <string name="label_detail_enable">启用这台模拟设备</string>
+    <string name="detail_status_enabled">启用中 · 本地状态机</string>
+    <string name="detail_status_disabled">已停用</string>
+    <string name="detail_status_gone">这台设备已不在配置里</string>
+    <string name="detail_ha_map">HA 映射 %1$d 条 · 点这里编辑</string>
+    <string name="detail_ha_none">未配置 HA 映射 · 点这里配置</string>
+    <string name="detail_props_open">属性控制（%1$d）▸</string>
+    <string name="detail_props_close">属性控制（%1$d）▾</string>
+    <string name="detail_initial_summary">初始值 %1$d 项 · 重启后回到这些值；点这里修改</string>
+    <string name="detail_spec_open">%1$d 项型号规格 · 点开查看</string>
+    <string name="detail_spec_close">%1$d 项型号规格 · 收起</string>
+    <string name="detail_prop_ha">HA 接管，只读</string>
+    <string name="detail_prop_ro">只读</string>
+    <string name="detail_no_spec">型号库暂无这台设备的 spec，属性控制不可用</string>
+    <string name="detail_more_title">更多操作</string>
+    <string name="action_history">属性历史</string>
+    <string name="action_sync_map">同步映射到同型号…</string>
+    <string name="action_export_device">导出此设备配置</string>
+    <string name="msg_no_ha_map">这台还没有 HA 映射，先到编辑页配好再复制</string>
+    <string name="msg_detail_state_reset">已重置这台设备的本地状态</string>
+    <string name="action_fill_used_specs">补全已用型号 spec</string>
+    <string name="msg_fill_specs_none">当前设备的型号 spec 都在本地，不用补</string>
+    <string name="action_reset_short">重置状态</string>
+    <string name="title_tab_devices">模拟设备</string>
+    <string name="title_tab_library">型号库</string>
+    <string name="title_tab_voice">语音指令表</string>
+    <string name="title_tab_more">更多</string>
 </resources>

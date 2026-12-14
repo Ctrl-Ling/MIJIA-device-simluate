@@ -5,27 +5,34 @@
  */
 package com.mijia.devicesim.ui;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
 
-import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.Toasts;
 
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.function.IntSupplier;
+import java.util.Map;
 
 /**
  * v544：HA 映射总览。
@@ -36,7 +43,7 @@ import java.util.function.IntSupplier;
  * <p>v546：顶部加搜索（设备名 / 房间 / 实体 / 属性都能搜），设备多时按页加载，
  * 不再用一句灰字把后面的设备藏起来；结构问题的原因直接显示，跟编辑页保存前的自查同一套文案。</p>
  */
-public class HaOverviewActivity extends AppCompatActivity {
+public class HaOverviewActivity extends SimActivity {
 
     /** 一页多少台：先铺 20 台，剩下的点「加载更多」追加。*/
     private static final int PAGE = 20;
@@ -53,6 +60,8 @@ public class HaOverviewActivity extends AppCompatActivity {
     /** onCreate 之后第一次 onResume 不重建，之后每次回来都重读配置（v548）。*/
     private boolean resumedOnce;
     private int C_TEXT, C_SUB, C_WARN;
+    /** v557：最近一次「同型号批量复制」的原映射，供撤销一次。*/
+    private final Map<String, String> copyUndo = new LinkedHashMap<>();
 
     private static final String KEY_Q = "haOverview.q";
     private static final String KEY_PAGE = "haOverview.page";
@@ -134,6 +143,14 @@ public class HaOverviewActivity extends AppCompatActivity {
         Button copy = Ui.pillButton(this, "复制成文本");
         copy.setOnClickListener(v -> copyText(sum));
         bar.addView(copy);
+        if (!copyUndo.isEmpty()) {
+            Button undo = Ui.pillButton(this, "撤销上次批量复制");
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ulp.leftMargin = Ui.dp(this, 8);
+            undo.setOnClickListener(v -> undoCopy());
+            bar.addView(undo, ulp);
+        }
         root.addView(bar);
 
         if (sum.shared.isEmpty() && sum.mapped == 0) {
@@ -358,6 +375,18 @@ public class HaOverviewActivity extends AppCompatActivity {
                 card.addView(warn);
             }
         }
+        if (row.mapped() && row.device != null) {
+            List<SimDevice> others = HaMapCopy.sameModelOthers(
+                    cfgDevices(), row.device.did, row.device.model);
+            if (!others.isEmpty()) {
+                Button bulk = Ui.pillButton(this, "复制到同型号 " + others.size() + " 台");
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.topMargin = Ui.dp(this, 8);
+                bulk.setOnClickListener(v -> showBulkCopy(row.device, others));
+                card.addView(bulk, blp);
+            }
+        }
         card.setOnClickListener(v -> openDevice(row.device == null ? null : row.device.did));
         return card;
     }
@@ -376,6 +405,99 @@ public class HaOverviewActivity extends AppCompatActivity {
         String tag = e.broken ? "有问题" : (e.readOnly ? "不回读" : "");
         if (!tag.isEmpty()) line.addView(text(tag, 11, false, e.broken ? C_WARN : C_SUB));
         return line;
+    }
+
+    private List<SimDevice> cfgDevices() {
+        SimConfig c = ConfigRepository.current();
+        return c == null || c.devices == null ? new ArrayList<SimDevice>() : c.devices;
+    }
+
+    /** v557：总览页直接选源设备 + 勾目标设备，不用先进编辑页再复制。*/
+    private void showBulkCopy(final SimDevice src, final List<SimDevice> others) {
+        String raw = HaBridge.haMapOf(src);
+        int entries = 0;
+        try {
+            entries = new JSONArray(raw == null ? "[]" : raw).length();
+        } catch (Throwable ignored) {
+        }
+        if (entries == 0) {
+            Toasts.show(this, "这台还没有可复制的映射");
+            return;
+        }
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 18);
+        wrap.setPadding(p, Ui.dp(this, 4), p, Ui.dp(this, 4));
+        final List<CheckBox> boxes = new ArrayList<>();
+        for (SimDevice d : others) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(HaMapCopy.rowLabel(d.name, d.did));
+            Ui.textSize(cb, 14f);
+            cb.setTextColor(Ui.ink(this));
+            cb.setChecked(true);
+            cb.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            wrap.addView(cb);
+            boxes.add(cb);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(wrap);
+        new AlertDialog.Builder(this)
+                .setTitle("复制到同型号设备")
+                .setMessage(HaMapCopy.confirmMessage(entries, others.size()))
+                .setView(sv)
+                .setPositiveButton("复制", (d, w) -> {
+                    List<SimDevice> picked = new ArrayList<>();
+                    for (int i = 0; i < boxes.size(); i++) {
+                        if (boxes.get(i).isChecked()) picked.add(others.get(i));
+                    }
+                    applyBulkCopy(src, picked);
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    private void applyBulkCopy(SimDevice src, List<SimDevice> targets) {
+        if (targets == null || targets.isEmpty()) {
+            Toasts.show(this, "没有勾选设备");
+            return;
+        }
+        String json = HaBridge.haMapOf(src).trim();
+        if (json.isEmpty()) {
+            Toasts.show(this, "当前设备没有可复制的映射");
+            return;
+        }
+        copyUndo.clear();
+        for (SimDevice t : targets) {
+            copyUndo.put(t.did, HaBridge.haMapOf(t));
+            HaBridge.setHaMap(t, json);
+        }
+        SimConfig cfg = UiBackend.config();
+        boolean saved = UiBackend.save(this, cfg);
+        if (!saved) {
+            // 保存失败就把内存里的覆盖还原，避免界面显示已复制、实际没落库
+            UiBackend.revert(this);
+            copyUndo.clear();
+            Toasts.show(this, "保存失败，没有覆盖");
+            return;
+        }
+        ConfigChannel.notifyConfigChanged(this);
+        Toasts.show(this, "已覆盖 " + targets.size() + " 台，可撤销一次");
+        reload();
+    }
+
+    private void undoCopy() {
+        if (copyUndo.isEmpty()) return;
+        SimConfig cfg = UiBackend.config();
+        if (cfg == null) return;
+        for (Map.Entry<String, String> e : copyUndo.entrySet()) {
+            SimDevice d = cfg.findByDid(e.getKey());
+            if (d != null) HaBridge.setHaMap(d, e.getValue());
+        }
+        boolean saved = UiBackend.save(this, cfg);
+        if (!saved) UiBackend.revert(this);
+        copyUndo.clear();
+        Toasts.show(this, saved ? "已撤销上次批量复制" : "撤销保存失败");
+        reload();
     }
 
     private void openDevice(String did) {

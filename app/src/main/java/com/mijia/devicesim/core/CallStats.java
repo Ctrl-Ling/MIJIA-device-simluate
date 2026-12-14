@@ -43,15 +43,26 @@ public final class CallStats {
     }
 
     public static Tally ofModel(String rawLog, String model, long since) {
+        return tally(rawLog, since, model, null);
+    }
+
+    /** v555：按设备 did 精确统计；详情页从设备列表进来时用这一份，不再混入同型号其它台。*/
+    public static Tally ofDevice(String rawLog, String did, long since) {
+        return tally(rawLog, since, null, did);
+    }
+
+    private static Tally tally(String rawLog, long since, String model, String did) {
         Tally t = new Tally();
-        if (rawLog == null || rawLog.trim().isEmpty() || model == null || model.isEmpty()) return t;
+        if (rawLog == null || rawLog.trim().isEmpty()) return t;
+        if ((model == null || model.isEmpty()) && (did == null || did.isEmpty())) return t;
         long newestFailTs = Long.MIN_VALUE;
         try {
             JSONArray arr = new JSONArray(rawLog);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                if (!model.equals(o.optString("model", ""))) continue;
+                if (model != null && !model.isEmpty() && !model.equals(o.optString("model", ""))) continue;
+                if (did != null && !did.isEmpty() && !did.equals(o.optString("did", ""))) continue;
                 long ts = o.optLong("ts", 0L);
                 if (ts < since) continue;
                 t.total++;

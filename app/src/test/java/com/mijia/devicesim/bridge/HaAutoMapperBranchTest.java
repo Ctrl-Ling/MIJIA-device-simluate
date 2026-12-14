@@ -2,11 +2,9 @@ package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.MiotSpec;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;

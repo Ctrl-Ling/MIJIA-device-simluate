@@ -7,14 +7,10 @@ package com.mijia.devicesim.ui;
 
 import android.app.Activity;
 import androidx.appcompat.app.AlertDialog;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.util.DisplayMetrics;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -122,17 +118,11 @@ public final class GlobalSwitches {
             if (ok && onSaved != null) onSaved.run();
         });
         dlg.setOnShowListener(d -> {
-            Window w = dlg.getWindow();
-            if (w == null) return;
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-            w.setAttributes(lp);
+            Ui.applyGlassWindow(dlg);
             // 8 行全展开会顶出屏幕：内容不超过屏幕高 55% 就原样铺开，超了只让列表内部滚
             DisplayMetrics dm = act.getResources().getDisplayMetrics();
             int maxH = Math.round(dm.heightPixels * 0.55f);
-            int width = dm.widthPixels - dp(act, 40);
+            int width = dm.widthPixels - Ui.dp(act, 40);
             list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
             ViewGroup.LayoutParams slp = scroll.getLayoutParams();
@@ -142,9 +132,5 @@ public final class GlobalSwitches {
             scroll.post(() -> scroll.scrollTo(0, 0));
         });
         dlg.show();
-    }
-
-    private static int dp(Activity act, int value) {
-        return Ui.dp(act, value);
     }
 }

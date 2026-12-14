@@ -38,8 +38,8 @@
         <item name="actionBarStyle">@style/Widget.MijiaSim.ActionBar</item>
         <item name="actionBarTheme">@style/ThemeOverlay.MijiaSim.ActionBar</item>
         <!-- 顶栏压到默认 56dp 的 2/3 ≈ 37dp，省出来的高度全给内容区 -->
-        <item name="actionBarSize">37dp</item>
-        <item name="android:actionBarSize">37dp</item>
+        <item name="actionBarSize">@dimen/topbar_h</item>
+        <item name="android:actionBarSize">@dimen/topbar_h</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.MijiaSim.Dialog</item>
 
         <!-- 三点菜单弹出层同样走玻璃：半透白卡 + 深字，不再是一块直角白板 -->

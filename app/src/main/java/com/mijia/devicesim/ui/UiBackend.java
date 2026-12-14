@@ -20,7 +20,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
-import java.util.Locale;
 
 /**
  * 界面这一侧的公共底座：初始化配置缓存、保存并生效、读钩子侧回传的报告、

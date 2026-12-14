@@ -52,7 +52,6 @@
                 android:textSize="@dimen/text_12" />
 
             <FrameLayout
-                android:id="@+id/wrap_device"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="@dimen/space_2"
@@ -91,7 +90,6 @@
                     android:textSize="@dimen/text_12" />
 
                 <FrameLayout
-                    android:id="@+id/wrap_mode"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="@dimen/space_2"
@@ -171,7 +169,6 @@
                 android:textSize="@dimen/text_12" />
 
             <FrameLayout
-                android:id="@+id/wrap_op"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="@dimen/space_2"
@@ -204,7 +201,6 @@
                 android:textSize="@dimen/text_12" />
 
             <FrameLayout
-                android:id="@+id/wrap_key"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="@dimen/space_2"

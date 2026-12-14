@@ -6,8 +6,6 @@
 package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.MiotSpec;
-import com.mijia.devicesim.logic.FanLevelPlan;
-import com.mijia.devicesim.logic.GearMap;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

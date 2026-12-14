@@ -1,7 +1,5 @@
 package com.mijia.devicesim.core;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.ArrayList;

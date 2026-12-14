@@ -40,6 +40,7 @@ import com.mijia.devicesim.voice.AliasUtil;
 import com.mijia.devicesim.voice.DeviceOrder;
 import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceCsv;
+import com.mijia.devicesim.voice.VoiceHealth;
 import com.mijia.devicesim.voice.VoiceMatcher;
 import com.mijia.devicesim.voice.VoiceRuleEdit;
 import com.mijia.devicesim.voice.VoiceRuleGrouping;
@@ -53,7 +54,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -278,6 +278,36 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 : cfg.aliases.size() + " 组设备"));
         statusBody.addView(kv("默认指令", cfg.defaults.isEmpty() ? "无"
                 : cfg.defaults.size() + " 条"));
+        // v557：别只报条数，直接说「够不够用 / 是不是过期」；有缺口给一键补齐
+        SimConfig devCfg = ConfigRepository.current();
+        long cfgAt = devCfg == null ? 0L : devCfg.updatedAt;
+        VoiceHealth.Report health = VoiceHealth.check(
+                devCfg == null ? null : devCfg.devices,
+                VoiceRuleStore.rawSnapshot(this), cfgAt);
+        statusBody.addView(kv("覆盖设备", health.deviceTotal == 0 ? "没有启用设备"
+                : health.covered + "/" + health.deviceTotal
+                + (health.missing > 0 ? "（缺 " + health.missing + " 台）" : "")));
+        statusBody.addView(kv("表新鲜度", health.verdict()));
+        if (health.missing > 0 && !health.missingNames.isEmpty()) {
+            String names = TextUtils.join("、", health.missingNames);
+            statusBody.addView(kv("缺口令设备", names, 12));
+        }
+        if (health.hasIssue() && !health.emptyTable) {
+            Button fix = button("一键补齐缺失口令");
+            fix.setOnClickListener(v -> Ui.confirm(host, "补齐缺失口令",
+                    "保留现有口令，只给没有口令的启用设备追加；生成前自动备份。",
+                    "开始补齐", () -> regenerate(true)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40));
+            lp.topMargin = Ui.dp(host, 8);
+            statusBody.addView(fix, lp);
+            // 有缺口就默认展开，别把「该补了」藏在折叠卡里
+            if (!mStatusExpanded) {
+                mStatusExpanded = true;
+                statusBody.setVisibility(View.VISIBLE);
+                caret.setText("▴");
+            }
+        }
         statusBody.addView(kv("文件", Consts.ROOT_DIR + "/voice.json", 12));
         card.addView(statusBody);
         mList.addView(card);
@@ -524,23 +554,17 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     /** 展开后的内容：搜索框 + 行列表 + 计数。行按需重建，收起时全部丢弃。*/
     private void fillMaintRows(final LinearLayout body, final VoiceRuleStore.Config cfg) {
         body.removeAllViews();
-        final EditText search = new UiInput(this);
-        search.setSingleLine(true);
-        Ui.textSize(search, 13f);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_SUB);
-        search.setHint("搜口令 / 实体，例如「空调」或 climate.");
-        search.setBackgroundResource(R.drawable.bg_glass_pill);
-        search.setPadding(Ui.dp(host, 12), Ui.dp(host, 6), Ui.dp(host, 12), Ui.dp(host, 6));
-        body.addView(search);
+        Ui.SearchRow search = Ui.searchRow(this, "搜口令 / 实体，例如「空调」或 climate.");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        body.addView(search.row, slp);
         final LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         body.addView(rows);
-        final TextView count = text("", 12, false, C_SUB);
-        count.setPadding(0, Ui.dp(host, 4), 0, 0);
-        body.addView(count);
+        final TextView count = search.count;
+        count.setVisibility(View.VISIBLE);
         rebuildMaintRows(rows, count, cfg, "");
-        search.addTextChangedListener(new android.text.TextWatcher() {
+        search.box.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
             }

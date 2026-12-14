@@ -34,6 +34,24 @@ public final class Values {
         return null;
     }
 
+    /**
+     * 宽松还原用户输入 / 历史文本的类型：空串、布尔、整数、浮点，认不出就当字符串。
+     * null 按空串处理，避免调用方各自再写一份 null/trim/异常兜底。
+     */
+    public static Object parseLoose(String text) {
+        if (text == null) return "";
+        String t = text.trim();
+        if (t.isEmpty()) return "";
+        if (t.equalsIgnoreCase("true")) return Boolean.TRUE;
+        if (t.equalsIgnoreCase("false")) return Boolean.FALSE;
+        try {
+            if (t.contains(".")) return Double.parseDouble(t);
+            return Long.parseLong(t);
+        } catch (Throwable ignored) {
+            return t;
+        }
+    }
+
     /** 日志里用的短值：超过 {@code max} 截断并加省略号，null 显式写成 "null"。*/
     public static String brief(Object v, int max) {
         if (v == null) return "null";

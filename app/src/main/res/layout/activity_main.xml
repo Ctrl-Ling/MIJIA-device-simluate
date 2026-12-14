@@ -68,7 +68,6 @@
 
         <!-- 筛选分段：外层一颗白胶囊做壳（1dp 高光描边），里面四段等宽，中间不留缝。 -->
         <LinearLayout
-            android:id="@+id/filter_bar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_6"
@@ -115,7 +114,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="房间"
+                android:text="@string/row_room"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_13" />
 
@@ -128,7 +127,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="搜索"
+                android:text="@string/action_search_short"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_13" />
         </LinearLayout>
@@ -137,7 +136,7 @@
         <LinearLayout
             android:id="@+id/search_row"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="@dimen/control_h"
             android:layout_marginTop="@dimen/space_6"
             android:background="@drawable/bg_glass_pill_input"
             android:gravity="center_vertical"
@@ -149,15 +148,16 @@
             <EditText
                 android:id="@+id/search_box"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@null"
+                android:gravity="center_vertical"
                 android:importantForAutofill="no"
                 android:hint="搜设备名 / 房间 / 型号 / DID"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
-                android:paddingTop="@dimen/space_8"
-                android:paddingBottom="@dimen/space_8"
+                android:paddingTop="0dp"
+                android:paddingBottom="0dp"
                 android:singleLine="true"
                 android:textColor="@color/ink"
                 android:textColorHint="@color/ink_muted"
@@ -166,14 +166,13 @@
             <TextView
                 android:id="@+id/search_clear"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:clickable="true"
                 android:focusable="true"
+                android:gravity="center_vertical"
                 android:paddingStart="@dimen/space_8"
-                android:paddingTop="@dimen/space_6"
                 android:paddingEnd="@dimen/space_6"
-                android:paddingBottom="@dimen/space_6"
-                android:text="清除"
+                android:text="@string/action_clear_short"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12"
                 android:visibility="gone" />
@@ -213,7 +212,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="已选 0 台"
+                    android:text="@string/batch_count_placeholder"
                     android:textColor="@color/ink"
                     android:textSize="@dimen/text_14"
                     android:textStyle="bold" />
@@ -227,7 +226,7 @@
                     android:paddingTop="@dimen/space_6"
                     android:paddingEnd="@dimen/space_10"
                     android:paddingBottom="@dimen/space_6"
-                    android:text="全选"
+                    android:text="@string/batch_select_all"
                     android:textColor="@color/ink"
                     android:textSize="@dimen/text_14" />
 
@@ -240,11 +239,12 @@
                     android:paddingTop="@dimen/space_6"
                     android:paddingEnd="@dimen/space_10"
                     android:paddingBottom="@dimen/space_6"
-                    android:text="完成"
+                    android:text="@string/action_done"
                     android:textColor="@color/ink"
                     android:textSize="@dimen/text_14" />
             </LinearLayout>
 
+            <!-- v557：6 颗动作分两行，一行 3 颗等宽 44dp；360dp 窄屏不再挤压换行 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -255,45 +255,60 @@
                     android:id="@+id/batch_room"
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="@dimen/control_h"
                     android:layout_weight="1"
-                    android:text="改房间" />
+                    android:text="@string/batch_change_room" />
 
                 <Button
                     android:id="@+id/batch_on"
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="@dimen/control_h"
                     android:layout_marginStart="@dimen/space_6"
                     android:layout_weight="1"
-                    android:text="启用" />
+                    android:text="@string/action_enable" />
 
                 <Button
                     android:id="@+id/batch_off"
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="@dimen/control_h"
                     android:layout_marginStart="@dimen/space_6"
                     android:layout_weight="1"
-                    android:text="停用" />
+                    android:text="@string/action_disable" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_6"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/batch_reset"
+                    style="@style/Widget.MijiaSim.Button.Pill"
+                    android:layout_width="0dp"
+                    android:layout_height="@dimen/control_h"
+                    android:layout_weight="1"
+                    android:text="@string/action_reset_short" />
 
                 <Button
                     android:id="@+id/batch_export"
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="@dimen/control_h"
                     android:layout_marginStart="@dimen/space_6"
                     android:layout_weight="1"
-                    android:text="导出" />
+                    android:text="@string/action_export_short" />
 
                 <Button
                     android:id="@+id/batch_delete"
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
+                    android:layout_height="@dimen/control_h"
                     android:layout_marginStart="@dimen/space_6"
                     android:layout_weight="1"
-                    android:text="删除" />
+                    android:text="@string/action_delete" />
             </LinearLayout>
         </LinearLayout>
 
@@ -329,7 +344,7 @@
                 android:paddingTop="@dimen/space_6"
                 android:paddingEnd="@dimen/space_10"
                 android:paddingBottom="@dimen/space_6"
-                android:text="撤销"
+                android:text="@string/action_undo"
                 android:textColor="@color/accent_deep"
                 android:textSize="@dimen/text_14"
                 android:textStyle="bold" />
@@ -343,7 +358,7 @@
                 android:paddingTop="@dimen/space_6"
                 android:paddingEnd="@dimen/space_10"
                 android:paddingBottom="@dimen/space_6"
-                android:text="×"
+                android:text="@string/glyph_close"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_16" />
         </LinearLayout>
@@ -397,7 +412,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_6"
-                android:text="更多"
+                android:text="@string/tab_more"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_18"
                 android:textStyle="bold" />
@@ -406,13 +421,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_2"
-                android:text="状态、开关与全部功能入口"
+                android:text="@string/more_subtitle"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_11" />
 
             <!-- 状态块：原首页顶部那块，原样搬过来 -->
             <LinearLayout
-                android:id="@+id/status_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_12"
@@ -450,7 +464,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_18"
-                android:text="功能"
+                android:text="@string/group_features"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_13"
                 android:textStyle="bold" />
@@ -485,7 +499,7 @@
                 <LinearLayout
                     android:id="@+id/row_shell_command"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -498,17 +512,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="生成米家Shell命令"
+                        android:text="@string/row_shell_command"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -521,7 +534,7 @@
                 <LinearLayout
                     android:id="@+id/row_ir_shell_command"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -534,17 +547,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="生成红外Shell命令"
+                        android:text="@string/row_ir_shell_command"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -572,7 +584,7 @@
                 <LinearLayout
                     android:id="@+id/row_health"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -585,17 +597,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="体检与调试"
+                        android:text="@string/title_health"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -625,7 +636,7 @@
                 <LinearLayout
                     android:id="@+id/row_ha_overview"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -638,17 +649,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="HA 映射总览"
+                        android:text="@string/row_ha_overview"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -661,7 +671,7 @@
                 <LinearLayout
                     android:id="@+id/row_ha_settings"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -674,17 +684,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="HA 连接设置"
+                        android:text="@string/row_ha_settings"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -697,7 +706,7 @@
                 <LinearLayout
                     android:id="@+id/row_import_config"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -714,13 +723,12 @@
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -733,7 +741,7 @@
                 <LinearLayout
                     android:id="@+id/row_export_config"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -750,13 +758,12 @@
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -769,7 +776,7 @@
                 <LinearLayout
                     android:id="@+id/row_restore_previous"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -786,13 +793,12 @@
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -820,7 +826,7 @@
                 <LinearLayout
                     android:id="@+id/row_restart_scope"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -833,17 +839,16 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="重启作用域"
+                        android:text="@string/row_restart_scope"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -856,7 +861,7 @@
                 <LinearLayout
                     android:id="@+id/row_more_switches"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -873,13 +878,12 @@
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
 
                 <View
@@ -890,9 +894,9 @@
                     android:background="@color/glass_divider" />
 
                 <LinearLayout
-                    android:id="@+id/row_usage_about"
+                    android:id="@+id/row_check_update"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
+                    android:layout_height="@dimen/list_row_h"
                     android:background="@drawable/bg_pill_ripple"
                     android:clickable="true"
                     android:focusable="true"
@@ -905,17 +909,51 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="使用说明与关于"
+                        android:text="@string/row_check_update"
                         android:textColor="@color/ink"
                         android:textSize="@dimen/text_14" />
 
-                    <TextView
+                    <ImageView
                         android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="@dimen/space_14"
+                    android:layout_marginEnd="@dimen/space_14"
+                    android:background="@color/glass_divider" />
+
+                <LinearLayout
+                    android:id="@+id/row_usage_about"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/list_row_h"
+                    android:background="@drawable/bg_pill_ripple"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_6">
+
+                    <TextView
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="›"
-                        android:textColor="@color/ink_muted"
-                        android:textSize="@dimen/text_20" />
+                        android:layout_weight="1"
+                        android:text="@string/row_about"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <ImageView
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:contentDescription="@null"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_chevron_right" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

@@ -43,6 +43,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.CatalogUpdater;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
@@ -261,6 +262,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         setMenuEnabled(menu, R.id.action_sync_mijia, !syncing);
         setMenuEnabled(menu, R.id.action_restore_builtin, !syncing);
         setMenuEnabled(menu, R.id.action_update_catalog, !syncing);
+        setMenuEnabled(menu, R.id.action_fill_used_specs, !syncing);
         MenuItem onStart = menu.findItem(R.id.action_check_on_start);
         if (onStart != null) onStart.setChecked(CatalogUpdater.checkOnStart(this));
         return true;
@@ -294,6 +296,10 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         }
         if (id == R.id.action_restore_builtin) {
             restoreCatalog();
+            return true;
+        }
+        if (id == R.id.action_fill_used_specs) {
+            fillUsedSpecs();
             return true;
         }
         if (id == R.id.action_import_spec_file) {
@@ -1139,6 +1145,61 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (isFinishing() || isDestroyed()) return;
             setOnlineResult(payload);
         });
+    }
+
+    /**
+     * v557：把「当前设备配置里用到、但本地没有 spec」的型号一次性补齐。
+     *
+     * <p>不是把整个型号库漫无目的地刷一遍：只补真的在用的型号。每个型号仍然走官方站
+     * 的真实校验，取不到就记失败，不拿别的型号顶替。</p>
+     */
+    private void fillUsedSpecs() {
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg == null || cfg.devices == null || cfg.devices.isEmpty()) {
+            Toasts.show(this, "还没有添加设备，先加一台再补 spec");
+            return;
+        }
+        final List<String> todo = new ArrayList<>();
+        for (SimDevice d : cfg.devices) {
+            if (d == null) continue;
+            String m = d.model == null ? "" : d.model.trim();
+            if (m.isEmpty() || todo.contains(m)) continue;
+            if (!SpecRepository.hasLocal(this, m)) todo.add(m);
+        }
+        if (todo.isEmpty()) {
+            Toasts.show(this, getString(R.string.msg_fill_specs_none));
+            return;
+        }
+        Ui.confirm(host, "补全已用型号 spec",
+                "共 " + todo.size() + " 个型号本地没有 spec。会按顺序逐个查 miot-spec.org，"
+                        + "每个型号都要下载一次官方清单，可能比较慢；中途可返回，已补的会保留。",
+                "开始补全", () -> runFillSpecs(todo));
+    }
+
+    private void runFillSpecs(final List<String> models) {
+        final int[] idx = {0};
+        final int[] ok = {0};
+        final int[] fail = {0};
+        final Runnable[] next = new Runnable[1];
+        next[0] = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (idx[0] >= models.size()) {
+                setOnlineResult("补 spec 完成：" + ok[0] + " 个成功，"
+                        + fail[0] + " 个失败（本地已有的不会重复下载）");
+                refresh();
+                Toasts.show(this, "补 spec 完成：成功 " + ok[0] + "，失败 " + fail[0]);
+                return;
+            }
+            String m = models.get(idx[0]);
+            setOnlineResult("补 spec " + (idx[0] + 1) + "/" + models.size() + "：" + m + " …");
+            SpecFetcher.fetchForModel(this, m, (success, name, payload) -> {
+                if (success) ok[0]++;
+                else fail[0]++;
+                idx[0]++;
+                next[0].run();
+            });
+        };
+        next[0].run();
     }
 
     private void fetchOneSpec(String model) {

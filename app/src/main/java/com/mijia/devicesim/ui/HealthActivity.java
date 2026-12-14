@@ -24,6 +24,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -34,15 +35,17 @@ import android.widget.TextView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
+import com.mijia.devicesim.core.HaMapCleanup;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
+import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import java.io.File;
 import java.io.InputStream;
@@ -60,11 +63,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 一键体检页：把「配了但没生效」的所有常见原因做成一次自动检查。
  * 结果只呈现 + 给出修复入口，不自动改用户配置（did 迁移需要用户勾选后确认）。
  */
-public class HealthActivity extends AppCompatActivity {
+public class HealthActivity extends SimActivity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout root;
     private LinearLayout checksBox;
+    private LinearLayout fixBox;
     private LinearLayout driftBox;
     private TextView summary;
     private HealthCheck.Result result;
@@ -72,6 +76,9 @@ public class HealthActivity extends AppCompatActivity {
     private final List<CheckBox> driftChecks = new ArrayList<CheckBox>();
 
     private int C_TEXT, C_SUB, C_WARN, C_FAIL, C_OK;
+    /** v555：体检顺手算出的可修复项；HA 实体清单为 null 表示这次没连上 HA。*/
+    private int fixVoice, fixHa;
+    private java.util.Set<String> haIds;
 
     /** v422：体检 / 导出各用一条单线程执行器，串行避免重入，daemon 不拖进程退出。*/
     private static final ExecutorService CHECK_EXEC = namedSingle("health-check");
@@ -117,7 +124,7 @@ public class HealthActivity extends AppCompatActivity {
         C_SUB = Ui.muted(this);
         C_WARN = Ui.warn(this);   // v537：琥珀警告色，不再和失败红撞色
         C_FAIL = Ui.ERR_COLOR;
-        C_OK = Ui.accentDeep(this);
+        C_OK = Ui.ok(this);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -182,6 +189,8 @@ public class HealthActivity extends AppCompatActivity {
 
         checksBox = card();
         root.addView(checksBox);
+        fixBox = card();
+        root.addView(fixBox);
         driftBox = card();
         root.addView(driftBox);
 
@@ -230,10 +239,27 @@ public class HealthActivity extends AppCompatActivity {
 
                 // ③ 全量检查（多次跨进程读取）仍在后台
                 final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha, root, haIds);
+                final java.util.Set<String> ids = haIds;
+                int vDead = 0;
+                int hDead = 0;
+                try {
+                    java.util.Set<String> dids = new java.util.HashSet<String>();
+                    if (snap != null) for (com.mijia.devicesim.core.SimDevice d : snap.devices) {
+                        if (d.did != null) dids.add(d.did);
+                    }
+                    vDead = VoiceRuleStore.cleanDead(HealthActivity.this, dids, true);
+                    hDead = snap == null ? 0 : HaMapCleanup.cleanDead(snap.devices, ids, true);
+                } catch (Throwable ignored) {
+                }
+                final int fv = vDead;
+                final int fh = hDead;
                 ui.post(() -> {
                     if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
                     cfg = snap;
                     result = hr;
+                    this.haIds = ids;
+                    fixVoice = fv;
+                    fixHa = fh;
                     render();
                 });
             } catch (Throwable t) {
@@ -258,6 +284,8 @@ public class HealthActivity extends AppCompatActivity {
             checksBox.addView(row);
         }
 
+        renderFixCard();
+
         driftBox.removeAllViews();
         driftChecks.clear();
         if (result.drifts.isEmpty()) {
@@ -281,6 +309,63 @@ public class HealthActivity extends AppCompatActivity {
             apply.setOnClickListener(v -> applyDrifts());
             driftBox.addView(apply);
         }
+    }
+
+    /** v555：把「查出来」变成「能修」——只放当前确实有东西可修的入口。*/
+    private void renderFixCard() {
+        if (fixBox == null) return;
+        fixBox.removeAllViews();
+        if (fixVoice <= 0 && fixHa <= 0) {
+            fixBox.setVisibility(View.GONE);
+            return;
+        }
+        fixBox.setVisibility(View.VISIBLE);
+        fixBox.addView(text("可一键修复", 15, true, C_TEXT));
+        TextView hint = text("删除前会保留上一版；语音口令可在语音页撤销，HA 映射可在配置备份里回滚。",
+                12, false, C_SUB);
+        hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
+        fixBox.addView(hint);
+        if (fixVoice > 0) {
+            Button b = button("清理 " + fixVoice + " 条失效语音口令");
+            b.setOnClickListener(v -> cleanVoice());
+            fixBox.addView(b);
+        }
+        if (fixHa > 0) {
+            Button b = button("清理 " + fixHa + " 条失效 HA 映射");
+            b.setOnClickListener(v -> cleanHa());
+            fixBox.addView(b);
+        }
+    }
+
+    private void cleanVoice() {
+        Ui.confirm(this, "清理失效语音口令",
+                "将摘掉指向已删除设备的本地转发；既没有 HA 目标、又没有本地转发的整条口令会删掉。\n"
+                        + "删除前会保留上一版，语音页「撤销上一次改动」可退回。",
+                "清理", null, () -> {
+                    java.util.Set<String> dids = new java.util.HashSet<String>();
+                    if (cfg != null) for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
+                        if (d.did != null) dids.add(d.did);
+                    }
+                    int n = VoiceRuleStore.cleanDead(this, dids, false);
+                    toast(n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的口令");
+                    if (n > 0) startCheck();
+                }, null);
+    }
+
+    private void cleanHa() {
+        if (cfg == null || haIds == null) return;
+        Ui.confirm(this, "清理失效 HA 映射",
+                "只删结构坏了、或 HA 里已经找不到实体的条目；同一条设备上的其它映射不动。\n"
+                        + "保存前会自动留一份上一版配置。",
+                "清理", null, () -> {
+                    int n = HaMapCleanup.cleanDead(cfg.devices, haIds, false);
+                    if (n > 0) {
+                        ConfigRepository.save(this, cfg);
+                        ConfigChannel.notifyConfigChanged(this);
+                    }
+                    toast(n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的映射");
+                    if (n > 0) startCheck();
+                }, null);
     }
 
     private TextView checkRow(HealthCheck.Check c) {

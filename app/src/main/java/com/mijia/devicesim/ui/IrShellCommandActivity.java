@@ -14,8 +14,6 @@ import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 
-import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.TimeFmt;
@@ -52,7 +50,7 @@ import java.util.Locale;
  * Binder 的数组参数按「长度 + 元素」展开，所以要在频率后面补一个 i32 段数。
  * 旧系统没有包名参数，本页会按运行时的接口签名自动选格式。
  */
-public class IrShellCommandActivity extends AppCompatActivity {
+public class IrShellCommandActivity extends SimActivity {
 
     /** 一段抓到的波形。*/
     private static final class Cap {

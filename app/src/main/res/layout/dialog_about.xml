@@ -10,6 +10,7 @@
   右下角纯文字、无药丸底、主题绿，点按只有无边界波纹。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:padding="@dimen/space_20">
@@ -65,7 +66,6 @@
           两层都用 NestedScrollView，块内先滚到底才轮到外层，最多列最近 20 条。
         -->
         <androidx.core.widget.NestedScrollView
-            android:id="@+id/about_log_scroll"
             android:layout_width="match_parent"
             android:layout_height="210dp"
             android:layout_marginTop="@dimen/space_6"
@@ -141,13 +141,13 @@
                     android:textSize="@dimen/text_11" />
             </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
                 android:layout_marginStart="@dimen/space_8"
-                android:text="›"
-                android:textColor="@color/ink_muted"
-                android:textSize="@dimen/text_20" />
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/ink_muted" />
         </LinearLayout>
 
         <LinearLayout
@@ -199,17 +199,16 @@
                     android:textSize="@dimen/text_11" />
             </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
                 android:layout_marginStart="@dimen/space_8"
-                android:text="›"
-                android:textColor="@color/ink_muted"
-                android:textSize="@dimen/text_20" />
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/ink_muted" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/about_license_note"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_10"

@@ -71,6 +71,21 @@ public final class UiKit {
         return a;
     }
 
+    /** v555：统一读剪贴板文本；没有内容或不可读时返回空串，不抛异常。*/
+    public static String readClipboard(Activity act) {
+        if (act == null) return "";
+        try {
+            ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return "";
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return "";
+            CharSequence text = clip.getItemAt(0).coerceToText(act);
+            return text == null ? "" : text.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /**
      * 复制到剪贴板。
      *

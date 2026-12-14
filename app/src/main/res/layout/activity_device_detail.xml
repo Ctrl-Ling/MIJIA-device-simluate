@@ -98,15 +98,141 @@
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_13" />
 
+        <!-- v555：从设备列表进来时给四个动作，避免看完详情再退回列表长按 -->
+        <LinearLayout
+            android:id="@+id/detail_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_12"
+            android:background="@drawable/bg_glass_card"
+            android:orientation="horizontal"
+            android:padding="@dimen/space_8"
+            android:visibility="gone" />
+
+        <!-- v557：单台设备的状态与控制，放在规格之前 -->
+        <LinearLayout
+            android:id="@+id/status_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_12"
+            android:background="@drawable/bg_glass_card"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/space_14"
+            android:paddingTop="@dimen/space_10"
+            android:paddingEnd="@dimen/space_14"
+            android:paddingBottom="@dimen/space_10">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/title_detail_status"
+                    android:textColor="@color/ink"
+                    android:textSize="@dimen/text_16"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/status_summary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_12" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/control_h"
+                android:layout_marginTop="@dimen/space_6"
+                android:background="@drawable/bg_glass_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_12"
+                android:paddingEnd="@dimen/space_12">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/label_detail_enable"
+                    android:textColor="@color/ink"
+                    android:textSize="@dimen/text_14" />
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/status_enable"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/status_ha"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_8"
+                android:background="?android:attr/selectableItemBackground"
+                android:paddingTop="@dimen/space_4"
+                android:paddingBottom="@dimen/space_4"
+                android:textColor="@color/ink_muted"
+                android:textSize="@dimen/text_13" />
+
+            <TextView
+                android:id="@+id/status_prop_toggle"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/list_row_h"
+                android:layout_marginTop="@dimen/space_4"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_14"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/status_props"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/status_initial"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/list_row_h"
+                android:layout_marginTop="@dimen/space_4"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:textColor="@color/ink_muted"
+                android:textSize="@dimen/text_13" />
+        </LinearLayout>
+
+        <!-- 型号规格默认折叠，避免 68 个字段把操作区压到下面 -->
+        <TextView
+            android:id="@+id/spec_toggle"
+            style="@style/Widget.MijiaSim.Button.Pill"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/control_h"
+            android:layout_marginTop="@dimen/space_12"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_14"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_14"
+            android:textStyle="bold" />
+
         <!-- 分组一：设备与型号 -->
         <LinearLayout
+            android:id="@+id/group_basic"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_12"
             android:background="@drawable/bg_glass_card"
             android:orientation="vertical"
             android:paddingTop="@dimen/space_8"
-            android:paddingBottom="@dimen/space_8">
+            android:paddingBottom="@dimen/space_8"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="match_parent"
@@ -128,13 +254,15 @@
 
         <!-- 分组二：商品与运营 -->
         <LinearLayout
+            android:id="@+id/group_product"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_12"
             android:background="@drawable/bg_glass_card"
             android:orientation="vertical"
             android:paddingTop="@dimen/space_8"
-            android:paddingBottom="@dimen/space_8">
+            android:paddingBottom="@dimen/space_8"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="match_parent"
@@ -156,13 +284,15 @@
 
         <!-- 分组三：配网与连接 -->
         <LinearLayout
+            android:id="@+id/group_net"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_12"
             android:background="@drawable/bg_glass_card"
             android:orientation="vertical"
             android:paddingTop="@dimen/space_8"
-            android:paddingBottom="@dimen/space_8">
+            android:paddingBottom="@dimen/space_8"
+            android:visibility="gone">
 
             <TextView
                 android:layout_width="match_parent"

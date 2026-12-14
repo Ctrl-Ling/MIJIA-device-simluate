@@ -33,7 +33,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -51,7 +50,6 @@ import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.HaEntityOwners;
-import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -78,7 +76,7 @@ import java.util.TreeMap;
  * <p>属性初值一改动就同时写一份实时状态：这样还没保存设备也能立刻在米家面板上看到变化，
  * 但正式的值来源仍然是配置（下次没状态覆盖时回落到的地方）。
  */
-public class DeviceEditActivity extends AppCompatActivity {
+public class DeviceEditActivity extends SimActivity {
 
     static final String EXTRA_DID = "did";
     /** v548：从首页「复制到… → 同型号已有设备」进来时，自动打开批量复制映射的弹窗。*/
@@ -222,15 +220,11 @@ public class DeviceEditActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-        if (item.getItemId() == android.R.id.home) {
-            // 标题栏的返回箭头也走同一套「有没有改过」的判断，别从这就绕过确认框
-            getOnBackPressedDispatcher().onBackPressed();
-            return true;
-        }
         if (item.getItemId() == R.id.action_device_detail) {
             Intent i = new Intent(this, DeviceDetailActivity.class);
             i.putExtra(DeviceDetailActivity.EXTRA_MODEL, dev.model);
             i.putExtra(DeviceDetailActivity.EXTRA_NAME, dev.name);
+            i.putExtra(DeviceDetailActivity.EXTRA_DID, dev.did);
             startActivity(i);
             return true;
         }
@@ -674,7 +668,7 @@ public class DeviceEditActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
 
         // v534：同型号多台时不用逐台重配 —— 一键把当前映射覆盖过去，并留一次撤销
-        haCopyButton = pillButton("应用到同型号的其它设备");
+        haCopyButton = pillButton("再次应用映射到同型号");
         haCopyButton.setOnClickListener(v -> haCopy.showCopyToSameModel());
         haCopyButton.setVisibility(View.GONE);
         // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
@@ -804,7 +798,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 能力（亮度/色温/模式/温区…）对到这台米家设备的属性上，勾选后写入 haMap。
         Button pick = pillButton("从 HA 选实体（自动反向映射米家属性）");
         LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
         pickLp.topMargin = Ui.dp(this, 10);
         pickLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(pick, pickLp);
@@ -812,7 +806,7 @@ public class DeviceEditActivity extends AppCompatActivity {
         // v462：一台设备一次配完 —— 按 spec 把电源/模式/档位/净化/传感器一次扫成整套 haMap
         Button auto = pillButton("整机自动识别（一台设备一次配完）");
         LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
         autoLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(auto, autoLp);
 
@@ -820,14 +814,14 @@ public class DeviceEditActivity extends AppCompatActivity {
         // 以前只能整段删掉重配；这里按现有 haMap 摊开成同一个确认弹窗，逐条改。
         Button edit = pillButton("编辑当前配置（逐条调整现有 haMap）");
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
         editLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(edit, editLp);
 
         // v536：v533 的「校验这条」只能逐条点，二十条要点二十次；这里一次查完（只读）。
         Button probeAll = pillButton("校验全部规则（一次查完，只读）");
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 42));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
         allLp.bottomMargin = Ui.dp(this, 10);
         wrap.addView(probeAll, allLp);
 
@@ -851,6 +845,71 @@ public class DeviceEditActivity extends AppCompatActivity {
         field.setHint("[{\"prop\":\"2:1\",\"entity\":\"light.xxx\"}]");
         wrap.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // v555：映射模板 —— 把当前一台的 haMap 连型号一起复制走，换机/换型号时粘回来
+        // 先填进编辑框，再走现有的「校验全部规则」和保存前自查，不静默套用。
+        LinearLayout tplRow = new LinearLayout(this);
+        tplRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyTpl = pillButton("复制映射模板");
+        Button pasteTpl = pillButton("粘贴映射模板");
+        LinearLayout.LayoutParams tplLp = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 44), 1f);
+        tplLp.topMargin = Ui.dp(this, 8);
+        tplLp.rightMargin = Ui.dp(this, 4);
+        tplRow.addView(copyTpl, tplLp);
+        LinearLayout.LayoutParams tplLp2 = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, 44), 1f);
+        tplLp2.topMargin = Ui.dp(this, 8);
+        tplLp2.leftMargin = Ui.dp(this, 4);
+        tplRow.addView(pasteTpl, tplLp2);
+        wrap.addView(tplRow);
+
+        copyTpl.setOnClickListener(v -> {
+            String raw = field.getText().toString().trim();
+            if (raw.isEmpty()) {
+                toast("当前还没有映射可复制");
+                return;
+            }
+            try {
+                JSONObject root = new JSONObject();
+                root.put("model", dev.model == null ? "" : dev.model);
+                root.put("haMap", new JSONArray(raw));
+                UiKit.copy(this, root.toString(2), "当前还没有映射可复制",
+                        "米家模拟映射模板", "映射模板已复制（" + dev.name + "）");
+            } catch (Throwable t) {
+                toast("复制失败：" + t.getMessage());
+            }
+        });
+        pasteTpl.setOnClickListener(v -> {
+            String text = UiKit.readClipboard(this).trim();
+            if (text.isEmpty()) {
+                toast("剪贴板里没有模板");
+                return;
+            }
+            try {
+                JSONArray arr;
+                String fromModel = "";
+                if (text.startsWith("{")) {
+                    JSONObject root = new JSONObject(text);
+                    fromModel = root.optString("model", "").trim();
+                    arr = root.optJSONArray("haMap");
+                    if (arr == null) {
+                        toast("模板里没有 haMap");
+                        return;
+                    }
+                } else {
+                    arr = new JSONArray(text);
+                }
+                field.setText(arr.toString(2));
+                String note = fromModel.isEmpty() || fromModel.equals(dev.model)
+                        ? "已填入 " + arr.length() + " 条映射，保存前先点「校验全部规则」"
+                        : "模板来自 " + fromModel + "，已填入 " + arr.length()
+                        + " 条；型号不同，逐条核对 prop 后再保存";
+                toast(note);
+            } catch (Throwable t) {
+                toast("模板格式不对：" + t.getMessage());
+            }
+        });
 
         pick.setOnClickListener(v -> startEntityPicker(field));
         auto.setOnClickListener(v -> startAutoMap(field));

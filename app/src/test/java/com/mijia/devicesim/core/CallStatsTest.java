@@ -56,6 +56,20 @@ public class CallStatsTest {
     }
 
     @Test
+    public void deviceTallyIgnoresSameModelOtherUnits() throws Exception {
+        JSONArray arr = new JSONArray();
+        JSONObject a = entry(1000, "HA", "m", "ok");
+        a.put("did", "9000000001");
+        JSONObject b = entry(1001, "HA", "m", "HTTP 500");
+        b.put("did", "9000000002");
+        arr.put(a);
+        arr.put(b);
+        CallStats.Tally t = CallStats.ofDevice(arr.toString(), "9000000001", 0L);
+        assertEquals(1, t.total);
+        assertEquals(0, t.failed);
+    }
+
+    @Test
     public void sinceFiltersOldEntries() throws Exception {
         String raw = log(entry(100, "HA", "m", "HTTP 500"), entry(900, "HA", "m", "ok"));
         CallStats.Tally t = CallStats.ofModel(raw, "m", 500L);

@@ -15,7 +15,6 @@
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/tab_dock"
     android:layout_width="match_parent"
     android:layout_height="64dp"
     android:background="@drawable/bg_tab_dock"
@@ -26,7 +25,6 @@
 
     <!-- v553：磨砂层固定开启，不再跟设置走 -->
     <View
-        android:id="@+id/tab_frost"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/bg_tab_frost"
@@ -67,7 +65,6 @@
                 tools:ignore="UseAppTint" />
 
             <TextView
-                android:id="@+id/tab_label_devices"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
@@ -133,7 +130,6 @@
                 tools:ignore="UseAppTint" />
 
             <TextView
-                android:id="@+id/tab_label_voice"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
@@ -166,7 +162,6 @@
                 tools:ignore="UseAppTint" />
 
             <TextView
-                android:id="@+id/tab_label_more"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"

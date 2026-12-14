@@ -66,7 +66,7 @@ public class HaMapCopyTest {
 
     @Test
     public void textsMatchTargets() {
-        assertEquals("应用到同型号的其它 3 台", HaMapCopy.buttonLabel(3));
+        assertEquals("再次应用映射到同型号的 3 台", HaMapCopy.buttonLabel(3));
         assertTrue(HaMapCopy.confirmMessage(5, 2).contains("5 条映射"));
         assertTrue(HaMapCopy.confirmMessage(5, 2).contains("2 台"));
         assertEquals("已覆盖 2 台 · 点这里撤销", HaMapCopy.appliedNote(2));

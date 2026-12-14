@@ -26,8 +26,9 @@ public final class Ui {
     public static final int OK_COLOR = 0xFF2E7D32;
     public static final int ERR_COLOR = 0xFFC62828;
     public static final int WARN_COLOR = 0xFFB26A00;
-    public static final int DIM_COLOR = 0xFF888888;
-    public static final int NOTE_COLOR = 0xFF666666;
+    /** v557：提示文字统一跟全局次要色 ink_muted(#5C6B7A)，不再单独调一套灰。*/
+    public static final int DIM_COLOR = 0xFF5C6B7A;
+    public static final int NOTE_COLOR = 0xFF5C6B7A;
 
     private Ui() {
     }
@@ -36,6 +37,11 @@ public final class Ui {
         if (ctx == null) return v;
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
+    }
+
+    /** 语义「正常 / 成功」绿（v555）：体检页以前用 accent_deep，和弹窗成功色不是同一个绿。*/
+    public static int ok(Context ctx) {
+        return OK_COLOR;
     }
 
     /**
@@ -202,6 +208,7 @@ public final class Ui {
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill_input);
         row.setPadding(dp(ctx, 14), 0, dp(ctx, 8), 0);
+        row.setMinimumHeight(dp(ctx, 44));
 
         UiInput box = new UiInput(ctx);
         box.setSingleLine(true);
@@ -335,6 +342,53 @@ public final class Ui {
             }
         }
         return best;
+    }
+
+    /** 统一玻璃弹窗窗口：透明底、横向铺满、纵向按内容。*/
+    public static void glassWindow(androidx.appcompat.app.AlertDialog dlg) {
+        if (dlg == null) return;
+        dlg.setOnShowListener(d -> applyGlassWindow(dlg));
+    }
+
+    /** 在已有的 OnShowListener 内套用同一套窗口参数。*/
+    public static void applyGlassWindow(androidx.appcompat.app.AlertDialog dlg) {
+        if (dlg == null) return;
+        android.view.Window w = dlg.getWindow();
+        if (w == null) return;
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT));
+        android.view.WindowManager.LayoutParams lp = w.getAttributes();
+        lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
+        lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT;
+        w.setAttributes(lp);
+    }
+
+    /**
+     * v555：白玻璃设置壳的窗口样式 —— 去掉系统 AlertDialog 的圆角白底，让壳自己的
+     * 28dp 卡片贴边；宽度交给壳两侧 20dp 的 padding，高度按内容。
+     */
+    public static void styleGlassDialog(android.app.Activity act,
+                                        androidx.appcompat.app.AlertDialog dlg) {
+        if (act == null || dlg == null) return;
+        dlg.setOnShowListener(d -> {
+            applyGlassWindow(dlg);
+            // 内容比屏幕高时只让卡片内部滚：壳的 NestedScrollView 先按实际内容量一遍，
+            // 超过屏幕 66% 就钉在这个高度，底部按钮始终留在可见区。
+            android.view.View scroll = dlg.findViewById(
+                    com.mijia.devicesim.R.id.settings_scroll);
+            if (scroll != null) {
+                android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
+                int maxH = Math.round(dm.heightPixels * 0.66f);
+                scroll.measure(android.view.View.MeasureSpec.makeMeasureSpec(
+                                dm.widthPixels - dp(act, 40),
+                                android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(
+                                0, android.view.View.MeasureSpec.UNSPECIFIED));
+                android.view.ViewGroup.LayoutParams slp = scroll.getLayoutParams();
+                slp.height = Math.min(scroll.getMeasuredHeight(), maxH);
+                scroll.setLayoutParams(slp);
+            }
+        });
     }
 
     /**

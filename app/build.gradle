@@ -49,7 +49,8 @@ android {
         // 必须卸载旧包名模块再装新 apk、在 LSPosed 重选作用域，versionCode 相应进位。
         versionCode thisVersionCode
         versionName thisVersionName
-        resourceConfigurations += ['zh', 'en']
+        // v555：没有 values-en，别声明 en 让构建配置看起来支持英文；确定要出海时再补整套翻译。
+        resourceConfigurations += ['zh']
     }
 
     buildFeatures {
@@ -61,7 +62,6 @@ android {
         release {
             minifyEnabled false
             signingConfig signingConfigs.release
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 

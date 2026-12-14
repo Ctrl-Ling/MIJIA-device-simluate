@@ -15,6 +15,9 @@
         android:id="@+id/action_update_catalog"
         android:title="@string/action_update_catalog" />
     <item
+        android:id="@+id/action_fill_used_specs"
+        android:title="@string/action_fill_used_specs" />
+    <item
         android:id="@+id/action_import_spec_file"
         android:title="@string/action_import_spec_file" />
     <item
