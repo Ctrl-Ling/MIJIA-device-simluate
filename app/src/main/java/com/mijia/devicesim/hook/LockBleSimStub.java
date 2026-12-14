@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 14:38:11 +08:00
+ * Last Modified At: 2026-12-14 16:17:44 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -85,6 +85,46 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * </ul>
  *
  * <p>开关：默认开启；{@code adb shell setprop persist.mijia.lockble 0} 后重启米家可关。
+ *
+ * <p><b>音箱类（BLE 插件）共通方案</b>——不是逐型号打补丁，而是四个统一出口：
+ * <ol>
+ *   <li>服务族统一：{@link #profilesFor(String)} 按 mac 选表，型号带 {@code wifispeaker}
+ *       就走 {@link #SPEAKER_PROFILES}（FE95 + 001A/001B），门锁仍走 0100/FF60；</li>
+ *   <li>connect 应答与发现事件统一：{@link BleConnectStub} 用同一张表生成
+ *       {@code data.services}，本类用同一张表播 discoverservices / discovercharacteristics，
+ *       两条路径口径永远一致；</li>
+ *   <li>连接状态统一：{@link #needsConnectStatus(String)} 只看服务族里有没有 FE95，
+ *       有则 {@link #sendConnectStatus} 先 false 再 true 补发 connect_status_changed
+ *       （绕开 RNEventReceiver 的同状态去重），并「全局广播 + RNEventReceiver 直投」双发
+ *       —— 实测同插件不同版本对隐式广播的接收行为不一致，双通道才不会复现「连接中…」；</li>
+ *   <li>发现事件统一四通道：广播之外，{@link #emitConnectStatusToJs} 把
+ *       {@code bluetoothConnectionStatusChanged} emit 给 JS，绕开广播栈与 receiver 门控；</li>
+ *   <li>页面级事件兜底（关键）：插件自己的 {@code BLEManager} 是 JS 单例，
+ *       {@code componentWillUnmount} 里会把 L1-L7 原生监听全 remove 掉，而
+ *       {@code getInstance()} 不再走构造函数、也就不会重新 {@code _addListeners()}
+ *       —— 同一个插件进程里第二次打开面板，原生事件全部无人接收，面板永远停在
+ *       「连接中…」。因此 {@link #emitPageConnectEvents} 按插件页面订阅的事件名
+ *       （{@code _out_bleManagerConnectStatusChange / _out_BLESpecReadyEvent /
+ *       _out_bluetoothStatusChanged}）把状态补发给当前页，不依赖插件内部监听链；
+ *   <li>payload 必须与插件枚举同型：{@code CONNECT_STATUS = {DISCONNECTED:0,
+ *       CONNECTING:1, CONNECTED:2}}（bundle:104179），{@code ConnectCard.propTypes}
+ *       是 {@code number}，所以 {@code connectState} 发 <b>2</b>，不是 {@code "CONNECTED"}；</li>
+ *   <li>补发时机两条，都不靠延时：a) {@code RNEventReceiver} 每次收到本插件 BLE 事件后
+ *       （此刻它刚把事件投进当前页 JS，页面订阅必然在）；b) RN 原生
+ *       {@code Timing.deleteTimer} —— {@code BlePage} 的 500ms 定时器回调里
+ *       {@code initBLEEvent()} 挂完订阅紧接 {@code clearTimeout}，这是页面订阅完成的
+ *       确定性信号（{@link #installPageEventReplay}）。connect 时那一次直发只作幂等兜底，
+ *       它一定早于页面订阅；</li>
+ *   <li>投递上下文必须是当前页那一份：米家每开一次面板就新建 runtime /
+ *       ReactContext / RNEventReceiver，模块手里那份 RAC 是旧的，直发会静默落进死上下文。
+ *       这里照抄 {@code RNEventReceiver.onReceive} 的取法
+ *       （{@code runtime.OooOoo.getCurrentReactContext()}，runtime 优先取 receiver 的
+ *       weak ref、其次 {@code OooOo00.OooO0OO().OooO0O0()}，见
+ *       {@link #currentReactContext}）；Timing 那条直接用 Timing 自己的 RAC，
+ *       并用面板 intent 的 did 把事件限定在当前真正打开的音箱面板上；</li>
+ *   <li>新增型号零改动：型号/插件包路径里带 {@code wifispeaker} 的模拟设备自动命中以上全部，
+ *       不需要再加 if。</li>
+ * </ol>
  */
 public final class LockBleSimStub {
 
@@ -142,6 +182,44 @@ public final class LockBleSimStub {
     };
 
     /**
+     * 本进程内「假连接成功」过的音箱类 mac。页面级事件补发只看这张表：
+     * 只有这批设备连着时才动 JS，真设备、门锁等其它类型永远不在表里。
+     */
+    private static final java.util.Set<String> sSpeakerConnected =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    /**
+     * 音箱插件「页面级」事件名 —— 这不是原生事件，是插件 JS 里
+     * {@code BleManager.EVENTS} 的字面值（main.bundle 里带 {@code _out_} 前缀），
+     * 由 {@code BLEManager.observable} 的 setter 在 JS 内 emit，{@code BlePage.initBLEEvent}
+     * 每次挂载都重新订阅。原生直发这几个名字，等于替插件把 setter 的活干了，
+     * 因此不依赖插件内部 L1-L7 原生监听是否还活着。
+     */
+    private static final String EVT_PAGE_CONNECT_STATUS = "_out_bleManagerConnectStatusChange";
+    private static final String EVT_PAGE_SPEC_READY = "_out_BLESpecReadyEvent";
+    /** 页面 {@code subBleStatus} 订阅的开关事件；不发它，首帧会弹「手机蓝牙断开」对话框。*/
+    private static final String EVT_PAGE_BLUETOOTH_STATUS = "_out_bluetoothStatusChanged";
+    /**
+     * 页面 {@code connectState} 的取值 —— 是<b>数字</b>枚举，不是字符串。
+     *
+     * <p>bundle 里 BLEManager 模块（main.bundle:104179）原样写着：
+     * <pre>
+     * var CONNECT_STATUS = { DISCONNECTED: 0, CONNECTING: 1, CONNECTED: 2 };
+     * exports.CONNECT_STATUS = CONNECT_STATUS;
+     * </pre>
+     * {@code BlePage} 初始 state 是 {@code CONNECT_STATUS.CONNECTING(=1)}，订阅回调直接
+     * {@code setState({connectState: status})}；{@code ConnectCard.propTypes.connectState}
+     * 是 {@code number.isRequired}，文案取自
+     * {@code CONNECT_STATUS_STRINGS[CONNECT_STATUS.X]} 数组下标。
+     * v533/v534 发的是字符串 {@code "CONNECTED"}，和任何数字都不相等，ConnectCard
+     * 走进「非 CONNECTING」分支，永远显示「未连接 + 重试」—— 这就是面板一直不亮的原因。
+     */
+    private static final int CONNECT_STATE_DISCONNECTED = 0;
+    private static final int CONNECT_STATE_CONNECTING = 1;
+    private static final int CONNECT_STATE_CONNECTED = 2;
+
+    /**
      * 给 {@link BleConnectStub} 用：connect 成功回调的 {@code data.services} 里要填的
      * 服务/特征值列表，和广播发现事件用同一张表，保证两条投递路径口径一致。
      * 按 mac 认设备型号：音箱走 FE95 族，门锁走 0100 / FF60。
@@ -163,9 +241,39 @@ public final class LockBleSimStub {
         return null;
     }
 
+    /**
+     * 音箱类判定（型号库新增音箱不用再改代码）：
+     * <ol>
+     *   <li>型号里带 {@code wifispeaker} —— m01a / m02a / lx06 / qh2p 等现有全部命中；</li>
+     *   <li>型号没登记的新设备，只要 extra 里任何值写着 {@code wifispeaker}
+     *       （插件包路径/备注之类）也算，判定只看<b>启用中的模拟设备</b>，不碰真实设备。</li>
+     * </ol>
+     */
     private static boolean isSpeaker(String mac) {
         SimDevice d = simDeviceForMac(mac);
-        return d != null && d.model != null && d.model.contains("wifispeaker");
+        if (d == null) return false;
+        if (d.model != null && d.model.toLowerCase(Locale.ROOT).contains("wifispeaker")) return true;
+        if (d.extra != null) {
+            for (String v : d.extra.values()) {
+                if (v != null && v.toLowerCase(Locale.ROOT).contains("wifispeaker")) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 是否要补发 {@code connect_status_changed}：判据只有一条 ——
+     * 这个 mac 的发现服务族里有没有音箱族（FE95）。
+     *
+     * <p>之所以按服务族而不是再写一条型号判断：服务族决定插件走哪套 spec 通道，
+     * 凡是吃 FE95 的插件，其「已连接」状态都只由那条原生广播驱动；以后新增音箱
+     * 只要落进 {@link #SPEAKER_PROFILES}，连接状态就自动补上，不会漏。
+     */
+    private static boolean needsConnectStatus(String mac) {
+        for (String[] p : profilesFor(mac)) {
+            if (UUID_SPEAKER_SERVICE.equalsIgnoreCase(p[0])) return true;
+        }
+        return false;
     }
 
     /** 本地广播 action（RNEventReceiver 转成 bluetooth.* 事件）。*/
@@ -617,8 +725,12 @@ public final class LockBleSimStub {
                 return;
             }
             ClassLoader loader = module.getClass().getClassLoader();
+            installRnDiagnostics(loader);
             Handler main = new Handler(Looper.getMainLooper());
             main.post(() -> {
+                // 记下这台音箱已假连接：页面级事件补发（Timing.deleteTimer 回调）只在
+                // 这张表非空时才动 JS，避免发到无关面板。
+                if (needsConnectStatus(mac)) sSpeakerConnected.add(normalizeMac(mac));
                 // 逐族广播：按型号挑服务族 —— 音箱走 FE95/001A/001B，
                 // 门锁走 0100（小米锁）/ FF60（Lumi 锁）。
                 // 每族都先发服务、再发特征值，特征值发两遍（SDK 建表前的那一遍插件可能收不到）。
@@ -635,16 +747,19 @@ public final class LockBleSimStub {
                     // 且必须用 CommonApplication 这个 Context 去取 mm8（和系统自己
                     // 在 PluginRNActivity.OooOOo 里发发现事件的方式一致），否则拿到的是
                     // 另一份实例，广播没有接收者。见 sendDiscovery。
-                    boolean ok1 = sendDiscovery(ctx, loader, serviceIntent(mac, service));
+                    Intent svcIntent = serviceIntent(mac, service);
+                    boolean ok1 = sendDiscovery(ctx, loader, svcIntent);
 
-                    boolean ok2 = sendDiscovery(ctx, loader, characteristicIntent(mac, service, chars));
+                    Intent chrIntent = characteristicIntent(mac, service, chars);
+                    boolean ok2 = sendDiscovery(ctx, loader, chrIntent);
                     // 再发一遍特征值：SDK 和插件各自订阅同一个事件，若插件监听先跑，
                     // 第一遍时 SDK 还没建好 service/characteristic 表，_notify() 会失败；
                     // 第二遍时 SDK 已经处理过同一个事件，_notify() 就能成功（已成功则 JS 自己跳过）。
                     sendDiscovery(ctx, loader, characteristicIntent(mac, service, chars));
 
-                    Log.d("假外设发现事件 " + mac + " " + service
-                            + " service=" + ok1 + " characteristic=" + ok2);
+                    logOnce("discovery-sent", mac + ":" + service,
+                            "假外设发现事件 " + mac + " " + service
+                                    + " service=" + ok1 + " characteristic=" + ok2);
                 }
 
                 // 「连接中…」横幅只认 connectStatus，而 connectStatus 只由 RN 事件
@@ -654,11 +769,31 @@ public final class LockBleSimStub {
                 // 先 false 再 true：RNEventReceiver 对「同一 mac + 同一状态」的去重
                 // （isInvalidConnectStatusChanged）会吞掉重复的 true，页面重进/
                 // 重复 connect 时只发 true 就会一直停在「连接中…」。
-                if (isSpeaker(mac)) {
+                // v526：要不要补由服务族决定（needsConnectStatus），不写死型号，
+                // 音箱类（FE95）自动获得这条修复。
+                if (needsConnectStatus(mac)) {
                     boolean okf = sendConnectStatus(ctx, mac, false);
                     boolean okt = sendConnectStatus(ctx, mac, true);
+                    // v527：第三条通道 —— 直接按 RNEventReceiver 的 emit 契约把事件塞给
+                    // RCTDeviceEventEmitter。原生广播和 receiver 直投都被插件版本挑三拣四
+                    // （v96 面板在冷启动后仍然「连接中…」，同代码的 v98 却正常），
+                    // 只有这条完全绕开广播栈与 receiver 门控（OooOo0o() / 去重），
+                    // 事件名从 RNEventReceiver.BLUETOOTHCONNECTIONSTATUSCHANGED 反射取，
+                    // 插件升级换了后缀也跟得上。
+                    boolean jsf = emitConnectStatusToJs(module, mac, false);
+                    boolean jst = emitConnectStatusToJs(module, mac, true);
+                    // v533 第五条通道：插件页面自己的订阅名直发，且必须发到「当前页」的
+                    // ReactContext。v530 用本模块自己的 RAC 发过，emit 不报错但面板毫无反应
+                    // —— 米家每次打开插件面板会新建 ReactContext / RNEventReceiver
+                    // （日志里 recv=@xxx 每次都换），模块手上那份 RAC 是旧的，事件落在死上下文里。
+                    // 这里走 RNEventReceiver.onReceive 同一条链路取当前页上下文
+                    // （OooOo00.OooO0OO() → ReactInstanceManager.getCurrentReactContext()），
+                    // 插件自己的监听链健在时只是同值重复 setState（幂等），链断了这是唯一活路。
+                    int pcs = emitPageConnectEvents(module, mac, "connect");
                     logOnce("connect-status", mac, "假外设连接状态 " + mac
-                            + " → 已连接 广播=" + okt + "（前置断开=" + okf + "）");
+                            + " → 已连接 广播=" + okt + "（前置断开=" + okf + "）"
+                            + " JS事件=" + jst + "（前置断开=" + jsf + "）"
+                            + " 页面事件=" + pcs + "条");
                 }
             });
         } catch (Throwable t) {
@@ -1535,10 +1670,223 @@ public final class LockBleSimStub {
     }
 
     /**
+     * 第三条通道：直接给 JS 发 {@code bluetoothConnectionStatusChanged}。
+     *
+     * <p>RNEventReceiver 的 emit 契约（plugin0 字节码 line 1492-1558）：
+     * <pre>
+     * map = Arguments.createMap()
+     * map.putString("eventName", &lt;BLUETOOTHCONNECTIONSTATUSCHANGED&gt;)
+     * map.putString("mac", mac)          // 先 putString 再判去重，去重前已写好
+     * map.putBoolean("isConnected", z)
+     * reactContext.getJSModule(RCTDeviceEventEmitter.class).emit(&lt;event&gt;, map)
+     * </pre>
+     * 中间隔着一道门控（{@code OooOOOO.OooOo0o()} 或全局 {@code OooOo00.OooO0oO()}，
+     * 为 false 直接 return）和一层同状态去重（{@code isInvalidConnectStatusChanged}）。
+     * 这里照抄最终 emit，不经过 receiver，插件任何版本都能收到。
+     *
+     * <p>事件名反射 {@code RNEventReceiver.BLUETOOTHCONNECTIONSTATUSCHANGED} 静态常量，
+     * 插件换版本改了后缀也跟着走；反射不到才退回 703 的实测值。
+     */
+    private static boolean emitConnectStatusToJs(Object module, String mac, boolean connected) {
+        try {
+            ClassLoader loader = module.getClass().getClassLoader();
+            @SuppressWarnings("unchecked")
+            Class<? extends Object> emitterCls = (Class<? extends Object>) Class.forName(
+                    "com.facebook.react.modules.core.DeviceEventManagerModule$RCTDeviceEventEmitter",
+                    false, loader);
+            Object rac = currentReactContext(loader, module);
+            if (rac == null) {
+                logOnce("jsemit:no-rac", mac, "JS 事件直发跳过: 当前 ReactContext 为 null");
+                return false;
+            }
+            Object emitter = XposedHelpers.callMethod(rac, "getJSModule", emitterCls);
+            if (emitter == null) return false;
+            Class<?> argsCls = Class.forName("com.facebook.react.bridge.Arguments", false, loader);
+            Object map = XposedHelpers.callStaticMethod(argsCls, "createMap");
+            String event = connectStatusEventName(loader);
+            XposedHelpers.callMethod(map, "putString", "eventName", event);
+            XposedHelpers.callMethod(map, "putString", "mac", mac);
+            XposedHelpers.callMethod(map, "putBoolean", "isConnected", connected);
+            XposedHelpers.callMethod(emitter, "emit", event, map);
+            logOnce("jsemit:" + (connected ? "on" : "off"), mac + (connected ? "on" : "off"),
+                    "JS 事件直发 " + mac + " → " + (connected ? "已连接" : "断开")
+                            + " event=" + event + " ctx=@" + Integer.toHexString(System.identityHashCode(rac))
+                            + " thread=" + Thread.currentThread().getName());
+            return true;
+        } catch (Throwable t) {
+            Log.w("JS 事件直发失败: " + HookUtil.shortMsg(t));
+            return false;
+        }
+    }
+
+    /** 插件版本对应的连接状态事件名：优先读 RNEventReceiver 的静态常量。*/
+    private static String connectStatusEventName(ClassLoader loader) {
+        try {
+            Class<?> c = Class.forName(
+                    "com.xiaomi.smarthome.framework.plugin.rn.RNEventReceiver", false, loader);
+            java.lang.reflect.Field f = c.getField("BLUETOOTHCONNECTIONSTATUSCHANGED");
+            Object v = f.get(null);
+            if (v instanceof String && !((String) v).isEmpty()) return (String) v;
+        } catch (Throwable ignored) {
+        }
+        return "bluetoothConnectionStatusChanged_36621";
+    }
+
+    /**
+     * 取「当前页」的 ReactContext —— 米家自己发 RN 事件用的就是这一份。
+     *
+     * <p>{@code RNEventReceiver.onReceive} 字节码（classes11.dex @0x000a-0x0036）：
+     * <pre>
+     * OooOOOO runtime = this.OooO0OO(WeakReference).get();
+     * if (runtime == null) runtime = OooOo00.OooO0OO().OooO0O0();   // 单例 → 当前 runtime
+     * ReactInstanceManager rim = runtime.OooOoo;                     // 字段，不是方法
+     * ReactContext rac = rim.getCurrentReactContext();
+     * </pre>
+     * 注意 {@code getCurrentReactContext()} 在 <b>ReactInstanceManager</b> 上，
+     * {@code OooOOOO} 只是持有它的 runtime 包装（老代码直接在 OooOOOO 上调，直接
+     * NoSuchMethodError）。米家每次打开插件面板都会新建 runtime / ReactContext /
+     * RNEventReceiver（现场日志 recv=@xxx 每次都换），模块实例手上那份 RAC 是旧的，
+     * 用它 emit 不抛错但 JS 侧一个人也收不到（v530/v532 直发无效就是这么来的）。
+     *
+     * <p>传入 receiver 时优先用 receiver 自己的 weak ref（它就是当前页那份）；
+     * 传入原生模块时走 OooOo00 单例拿当前 runtime。都拿不到才退回模块 RAC。
+     */
+    private static Object currentReactContext(ClassLoader loader, Object moduleOrReceiver) {
+        Class<?> runtimeCls;
+        try {
+            runtimeCls = Class.forName(
+                    "com.xiaomi.smarthome.framework.plugin.rn.OooOOOO", false, loader);
+        } catch (Throwable t) {
+            runtimeCls = null;
+        }
+        if (runtimeCls != null) {
+            Object runtime = null;
+            if (runtimeCls.isInstance(moduleOrReceiver)) {
+                runtime = moduleOrReceiver;
+            } else {
+                // 只有 RNEventReceiver 才带 OooO0OO(WeakReference<runtime>)；原生模块没有这个字段。
+                // 每步单独 try —— v534 就是在这里抛 NoSuchFieldError 被整段 catch 吞掉，
+                // 直接退回了模块自己的旧 RAC，单例那条路根本没走到。
+                try {
+                    Object ref = XposedHelpers.getObjectField(moduleOrReceiver, "OooO0OO");
+                    if (ref instanceof java.lang.ref.Reference) {
+                        Object r = ((java.lang.ref.Reference<?>) ref).get();
+                        if (runtimeCls.isInstance(r)) runtime = r;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (runtime == null) {
+                try {
+                    Class<?> mgrCls = Class.forName(
+                            "com.xiaomi.smarthome.framework.plugin.rn.OooOo00", false, loader);
+                    Object mgr = XposedHelpers.callStaticMethod(mgrCls, "OooO0OO");
+                    if (mgr != null) {
+                        Object r = XposedHelpers.callMethod(mgr, "OooO0O0");
+                        if (runtimeCls.isInstance(r)) runtime = r;
+                    }
+                } catch (Throwable t) {
+                    logOnce("rac:cur", "-", "取当前 runtime 失败，退回模块 RAC: " + HookUtil.shortMsg(t));
+                }
+            }
+            if (runtime != null) {
+                try {
+                    Object rim = XposedHelpers.getObjectField(runtime, "OooOoo");
+                    if (rim != null) {
+                        Object rac = XposedHelpers.callMethod(rim, "getCurrentReactContext");
+                        if (rac != null) return rac;
+                    }
+                } catch (Throwable t) {
+                    logOnce("rac:cur", "-", "取当前 ReactContext 失败，退回模块 RAC: " + HookUtil.shortMsg(t));
+                }
+            }
+        }
+        if (moduleOrReceiver == null) return null;
+        try {
+            return XposedHelpers.callMethod(moduleOrReceiver, "getReactApplicationContext");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 页面级事件兜底：按插件页面订阅的事件名，把「已连接 + spec 就绪 + 蓝牙开启」
+     * 直接发到<b>当前页</b>的 ReactContext。
+     *
+     * <p>为什么需要：音箱插件（m01a 1599222 / m02a 1609886 同一套代码）里
+     * {@code BLEManager} 是 JS 模块级单例（{@code getInstance()} 只在
+     * {@code INSTANCE === null} 时 new），{@code BlePage.componentWillUnmount} 会调
+     * {@code destroy()} → {@code _removeListeners()} 把 L1-L7（原生蓝牙事件 → 页面事件的
+     * 翻译层）全部 remove，并把 {@code BLE_EVENTS} 下所有名字 {@code removeAllListeners}；
+     * 同进程第二次打开面板，{@code getInstance()} 直接返回旧实例、构造函数不再跑，
+     * {@code _addListeners()} 不重挂。于是 connect 成功、原生事件也发了，页面上却没有
+     * 监听者，{@code connectState} 永远停在初始值 {@code CONNECTING} → 「连接中…」。
+     *
+     * <p>页面自己的订阅（{@code BlePage.initBLEEvent} 里的 {@code BLEManager.sub()}）
+     * 每次挂载都新建，一定在。所以这里直接按它们订阅的名字发：
+     * {@code _out_bleManagerConnectStatusChange=2}（数字枚举 CONNECTED，见
+     * {@link #CONNECT_STATE_CONNECTED}）、
+     * {@code _out_BLESpecReadyEvent=true}（页面收到后才会 {@code subProps}）、
+     * {@code _out_bluetoothStatusChanged=true}（否则首帧弹蓝牙断开对话框）。
+     * 插件内部链路健在时只是同值重复 setState（幂等）。
+     *
+     * @return 成功发出的条数
+     */
+    private static int emitPageConnectEvents(Object moduleOrReceiver, String mac, String reason) {
+        if (moduleOrReceiver == null) return 0;
+        ClassLoader loader = moduleOrReceiver.getClass().getClassLoader();
+        Object rac = currentReactContext(loader, moduleOrReceiver);
+        int ok = emitPageConnectEventsTo(loader, rac, mac, reason);
+        return ok;
+    }
+
+    /** 已经拿到 ReactContext（Timing 回调、receiver 直投）时直接往这份上下文发。*/
+    private static int emitPageConnectEventsTo(Object rac, String mac, String reason) {
+        if (rac == null) return 0;
+        return emitPageConnectEventsTo(rac.getClass().getClassLoader(), rac, mac, reason);
+    }
+
+    private static int emitPageConnectEventsTo(ClassLoader loader, Object rac, String mac, String reason) {
+        if (rac == null) return 0;
+        int ok = 0;
+        if (emitPageEvent(loader, rac, EVT_PAGE_CONNECT_STATUS, Integer.valueOf(CONNECT_STATE_CONNECTED))) ok++;
+        if (emitPageEvent(loader, rac, EVT_PAGE_SPEC_READY, Boolean.TRUE)) ok++;
+        if (emitPageEvent(loader, rac, EVT_PAGE_BLUETOOTH_STATUS, Boolean.TRUE)) ok++;
+        logOnce("pageevt:" + reason, mac + ":" + reason,
+                "JS 页面事件直发(" + reason + ") " + mac + " → " + ok + "/3"
+                        + " ctx=@" + Integer.toHexString(System.identityHashCode(rac))
+                        + " thread=" + Thread.currentThread().getName());
+        return ok;
+    }
+
+    private static boolean emitPageEvent(ClassLoader loader, Object rac, String event, Object payload) {
+        if (rac == null) return false;
+        try {
+            @SuppressWarnings("unchecked")
+            Class<? extends Object> emitterCls = (Class<? extends Object>) Class.forName(
+                    "com.facebook.react.modules.core.DeviceEventManagerModule$RCTDeviceEventEmitter",
+                    false, loader);
+            Object emitter = XposedHelpers.callMethod(rac, "getJSModule", emitterCls);
+            if (emitter == null) return false;
+            XposedHelpers.callMethod(emitter, "emit", event, payload);
+            return true;
+        } catch (Throwable t) {
+            Log.w("JS 页面事件直发失败 [" + event + "]: " + HookUtil.shortMsg(t));
+            return false;
+        }
+    }
+
+    /**
      * 音箱连接状态广播：RNEventReceiver 的 connect_status_changed 注册在
-     * Activity 的全局 receiver 上（第二个 filter），不走 mm8。
-     * 米家自己派发时就是 {@code of1.o00O0O(intent)} → Application.sendBroadcast，
+     * Activity 的全局 receiver 上（第二个 filter），不走本地总线。
+     * 米家自己派发时是 {@code of1.o00O0O(intent)} → Application.sendBroadcast，
      * 这里照抄同一条路；extras 见 {@link #ACTION_CONNECT_STATUS_CHANGED}。
+     *
+     * <p>v525：全局广播这一路并不可靠 —— 只发 sendBroadcast 时音箱 mini 能好，
+     * 同插件的 1.0.98（m02a）面板却一直「连接中…」，说明这条隐式广播不一定送到
+     * 运行期注册的 receiver。改成「全局广播 + RNEventReceiver 直投」双发：
+     * 两条都带同样的 extras，RNEventReceiver 内部对同一 mac 同一状态会去重，
+     * 先到的那条生效、后到的直接返回，不会重复 emit。
      */
     private static boolean sendConnectStatus(Context ctx, String mac, boolean connected) {
         try {
@@ -1546,8 +1894,20 @@ public final class LockBleSimStub {
             it.putExtra("key_device_address", mac);
             it.putExtra("key_connect_status", connected ? CONNECT_STATUS_CONNECTED : 0);
             Context app = ctx != null ? ctx.getApplicationContext() : null;
-            (app != null ? app : ctx).sendBroadcast(it);
-            return true;
+            Context target = app != null ? app : ctx;
+            boolean broadcast = false;
+            try {
+                target.sendBroadcast(it);
+                broadcast = true;
+            } catch (Throwable t) {
+                Log.w("假外设连接状态广播失败: " + HookUtil.shortMsg(t));
+            }
+            boolean direct = sendViaReceiver(target, it);
+            logOnce("connect-status-route:" + (connected ? "on" : "off"),
+                    mac + (connected ? "on" : "off"),
+                    "连接状态投递 " + mac + " → " + (connected ? "已连接" : "断开")
+                            + " 广播=" + broadcast + " 直投=" + direct);
+            return broadcast || direct;
         } catch (Throwable t) {
             Log.w("假外设连接状态广播异常: " + HookUtil.shortMsg(t));
             return false;
@@ -1671,6 +2031,194 @@ public final class LockBleSimStub {
 
     private static Object lastArg(Object[] args) {
         return args == null || args.length == 0 ? null : args[args.length - 1];
+    }
+
+    /**
+     * v528 诊断：给 RNEventReceiver 与事件 emit 门控装日志探针（只记，不改行为）。
+     *
+     * <p>用来回答「连接状态事件到底死在哪一环」：receiver 有没有被调到（广播/直投各自几次）、
+     * 去重函数返回什么、emit 前置门控 {@code OooOOOO.OooOo0o() / OooOo00.OooO0oO()} 是真是假。
+     * 每个进程只装一次；hook 失败只记一笔，不影响功能。
+     */
+    private static volatile boolean sRnDiag;
+
+    private static void installRnDiagnostics(ClassLoader loader) {
+        if (sRnDiag) return;
+        synchronized (LockBleSimStub.class) {
+            if (sRnDiag) return;
+            sRnDiag = true;
+        }
+        try {
+            Class<?> rc = Class.forName(
+                    "com.xiaomi.smarthome.framework.plugin.rn.RNEventReceiver", false, loader);
+            de.robv.android.xposed.XposedBridge.hookAllMethods(rc, "onReceive", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (param.args.length < 2 || !(param.args[1] instanceof Intent)) return;
+                        Intent it = (Intent) param.args[1];
+                        String mac = it.getStringExtra("key_device_address");
+                        if (mac == null) mac = it.getStringExtra("emit_mac");
+                        if (mac == null || simDeviceForMac(mac) == null) return;
+                        String status = it.hasExtra("key_connect_status")
+                                ? String.valueOf(it.getIntExtra("key_connect_status", -1)) : "-";
+                        Log.d("RNEventReceiver.onReceive action=" + it.getAction()
+                                + " mac=" + mac + " status=" + status
+                                + " recv=@" + Integer.toHexString(System.identityHashCode(param.thisObject))
+                                + " thread=" + Thread.currentThread().getName());
+                        // v533：receiver 刚把这条事件发进当前页的 JS 上下文，此刻页面订阅
+                        // 一定已经挂上（连接事件由 receiver 送到 JS 才会被页面消费），
+                        // 顺手把页面级事件（连接态/spec 就绪/蓝牙开关）再直发一次。
+                        // 插件自己的监听链健在时幂等；被 destroy() 拔掉后这是唯一活路。
+                        // 只处理本插件类设备（FE95 服务族）的 BLE 事件，不碰真实设备。
+                        if (!needsConnectStatus(mac)) return;
+                        String action = it.getAction();
+                        boolean bleAction = ACTION_SERVICE_DISCOVERED.equals(action)
+                                || ACTION_CHARACTERISTIC_DISCOVERED.equals(action)
+                                || (ACTION_CONNECT_STATUS_CHANGED.equals(action)
+                                && it.getIntExtra("key_connect_status", -1) == CONNECT_STATUS_CONNECTED);
+                        if (bleAction) {
+                            emitPageConnectEvents(param.thisObject, mac, "recv");
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            de.robv.android.xposed.XposedBridge.hookAllMethods(rc, "isInvalidConnectStatusChanged",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (param.args.length < 2) return;
+                                String mac = String.valueOf(param.args[0]);
+                                if (simDeviceForMac(mac) == null) return;
+                                Log.d("isInvalidConnectStatusChanged mac=" + mac
+                                        + " z=" + param.args[1] + " → " + param.getResult());
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            Log.d("RN 事件接收探针已安装");
+        } catch (Throwable t) {
+            Log.w("RN 事件接收探针安装失败: " + HookUtil.shortMsg(t));
+        }
+        String[][] gates = {
+                {"com.xiaomi.smarthome.framework.plugin.rn.OooOOOO", "OooOo0o"},
+                {"com.xiaomi.smarthome.framework.plugin.rn.OooOo00", "OooO0oO"},
+        };
+        for (String[] g : gates) {
+            try {
+                Class<?> c = Class.forName(g[0], false, loader);
+                de.robv.android.xposed.XposedBridge.hookAllMethods(c, g[1], new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            logOnce("gate:" + param.method.getDeclaringClass().getSimpleName()
+                                            + "." + param.method.getName() + "=" + param.getResult(),
+                                    "x", "事件门控 " + param.method.getDeclaringClass().getSimpleName()
+                                            + "." + param.method.getName() + " = " + param.getResult());
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w("事件门控探针安装失败 " + g[0] + ": " + HookUtil.shortMsg(t));
+            }
+        }
+        // 页面订阅完成后的确定性补发（BlePage 的 setTimeout 收尾会调 Timing.deleteTimer）。
+        installPageEventReplay(loader);
+    }
+
+    private static volatile boolean sPageReplay;
+
+    /**
+     * 页面订阅完成的确定性信号（v535）：{@code BlePage} 构造函数就是
+     * <pre>
+     * initEventTimer = setTimeout(function () {
+     *   _this.initBLEEvent();          // 挂 6 个 _out_* 订阅
+     *   clearTimeout(_this.initEventTimer);   // ← 同步调到原生 Timing.deleteTimer(int)
+     * }, 500);
+     * </pre>
+     * 所以 {@code Timing.deleteTimer} 被调到的那一刻，页面订阅<b>一定</b>已经挂在
+     * {@code DeviceEventEmitter} 上了；此时往这个 Timing 所属的 ReactContext 补发页面事件，
+     * 正好落在订阅之后，不用任何延时/轮询/重复判断（connect 时直发太早，页面 500ms
+     * 后才订阅，这是 v533/v534 直发「成功」却没人收的真正原因）。
+     *
+     * <p>作用域只有「当前面板 did 命中某台已假连接音箱」的上下文：其它类型面板、
+     * 真设备、没有面板时直接返回，不发任何事件。
+     */
+    private static void installPageEventReplay(ClassLoader loader) {
+        if (sPageReplay) return;
+        synchronized (LockBleSimStub.class) {
+            if (sPageReplay) return;
+            sPageReplay = true;
+        }
+        try {
+            Class<?> timing = Class.forName("com.facebook.react.modules.core.Timing", false, loader);
+            de.robv.android.xposed.XposedBridge.hookAllMethods(timing, "deleteTimer",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (sSpeakerConnected.isEmpty()) return;
+                                Object rac = XposedHelpers.callMethod(
+                                        param.thisObject, "getReactApplicationContext");
+                                if (rac == null) return;
+                                String mac = speakerMacForPanel(rac);
+                                if (mac == null) return;
+                                emitPageConnectEventsTo(rac, mac, "timer");
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            Log.d("页面事件补发钩子已安装（Timing.deleteTimer）");
+        } catch (Throwable t) {
+            Log.w("页面事件补发钩子安装失败: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /** 当前面板 did 对应的已假连接音箱 mac；did 拿不到或对不上就返回 null（不发）。*/
+    private static String speakerMacForPanel(Object rac) {
+        String did = panelDid(rac);
+        for (String mac : sSpeakerConnected) {
+            if (did == null) break;
+            SimDevice d = simDeviceForMac(mac);
+            if (d != null && did.equals(d.did)) return mac;
+        }
+        return null;
+    }
+
+    /**
+     * 插件面板 Activity 的 did：米家详情/插件页把设备 did 放在 intent 的
+     * {@code extra_device_did}（字符串），个别版本用 {@code did} / {@code device_id}，
+     * 也兼容被存成 long 的情况。
+     */
+    private static String panelDid(Object rac) {
+        try {
+            Object act = XposedHelpers.callMethod(rac, "getCurrentActivity");
+            if (!(act instanceof android.app.Activity)) return null;
+            Intent it = ((android.app.Activity) act).getIntent();
+            if (it == null) return null;
+            String[] keys = {"extra_device_did", "did", "device_id"};
+            for (String k : keys) {
+                try {
+                    String v = it.getStringExtra(k);
+                    if (v != null && !v.isEmpty()) return v;
+                } catch (Throwable ignored) {
+                }
+                try {
+                    long l = it.getLongExtra(k, Long.MIN_VALUE);
+                    if (l != Long.MIN_VALUE) return String.valueOf(l);
+                } catch (Throwable ignored) {
+                }
+            }
+            android.os.Bundle ex = it.getExtras();
+            if (ex != null) {
+                logOnce("panel-did-keys", "-", "面板 intent extras 键=" + ex.keySet());
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static void logOnce(String api, String key, String msg) {
