@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 11:49:16 +08:00
+ * Last Modified At: 2026-12-14 14:38:11 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -126,17 +126,63 @@ public final class LockBleSimStub {
     };
 
     /**
+     * 音箱插件（BlePage 的 BLEManager）的 spec 服务族：
+     * {@code BLE_SPEC_SERVICE='0000FE95-...'}、{@code BLE_SPEC_CHARACTERS=['001A','001B']}
+     * 写死在插件 bundle（main.bundle:104484 一带）里，{@code _checkBleSpec} 只认这一组：
+     * 服务对上且两个特征值都发现，才把 {@code observable.bleSpecReady} 置 true
+     * （否则播放器等控件一直禁用）。门锁的 0100 / FF60 两族对音箱没有任何意义。
+     */
+    private static final String UUID_SPEAKER_SERVICE = "0000FE95-0000-1000-8000-00805F9B34FB";
+    private static final String UUID_SPEAKER_NOTIFY = "0000001A-0000-1000-8000-00805F9B34FB";
+    private static final String UUID_SPEAKER_WRITE = "0000001B-0000-1000-8000-00805F9B34FB";
+
+    /** 音箱只播这一族；用 128 位标准基址写全，isSameUUID 对 '001A' 缩写同样能对上。*/
+    private static final String[][] SPEAKER_PROFILES = {
+            {UUID_SPEAKER_SERVICE, UUID_SPEAKER_NOTIFY, UUID_SPEAKER_WRITE},
+    };
+
+    /**
      * 给 {@link BleConnectStub} 用：connect 成功回调的 {@code data.services} 里要填的
      * 服务/特征值列表，和广播发现事件用同一张表，保证两条投递路径口径一致。
+     * 按 mac 认设备型号：音箱走 FE95 族，门锁走 0100 / FF60。
      */
-    static String[][] discoveryProfiles() {
-        return DISCOVERY_PROFILES;
+    static String[][] discoveryProfiles(String mac) {
+        return profilesFor(mac);
+    }
+
+    private static String[][] profilesFor(String mac) {
+        return isSpeaker(mac) ? SPEAKER_PROFILES : DISCOVERY_PROFILES;
+    }
+
+    private static SimDevice simDeviceForMac(String mac) {
+        String norm = normalizeMac(mac);
+        if (norm.isEmpty()) return null;
+        for (SimDevice d : ConfigRepository.current().devices) {
+            if (d != null && d.enabled && norm.equals(normalizeMac(d.mac))) return d;
+        }
+        return null;
+    }
+
+    private static boolean isSpeaker(String mac) {
+        SimDevice d = simDeviceForMac(mac);
+        return d != null && d.model != null && d.model.contains("wifispeaker");
     }
 
     /** 本地广播 action（RNEventReceiver 转成 bluetooth.* 事件）。*/
     private static final String ACTION_SERVICE_DISCOVERED = "discoverservices_callback";
     private static final String ACTION_CHARACTERISTIC_DISCOVERED = "discovercharacteristics_callback";
     private static final String ACTION_CHARACTER_CHANGED = "com.xiaomi.smarthome.bluetooth.character_changed";
+    /**
+     * 连接状态广播 action。RNEventReceiver 的第二个 filter（Activity.registerReceiver，
+     * 全局广播）监听它，extras 只认 {@code key_device_address}(String mac) 与
+     * {@code key_connect_status}(int，0x10=已连接)，转成 RN 事件
+     * {@code bluetoothConnectionStatusChanged_36621}（payload: mac / isConnected）。
+     * 插件 BLEManager 只有收到这条 true 才把 observable.connectStatus 置 CONNECTED ——
+     * 面板上的「连接中…」横幅（ConnectCard）就是看这个值。
+     */
+    private static final String ACTION_CONNECT_STATUS_CHANGED =
+            "com.xiaomi.smarthome.bluetooth.connect_status_changed";
+    private static final int CONNECT_STATUS_CONNECTED = 0x10;
 
     /** 门锁插件 CRC16 查表（与 JS crctab16 完全一致）。*/
     private static final int[] CRC_TAB = {
@@ -573,9 +619,11 @@ public final class LockBleSimStub {
             ClassLoader loader = module.getClass().getClassLoader();
             Handler main = new Handler(Looper.getMainLooper());
             main.post(() -> {
-                // 逐族广播：0100 给小米锁，FF60 给 Lumi 锁（mcn01 等）。
+                // 逐族广播：按型号挑服务族 —— 音箱走 FE95/001A/001B，
+                // 门锁走 0100（小米锁）/ FF60（Lumi 锁）。
                 // 每族都先发服务、再发特征值，特征值发两遍（SDK 建表前的那一遍插件可能收不到）。
-                for (String[] profile : DISCOVERY_PROFILES) {
+                String[][] profiles = profilesFor(mac);
+                for (String[] profile : profiles) {
                     String service = profile[0];
                     String[] chars = new String[profile.length - 1];
                     System.arraycopy(profile, 1, chars, 0, chars.length);
@@ -597,6 +645,20 @@ public final class LockBleSimStub {
 
                     Log.d("假外设发现事件 " + mac + " " + service
                             + " service=" + ok1 + " characteristic=" + ok2);
+                }
+
+                // 「连接中…」横幅只认 connectStatus，而 connectStatus 只由 RN 事件
+                // bluetoothConnectionStatusChanged(true) 驱动；该事件来自原生广播
+                // connect_status_changed —— 本层 connect 是假应答，真外设那条广播
+                // 永远不会来，必须替它补上。
+                // 先 false 再 true：RNEventReceiver 对「同一 mac + 同一状态」的去重
+                // （isInvalidConnectStatusChanged）会吞掉重复的 true，页面重进/
+                // 重复 connect 时只发 true 就会一直停在「连接中…」。
+                if (isSpeaker(mac)) {
+                    boolean okf = sendConnectStatus(ctx, mac, false);
+                    boolean okt = sendConnectStatus(ctx, mac, true);
+                    logOnce("connect-status", mac, "假外设连接状态 " + mac
+                            + " → 已连接 广播=" + okt + "（前置断开=" + okf + "）");
                 }
             });
         } catch (Throwable t) {
@@ -1143,8 +1205,9 @@ public final class LockBleSimStub {
     }
 
     /**
-     * 和米家 native 模块同一路：{@code _m_j.mm8.OooO0O0(Context).OooO0Oo(Intent)}。
-     * 只走 mm8，不兜底（发现事件必须精确落在这条总线上，LBM 兜底等于扔进黑洞）。
+     * 和米家 native 模块同一路：{@code <本地总线>.OooO0O0(Context).OooO0Oo(Intent)}。
+     * 总线混淆名随版本变（623 叫 mm8、703 叫 bp8），由 {@link #resolveMm8} 按方法签名挑；
+     * 这条线上才有 RNEventReceiver 的发现事件 filter，androidx LBM 兜底等于扔进黑洞。
      */
     private static volatile ClassLoader sMm8Loader;
     private static volatile boolean sMm8Checked;
@@ -1160,15 +1223,46 @@ public final class LockBleSimStub {
         synchronized (LockBleSimStub.class) {
             if (sMm8Checked && sMm8Loader == loader) return sMm8Get != null && sMm8Send != null;
             try {
-                Class<?> cls = Class.forName("_m_j.mm8", false, loader);
-                // 混淆名在个别版本/不同 dex 里撞名，getDeclaredMethod 会直接 NoSuchMethod。
-                // 改成按「方法名 + 参数个数 + static」扫，签名有一点出入也能接上。
-                Method get = findMethod(cls, "OooO0O0", 1);
-                Method send = findMethod(cls, "OooO0Oo", 1);
-                if (get != null && send != null) {
-                    get.setAccessible(true);
-                    send.setAccessible(true);
+                // 本进程内「本地广播总线」的混淆名每个版本都会变：
+                // 11.10.623 叫 _m_j.mm8，11.10.703 改成了 _m_j.bp8（内部包的是
+                // androidx LocalBroadcastManager，按 Application Context 取单例）。
+                // PluginRNActivity 注册 RNEventReceiver 的发现事件 filter 就挂在这条总线上，
+                // 名字对不上时广播直接进黑洞（日志只有「已发出」，JS 一条都收不到）。
+                // v522：不能「类名撞上就收」。11.10.703 的 dex 里 _m_j.mm8 这个类壳还在，
+                // 但方法全被抽走（apkanalyzer 只有类名没有方法体），Class.forName 成功、
+                // findMethod 全空，结果整条链降级成 RNEventReceiver 直投，真正的
+                // LocalBroadcastManager 单例 _m_j.bp8 一次都没被试过。
+                // 改成逐个候选「先验方法签名，验不过就继续下一个」。
+                Class<?> cls = null;
+                Method get = null;
+                Method send = null;
+                for (String name : new String[]{"_m_j.mm8", "_m_j.bp8"}) {
+                    Class<?> cand;
+                    try {
+                        cand = Class.forName(name, false, loader);
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    // 混淆名在个别版本/不同 dex 里撞名，getDeclaredMethod 会直接 NoSuchMethod。
+                    // 改成按「方法名 + 参数个数」扫；取单例必须是静态的，
+                    // 发事件（OooO0Oo）是实例方法 —— 早先这里按 static 过滤，
+                    // 导致 send 永远找不到、整条总线形同虚设，只能降级直投。
+                    Method g = findStaticMethod(cand, "OooO0O0", 1);
+                    Method s = findMethod(cand, "OooO0Oo", 1);
+                    if (g == null || s == null || java.lang.reflect.Modifier.isStatic(s.getModifiers())) {
+                        logOnce("mm8-skip:" + name, "x",
+                                "事件总线候选无 OooO0O0(Context)/OooO0Oo(Intent)，跳过: " + name);
+                        continue;
+                    }
+                    cls = cand;
+                    get = g;
+                    send = s;
+                    break;
                 }
+                if (cls == null) throw new ClassNotFoundException("无可用本地广播总线");
+                logOnce("mm8-class", cls.getName(), "发现事件总线: " + cls.getName());
+                get.setAccessible(true);
+                send.setAccessible(true);
                 sMm8Get = get;
                 sMm8Send = send;
             } catch (Throwable t) {
@@ -1192,9 +1286,18 @@ public final class LockBleSimStub {
             Method get = sMm8Get;
             Method send = sMm8Send;
             Object mgr = get.invoke(null, ctx);
-            send.invoke(mgr, intent);
+            Object ret = send.invoke(mgr, intent);
+            // 米家这份是 androidx LocalBroadcastManager 的拷贝，sendBroadcast 返回
+            // 「本次有没有接收者命中」。返回 false 说明这条 intent 在这条总线上没人要，
+            // 不能再当作发送成功把后续兜底通道堵死（v521 前就是这么静默丢事件的）。
+            if (ret instanceof Boolean && !((Boolean) ret)) {
+                logOnce("sendLocal:mm8-nomatch:" + intent.getAction(), "x",
+                        "sendLocal 本地总线无接收者 action=" + intent.getAction()
+                                + " mgr@" + System.identityHashCode(mgr) + " ctx=" + shortCtx(ctx));
+                return false;
+            }
             logOnce("sendLocal:mm8:" + intent.getAction(), "x",
-                    "sendLocal 走 _m_j.mm8 mgr@" + System.identityHashCode(mgr)
+                    "sendLocal 走本地总线 mgr@" + System.identityHashCode(mgr)
                             + " ctx=" + shortCtx(ctx) + " action=" + intent.getAction());
             return true;
         } catch (Throwable t) {
@@ -1313,8 +1416,19 @@ public final class LockBleSimStub {
         Method hit = null;
         for (Method m : cls.getDeclaredMethods()) {
             if (!m.getName().equals(name) || m.getParameterCount() != argc) continue;
-            if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
             if (hit != null) return null; // 有重载就不猜
+            hit = m;
+        }
+        return hit;
+    }
+
+    /** 只认静态方法：取单例入口必须 static（{@code OooO0O0(Context)}），否则不能 null 接收者调用。*/
+    private static Method findStaticMethod(Class<?> cls, String name, int argc) {
+        Method hit = null;
+        for (Method m : cls.getDeclaredMethods()) {
+            if (!m.getName().equals(name) || m.getParameterCount() != argc) continue;
+            if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+            if (hit != null) return null;
             hit = m;
         }
         return hit;
@@ -1397,13 +1511,13 @@ public final class LockBleSimStub {
         }
         if (app == null) app = appContext(loader);
 
-        // 2) 严格走 mm8（发现事件只在这条总线上有接收者）
+        // 2) 严格走本地总线（发现事件只在这条总线上有接收者）
         if (app != null && app != ctx && tryMm8(app, loader, intent)) {
-            logOnce("discovery:route", "mm8-app", "发现事件出口: mm8（Application Context）");
+            logOnce("discovery:route", "mm8-app", "发现事件出口: 本地总线（Application Context）");
             return true;
         }
         if (ctx != null && tryMm8(ctx, loader, intent)) {
-            logOnce("discovery:route", "mm8-ctx", "发现事件出口: mm8（当前 Context）");
+            logOnce("discovery:route", "mm8-ctx", "发现事件出口: 本地总线（当前 Context）");
             return true;
         }
 
@@ -1418,6 +1532,26 @@ public final class LockBleSimStub {
         boolean ok = sendRcf(ctx, loader, intent);
         logOnce("discovery:route", "rcf", "发现事件出口: rcf=" + ok);
         return ok;
+    }
+
+    /**
+     * 音箱连接状态广播：RNEventReceiver 的 connect_status_changed 注册在
+     * Activity 的全局 receiver 上（第二个 filter），不走 mm8。
+     * 米家自己派发时就是 {@code of1.o00O0O(intent)} → Application.sendBroadcast，
+     * 这里照抄同一条路；extras 见 {@link #ACTION_CONNECT_STATUS_CHANGED}。
+     */
+    private static boolean sendConnectStatus(Context ctx, String mac, boolean connected) {
+        try {
+            Intent it = new Intent(ACTION_CONNECT_STATUS_CHANGED);
+            it.putExtra("key_device_address", mac);
+            it.putExtra("key_connect_status", connected ? CONNECT_STATUS_CONNECTED : 0);
+            Context app = ctx != null ? ctx.getApplicationContext() : null;
+            (app != null ? app : ctx).sendBroadcast(it);
+            return true;
+        } catch (Throwable t) {
+            Log.w("假外设连接状态广播异常: " + HookUtil.shortMsg(t));
+            return false;
+        }
     }
 
     /**
