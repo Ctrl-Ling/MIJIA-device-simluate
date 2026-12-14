@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 14:27:06 +08:00
+ * Last Modified At: 2026-12-14 20:34:43 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -72,7 +72,6 @@ public final class BleConnectStub {
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         if (sInstalled) return;
-        sInstalled = true;
 
         int n = 0;
         for (String cls : new String[]{CL_CORE, CL_TINY}) {
@@ -133,7 +132,15 @@ public final class BleConnectStub {
                     HookSniper.Shape.anyArgs(null), "force-connected", FORCE_CONNECTED);
         }
 
-        Log.d("蓝牙直连应答安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关"));
+        if (n > 0) {
+            sInstalled = true;
+        } else {
+            // 早装时 RN 原生模块类可能还没进内存，交给 XposedEntry 的推迟重试再挂一次。
+            Log.w("蓝牙直连应答安装: 0 处命中，等推迟重试 (loader=@"
+                    + Integer.toHexString(System.identityHashCode(lpparam.classLoader)) + ")");
+        }
+        Log.d("蓝牙直连应答安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关")
+                + ", thread=" + Thread.currentThread().getName());
         HookReport.ok(GROUP, CL_CORE, "connect / checkBleConnectedFromNative 挂载 " + n + " 处，开关=" + enabled());
     }
 

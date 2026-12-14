@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 16:17:44 +08:00
+ * Last Modified At: 2026-12-14 20:34:43 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -725,7 +725,7 @@ public final class LockBleSimStub {
                 return;
             }
             ClassLoader loader = module.getClass().getClassLoader();
-            installRnDiagnostics(loader);
+            installRnDiagnostics(loader, ctx);
             Handler main = new Handler(Looper.getMainLooper());
             main.post(() -> {
                 // 记下这台音箱已假连接：页面级事件补发（Timing.deleteTimer 回调）只在
@@ -2042,7 +2042,7 @@ public final class LockBleSimStub {
      */
     private static volatile boolean sRnDiag;
 
-    private static void installRnDiagnostics(ClassLoader loader) {
+    private static void installRnDiagnostics(ClassLoader loader, Object rac) {
         if (sRnDiag) return;
         synchronized (LockBleSimStub.class) {
             if (sRnDiag) return;
@@ -2126,64 +2126,162 @@ public final class LockBleSimStub {
             }
         }
         // 页面订阅完成后的确定性补发（BlePage 的 setTimeout 收尾会调 Timing.deleteTimer）。
-        installPageEventReplay(loader);
+        installPageEventReplay(rac, loader);
     }
 
     private static volatile boolean sPageReplay;
 
+    /** 已经挂过 deleteTimer 的 Timing 类（按 Class 身份去重，多份 classloader 各挂一次）。*/
+    private static final java.util.Set<Class<?>> sTimingHooked =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean>());
+
     /**
-     * 页面订阅完成的确定性信号（v535）：{@code BlePage} 构造函数就是
+     * 页面订阅完成的确定性信号（v535，v536 修正挂点）：
      * <pre>
      * initEventTimer = setTimeout(function () {
      *   _this.initBLEEvent();          // 挂 6 个 _out_* 订阅
      *   clearTimeout(_this.initEventTimer);   // ← 同步调到原生 Timing.deleteTimer(int)
      * }, 500);
      * </pre>
-     * 所以 {@code Timing.deleteTimer} 被调到的那一刻，页面订阅<b>一定</b>已经挂在
-     * {@code DeviceEventEmitter} 上了；此时往这个 Timing 所属的 ReactContext 补发页面事件，
-     * 正好落在订阅之后，不用任何延时/轮询/重复判断（connect 时直发太早，页面 500ms
-     * 后才订阅，这是 v533/v534 直发「成功」却没人收的真正原因）。
      *
-     * <p>作用域只有「当前面板 did 命中某台已假连接音箱」的上下文：其它类型面板、
-     * 真设备、没有面板时直接返回，不发任何事件。
+     * <p>v535 用 {@code Class.forName("...Timing", loader)} 拿类后挂 deleteTimer，
+     * 整轮日志一次都没命中（连 createTimer 也没有）。两种可能：拿到的 Class 与运行期实例
+     * 不是同一份（插件 RN 有独立 classloader），或者命中了但 {@link #panelDid} 取不到 did。
+     * v536 改成：
+     * <ol>
+     *   <li>先从<b>活的 ReactContext</b> 里取真实模块实例
+     *       （{@code CatalystInstance.getNativeModule("Timing")}），挂它自己的 {@code getClass()}，
+     *       类身份天然是运行期那份，不再猜 classloader；取不到才退回按名字找；</li>
+     *   <li>同时挂 {@code createTimer} 只打点，用来证明这套 Timing 类真的在被 JS 用；</li>
+     *   <li>面板 did 取不到时，从当前 ReactContext 的蓝牙原生模块反查绑定 did
+     *       （{@link #didFromModules}），别因为 Activity 没有 did extra 就静默放弃。</li>
+     * </ol>
+     *
+     * <p>作用域只有「当前上下文 did 命中某台已假连接音箱」时才发；其它面板、真设备、
+     * 没面板时直接返回，不发任何事件。
      */
-    private static void installPageEventReplay(ClassLoader loader) {
-        if (sPageReplay) return;
-        synchronized (LockBleSimStub.class) {
-            if (sPageReplay) return;
-            sPageReplay = true;
+    private static void installPageEventReplay(Object rac, ClassLoader loader) {
+        Class<?> timing = timingClass(rac, loader);
+        if (timing == null) {
+            Log.w("页面事件补发钩子：拿不到 Timing 类");
+            return;
         }
+        if (!sTimingHooked.add(timing)) return;
+        int n = 0;
         try {
-            Class<?> timing = Class.forName("com.facebook.react.modules.core.Timing", false, loader);
-            de.robv.android.xposed.XposedBridge.hookAllMethods(timing, "deleteTimer",
+            de.robv.android.xposed.XposedBridge.hookAllMethods(timing, "createTimer",
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
-                                if (sSpeakerConnected.isEmpty()) return;
-                                Object rac = XposedHelpers.callMethod(
-                                        param.thisObject, "getReactApplicationContext");
-                                if (rac == null) return;
-                                String mac = speakerMacForPanel(rac);
-                                if (mac == null) return;
-                                emitPageConnectEventsTo(rac, mac, "timer");
+                                Object dur = param.args != null && param.args.length > 1
+                                        ? param.args[1] : null;
+                                logOnce("pageevt:timer-create", String.valueOf(dur),
+                                        "Timing.createTimer 命中 duration=" + dur
+                                                + " class=" + param.thisObject.getClass().getName());
                             } catch (Throwable ignored) {
                             }
                         }
                     });
-            Log.d("页面事件补发钩子已安装（Timing.deleteTimer）");
+            n++;
         } catch (Throwable t) {
-            Log.w("页面事件补发钩子安装失败: " + HookUtil.shortMsg(t));
+            Log.w("页面事件补发钩子 createTimer 挂载失败: " + HookUtil.shortMsg(t));
+        }
+        try {
+            de.robv.android.xposed.XposedBridge.hookAllMethods(timing, "deleteTimer",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            onTimingDelete(param);
+                        }
+                    });
+            n++;
+        } catch (Throwable t) {
+            Log.w("页面事件补发钩子 deleteTimer 挂载失败: " + HookUtil.shortMsg(t));
+        }
+        sPageReplay = true;
+        Log.d("页面事件补发钩子 class=" + timing.getName()
+                + " loader=@" + Integer.toHexString(System.identityHashCode(timing.getClassLoader()))
+                + " 挂点=" + n);
+    }
+
+    /**
+     * 真实的 Timing 类：优先取活的 native module 实例类（运行期那份），
+     * 取不到才按名字从插件 loader / 模块 loader 找。
+     */
+    private static Class<?> timingClass(Object rac, ClassLoader loader) {
+        try {
+            Object catalyst = XposedHelpers.callMethod(rac, "getCatalystInstance");
+            Object module = XposedHelpers.callMethod(catalyst, "getNativeModule", "Timing");
+            if (module != null) return module.getClass();
+        } catch (Throwable ignored) {
+        }
+        for (ClassLoader cl : new ClassLoader[]{
+                loader, LockBleSimStub.class.getClassLoader(), ClassLoader.getSystemClassLoader()}) {
+            if (cl == null) continue;
+            try {
+                return Class.forName("com.facebook.react.modules.core.Timing", false, cl);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** deleteTimer 回调：页面订阅一定已完成，往这份 ReactContext 补发页面事件。*/
+    private static void onTimingDelete(XC_MethodHook.MethodHookParam param) {
+        try {
+            Object rac = XposedHelpers.callMethod(param.thisObject, "getReactApplicationContext");
+            if (rac == null) {
+                logOnce("pageevt:timer-norac", "-", "deleteTimer 命中但拿不到 ReactContext");
+                return;
+            }
+            if (sSpeakerConnected.isEmpty()) return;
+            String mac = speakerMacForPanel(rac);
+            if (mac == null) {
+                logOnce("pageevt:timer-nomac", "-",
+                        "deleteTimer 命中但认不出发音音箱: 面板did=" + panelDid(rac)
+                                + " 模块did=" + didFromModules(rac)
+                                + " 已连=" + sSpeakerConnected);
+                return;
+            }
+            emitPageConnectEventsTo(rac, mac, "timer");
+        } catch (Throwable t) {
+            Log.w("页面事件补发(deleteTimer)异常: " + HookUtil.shortMsg(t));
         }
     }
 
     /** 当前面板 did 对应的已假连接音箱 mac；did 拿不到或对不上就返回 null（不发）。*/
     private static String speakerMacForPanel(Object rac) {
         String did = panelDid(rac);
+        if (did == null) did = didFromModules(rac);
+        if (did == null) return null;
         for (String mac : sSpeakerConnected) {
-            if (did == null) break;
             SimDevice d = simDeviceForMac(mac);
             if (d != null && did.equals(d.did)) return mac;
+        }
+        return null;
+    }
+
+    /**
+     * 从当前 ReactContext 的原生模块表里反查绑定的设备 did：
+     * 插件页每个 JS 上下文都有一份 {@code MIOTBluetoothModuleCore}，模块自己记着
+     * 当前设备（{@code getDevice()/getDeviceStat()}）。Activity intent 里没有 did extra
+     * （米家的插件宿主页经常这样）时靠这条兜底。
+     */
+    private static String didFromModules(Object rac) {
+        try {
+            Object catalyst = XposedHelpers.callMethod(rac, "getCatalystInstance");
+            Object mods = XposedHelpers.callMethod(catalyst, "getNativeModules");
+            if (!(mods instanceof java.util.Collection)) return null;
+            for (Object m : (java.util.Collection<?>) mods) {
+                if (m == null) continue;
+                String cn = m.getClass().getName();
+                if (!cn.contains("BluetoothModule") && !cn.contains("MIOTBluetooth")) continue;
+                String did = RnSpecHook.boundDid(m);
+                if (did != null) return did;
+            }
+        } catch (Throwable ignored) {
         }
         return null;
     }
@@ -2196,7 +2294,10 @@ public final class LockBleSimStub {
     private static String panelDid(Object rac) {
         try {
             Object act = XposedHelpers.callMethod(rac, "getCurrentActivity");
-            if (!(act instanceof android.app.Activity)) return null;
+            if (!(act instanceof android.app.Activity)) {
+                logOnce("panel-noact", "-", "面板 getCurrentActivity=" + act);
+                return null;
+            }
             Intent it = ((android.app.Activity) act).getIntent();
             if (it == null) return null;
             String[] keys = {"extra_device_did", "did", "device_id"};
