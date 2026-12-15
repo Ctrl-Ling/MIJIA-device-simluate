@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 16:37:50 +08:00
+ * Last Modified At: 2026-12-14 20:34:43 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -185,9 +185,15 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
             defer(() -> BleGatewayStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
+            // 门锁/音箱这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
+            // 模拟 mac 一律回「已连接」。v536：这一层必须**进程启动就挂**——插件 bundle 的
+            // packageWillLoad 一进来就调 BLEManager.connect()，比 v425 的 1200ms 推迟还早
+            // （m02a 的 1609886 bundle：27.86 加载，桩 28.82 才装好，connect 直接漏掉）。
+            // 类还没进内存时 install 返回 0，下面 defer 里的同一句会自动重试（见 BleConnectStub）。
+            BleConnectStub.install(lpparam);
             // 门锁这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
             // 模拟 mac 一律回「已连接」，否则点「添加用户」弹「蓝牙未连接」（见 BleConnectStub）
-            defer(() -> BleConnectStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
+            defer(() -> BleConnectStub.install(lpparam));   // v425：早装失败时的重试
             // 门锁这类直连 BLE 的插件页：补「虚拟外设」应答层 —— 连上后广播服务/特征值发现，
             // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
             // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）
