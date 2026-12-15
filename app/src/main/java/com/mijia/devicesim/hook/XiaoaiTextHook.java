@@ -127,15 +127,7 @@ public final class XiaoaiTextHook {
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            // 改写引发的重入 + 我们自己的反馈文本，直接忽略，
-                            // 否则反馈文本里含口令会二次命中、重复下发。
-                            if (sRewriting) return;
-                            Object arg = param.args[0];
-                            if (arg == null) return;
-                            String text = arg.toString();
-                            if (text != null && text.trim().startsWith("✓")) return;
-                            onText(text);
-                            maybeRewriteReject(param, text);
+                            handleText(param);
                         }
                     });
             Log.v(TAG + " TextView.setText 已挂载");
@@ -149,18 +141,25 @@ public final class XiaoaiTextHook {
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (sRewriting) return;
-                            Object arg = param.args[0];
-                            if (arg == null) return;
-                            String text = arg.toString();
-                            if (text != null && text.trim().startsWith("✓")) return;
-                            onText(text);
-                            maybeRewriteReject(param, text);
+                            handleText(param);
                         }
                     });
         } catch (Throwable t) {
             Log.v(TAG + " TextView.append 挂载跳过: " + t);
         }
+    }
+
+    /** setText / append 共用的文本捕获：防重入、忽略空值与 ✓ 反馈，再交给口令匹配。*/
+    private static void handleText(XC_MethodHook.MethodHookParam param) {
+        // 改写引发的重入 + 我们自己的反馈文本，直接忽略，
+        // 否则反馈文本里含口令会二次命中、重复下发。
+        if (sRewriting) return;
+        Object arg = param.args[0];
+        if (arg == null) return;
+        String text = arg.toString();
+        if (text != null && text.trim().startsWith("✓")) return;
+        onText(text);
+        maybeRewriteReject(param, text);
     }
 
     /**

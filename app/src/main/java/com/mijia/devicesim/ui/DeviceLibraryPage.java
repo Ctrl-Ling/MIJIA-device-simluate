@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 
 import android.annotation.SuppressLint;
@@ -42,6 +43,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.CatalogUpdater;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
@@ -54,9 +56,7 @@ import com.mijia.devicesim.databinding.ItemModelBinding;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -120,8 +120,6 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
 
     /** 品牌名按中文拼音比：排序和 chip 顺序都用它。*/
     private final java.text.Collator coll = java.text.Collator.getInstance(Locale.CHINA);
-    /** 型号行上的认证时间格式：精确到分（目录里 verified_time 带时分）。*/
-    private final SimpleDateFormat listStamp = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     DeviceLibraryPage(Activity host, boolean pickMode,
                       ActivityResultLauncher<String> importFile,
@@ -264,6 +262,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         setMenuEnabled(menu, R.id.action_sync_mijia, !syncing);
         setMenuEnabled(menu, R.id.action_restore_builtin, !syncing);
         setMenuEnabled(menu, R.id.action_update_catalog, !syncing);
+        setMenuEnabled(menu, R.id.action_fill_used_specs, !syncing);
         MenuItem onStart = menu.findItem(R.id.action_check_on_start);
         if (onStart != null) onStart.setChecked(CatalogUpdater.checkOnStart(this));
         return true;
@@ -297,6 +296,10 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         }
         if (id == R.id.action_restore_builtin) {
             restoreCatalog();
+            return true;
+        }
+        if (id == R.id.action_fill_used_specs) {
+            fillUsedSpecs();
             return true;
         }
         if (id == R.id.action_import_spec_file) {
@@ -695,7 +698,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             b.libraryHint.setText(getString(R.string.msg_catalog_filter, scope, shown.size()));
             return;
         }
-        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(catalog.stamp() * 1000L));
+        String date = TimeFmt.date(catalog.stamp() * 1000L);
         b.libraryHint.setText(getString(R.string.msg_catalog_ready, catalog.size(), date,
                 CatalogUpdater.lastOrigin(this)));
     }
@@ -985,6 +988,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     }
 
     /** 右侧导览条：只列当前结果里出现过的首字母；点或上下滑都能跳过去。*/
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private void rebuildCheckIndex(LinearLayout bar, final ListView list, final CheckAdapter adapter) {
         bar.removeAllViews();
         final List<Character> letters = new ArrayList<>(adapter.sections.keySet());
@@ -1014,6 +1018,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (idx >= letters.size()) idx = letters.size() - 1;
             Integer pos = adapter.sections.get(letters.get(idx));
             if (pos != null) list.setSelection(pos);
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) v.performClick();
             return true;
         });
     }
@@ -1142,6 +1147,61 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         });
     }
 
+    /**
+     * v557：把「当前设备配置里用到、但本地没有 spec」的型号一次性补齐。
+     *
+     * <p>不是把整个型号库漫无目的地刷一遍：只补真的在用的型号。每个型号仍然走官方站
+     * 的真实校验，取不到就记失败，不拿别的型号顶替。</p>
+     */
+    private void fillUsedSpecs() {
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg == null || cfg.devices == null || cfg.devices.isEmpty()) {
+            Toasts.show(this, "还没有添加设备，先加一台再补 spec");
+            return;
+        }
+        final List<String> todo = new ArrayList<>();
+        for (SimDevice d : cfg.devices) {
+            if (d == null) continue;
+            String m = d.model == null ? "" : d.model.trim();
+            if (m.isEmpty() || todo.contains(m)) continue;
+            if (!SpecRepository.hasLocal(this, m)) todo.add(m);
+        }
+        if (todo.isEmpty()) {
+            Toasts.show(this, getString(R.string.msg_fill_specs_none));
+            return;
+        }
+        Ui.confirm(host, "补全已用型号 spec",
+                "共 " + todo.size() + " 个型号本地没有 spec。会按顺序逐个查 miot-spec.org，"
+                        + "每个型号都要下载一次官方清单，可能比较慢；中途可返回，已补的会保留。",
+                "开始补全", () -> runFillSpecs(todo));
+    }
+
+    private void runFillSpecs(final List<String> models) {
+        final int[] idx = {0};
+        final int[] ok = {0};
+        final int[] fail = {0};
+        final Runnable[] next = new Runnable[1];
+        next[0] = () -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (idx[0] >= models.size()) {
+                setOnlineResult("补 spec 完成：" + ok[0] + " 个成功，"
+                        + fail[0] + " 个失败（本地已有的不会重复下载）");
+                refresh();
+                Toasts.show(this, "补 spec 完成：成功 " + ok[0] + "，失败 " + fail[0]);
+                return;
+            }
+            String m = models.get(idx[0]);
+            setOnlineResult("补 spec " + (idx[0] + 1) + "/" + models.size() + "：" + m + " …");
+            SpecFetcher.fetchForModel(this, m, (success, name, payload) -> {
+                if (success) ok[0]++;
+                else fail[0]++;
+                idx[0]++;
+                next[0].run();
+            });
+        };
+        next[0].run();
+    }
+
     private void fetchOneSpec(String model) {
         setOnlineResult("取 " + model + " 的 spec 中…");
         SpecFetcher.importByModel(this, model, (ok, name, payload) -> {
@@ -1246,7 +1306,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         String model = item.model;
         String title = item.name.isEmpty() ? model : item.name + "\n" + model;
         String released = item.releasedAt > 0
-                ? "\n认证时间" + listStamp.format(new Date(item.releasedAt * 1000L)) : "";
+                ? "\n认证时间" + TimeFmt.dateTime(item.releasedAt * 1000L) : "";
         String[] items = {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_create_with_model),
@@ -1254,18 +1314,15 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 "匹配更多该型号版本",
                 getString(R.string.action_delete_spec),
         };
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(SpecRepository.describe(this, model) + "\nurn=" + SpecRepository.urnFor(this, model)
-                        + released)
-                .setItems(items, (d, which) -> {
+        Ui.list(this, title,
+                SpecRepository.describe(this, model) + "\nurn=" + SpecRepository.urnFor(this, model) + released,
+                items, (d, which) -> {
                     if (which == 0) openDetail(item);
                     else if (which == 1) createDeviceWith(model);
                     else if (which == 2) fetchOneSpec(model);
                     else if (which == 3) listOnlineCandidates(model);
                     else if (which == 4) deleteImportedSpec(model);
-                })
-                .show();
+                });
     }
 
     /**
@@ -1277,13 +1334,10 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 getString(R.string.title_device_detail),
                 getString(R.string.action_delete_spec),
         };
-        new AlertDialog.Builder(this)
-                .setTitle(item.name.isEmpty() ? item.model : item.name)
-                .setItems(items, (d, which) -> {
-                    if (which == 0) openDetail(item);
-                    else deleteImportedSpec(item.model);
-                })
-                .show();
+        Ui.list(this, item.name.isEmpty() ? item.model : item.name, items, (d, which) -> {
+            if (which == 0) openDetail(item);
+            else deleteImportedSpec(item.model);
+        });
     }
 
     private void openDetail(DeviceCatalog.Item item) {
@@ -1397,7 +1451,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (!it.brand.isEmpty()) desc.append(it.brand).append(" · ");
             desc.append(it.model);
             if (it.releasedAt > 0) {
-                desc.append('\n').append("认证时间").append(listStamp.format(new Date(it.releasedAt * 1000L)));
+                desc.append('\n').append("认证时间").append(TimeFmt.dateTime(it.releasedAt * 1000L));
             }
             i.modelDesc.setText(desc.toString());
             ModelIconLoader.load(i.modelIcon, it.icon);

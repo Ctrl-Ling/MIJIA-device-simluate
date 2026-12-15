@@ -222,19 +222,6 @@ public class SimDevice {
         return d;
     }
 
-    /** 复制一份并换 did，用于界面「复制设备」。*/
-    public SimDevice copyAsNew(List<SimDevice> existing) {
-        SimDevice c = fromJson(toJsonSafe());
-        java.util.Set<String> taken = new java.util.HashSet<>();
-        if (existing != null) for (SimDevice e : existing) taken.add(e.did);
-        c.did = newDid(taken);
-        c.token = newToken();
-        c.name = name + " 副本";
-        c.sort = sort + 1;
-        c.addedAt = System.currentTimeMillis();
-        return c;
-    }
-
     public JSONObject toJsonSafe() {
         try {
             return toJson();

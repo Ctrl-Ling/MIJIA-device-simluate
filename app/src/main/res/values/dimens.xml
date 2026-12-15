@@ -4,6 +4,12 @@
          只在新改的布局与本次批量对齐处使用，避免无意义的巨量 diff。 -->
     <dimen name="text_tab">11sp</dimen>
 
+    <!-- v555：控件高度三档。顶栏与主按钮统一 44，普通列表行 50，
+         48 只留给行内的图标/触控块，不再让同一叠按钮出现 42/44 混用。 -->
+    <dimen name="topbar_h">44dp</dimen>
+    <dimen name="control_h">44dp</dimen>
+    <dimen name="list_row_h">50dp</dimen>
+
     <!-- v505：布局里按值批量对齐用的数字刻度（值等价替换，观感不变） -->
     <dimen name="space_2">2dp</dimen>
     <dimen name="space_4">4dp</dimen>

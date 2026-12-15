@@ -205,8 +205,7 @@ public final class CatalogUpdater {
             if (ts <= 0) {
                 return new Result(false, "能下到文件，但解不出数据时间戳，不像型号库", 0, 0, null);
             }
-            String when = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
-                    .format(new java.util.Date(ts * 1000L));
+            String when = TimeFmt.dateTime(ts * 1000L);
             return new Result(true, "地址可用，远端型号库更新于 " + when, 0, ts, null);
         } catch (Throwable t) {
             String m = t.getMessage();

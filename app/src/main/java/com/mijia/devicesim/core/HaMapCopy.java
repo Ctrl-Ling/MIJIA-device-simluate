@@ -36,7 +36,7 @@ public final class HaMapCopy {
 
     /** 按钮文案：告诉用户这次能覆盖几台，0 台时按钮本身会隐藏。*/
     public static String buttonLabel(int targets) {
-        return "应用到同型号的其它 " + targets + " 台";
+        return "再次应用映射到同型号的 " + targets + " 台";
     }
 
     /** 覆盖前的确认摘要：几条映射、几台设备。*/

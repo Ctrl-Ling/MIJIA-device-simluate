@@ -74,7 +74,6 @@
         android:textStyle="bold" />
 
     <TextView
-        android:id="@+id/live_state_hint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="@string/hint_tap_prop"

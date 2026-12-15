@@ -15,7 +15,6 @@
     <color name="type_zigbee">#FF7B3FC1</color>
     <color name="type_gateway">#FFCB6A12</color>
     <color name="offline">#FF9E9E9E</color>
-    <color name="call_set">#FFC62828</color>
 
     <!-- 界面用：状态横幅底色、拖拽把手颜色 -->
     <color name="drag_handle">#88000000</color>

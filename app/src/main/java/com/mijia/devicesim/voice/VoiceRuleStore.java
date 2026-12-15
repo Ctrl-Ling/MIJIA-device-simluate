@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -297,6 +298,58 @@ public final class VoiceRuleStore {
     }
 
     /**
+     * v555：清理失效口令。
+     *
+     * <p>规则分两种坏法：本地转发指向已删除设备，但 HA 目标还在 —— 只摘掉 localForward，
+     * 保留 HA 指令；既没有 HA 目标、又没有本地转发 —— 整条删掉。
+     *
+     * @param dryRun true 只统计不落盘
+     * @return 修掉的条数（摘转发和删整条都算一条）
+     */
+    public static int cleanDead(Context ctx, Set<String> liveDids, boolean dryRun) {
+        if (ctx == null || liveDids == null) return 0;
+        String raw = currentRaw(ctx);
+        if (raw == null || raw.trim().isEmpty()) return 0;
+        try {
+            JSONObject root = new JSONObject(raw);
+            JSONArray rules = root.optJSONArray("rules");
+            if (rules == null) return 0;
+            JSONArray kept = new JSONArray();
+            int fixed = 0;
+            for (int i = 0; i < rules.length(); i++) {
+                JSONObject r = rules.optJSONObject(i);
+                if (r == null) continue;
+                String service = r.optString("service", "").trim();
+                String entity = r.optString("entityId", "").trim();
+                boolean hasHa = !service.isEmpty() && !entity.isEmpty();
+                JSONObject lf = r.optJSONObject("localForward");
+                String lfDid = lf == null ? "" : lf.optString("did", "").trim();
+                boolean lfDead = !lfDid.isEmpty() && !liveDids.contains(lfDid);
+                boolean noTarget = !hasHa && lfDid.isEmpty();
+                if (noTarget) {
+                    fixed++;
+                    continue;
+                }
+                if (lfDead) {
+                    fixed++;
+                    if (!hasHa) continue;
+                    r.remove("localForward");
+                }
+                kept.put(r);
+            }
+            if (fixed == 0 || dryRun) return fixed;
+            root.put("rules", kept);
+            if (write(ctx, root.toString())) {
+                notifyChanged(ctx);
+                return fixed;
+            }
+        } catch (Throwable t) {
+            Log.w("清理失效语音口令失败: " + t);
+        }
+        return 0;
+    }
+
+    /**
      * 删除一台假设备时，顺手清掉 voice.json 里跟它绑定的内容：
      * ① 指向该 did 的本地米家转发口令（localForward.did）；
      * ② 以该设备名为键的别名组。
@@ -435,6 +488,19 @@ public final class VoiceRuleStore {
         if (p != null && !p.isEmpty()) return p;
         String m = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
         return (m == null || m.isEmpty()) ? null : m;
+    }
+
+    /** v549：给「删除设备」撤销用的原始快照（按 read 的优先级取当前生效那份）。*/
+    public static String rawSnapshot(Context ctx) {
+        return currentRaw(ctx);
+    }
+
+    /** v549：把快照原样写回（含口令、别名、默认指令），并通知小爱侧重读。*/
+    public static boolean restoreRaw(Context ctx, String json) {
+        if (json == null || json.isEmpty()) return false;
+        boolean ok = writeRaw(ctx, json);
+        if (ok) notifyChanged(ctx);
+        return ok;
     }
 
     /** 真正落盘：Provider + root 文件 + 本进程镜像三处同步，和 write() 原来那套一致。*/

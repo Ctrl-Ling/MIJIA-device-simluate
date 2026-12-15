@@ -15,7 +15,6 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -52,7 +51,7 @@ import java.util.Locale;
  * 这里按 spec 列出可选项，生成的东西拿起来就能跑。发送按钮走的是和脚本同一条 Provider 通道，
  * 顺手用 op=wait 把回执捞回来，方便当场确认。
  */
-public class ShellCommandActivity extends AppCompatActivity {
+public class ShellCommandActivity extends SimActivity {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final String URI_BASE = "content://" + Consts.PROVIDER_AUTHORITY;

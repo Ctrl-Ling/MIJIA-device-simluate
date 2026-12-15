@@ -6,6 +6,7 @@
 package com.mijia.devicesim.ui;
 
 import com.mijia.devicesim.core.Toasts;
+import com.mijia.devicesim.logic.Values;
 
 import android.os.Bundle;
 import android.text.InputType;
@@ -15,7 +16,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.mijia.devicesim.R;
@@ -45,7 +45,7 @@ import java.util.Map;
  * <p>数据全部来自 Hook 侧写进 Provider 的 report.json / calllog.json，界面只做展示；
  * 这里的刷新全部由按钮驱动，不做定时轮询 —— 页面上留一份快照，比后台一直转圈更省电量也更可信。
  */
-public class DebugActivity extends AppCompatActivity {
+public class DebugActivity extends SimActivity {
 
     private ActivityDebugBinding b;
     private SimConfig cfg;
@@ -224,7 +224,7 @@ public class DebugActivity extends AppCompatActivity {
                 .setView(box)
                 .setPositiveButton(R.string.action_save, (dialog, w) -> {
                     Object value = picked[0];
-                    if (freeInput != null) value = parseLoose(freeInput.getText().toString().trim());
+                    if (freeInput != null) value = Values.parseLoose(freeInput.getText().toString().trim());
                     boolean ok = StateBridge.writeProp(this, d.did, key, value);
                     Toasts.show(this, ok ? "已写入：" + value : getString(R.string.msg_save_failed));
                     refresh();
@@ -235,19 +235,6 @@ public class DebugActivity extends AppCompatActivity {
                     refresh();
                 })
                 .show();
-    }
-
-    /** 无 spec 的属性：能认成数字就当数字，否则当字符串。*/
-    private static Object parseLoose(String text) {
-        if (text.isEmpty()) return "";
-        if (text.equalsIgnoreCase("true")) return Boolean.TRUE;
-        if (text.equalsIgnoreCase("false")) return Boolean.FALSE;
-        try {
-            if (text.contains(".")) return Double.parseDouble(text);
-            return Long.parseLong(text);
-        } catch (NumberFormatException e) {
-            return text;
-        }
     }
 
     /* ---------- 调用流水 ---------- */

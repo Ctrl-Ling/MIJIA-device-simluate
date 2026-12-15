@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.logic.ImportKind;
 
@@ -39,6 +40,7 @@ import com.mijia.devicesim.voice.AliasUtil;
 import com.mijia.devicesim.voice.DeviceOrder;
 import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceCsv;
+import com.mijia.devicesim.voice.VoiceHealth;
 import com.mijia.devicesim.voice.VoiceMatcher;
 import com.mijia.devicesim.voice.VoiceRuleEdit;
 import com.mijia.devicesim.voice.VoiceRuleGrouping;
@@ -47,14 +49,11 @@ import com.mijia.devicesim.voice.VoiceRuleStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -111,7 +110,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private String mFilter = "";
     private final List<View> mFilterViews = new ArrayList<View>();
     private final List<String> mFilterTexts = new ArrayList<String>();
-    private TextView mFilterCount;
+    private Ui.SearchRow mSearch;
     private boolean mAliasEditing = false;
     private boolean mDefaultsEditing = false;
     private final Handler mUi = new Handler(Looper.getMainLooper());
@@ -153,9 +152,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         mScroll = sv;
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(14);
+        int pad = Ui.dp(host, 14);
         // 底部多留一截：最后几张卡能滚到浮条上方，不被浮条压住
-        mList.setPadding(pad, pad, pad, dp(88));
+        mList.setPadding(pad, pad, pad, Ui.dp(host, 88));
         mList.setLayoutParams(new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sv.addView(mList);
@@ -187,10 +186,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 + "按设备自动生成开 / 关、亮度、挡位、温度这类口令，小爱听到表里的说法就直接控制对应假设备。"
                 + "生成后可分组核对、改别名和默认指令；表能导出备份、导入或回退到上一版，"
                 + "下面「诊断」区用来看最近一次喊话为什么没命中。", 13, false, C_SUB);
-        intro.setLineSpacing(dp(3), 1f);
+        intro.setLineSpacing(Ui.dp(host, 3), 1f);
         LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        introLp.bottomMargin = dp(10);
+        introLp.bottomMargin = Ui.dp(host, 10);
         intro.setLayoutParams(introLp);
         mList.addView(intro);
 
@@ -221,7 +220,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         bar.addView(btnGen, weight(1f));
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        barLp.bottomMargin = dp(10);
+        barLp.bottomMargin = Ui.dp(host, 10);
         bar.setLayoutParams(barLp);
         mList.addView(bar);
 
@@ -243,7 +242,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         ioBar.addView(btnRollback, weight(1f));
         LinearLayout.LayoutParams ioLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ioLp.bottomMargin = dp(10);
+        ioLp.bottomMargin = Ui.dp(host, 10);
         ioBar.setLayoutParams(ioLp);
         mList.addView(ioBar);
     }
@@ -279,6 +278,36 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 : cfg.aliases.size() + " 组设备"));
         statusBody.addView(kv("默认指令", cfg.defaults.isEmpty() ? "无"
                 : cfg.defaults.size() + " 条"));
+        // v557：别只报条数，直接说「够不够用 / 是不是过期」；有缺口给一键补齐
+        SimConfig devCfg = ConfigRepository.current();
+        long cfgAt = devCfg == null ? 0L : devCfg.updatedAt;
+        VoiceHealth.Report health = VoiceHealth.check(
+                devCfg == null ? null : devCfg.devices,
+                VoiceRuleStore.rawSnapshot(this), cfgAt);
+        statusBody.addView(kv("覆盖设备", health.deviceTotal == 0 ? "没有启用设备"
+                : health.covered + "/" + health.deviceTotal
+                + (health.missing > 0 ? "（缺 " + health.missing + " 台）" : "")));
+        statusBody.addView(kv("表新鲜度", health.verdict()));
+        if (health.missing > 0 && !health.missingNames.isEmpty()) {
+            String names = TextUtils.join("、", health.missingNames);
+            statusBody.addView(kv("缺口令设备", names, 12));
+        }
+        if (health.hasIssue() && !health.emptyTable) {
+            Button fix = button("一键补齐缺失口令");
+            fix.setOnClickListener(v -> Ui.confirm(host, "补齐缺失口令",
+                    "保留现有口令，只给没有口令的启用设备追加；生成前自动备份。",
+                    "开始补齐", () -> regenerate(true)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40));
+            lp.topMargin = Ui.dp(host, 8);
+            statusBody.addView(fix, lp);
+            // 有缺口就默认展开，别把「该补了」藏在折叠卡里
+            if (!mStatusExpanded) {
+                mStatusExpanded = true;
+                statusBody.setVisibility(View.VISIBLE);
+                caret.setText("▴");
+            }
+        }
         statusBody.addView(kv("文件", Consts.ROOT_DIR + "/voice.json", 12));
         card.addView(statusBody);
         mList.addView(card);
@@ -298,7 +327,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         });
         diag.addView(diagToggle);
         mDiagText = text("", 14, false, C_TEXT);
-        mDiagText.setLineSpacing(dp(2), 1.15f);
+        mDiagText.setLineSpacing(Ui.dp(host, 2), 1.15f);
         diag.addView(mDiagText);
         mList.addView(diag);
         fillDiagnosis(mDiagText);
@@ -334,32 +363,20 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 + "合并为 " + (groups.size() + others.size()) + " 张卡）"));
         TextView cmpHint = text("按设备表顺序。改说法用上面的「默认指令」或「设备别名」；模糊匹配兜同音错字和倒装。",
                 12, false, C_SUB);
-        cmpHint.setPadding(0, 0, 0, dp(8));
+        cmpHint.setPadding(0, 0, 0, Ui.dp(host, 8));
         mList.addView(cmpHint);
 
         // v428：口令上百条时翻找很累。搜索只切卡片可见性，不重建列表，
         // 所以输入时不会丢焦点，也不会把整页重画一遍。
-        LinearLayout searchBar = new LinearLayout(this);
-        searchBar.setOrientation(LinearLayout.HORIZONTAL);
-        searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        EditText search = new UiInput(this);
-        search.setSingleLine(true);
-        Ui.textSize(search, 13f);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_SUB);
-        search.setHint("搜口令 / 房间 / 设备名");
-        search.setBackgroundResource(R.drawable.bg_glass_pill);
-        search.setPadding(dp(12), dp(6), dp(12), dp(6));
-        search.setText(mFilter);
-        mFilterCount = text("", 12, false, C_SUB);
-        searchBar.addView(search, weight(1f));
-        searchBar.addView(mFilterCount);
+        // v549：搜索框统一走 Ui.searchRow（与首页、HA 总览同一套外壳 / 字号 / 清除）
+        mSearch = Ui.searchRow(this, "搜口令 / 房间 / 设备名");
+        mSearch.box.setText(mFilter);
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchLp.bottomMargin = dp(8);
-        searchBar.setLayoutParams(searchLp);
-        mList.addView(searchBar);
-        search.addTextChangedListener(new android.text.TextWatcher() {
+        searchLp.bottomMargin = Ui.dp(host, 8);
+        mSearch.row.setLayoutParams(searchLp);
+        mList.addView(mSearch.row);
+        mSearch.box.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
             }
@@ -429,8 +446,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             mFilterViews.get(i).setVisibility(hit ? View.VISIBLE : View.GONE);
             if (hit) shown++;
         }
-        if (mFilterCount != null) {
-            mFilterCount.setText(q.isEmpty() ? "" : shown + " / " + mFilterViews.size());
+        if (mSearch != null) {
+            mSearch.count.setText(q.isEmpty() ? "" : shown + " / " + mFilterViews.size());
+            mSearch.count.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -507,7 +525,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         c.addView(head);
 
         TextView hint = text("只改「喊什么」，服务、实体、参数原样保留；改动可在「回退到备份」撤销。", 12, false, C_SUB);
-        hint.setPadding(0, dp(6), 0, dp(4));
+        hint.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4));
         c.addView(hint);
 
         final LinearLayout body = new LinearLayout(this);
@@ -536,23 +554,17 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     /** 展开后的内容：搜索框 + 行列表 + 计数。行按需重建，收起时全部丢弃。*/
     private void fillMaintRows(final LinearLayout body, final VoiceRuleStore.Config cfg) {
         body.removeAllViews();
-        final EditText search = new UiInput(this);
-        search.setSingleLine(true);
-        Ui.textSize(search, 13f);
-        search.setTextColor(C_TEXT);
-        search.setHintTextColor(C_SUB);
-        search.setHint("搜口令 / 实体，例如「空调」或 climate.");
-        search.setBackgroundResource(R.drawable.bg_glass_pill);
-        search.setPadding(dp(12), dp(6), dp(12), dp(6));
-        body.addView(search);
+        Ui.SearchRow search = Ui.searchRow(this, "搜口令 / 实体，例如「空调」或 climate.");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        body.addView(search.row, slp);
         final LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
         body.addView(rows);
-        final TextView count = text("", 12, false, C_SUB);
-        count.setPadding(0, dp(4), 0, 0);
-        body.addView(count);
+        final TextView count = search.count;
+        count.setVisibility(View.VISIBLE);
         rebuildMaintRows(rows, count, cfg, "");
-        search.addTextChangedListener(new android.text.TextWatcher() {
+        search.box.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {
             }
@@ -599,7 +611,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private LinearLayout maintRow(final VoiceRuleStore.Rule r) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
+        row.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 6));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -611,7 +623,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         del.setTextColor(Ui.warn(this));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.leftMargin = dp(4);
+        blp.leftMargin = Ui.dp(host, 4);
         edit.setLayoutParams(blp);
         del.setLayoutParams(blp);
         top.addView(ph);
@@ -621,7 +633,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
 
         TextView meta = text((r.service == null ? "" : r.service) + " → "
                 + (r.entityId == null ? "" : r.entityId), 11, false, C_SUB);
-        meta.setPadding(0, dp(2), 0, 0);
+        meta.setPadding(0, Ui.dp(host, 2), 0, 0);
         row.addView(meta);
 
         edit.setOnClickListener(v -> askRename(r));
@@ -637,17 +649,17 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         input.setTextColor(C_TEXT);
         input.setHintTextColor(C_SUB);
         input.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10));
         input.setText(r.phrase == null ? "" : r.phrase);
         if (input.getText() != null) input.setSelection(input.getText().length());
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(6), dp(20), 0);
+        box.setPadding(Ui.dp(host, 20), Ui.dp(host, 6), Ui.dp(host, 20), 0);
         box.addView(input);
         TextView tip = text("最长 " + VoiceRuleEdit.MAX_PHRASE_LEN
                 + " 字。服务、实体、参数都不变。", 12, false, C_SUB);
-        tip.setPadding(0, dp(6), 0, 0);
+        tip.setPadding(0, Ui.dp(host, 6), 0, 0);
         box.addView(tip);
 
         new androidx.appcompat.app.AlertDialog.Builder(this)
@@ -785,7 +797,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         LinearLayout c = card();
         c.addView(text("试一句（本地自测，不会下发）", 15, true, C_TEXT));
         TextView hint = text("本地试匹配，不会真的下发。", 12, false, C_SUB);
-        hint.setPadding(0, dp(6), 0, dp(4));
+        hint.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4));
         c.addView(hint);
 
         final EditText input = new UiInput(this);
@@ -794,32 +806,32 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         input.setHintTextColor(C_SUB);
         input.setHint("例如：打开除醛仪 / 除醛仪打开 / 主卧空调26度");
         input.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10));
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         // v336：输入框、测试按钮统一内缩 2dp，避免药丸描边贴着卡片内边距看着不齐。
-        inputLp.leftMargin = dp(2);
-        inputLp.rightMargin = dp(2);
+        inputLp.leftMargin = Ui.dp(host, 2);
+        inputLp.rightMargin = Ui.dp(host, 2);
         input.setLayoutParams(inputLp);
         c.addView(input);
 
         Button go = button("测试匹配");
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        goLp.leftMargin = dp(2);
-        goLp.rightMargin = dp(2);
-        goLp.topMargin = dp(10);
+        goLp.leftMargin = Ui.dp(host, 2);
+        goLp.rightMargin = Ui.dp(host, 2);
+        goLp.topMargin = Ui.dp(host, 10);
         // v337：卡片上下内边距都由 card() 统一给 14dp，不再额外垫底部高度。
         go.setLayoutParams(goLp);
         c.addView(go);
 
         final TextView result = text("", 13, false, C_TEXT);
-        result.setLineSpacing(dp(2), 1.15f);
+        result.setLineSpacing(Ui.dp(host, 2), 1.15f);
         // 未测试时结果区隐藏，卡片下边距与顶部标题一样是 14dp；出结果后再显示。
         result.setVisibility(View.GONE);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = dp(6);
+        rp.topMargin = Ui.dp(host, 6);
         result.setLayoutParams(rp);
         c.addView(result);
 
@@ -877,7 +889,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         try {
             String raw = ConfigChannel.readCallLog(this);
             JSONArray arr = new JSONArray(TextUtils.isEmpty(raw) ? "[]" : raw);
-            SimpleDateFormat fmt = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
+
             int shown = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
@@ -893,7 +905,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                         int cut = hp.indexOf("（");
                         if (cut > 0) hp = hp.substring(0, cut);
                         lastHit = hp;
-                        lastHitAt = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
+                        lastHitAt = TimeFmt.clock(o.optLong("ts", System.currentTimeMillis()));
                     }
                 }
                 if ("VOICE".equals(op)) {
@@ -905,7 +917,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 }
                 if (shown >= 5) continue; // v331：明细最多列最近 5 条，多了看不过来
                 shown++;
-                String t = fmt.format(new Date(o.optLong("ts", System.currentTimeMillis())));
+                String t = TimeFmt.clock(o.optLong("ts", System.currentTimeMillis()));
                 String in = o.optString("in", "");
                 String out = o.optString("out", "");
                 // 失败 / 异常 / 冲突 / 没命中，统一加 ⚠，折叠时也能靠结论区看到状态
@@ -1041,8 +1053,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         TextView tv = new TextView(this);
         tv.setText(s);
         Ui.textSize(tv, 13f);
-        tv.setLineSpacing(dp(2), 1.15f);
-        tv.setPadding(0, dp(3), 0, dp(3));
+        tv.setLineSpacing(Ui.dp(host, 2), 1.15f);
+        tv.setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 3));
         return tv;
     }
 
@@ -1052,7 +1064,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         c.addView(text("默认指令（喊 A 执行 B）", 15, true, C_TEXT));
         TextView hint = text("喊 A 执行 B，类似语音训练；可逐台在「编辑设备」维护。每行：喊的口令=执行的口令",
                 12, false, C_SUB);
-        hint.setPadding(0, dp(6), 0, dp(4));
+        hint.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4));
         c.addView(hint);
 
         // v332：按设备表顺序显示（跟别名总表同一个口径），认不出设备的排末尾。
@@ -1080,10 +1092,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         input.setHorizontallyScrolling(false);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(6);
+        ilp.topMargin = Ui.dp(host, 6);
         input.setLayoutParams(ilp);
         input.setVisibility(mDefaultsEditing ? View.VISIBLE : View.GONE);
         c.addView(input);
@@ -1100,7 +1112,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
+        lp.topMargin = Ui.dp(host, 10);
         go.setLayoutParams(lp);
         c.addView(go);
         return c;
@@ -1145,7 +1157,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         c.addView(text("设备别名（喊别名也能命中）", 15, true, C_TEXT));
         TextView hint = text("两台以上才建议在这里批量改；单台改别名去「编辑设备」。"
                 + "两处写的是同一份 voice.json，改完从别的页面回来就会刷新。", 12, false, C_SUB);
-        hint.setPadding(0, dp(6), 0, dp(4));
+        hint.setPadding(0, Ui.dp(host, 6), 0, Ui.dp(host, 4));
         c.addView(hint);
 
         // 总表顺序 = 当前设备表顺序（首页排序会落库到 cfg.devices，这里直接用它的列表顺序），
@@ -1178,10 +1190,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         input.setGravity(Gravity.TOP | Gravity.START);
         // 全圆角药丸输入框：跟编辑页每一格用同一张底（bg_glass_pill_input），不再是一块方角白框
         input.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setPadding(Ui.dp(host, 14), Ui.dp(host, 10), Ui.dp(host, 14), Ui.dp(host, 10));
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        inputLp.topMargin = dp(6);
+        inputLp.topMargin = Ui.dp(host, 6);
         input.setLayoutParams(inputLp);
         input.setVisibility(mAliasEditing ? View.VISIBLE : View.GONE);
         c.addView(input);
@@ -1201,7 +1213,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         // （weight 参数是给横向按钮栏的，垂直布局里会把按钮压成 0 高度导致看不见）
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        editLp.topMargin = dp(12); // 跟输入框拉开，参考卡片内各字段之间的间隔
+        editLp.topMargin = Ui.dp(host, 12); // 跟输入框拉开，参考卡片内各字段之间的间隔
         edit.setLayoutParams(editLp);
         c.addView(edit);
         return c;
@@ -1272,8 +1284,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         TextView tv = new TextView(this);
         tv.setText(s);
         Ui.textSize(tv, 13f);
-        tv.setLineSpacing(dp(2), 1.15f);
-        tv.setPadding(0, dp(3), 0, dp(3));
+        tv.setLineSpacing(Ui.dp(host, 2), 1.15f);
+        tv.setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 3));
         return tv;
     }
 
@@ -1393,7 +1405,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType(mime);
         i.putExtra(Intent.EXTRA_TITLE, "mijia-voice-rules-"
-                + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ext);
+                + TimeFmt.stamp(System.currentTimeMillis()) + ext);
         try {
             startActivityForResult(i, reqCode);
             return true;
@@ -1856,47 +1868,35 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     /** 生成按钮现在承载两种模式：整表重生成 / 只补缺失。*/
     private void pickGenerateMode() {
         int cur = VoiceRuleStore.read(this).rules.size();
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("生成语音指令表（当前 " + cur + " 条）")
-                // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
-                .setItems(new String[]{
-                        "只补齐缺失口令（保留现有，只追加新设备的）",
-                        "重新生成（整表覆盖，生成前自动备份）"
-                }, (d, w) -> regenerate(w == 0))
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
+        Ui.list(this, "生成语音指令表（当前 " + cur + " 条）", new String[]{
+                "只补齐缺失口令（保留现有，只追加新设备的）",
+                "重新生成（整表覆盖，生成前自动备份）"
+        }, (d, w) -> regenerate(w == 0));
     }
 
     private void pickExportFormat() {
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("导出")
-                .setItems(new String[]{
-                        "指令表（voice.json，可再导入回来）",
-                        "可读表（CSV，Excel 直接打开）",
-                        "全部（两个都导：先存指令表，接着存可读表）"
-                }, (d, w) -> {
-                    if (w == 0) startExportVoice();
-                    else if (w == 1) startExportCsv();
-                    else startExportBoth();
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "导出", new String[]{
+                "指令表（voice.json，可再导入回来）",
+                "可读表（CSV，Excel 直接打开）",
+                "全部（两个都导：先存指令表，接着存可读表）"
+        }, (d, w) -> {
+            if (w == 0) startExportVoice();
+            else if (w == 1) startExportCsv();
+            else startExportBoth();
+        });
     }
 
     private void pickImportFormat() {
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("导入")
-                .setItems(new String[]{
-                        "指令表（voice.json / JSON）",
-                        "可读表（CSV）",
-                        "全部（一次选多个文件，按顺序逐个导入）"
-                }, (d, w) -> {
-                    if (w == 0) startImportVoice();
-                    else if (w == 1) startImportCsv();
-                    else startImportAll();
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+        Ui.list(this, "导入", new String[]{
+                "指令表（voice.json / JSON）",
+                "可读表（CSV）",
+                "全部（一次选多个文件，按顺序逐个导入）"
+        }, (d, w) -> {
+            if (w == 0) startImportVoice();
+            else if (w == 1) startImportCsv();
+            else startImportAll();
+        });
     }
 
     /**
@@ -1928,14 +1928,11 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             Toasts.show(this, "还没有备份：生成或导入时会自动留一份");
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）")
-                .setItems(labels.toArray(new String[0]), (d, w) -> {
+        Ui.list(this, "回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）",
+                labels.toArray(new String[0]), (d, w) -> {
                     if (files.get(w) == null) undoLastChange();
                     else confirmRestoreFile(files.get(w), labels.get(w));
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+                });
     }
 
     /** 撤销上一次整表写入：改一条口令、删一条、切总开关都走这条路。*/
@@ -1962,7 +1959,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     private String fmtTime(long ms) {
-        return new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(ms));
+        return TimeFmt.shortDateTime(ms);
     }
 
     private void confirmRestoreFile(final java.io.File f, final String label) {
@@ -2050,13 +2047,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     extra.append("已自动区分重名口令：\n").append(fixedUp).append("\n\n");
                 }
                 if (extra.length() > 0) {
-                    new androidx.appcompat.app.AlertDialog.Builder(this)
-                            .setTitle(conflicts.length() > 0 ? "生成完成，有口令需要处理" : "生成完成")
-                            .setMessage(msg + "\n\n" + extra
+                    Ui.info(host, conflicts.length() > 0 ? "生成完成，有口令需要处理" : "生成完成",
+                            msg + "\n\n" + extra
                                     + "想改说法：在「已注入设备 → 编辑设备」里加别名，"
-                                    + "或在上面的「默认指令」里做改派；改完用「试一句」复测。")
-                            .setPositiveButton("知道了", null)
-                            .show();
+                                    + "或在上面的「默认指令」里做改派；改完用「试一句」复测。");
                 } else {
                     Toasts.show(this, msg);
                 }
@@ -2080,8 +2074,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         TextView tv = new TextView(this);
         tv.setText(s);
         Ui.textSize(tv, sp);
-        tv.setLineSpacing(dp(2), 1.15f);
-        tv.setPadding(0, dp(3), 0, dp(3));
+        tv.setLineSpacing(Ui.dp(host, 2), 1.15f);
+        tv.setPadding(0, Ui.dp(host, 3), 0, Ui.dp(host, 3));
         return tv;
     }
 
@@ -2128,8 +2122,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         TextView tv = text(title, 15, true, C_SUB);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        lp.bottomMargin = dp(6);
+        lp.topMargin = Ui.dp(host, 8);
+        lp.bottomMargin = Ui.dp(host, 6);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -2147,11 +2141,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private LinearLayout.LayoutParams weight(float w) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
-        lp.rightMargin = dp(6);
+        lp.rightMargin = Ui.dp(host, 6);
         return lp;
     }
 
-    private int dp(int v) {
-        return Ui.dp(host, v);
-    }
 }

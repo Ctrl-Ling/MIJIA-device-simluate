@@ -13,7 +13,6 @@ import android.view.MenuItem;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 
 /**
  * 型号库的薄壳 Activity（v482）。
@@ -24,7 +23,7 @@ import androidx.appcompat.app.AppCompatActivity;
  *
  * <p>菜单、目录同步、导入导出都在页面里，壳只负责转发，避免两套逻辑。
  */
-public class ModelLibraryActivity extends AppCompatActivity implements DeviceLibraryPage.PickCallback {
+public class ModelLibraryActivity extends SimActivity implements DeviceLibraryPage.PickCallback {
 
     static final String EXTRA_PICK_MODE = "pickMode";
     static final String EXTRA_PICKED_MODEL = "model";
@@ -76,6 +75,9 @@ public class ModelLibraryActivity extends AppCompatActivity implements DeviceLib
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            return super.onOptionsItemSelected(item);
+        }
         return page != null && page.onOptionsItemSelected(item);
     }
 }

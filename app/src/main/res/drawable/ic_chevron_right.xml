@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v555：列表行右箭头从字符「›」换成统一矢量，避免字体基线/粗细不一致。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/ink_muted"
+        android:pathData="M8.59,16.59L13.17,12L8.59,7.41L10,6l7,6l-7,6z" />
+</vector>

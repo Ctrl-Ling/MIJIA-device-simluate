@@ -10,7 +10,7 @@
     <!-- 主体：底部透一点、顶部更白，像一块立起来的磨砂玻璃 -->
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="31dp" />
+            <corners android:radius="32dp" />
             <gradient
                 android:angle="90"
                 android:centerColor="#E6FFFFFF"
@@ -29,7 +29,7 @@
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <corners android:radius="30dp" />
+            <corners android:radius="31dp" />
             <gradient
                 android:angle="90"
                 android:centerColor="#00000000"
@@ -45,7 +45,7 @@
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <corners android:radius="30dp" />
+            <corners android:radius="31dp" />
             <gradient
                 android:angle="270"
                 android:centerColor="#00FFFFFF"

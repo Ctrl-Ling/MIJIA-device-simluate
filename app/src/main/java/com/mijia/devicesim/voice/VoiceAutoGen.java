@@ -311,6 +311,8 @@ public final class VoiceAutoGen {
         try {
             JSONObject cfg = new JSONObject();
             cfg.put("enabled", true);
+            // v557：给口令表留生成时间，配置改过之后能判断「要不要重新生成」
+            cfg.put("generatedAt", System.currentTimeMillis());
             cfg.put("minLen", 2);
             cfg.put("maxLen", 60);
             cfg.put("dedupMs", 1200);

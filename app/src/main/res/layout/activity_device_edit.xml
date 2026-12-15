@@ -525,7 +525,6 @@
          左右 12dp 跟卡片对齐，上下留一点呼吸；按钮尺寸/圆角/皮肤全部沿用型号库那套。
          取消在左、保存在右：往右是"继续"，符合安卓一贯的阅读方向；两者间距 8dp 跟型号库同一档。 -->
     <LinearLayout
-        android:id="@+id/bottom_action_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"

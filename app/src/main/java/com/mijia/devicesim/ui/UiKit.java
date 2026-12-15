@@ -19,6 +19,9 @@ import android.graphics.drawable.Drawable;
  * Last Modified By: Ctrl-Ling
  * Last Modified At: 2026-12-08 09:00:00 +08:00
  *
+ * <p>与 {@link Ui} 的分工（v546）：Ui 负责造骨架（text / card / pillButton / confirm / info、
+ * dp / 颜色 / 字号），这里只负责把已有控件调成统一皮肤，以及复制到剪贴板这类一次性交互。</p>
+ *
  * <p>胶囊皮肤的唯一出口。v451 之前首页筛选、实体选择器的类型/分组胶囊各自写了一份
  * styleChip，同一个皮肤改一次要改两三个文件，v450 把选中态统一成绿色实心时就是改了两遍，
  * 下次再调又得同步。这里只留一处定义，调用方只负责传「未选中时应该长什么样」。
@@ -56,7 +59,7 @@ public final class UiKit {
         }
         if (white) {
             d = DrawableCompat.wrap(d).mutate();
-            DrawableCompat.setTint(d, 0xFFFFFFFF);
+            DrawableCompat.setTint(d, android.graphics.Color.WHITE);
         }
         v.setCompoundDrawablesWithIntrinsicBounds(null, null, d, null);
     }
@@ -66,6 +69,21 @@ public final class UiKit {
         ArrayAdapter<Object> a = new ArrayAdapter<>(ctx, R.layout.item_spinner_glass, items);
         a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
         return a;
+    }
+
+    /** v555：统一读剪贴板文本；没有内容或不可读时返回空串，不抛异常。*/
+    public static String readClipboard(Activity act) {
+        if (act == null) return "";
+        try {
+            ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return "";
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return "";
+            CharSequence text = clip.getItemAt(0).coerceToText(act);
+            return text == null ? "" : text.toString();
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /**
