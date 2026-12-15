@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 20:34:43 +08:00
+ * Last Modified At: 2026-12-15 19:05:14 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -2137,8 +2137,31 @@ public final class LockBleSimStub {
                     new java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean>());
 
     /**
-     * 页面订阅完成的确定性信号（v535，v536 修正挂点）：
-     * <pre>
+     * v536：页面订阅真正确立后的补发入口。
+     *
+     * <p>为什么还要这一条：{@code connect} 时直发和 {@code Timing.deleteTimer} 都可能比页面
+     * 订阅早（BlePage 的 500ms timer 在 connect 前后几十毫秒内创建，钩子装上的瞬间它可能
+     * 已经跑完），而 {@code subscribeMessages} 只会在「页面已挂好 _out_* 监听、且收到
+     * BLESpecReadyEvent」之后发生 —— 这一刻页面订阅<b>必然</b>生效。由
+     * {@link SpecSubscribeStub} 在本地应答模拟设备订阅后调用。
+     */
+    static void onSimPanelSubscribed(Object module, String did) {
+        try {
+            if (!enabled() || did == null || module == null) return;
+            for (String mac : sSpeakerConnected) {
+                SimDevice d = simDeviceForMac(mac);
+                if (d != null && did.equals(d.did)) {
+                    emitPageConnectEvents(module, mac, "subscribe");
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("页面订阅补发异常: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /**
+     * 页面订阅完成的确定性信号（v535，v536 修正挂点）：     * <pre>
      * initEventTimer = setTimeout(function () {
      *   _this.initBLEEvent();          // 挂 6 个 _out_* 订阅
      *   clearTimeout(_this.initEventTimer);   // ← 同步调到原生 Timing.deleteTimer(int)
