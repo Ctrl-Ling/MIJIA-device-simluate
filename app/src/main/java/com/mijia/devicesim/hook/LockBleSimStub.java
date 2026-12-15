@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-15 19:05:14 +08:00
+ * Last Modified At: 2026-12-15 20:02:37 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -20,6 +20,7 @@ import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 
 import java.lang.reflect.Method;
@@ -200,6 +201,19 @@ public final class LockBleSimStub {
     private static final String EVT_PAGE_SPEC_READY = "_out_BLESpecReadyEvent";
     /** 页面 {@code subBleStatus} 订阅的开关事件；不发它，首帧会弹「手机蓝牙断开」对话框。*/
     private static final String EVT_PAGE_BLUETOOTH_STATUS = "_out_bluetoothStatusChanged";
+    /**
+     * v560：BLE-Spec 音箱页（随身蓝牙音箱 oh3s 这一族）的 Wi-Fi 连接态事件。
+     *
+     * <p>bundle 里 {@code BLE_EVENTS.BLESpecWiFiConnectStateChanged} 的字面值特意<b>不</b>带
+     * {@code _out_} 下划线前缀（原样 {@code _outBLESpecWiFiConnectStateChanged}），照抄即可。
+     * 页面 {@code BlePage} 只靠这条事件给 {@code wifiConnectState} 赋值，
+     * 顶部 Wi-Fi 图标（{@code _renderIcon}）与 Wi-Fi 卡片标题都做
+     * {@code wifiConnectState === WIFI_CONNECT_STATUS.CONNECTED} 严格比较 —— 不主动发这条，
+     * 图标永远是「Wifi未连接」。payload 是数字枚举，不是字符串。
+     */
+    private static final String EVT_PAGE_WIFI_CONNECT_STATE = "_outBLESpecWiFiConnectStateChanged";
+    /** {@code WIFI_CONNECT_STATUS = { DISCONNECTED: 1, CONNECTING: 2, CONNECTED: 3 }}。*/
+    private static final int WIFI_STATE_CONNECTED = 3;
     /**
      * 页面 {@code connectState} 的取值 —— 是<b>数字</b>枚举，不是字符串。
      *
@@ -2155,6 +2169,24 @@ public final class LockBleSimStub {
                     return;
                 }
             }
+            // v560：Wi-Fi 直连的 BLE-Spec 音箱（type=wifi，spec 带 wifi-state，
+            // 例：xiaomi.btspker.oh3s 随身蓝牙音箱）。它不走 BLE 假连接，sSpeakerConnected
+            // 里没有；但页面顶部 Wi-Fi 图标只认 _outBLESpecWiFiConnectStateChanged 事件。
+            // 判据取 spec 的 wifi-state 属性，新增同族型号零改动。
+            SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+            if (dev == null) return;
+            MiotSpec spec = DeviceListHook.specOf(dev);
+            if (spec == null || !spec.hasWifiState()) return;
+            ClassLoader loader = module.getClass().getClassLoader();
+            Object rac = currentReactContext(loader, module);
+            if (rac == null) return;
+            int ok = emitPageConnectEventsTo(loader, rac, did, "subscribe-wifi");
+            if (emitPageEvent(loader, rac, EVT_PAGE_WIFI_CONNECT_STATE,
+                    Integer.valueOf(WIFI_STATE_CONNECTED))) {
+                ok++;
+            }
+            logOnce("pageevt:wifi:" + did, did,
+                    "JS Wi-Fi 连接态直发(subscribe) " + did + " → " + ok + "/4 wifi=已连接");
         } catch (Throwable t) {
             Log.w("页面订阅补发异常: " + HookUtil.shortMsg(t));
         }

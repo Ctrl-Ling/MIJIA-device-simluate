@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-03 14:43:10 +08:00
+ * Last Modified At: 2026-12-15 20:09:50 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -126,6 +126,23 @@ public class MiotSpec {
             }
         }
         return out;
+    }
+
+    /**
+     * v560：spec 里是否带 Wi-Fi 连接状态属性（{@code wifi-state}）。
+     *
+     * <p>随身蓝牙音箱 {@code xiaomi.btspker.oh3s} 是 type=wifi 的 BLE-Spec 页：顶部 Wi-Fi 图标
+     * 只认页面事件 {@code _outBLESpecWiFiConnectStateChanged}，属性本身则用于状态机镜像与
+     * 面板读值。插件页订阅应答（{@code SpecSubscribeStub}）用这个判据决定要不要替页面补发
+     * Wi-Fi 已连接事件，新增同族型号零改动。
+     */
+    public boolean hasWifiState() {
+        for (Prop p : allProps()) {
+            if (p.type == null) continue;
+            String t = p.type.toLowerCase(Locale.ROOT);
+            if (t.contains(":wifi-state") || t.contains(":wifi_state")) return true;
+        }
+        return false;
     }
 
     /* ---------- 取值处理 ---------- */
@@ -362,6 +379,13 @@ public class MiotSpec {
          * 枚举 {@code 1=NotConnected / 2=Connected}。虚拟设备没有真实链路，若按 spec 默认值
          * （第一个枚举 = 未连接）回给米家，页面会顶「蓝牙未连接」并让所有控件灰掉、无法操控。
          * 用语义识别而不是写死 oh3s 的 10:1，任何带这类属性的型号都能统一受益。
+         *
+         * <p>v538：Wi-Fi 连接状态（{@code wifi-state}，枚举 1=NotConnected / 2=Connecting /
+         * 3=Connected）同属这个语义。随身蓝牙音箱 oh3s 的面板顶部 Wi-Fi 图标
+         * （{@code _renderIcon} → {@code wifiConnectState === WIFI_CONNECT_STATUS.CONNECTED}）
+         * 与 {@code BLESpecReadyEvent} 后的 {@code getProperty($WiFi连接状态)} 都读它；
+         * 模拟设备本来就是"在线"的，按 spec 默认值回 1 会让图标显示「Wifi未连接」、
+         * 本地音乐/同步卡片一起灰。并入同一判定，任何带 wifi-state 的在线模拟设备都受益。
          */
         public boolean isConnectState() {
             if (type == null) return false;
@@ -369,7 +393,9 @@ public class MiotSpec {
             return t.contains(":connect-state")
                     || t.contains(":connect_state")
                     || t.contains(":bluetooth-connected")
-                    || t.contains(":ble-connected");
+                    || t.contains(":ble-connected")
+                    || t.contains(":wifi-state")
+                    || t.contains(":wifi_state");
         }
 
         /**
@@ -398,6 +424,33 @@ public class MiotSpec {
                 }
             }
             return fallback == null ? null : fallback.value;
+        }
+
+        /**
+         * v560：本地音乐同步状态（{@code sync-state}，oh3s 枚举
+         * 1=Synchronizing / 2=Idle / 3=Finish / 4=Error）。
+         *
+         * <p>spec 的默认值取枚举第一项（Synchronizing），状态机快照照发之后，面板会一直挂着
+         * 「音乐下载中 0/0 + 取消」横幅——模拟设备并没有任何同步任务。这个属性按语义识别，
+         * 未配 HA 映射时由 {@link DeviceStateStore#read} 强制回 Idle。
+         */
+        public boolean isSyncState() {
+            if (type == null) return false;
+            return type.toLowerCase(Locale.ROOT).contains(":sync-state");
+        }
+
+        /**
+         * 同步状态属性里代表「空闲」的枚举值：优先取 description/comment 含 idle 的项
+         * （oh3s 是 2）；没有枚举名时退回 null（由调用方决定不覆盖）。
+         */
+        public Object idleSyncValue() {
+            if (!hasValueList()) return null;
+            for (ValueUnit v : valueList) {
+                String label = ((v.description == null ? "" : v.description) + " "
+                        + (v.comment == null ? "" : v.comment)).toLowerCase(Locale.ROOT);
+                if (label.contains("idle")) return v.value;
+            }
+            return null;
         }
 
         public String name() {
