@@ -13,13 +13,13 @@ import android.widget.Toast;
  *   <li>同一个提示位，新提示直接顶掉旧的，不再堆叠——一次操作最多留一条；</li>
  *   <li>1.5 秒内完全相同的文案只弹一次（多点触发 / 重载会重复调用）；</li>
  *   <li>过程态（「正在…」「请稍候」「加载中」）一律不弹，只留结果；</li>
- *   <li>文案压到 {@link #MAX_LEN} 字以内，超长截断加省略号。</li>
+ *   <li>文案压到 {@link #MAX_LEN} 字（约两行）以内，超长截断加省略号；上限从 22 提到 40，是因为「先去哪儿配」这类提示恰好被砍在关键半句。</li>
  * </ul>
  */
 public final class Toasts {
 
     /** 单条提示的字数上限。 */
-    private static final int MAX_LEN = 22;
+    private static final int MAX_LEN = 40;
     /** 同文去重窗口。 */
     private static final long DEDUPE_MS = 1500L;
 

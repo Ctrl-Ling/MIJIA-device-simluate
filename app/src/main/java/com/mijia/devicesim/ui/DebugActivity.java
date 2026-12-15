@@ -55,16 +55,10 @@ public class DebugActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         b = ActivityDebugBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
+        EdgeToEdge.apply(this);
 
         b.btnRefresh.setOnClickListener(v -> refresh());
         b.btnClearLog.setOnClickListener(v -> clearCalls());
-        // v364：实时调试包已并入「一键体检」的「导出诊断包」，这里不再单独导出，
-        // 避免两份包各缺一半字段。按钮保留但点了直接跳到体检页的那个按钮。
-        b.btnDump.setText("导出诊断包");
-        b.btnDump.setOnClickListener(v -> {
-            startActivity(new android.content.Intent(DebugActivity.this, HealthActivity.class));
-            Toasts.show(this, "请在「一键体检」点「导出诊断包」");
-        });
         b.reportList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         b.callLogList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
 
@@ -196,8 +190,8 @@ public class DebugActivity extends AppCompatActivity {
     /** 一行状态；点开后能直接改值，改完写 Provider，米家进程收到通知重载 → 面板立刻跟着变。*/
     private View stateRow(SimDevice d, MiotSpec.Prop p, String key, Object value) {
         TextView tv = new TextView(this);
-        tv.setTextSize(13f);
-        tv.setPadding(12, 8, 12, 8);
+        Ui.textSize(tv, 13f);
+        tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
         String label = p == null ? key : (p.name() + "  " + key);
         tv.setText(label + "  =  " + PropRows.display(p, value));
         tv.setOnClickListener(v -> editValue(d, p, key, value));
@@ -208,7 +202,7 @@ public class DebugActivity extends AppCompatActivity {
         MiotSpec spec = p == null ? null : SpecRepository.forModel(this, d.model);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 20, 40, 0);
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 10), Ui.dp(this, 20), 0);
 
         final Object[] picked = {current};
         final android.widget.EditText freeInput;
@@ -235,7 +229,7 @@ public class DebugActivity extends AppCompatActivity {
                     Toasts.show(this, ok ? "已写入：" + value : getString(R.string.msg_save_failed));
                     refresh();
                 })
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .setNeutralButton(R.string.action_clear_override, (dialog, w) -> {
                     StateBridge.writeProp(this, d.did, key, null);
                     refresh();
@@ -295,14 +289,12 @@ public class DebugActivity extends AppCompatActivity {
         renderCalls();
     }
 
-    /* ---------- 导出：v364 起统一走一键体检的「导出诊断包」 ---------- */
-
     /* ---------- 小工具 ---------- */
 
     private TextView textRow(String text, Integer color) {
         TextView tv = new TextView(this);
-        tv.setTextSize(14f);
-        tv.setPadding(12, 12, 12, 2);
+        Ui.textSize(tv, 14f);
+        tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 2));
         tv.setText(text);
         if (color != null) tv.setTextColor(color);
         return tv;

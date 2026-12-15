@@ -12,8 +12,8 @@
     android:gravity="center_vertical"
     android:minHeight="64dp"
     android:orientation="horizontal"
-    android:paddingLeft="@dimen/space_8"
-    android:paddingRight="@dimen/space_8"
+    android:paddingStart="@dimen/space_8"
+    android:paddingEnd="@dimen/space_8"
     android:paddingTop="@dimen/space_4"
     android:paddingBottom="@dimen/space_4">
 
@@ -30,7 +30,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingLeft="@dimen/space_10">
+        android:paddingStart="@dimen/space_10">
 
         <TextView
             android:id="@+id/model_name"

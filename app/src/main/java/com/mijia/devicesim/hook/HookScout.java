@@ -125,15 +125,6 @@ public final class HookScout {
         Log.v("侦察兵登记待挂: " + className + "（当前 " + sPending.size() + " 个）");
     }
 
-    /** 这个类是否已经被侦察兵看到过。*/
-    public static boolean seen(String className) {
-        return className != null && sSeen.contains(className);
-    }
-
-    public static int probes() {
-        return sProbes;
-    }
-
     public static int pendingCount() {
         return sPending.size();
     }
@@ -240,19 +231,5 @@ public final class HookScout {
 
     private static boolean isContinuation(Class<?> c) {
         return c != null && "Continuation".equals(c.getSimpleName());
-    }
-
-    /** 摘掉侦察钩子（一般不用，留着给以后收尾）。*/
-    public static void stop() {
-        Set<XC_MethodHook.Unhook> unhooks = sUnhooks;
-        sUnhooks = null;
-        if (unhooks == null) return;
-        for (XC_MethodHook.Unhook u : unhooks) {
-            try {
-                u.unhook();
-            } catch (Throwable ignored) {
-            }
-        }
-        Log.d("侦察兵收工: 看过 " + sProbes + " 个类，交付 " + sDelivered + " 次");
     }
 }

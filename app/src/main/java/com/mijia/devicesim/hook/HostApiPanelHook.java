@@ -249,7 +249,7 @@ public final class HostApiPanelHook {
                         filled.add(p);
                     }
                 }
-                succeed(param.args[2], filled);
+                HookUtil.success(param.args[2], filled);
                 param.setResult(null);
                 Log.d("详情页读属性(HostApi): " + dev.model + " " + filled.size() + " 项");
                 CallLog.record(ctx, CallLog.OP_GET, did, dev.model,
@@ -270,7 +270,7 @@ public final class HostApiPanelHook {
                 if (!isOurDevice(did)) return;
                 JSONArray wanted = param.args[1] instanceof JSONArray ? (JSONArray) param.args[1] : null;
                 JSONArray arr = propArray(did, wanted);
-                succeed(param.args[2], arr);
+                HookUtil.success(param.args[2], arr);
                 param.setResult(null);
                 Log.d("详情页批量读属性(HostApi): " + did + " → " + arr.length() + " 项");
             } catch (Throwable t) {
@@ -324,7 +324,7 @@ public final class HostApiPanelHook {
                                 Consts.propKey(siid, piid) + "=" + brief(want),
                                 com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
                         // 消费事件：命令已由米家原生链路发给真设备，不再改本地状态
-                        succeed(param.args[2], pp);
+                        HookUtil.success(param.args[2], pp);
                         param.setResult(null);
                         return;
                     }
@@ -343,7 +343,7 @@ public final class HostApiPanelHook {
                 Object stored = DeviceStateStore.write(ctx, dev, spec, siid, piid, want);
                 // HA 下发已统一下沉到 DeviceStateStore.write()，此处不再重复调用
                 setValueIn(pp, stored);
-                succeed(param.args[2], pp);
+                HookUtil.success(param.args[2], pp);
                 param.setResult(null);
                 Log.d("详情页写属性(HostApi): " + dev.model + " " + Consts.propKey(siid, piid)
                         + " " + brief(want) + " → " + brief(stored));
@@ -380,7 +380,7 @@ public final class HostApiPanelHook {
                     com.mijia.devicesim.bridge.ForwardBridge.record(ctx, dev, did,
                             Consts.actionKey(siid, aiid),
                             com.mijia.devicesim.bridge.ForwardBridge.diagRule(ar));
-                    succeed(param.args[2], ap);
+                    HookUtil.success(param.args[2], ap);
                     param.setResult(null);
                     return;
                 }
@@ -396,7 +396,7 @@ public final class HostApiPanelHook {
 
                 SpecPanelHook.applyActionEffect(dev, did, siid, aiid, ap);
                 com.mijia.devicesim.bridge.HaBridge.onAction(ctx, did, siid, aiid);
-                succeed(param.args[2], ap);
+                HookUtil.success(param.args[2], ap);
                 param.setResult(null);
                 Log.d("详情页动作(HostApi): " + dev.model + " " + siid + ":" + aiid);
                 CallLog.record(ctx, CallLog.OP_ACTION, did, dev.model,
@@ -424,7 +424,7 @@ public final class HostApiPanelHook {
                 if (method.contains("get_prop") || method.equals("get_properties")
                         || method.equals("get_prop_list")) {
                     JSONArray arr = propArray(did, null);
-                    succeed(param.args[3], arr);
+                    HookUtil.success(param.args[3], arr);
                     param.setResult(null);
                 }
             } catch (Throwable t) {
@@ -513,20 +513,6 @@ public final class HostApiPanelHook {
         Object v = XposedHelpers.callMethod(target, getter);
         if (!(v instanceof Number)) throw new IllegalArgumentException(getter + " 不是数字: " + v);
         return ((Number) v).intValue();
-    }
-
-    private static void succeed(Object callback, Object payload) {
-        if (callback == null) return;
-        try {
-            XposedHelpers.callMethod(callback, "onSuccess", payload);
-        } catch (Throwable t) {
-            try {
-                Method m = callback.getClass().getMethod("onSuccess", Object.class);
-                m.invoke(callback, payload);
-            } catch (Throwable ignored) {
-                Log.e("回调 onSuccess 失败", t);
-            }
-        }
     }
 
     private static String str(Object v) {

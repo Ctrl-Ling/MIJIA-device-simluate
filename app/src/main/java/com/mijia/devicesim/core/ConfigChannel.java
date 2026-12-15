@@ -71,16 +71,6 @@ public final class ConfigChannel {
     });
 
     /**
-     * v422：唯一标记「本次读是否超时」，供上层在诊断包里区分「Provider 真返回空」和
-     * 「读超时按兜底处理」。仅本进程内有效，不跨进程。
-     */
-    private static final ThreadLocal<Boolean> sTimedOut = new ThreadLocal<>();
-
-    public static boolean lastGetTimedOut() {
-        return Boolean.TRUE.equals(sTimedOut.get());
-    }
-
-    /**
      * 让所有注册了配置观察的进程（= 米家那几个进程）立刻重读一次配置。
      * 界面每次打开、每次保存都喊一嗓子，米家侧就不需要靠定时器去猜配置有没有变。
      */
@@ -103,7 +93,6 @@ public final class ConfigChannel {
 
     public static String providerGet(Context ctx, String method, String arg) {
         if (ctx == null) return null;
-        sTimedOut.set(Boolean.FALSE);
         try {
             // v422：把真正可能挂住的 binder 调用丢到 daemon 线程池，主线程只等上限时间。
             Future<String> f = PROVIDER_IO.submit(new Callable<String>() {
@@ -118,7 +107,6 @@ public final class ConfigChannel {
                 // daemon 线程随进程退出，不阻塞。只记内存流水，绝不 scheduleFlush，
                 // 否则 flush 的 mergeWithStored 又读 CallLog → 自我循环。
                 f.cancel(true);
-                sTimedOut.set(Boolean.TRUE);
                 CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PROVIDER_TIMEOUT",
                         method, arg, PROVIDER_TIMEOUT_MS, "provider-get-timeout");
                 Log.v("providerGet " + method + " 超时 " + PROVIDER_TIMEOUT_MS + "ms，走兜底");
@@ -394,10 +382,6 @@ public final class ConfigChannel {
     public static String readCmd(Context ctx) {
         return providerGet(ctx, Consts.CALL_GET_CMD, null);
     }
-    public static boolean writeCmd(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_CMD, null, json);
-    }
-
     /** 最近一条命令的执行回执。*/
     public static String readCmdAck(Context ctx) {
         return providerGet(ctx, Consts.CALL_GET_CMDACK, null);
@@ -494,21 +478,6 @@ public final class ConfigChannel {
 
     public static boolean writeDelayTasks(Context ctx, String json) {
         return providerPut(ctx, Consts.CALL_PUT_DELAYTASKS, null, json);
-    }
-
-    /**
-     * v363：喊一嗓子让所有米家进程重读 state.json。
-     * HA 回写状态机后，卡片 Bean 登记在主进程、回写常发生在插件进程，两进程内存不共享；
-     * 各进程的 DeviceStateStore 都挂了 state 的 ContentObserver，收到通知就重载状态机
-     * 并对齐本进程的卡片 Bean（见 DeviceStateStore.observeStateChanges / reloadFromSource）。
-     * 值相等那次 applyRemote 不写盘，靠这一嗓子把跨进程对齐补上。
-     */
-    public static void notifyStateChanged(Context ctx) {
-        if (ctx == null) return;
-        try {
-            ctx.getContentResolver().notifyChange(uri(Consts.PATH_STATE), null);
-        } catch (Throwable ignored) {
-        }
     }
 
     /* ---------- 米家侧删除墓碑 / 属性历史 ---------- */

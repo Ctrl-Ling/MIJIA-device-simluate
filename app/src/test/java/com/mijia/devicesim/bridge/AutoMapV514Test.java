@@ -113,7 +113,7 @@ public class AutoMapV514Test {
         ha.add("sleep");
         ha.add("nature");
         ha.add("max");
-        HaAutoMapper.spreadGearSlots(p, ha);
+        HaSlotFill.spreadGearSlots(p, ha);
         assertEquals("", p.slots.get(0).ha);
     }
 

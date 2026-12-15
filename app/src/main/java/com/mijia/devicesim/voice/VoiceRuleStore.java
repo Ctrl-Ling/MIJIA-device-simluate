@@ -50,6 +50,8 @@ public final class VoiceRuleStore {
     public static final String CALL_PUT_VOICE = "putVoice";
     public static final String FILE_VOICE = "voice.json";
     public static final String MIRROR_VOICE = "mijia_devicesim_voice.json";
+    /** v531：上一次整表写入的快照，只留一步，给「撤销上一次改动」用。*/
+    public static final String MIRROR_VOICE_UNDO = "mijia_devicesim_voice_undo.json";
 
     public static final class Rule {
         public final String phrase;
@@ -362,6 +364,81 @@ public final class VoiceRuleStore {
      * 这里写完统一同步另外两处，保证界面看到的就是真正生效的那份。
      */
     public static boolean write(Context ctx, String json) {
+        // v531：写之前留一份「上一张表」，给界面上的「撤销上一次改动」用。
+        // 以前只有导入前的备份，改单条口令 / 删一条 / 切开关都是直接覆盖，撤不回来。
+        String prev = currentRaw(ctx);
+        if (prev != null && !prev.equals(json)) saveUndo(ctx, prev);
+        return writeRaw(ctx, json);
+    }
+
+    /**
+     * 撤销上一次对整表的写入（改单条、删一条、导入、回退都算）。
+     * 只留一步：撤销之后快照即清空，避免来回弹。
+     */
+    public static boolean undoLast(Context ctx) {
+        JSONObject snap = undoSnapshot(ctx);
+        if (snap == null) return false;
+        String prev = snap.optString("json", "");
+        if (prev.isEmpty()) return false;
+        if (!writeRaw(ctx, prev)) return false;
+        clearUndo(ctx);
+        notifyChanged(ctx);
+        return true;
+    }
+
+    public static boolean hasUndo(Context ctx) {
+        return undoSnapshot(ctx) != null;
+    }
+
+    /** 上一次改动的时间戳（0 = 没有可撤销的）。*/
+    public static long undoStamp(Context ctx) {
+        JSONObject o = undoSnapshot(ctx);
+        return o == null ? 0L : o.optLong("ts", 0L);
+    }
+
+    /** 失败也吞掉：撤销只是便利功能，不能因为它把写表拖坏。*/
+    private static void saveUndo(Context ctx, String json) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("ts", System.currentTimeMillis());
+            o.put("json", json);
+            ConfigChannel.mirrorWrite(ctx, MIRROR_VOICE_UNDO, o.toString());
+        } catch (Throwable t) {
+            Log.v("留撤销快照失败: " + t);
+        }
+    }
+
+    private static void clearUndo(Context ctx) {
+        try {
+            ConfigChannel.mirrorWrite(ctx, MIRROR_VOICE_UNDO, "{}");
+        } catch (Throwable t) {
+            Log.v("清撤销快照失败: " + t);
+        }
+    }
+
+    private static JSONObject undoSnapshot(Context ctx) {
+        try {
+            String s = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE_UNDO);
+            if (s == null || s.isEmpty()) return null;
+            JSONObject o = new JSONObject(s);
+            return o.optString("json", "").isEmpty() ? null : o;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 按 read() 的优先级取当前生效那份原始 JSON，用来当撤销快照。*/
+    private static String currentRaw(Context ctx) {
+        String root = ConfigChannel.rootFile(FILE_VOICE);
+        if (root != null && !root.isEmpty()) return root;
+        String p = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (p != null && !p.isEmpty()) return p;
+        String m = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        return (m == null || m.isEmpty()) ? null : m;
+    }
+
+    /** 真正落盘：Provider + root 文件 + 本进程镜像三处同步，和 write() 原来那套一致。*/
+    private static boolean writeRaw(Context ctx, String json) {
         boolean ok = ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
         if (!ok || json == null) return ok;
         try {

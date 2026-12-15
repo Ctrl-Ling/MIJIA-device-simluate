@@ -180,11 +180,4 @@ public final class HookRegistry {
         Log.d("设备管理器挂满 " + sManagersHooked + " 个，类加载指纹已摘除");
     }
 
-    public static int managersHooked() {
-        return sManagersHooked;
-    }
-
-    public static boolean fingerprinting() {
-        return sLoaderUnhooks != null;
-    }
 }

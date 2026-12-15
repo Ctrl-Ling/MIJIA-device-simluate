@@ -37,37 +37,4 @@ public final class MiioCode {
         return validId(siid) && validId(piid);
     }
 
-    /** 动作/事件键合法性。*/
-    public static boolean validAction(int siid, int aiid) {
-        return validId(siid) && validId(aiid);
-    }
-
-    /**
-     * 按官方 {@code -70xxxyzzz} 位段拼一个失败码。
-     *
-     * <p>例：siid=2、piid=1、code=1 → {@code -700020101}。
-     * 只用于我们主动回失败（比如属性不存在）；正常控制一律先落本地状态机、回 0。
-     */
-    public static int failure(int siid, int piid, int code) {
-        long body = 70_000_000L
-                + (long) (Math.abs(siid) % 1000) * 10_000L
-                + (long) (Math.abs(piid) % 100) * 100L
-                + (Math.abs(code) % 100);
-        return (int) -body;
-    }
-
-    /** 是不是失败码。*/
-    public static boolean isFailure(int code) {
-        return code < 0;
-    }
-
-    /**
-     * 应答 did 回显校验：请求 did 和应答 did 必须一致。
-     * 不一致时返回请求 did（宁可回显请求值，也不要把别的设备的 did 带出去）。
-     */
-    public static String echoDid(String requestDid, String responseDid) {
-        if (requestDid == null) return responseDid;
-        if (responseDid == null || !requestDid.equals(responseDid)) return requestDid;
-        return responseDid;
-    }
 }

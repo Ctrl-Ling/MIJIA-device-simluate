@@ -40,7 +40,7 @@ public class FanAutoCodeTest {
     private static HaAutoMapper.Proposal run(String... haValues) throws Exception {
         HaAutoMapper.Proposal p = new HaAutoMapper.Proposal("3:2", "climate.ac", "风速");
         p.round = true;
-        HaAutoMapper.fillGearPercentSlots(p, prop7(), new JSONArray(java.util.Arrays.asList(haValues)));
+        HaSlotFill.fillGearPercentSlots(p, prop7(), new JSONArray(java.util.Arrays.asList(haValues)));
         return p;
     }
 
@@ -63,7 +63,7 @@ public class FanAutoCodeTest {
     @Test
     public void sevenGearsIntoFiveValuesMergesTwo() throws Exception {
         HaAutoMapper.Proposal p = run("20", "40", "60", "80", "100");
-        HaAutoMapper.refitPercent(p);
+        HaSlotFill.refitPercent(p);
 
         int live = 0;
         for (HaAutoMapper.Slot s : p.slots) {

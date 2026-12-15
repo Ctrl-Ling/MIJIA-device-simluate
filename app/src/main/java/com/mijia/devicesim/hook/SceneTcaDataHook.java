@@ -195,46 +195,6 @@ public final class SceneTcaDataHook {
         return false;
     }
 
-    /* ---------- 0. 生效点 + 诊断：同一个挂点，before 接管、after 留证据 ---------- */
-
-    private static final XC_MethodHook CACHE_BY = new XC_MethodHook() {
-        @Override
-        protected void beforeHookedMethod(MethodHookParam param) {
-            try {
-                String did = param.args.length > 0 && param.args[0] instanceof String
-                        ? (String) param.args[0] : null;
-                SimDevice dev = fakeDeviceByDid(did);
-                if (dev == null) return;
-
-                List<Object> items = buildTriggerItems(dev, param.thisObject);
-                probe(did, dev.model, "cacheBy-build", "items=" + items.size(),
-                        items.isEmpty() ? "空" : "已接管", "整段兜底组装触发项");
-                if (items.isEmpty()) return;
-                Object und = wrapResult(items);
-                if (und == null) return;
-                param.setResult(und);
-                Log.d("TCA 触发能力整段接管: " + did + " ← " + items.size() + " 项");
-                CallLog.record(context(), CallLog.OP_INJECT, did, dev.model, "tca-build",
-                        "", items.size(), 0, "触发能力页整段兜底");
-            } catch (Throwable t) {
-                Log.e("TCA 整段兜底异常", t);
-            }
-        }
-
-        @Override
-        protected void afterHookedMethod(MethodHookParam param) {
-            try {
-                String did = param.args.length > 0 && param.args[0] instanceof String
-                        ? (String) param.args[0] : null;
-                Object res = param.getResult();
-                String kind = res == null ? "null" : res.getClass().getSimpleName();
-                probe(did, "", "cacheBy", kind,
-                        kind.equals("und") ? "有结果" : "qnd=过期 / rnd=空失败 / tnd=远端无配置", "仓库缓存查询返回");
-            } catch (Throwable ignored) {
-            }
-        }
-    };
-
     /* ---------- 0b. 执行动作：同样是 before 接管 + after 留证据 ---------- */
     /*
      * OooOo00#OooOO0(did, cont) 就是「添加执行动作 → 选设备」那一页的缓存查询：
@@ -476,7 +436,7 @@ public final class SceneTcaDataHook {
 
     /* ---------- 4. 整段兜底：假设备的触发项由这里自己拼，不再依赖那条链 ---------- */
     /*
-     * 直接接管 getTriggerListCacheBy(did) 的返回值（实现见上面 {@link #CACHE_BY}）。
+     * 直接接管 getTriggerListCacheBy(did) 的返回值（见下面 ACTION_CACHE_BY / 兜底组装）。
      *
      * 为什么不再顺着米家那条链走：11-12 现场日志（TCA-PROBE）显示，
      * OooOoo0 进来之后挂在协程里没回来 —— 后面的型号查询一次都没被调用，

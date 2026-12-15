@@ -48,7 +48,7 @@ public class FanRefitTest {
         slots.add(slot(8, "Max档", "", true));   // 面板选不到，已默认忽略
         HaAutoMapper.Proposal p = proposal(slots);
 
-        assertEquals(1, HaAutoMapper.refitPercent(p));
+        assertEquals(1, HaSlotFill.refitPercent(p));
         // 合并在最低两档：2 档被并进 1 档的落点
         assertTrue(find(p, 2).ignored);
         assertFalse(find(p, 1).ignored);
@@ -69,7 +69,7 @@ public class FanRefitTest {
         }
         HaAutoMapper.Proposal p = proposal(slots);
         // 没剔除任何档 → 不动它，保持生成时的落点
-        assertEquals(0, HaAutoMapper.refitPercent(p));
+        assertEquals(0, HaSlotFill.refitPercent(p));
         assertFalse(find(p, 2).ignored);
     }
 

@@ -53,14 +53,6 @@ public final class DeviceAcceptor {
         return null;
     }
 
-    /** 这份 did 是否属于「本模块已经知道的设备」：配置清单里 或 向导现场合成的那台。*/
-    public static boolean isKnownSimulatedDid(String did) {
-        if (did == null || did.isEmpty()) return false;
-        if (ConfigRepository.current().findByDid(did) != null) return true;
-        RequestedModel.Record r = RequestedModel.get();
-        return r != null && did.equals(r.device.did);
-    }
-
     /** 从 intent 里认：先看 Parcelable（{@code bind_aiot_wifi} / {@code aiot_wifi}），再扫全部 String extras。*/
     public static String simulatedDidInIntent(Object rawIntent) {
         if (!(rawIntent instanceof Intent)) return null;

@@ -35,7 +35,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
@@ -114,12 +113,12 @@ public class HealthActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        C_TEXT = ContextCompat.getColor(this, R.color.ink);
-        C_SUB = ContextCompat.getColor(this, R.color.ink_muted);
-        C_ACCENT = ContextCompat.getColor(this, R.color.accent_deep);
-        C_WARN = ContextCompat.getColor(this, R.color.call_set);
-        C_FAIL = ContextCompat.getColor(this, R.color.call_set);
-        C_OK = ContextCompat.getColor(this, R.color.accent_deep);
+        C_TEXT = Ui.ink(this);
+        C_SUB = Ui.muted(this);
+        C_ACCENT = Ui.accentDeep(this);
+        C_WARN = Ui.warn(this);   // v537：琥珀警告色，不再和失败红撞色
+        C_FAIL = Ui.ERR_COLOR;
+        C_OK = Ui.accentDeep(this);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -131,8 +130,9 @@ public class HealthActivity extends AppCompatActivity {
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
+        EdgeToEdge.apply(this);
 
-        root.addView(text("体检与调试", 19, true, C_ACCENT));
+        root.addView(text("体检与调试", 18, true, C_ACCENT));
         TextView intro = text("绿=正常，黄=留意，红=点一下直达修复。", 12, false, C_SUB);
         intro.setPadding(0, dp(4), 0, dp(12));
         root.addView(intro);
@@ -208,10 +208,16 @@ public class HealthActivity extends AppCompatActivity {
 
                 // ② HA 连接测试（最多 4 秒）同在后台
                 HaBridge.TestResult ha = null;
+                // ② HA 连通后顺手拿一份实体 ID 清单，供 ④.5 核对 haMap 指向的实体是否还在
+                java.util.Set<String> haIds = null;
                 try {
                     if (snap != null && snap.haEnabled && !snap.haBaseUrl.trim().isEmpty()
                             && !snap.haToken.trim().isEmpty()) {
                         ha = HaBridge.testConnection(snap.haBaseUrl, snap.haToken);
+                        if (ha != null && ha.ok) {
+                            haIds = HaBridge.entityIdsNow(snap.haBaseUrl, snap.haToken);
+                            if (haIds.isEmpty()) haIds = null;
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -224,7 +230,7 @@ public class HealthActivity extends AppCompatActivity {
                 }
 
                 // ③ 全量检查（多次跨进程读取）仍在后台
-                final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha, root);
+                final HealthCheck.Result hr = HealthCheck.run(HealthActivity.this, snap, ha, root, haIds);
                 ui.post(() -> {
                     if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
                     cfg = snap;
@@ -266,7 +272,7 @@ public class HealthActivity extends AppCompatActivity {
             for (HealthCheck.Drift d : result.drifts) {
                 CheckBox cb = new CheckBox(this);
                 cb.setText(d.title() + "\n  " + d.sub());
-                cb.setTextSize(12f);
+                Ui.textSize(cb, 12f);
                 cb.setTextColor(C_TEXT);
                 cb.setPadding(dp(2), dp(2), dp(2), dp(2));
                 driftChecks.add(cb);
@@ -290,7 +296,7 @@ public class HealthActivity extends AppCompatActivity {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView tv = new TextView(this);
         tv.setText(s);
-        tv.setTextSize(13f);
+        Ui.textSize(tv, 13f);
         tv.setLineSpacing(dp(2), 1.2f);
         tv.setPadding(0, dp(8), 0, dp(8));
         if (c.action != null) {
@@ -306,7 +312,7 @@ public class HealthActivity extends AppCompatActivity {
                     .setTitle("HA 连接设置")
                     .setMessage("回到主界面 → 底部「更多」→ HA 连接设置，可测试连接。")
                     .setPositiveButton("回主界面", (dd, w) -> finish())
-                    .setNegativeButton(android.R.string.cancel, null);
+                    .setNegativeButton(Ui.cancelText(this), null);
             d.show();
             return;
         }
@@ -316,6 +322,10 @@ public class HealthActivity extends AppCompatActivity {
         else if ("restart".equals(action)) intent = new Intent(this, MainActivity.class)
                 .putExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_MORE);
         else if (action.startsWith("forward:")) intent = new Intent(this, MainActivity.class);
+        else if ("library".equals(action)) intent = new Intent(this, MainActivity.class)
+                .putExtra(BottomTabs.EXTRA_TAB, BottomTabs.TAB_LIBRARY);
+        else if (action.startsWith("device:")) intent = new Intent(this, DeviceEditActivity.class)
+                .putExtra(DeviceEditActivity.EXTRA_DID, action.substring("device:".length()));
         if (intent != null) {
             intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
             startActivity(intent);
@@ -333,16 +343,16 @@ public class HealthActivity extends AppCompatActivity {
         }
         StringBuilder sb = new StringBuilder();
         for (HealthCheck.Drift d : picked) sb.append("· ").append(d.title()).append('\n');
-        new AlertDialog.Builder(this)
-                .setTitle("确认迁移 " + picked.size() + " 台")
-                .setMessage(sb + "\n迁移只改转发目标 did，不动设备名/别名/规则。")
-                .setPositiveButton("确认迁移", (d, w) -> {
-                    int n = HealthCheck.applyDrifts(this, cfg, picked);
-                    toast("已迁移 " + n + " 台，重新体检中");
-                    startCheck();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        Ui.confirm(this, "确认迁移 " + picked.size() + " 台",
+                sb + "\n迁移只改转发目标 did，不动设备名/别名/规则。",
+                "确认迁移", null, () -> applyDriftsConfirmed(picked), null);
+    }
+
+    /** v545：确认后执行 did 迁移并重体检（从对话框回调里搬出来）。*/
+    private void applyDriftsConfirmed(List<HealthCheck.Drift> picked) {
+        int n = HealthCheck.applyDrifts(this, cfg, picked);
+        toast("已迁移 " + n + " 台，重新体检中");
+        startCheck();
     }
 
     /* ---------- v422：导出链路（打点 + 后台化 + 直存/自定义目录） ---------- */
@@ -627,33 +637,16 @@ public class HealthActivity extends AppCompatActivity {
     // ---------- UI 辅助 ----------
 
     private LinearLayout card() {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackgroundResource(R.drawable.bg_glass_card_faint);
-        int p = dp(14);
-        c.setPadding(p, p, p, p);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        c.setLayoutParams(lp);
-        return c;
+        return Ui.card(this);
     }
 
     private TextView text(String s, int sp, boolean bold, int color) {
         return Ui.text(this, s, sp, bold, color);
     }
 
+    /** 药丸按钮：统一由 {@link Ui#pillButton} 构建（v532）。*/
     private Button button(String s) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setTextSize(13);
-        b.setBackgroundResource(R.drawable.bg_glass_pill);
-        b.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
-        b.setAllCaps(false);
-        b.setMinHeight(dp(40));
-        b.setPadding(dp(12), dp(6), dp(12), dp(6));
-        b.setStateListAnimator(null);
-        return b;
+        return Ui.pillButton(this, s);
     }
 
     private LinearLayout.LayoutParams weight(float w) {

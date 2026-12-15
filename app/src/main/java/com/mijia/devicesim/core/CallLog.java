@@ -138,18 +138,6 @@ public final class CallLog {
         return e;
     }
 
-    /** 最近 n 条，新的在前。*/
-    public static List<Entry> recent(int n) {
-        List<Entry> out = new ArrayList<>();
-        synchronized (sEntries) {
-            for (Entry e : sEntries) {
-                out.add(e);
-                if (out.size() >= n) break;
-            }
-        }
-        return out;
-    }
-
     public static String snapshotJson() {
         JSONArray a = new JSONArray();
         synchronized (sEntries) {

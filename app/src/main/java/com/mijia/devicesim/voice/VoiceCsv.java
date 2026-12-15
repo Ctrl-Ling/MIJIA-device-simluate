@@ -18,7 +18,7 @@ import java.util.Map;
  * 否则「别人改完发给你」这一步就会卡在手工拼 JSON。
  *
  * <p>本类只做纯字符串运算（不碰 Android、不碰 org.json），JSON 与行的互转留在
- * {@code VoiceRulesActivity}，这样 CSV 的解析、生成、差异统计都能在 JVM 单测里跑。
+ * {@code VoiceRulesPage}，这样 CSV 的解析、生成、差异统计都能在 JVM 单测里跑。
  */
 public final class VoiceCsv {
 

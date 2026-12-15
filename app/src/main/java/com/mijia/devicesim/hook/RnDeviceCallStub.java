@@ -17,6 +17,7 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiioCode;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.Txt;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -172,7 +173,7 @@ public final class RnDeviceCallStub {
         synchronized (sLogged) {
             if (!sLogged.add(key)) return;
         }
-        Log.d("RN 设备本地应答 " + method + " did=" + did + " → " + shorten(body));
+        Log.d("RN 设备本地应答 " + method + " did=" + did + " → " + Txt.ellipsis(body));
     }
 
     /* ---------- 读属性 ---------- */
@@ -272,7 +273,7 @@ public final class RnDeviceCallStub {
     /* ---------- 动作：先回成功，让页面别报错 ---------- */
 
     private static JSONObject actionBody(String did, String params) {
-        Log.d("RN 设备动作请求: " + did + " " + shorten(params));
+        Log.d("RN 设备动作请求: " + did + " " + Txt.ellipsis(params));
         try {
             JSONArray req = paramsArray(params);
             Context ctx = DeviceListHook.context();
@@ -329,11 +330,6 @@ public final class RnDeviceCallStub {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    private static String shorten(String text) {
-        if (text == null) return "null";
-        return text.length() <= 220 ? text : text.substring(0, 220) + "…";
     }
 
     /** RN 回调约定 {@code Reflect.invoke(Object[])}；回不去返回 false。*/

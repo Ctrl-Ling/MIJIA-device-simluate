@@ -13,7 +13,6 @@
 
     <!-- 从 miot-spec.org 拉取型号 spec（Phase 0 素材扩充）-->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- v469：红外命令页「本机试发」直接走 ConsumerIrManager（普通权限，安装即授予）-->
     <uses-permission android:name="android.permission.TRANSMIT_IR" />
 
@@ -115,12 +114,6 @@
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
         <!-- 语音指令表可视化：口令→效果对照 + Hook 实测诊断 -->
-        <activity
-            android:name="com.mijia.devicesim.ui.VoiceRulesActivity"
-            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
-            android:exported="false"
-            android:label="语音指令表"
-            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
         <!-- 一键体检：把配了没生效的常见原因做成自动检查 -->
         <activity
@@ -128,6 +121,14 @@
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:label="一键体检"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
+        <!-- v544：HA 映射总览（每台设备绑了哪些实体、坏条目、跨设备共用实体） -->
+        <activity
+            android:name="com.mijia.devicesim.ui.HaOverviewActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="HA 映射总览"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
         <!-- v458：Shell 命令生成（模拟/真设备功能 → content call / am broadcast 一行命令） -->

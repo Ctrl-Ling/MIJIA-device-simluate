@@ -35,8 +35,8 @@
                 android:id="@+id/detail_image"
                 android:layout_width="match_parent"
                 android:layout_height="210dp"
-                android:layout_marginLeft="@dimen/space_24"
-                android:layout_marginRight="@dimen/space_24"
+                android:layout_marginStart="@dimen/space_24"
+                android:layout_marginEnd="@dimen/space_24"
                 android:background="@drawable/bg_model_icon"
                 android:clickable="true"
                 android:contentDescription="@string/hint_detail_tap_image"
@@ -57,9 +57,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:paddingLeft="@dimen/space_18"
+                android:paddingStart="@dimen/space_18"
                 android:paddingTop="@dimen/space_10"
-                android:paddingRight="@dimen/space_18"
+                android:paddingEnd="@dimen/space_18"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_24"
                 android:textStyle="bold" />
@@ -70,9 +70,9 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:paddingLeft="@dimen/space_18"
+                android:paddingStart="@dimen/space_18"
                 android:paddingTop="@dimen/space_4"
-                android:paddingRight="@dimen/space_18"
+                android:paddingEnd="@dimen/space_18"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_13" />
 
@@ -81,9 +81,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:paddingLeft="@dimen/space_18"
+                android:paddingStart="@dimen/space_18"
                 android:paddingTop="@dimen/space_6"
-                android:paddingRight="@dimen/space_18"
+                android:paddingEnd="@dimen/space_18"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_13" />
         </LinearLayout>
@@ -111,12 +111,12 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingLeft="@dimen/space_16"
+                android:paddingStart="@dimen/space_16"
                 android:paddingTop="@dimen/space_10"
                 android:paddingBottom="@dimen/space_6"
                 android:text="@string/title_detail_basic"
                 android:textColor="@color/ink"
-                android:textSize="@dimen/text_17"
+                android:textSize="@dimen/text_16"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -139,12 +139,12 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingLeft="@dimen/space_16"
+                android:paddingStart="@dimen/space_16"
                 android:paddingTop="@dimen/space_10"
                 android:paddingBottom="@dimen/space_6"
                 android:text="@string/title_detail_product"
                 android:textColor="@color/ink"
-                android:textSize="@dimen/text_17"
+                android:textSize="@dimen/text_16"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -167,16 +167,44 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingLeft="@dimen/space_16"
+                android:paddingStart="@dimen/space_16"
                 android:paddingTop="@dimen/space_10"
                 android:paddingBottom="@dimen/space_6"
                 android:text="@string/title_detail_net"
                 android:textColor="@color/ink"
-                android:textSize="@dimen/text_17"
+                android:textSize="@dimen/text_16"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:id="@+id/list_net"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <!-- 分组四：这台型号在本机的模拟使用情况（v531：以前调用流水只能在调试页看） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_12"
+            android:background="@drawable/bg_glass_card"
+            android:orientation="vertical"
+            android:paddingTop="@dimen/space_8"
+            android:paddingBottom="@dimen/space_8">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="@dimen/space_16"
+                android:paddingTop="@dimen/space_10"
+                android:paddingBottom="@dimen/space_6"
+                android:text="@string/title_detail_usage"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_16"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/list_usage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />

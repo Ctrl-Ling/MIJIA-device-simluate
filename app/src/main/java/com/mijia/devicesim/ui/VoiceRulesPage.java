@@ -27,14 +27,12 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
-
-import androidx.core.content.ContextCompat;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.HaHealth;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.voice.AliasUtil;
@@ -42,6 +40,8 @@ import com.mijia.devicesim.voice.DeviceOrder;
 import com.mijia.devicesim.voice.VoiceAutoGen;
 import com.mijia.devicesim.voice.VoiceCsv;
 import com.mijia.devicesim.voice.VoiceMatcher;
+import com.mijia.devicesim.voice.VoiceRuleEdit;
+import com.mijia.devicesim.voice.VoiceRuleGrouping;
 import com.mijia.devicesim.voice.VoiceRuleStore;
 
 import org.json.JSONArray;
@@ -96,27 +96,14 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private int C_TEXT;   // ink
     private int C_SUB;    // ink_muted
     private int C_ACCENT; // accent_deep
-    private int C_WARN;   // call_set
-
-    /** 房间词：出现在口令开头时抽出来放到「房间：」行，主体归一为设备族。*/
-    private static final String[] ROOM_WORDS = {
-            "主卧", "次卧", "客厅", "书房", "厨房", "阳台", "卫生间",
-            "儿童房", "卧室", "餐厅", "主卫", "次卫"
-    };
-    /** 扫地机/按钮类动作词，用于把动作口令拆成「设备 + 动作」。*/
-    private static final String[] ACTION_WORDS = {
-            "开始清扫", "停止清扫", "暂停清扫", "回充", "定位", "清扫", "暂停", "继续"
-    };
-    /** 常见「XX模式」用词，用于把模式口令拆成「设备 + 模式」。*/
-    private static final String[] MODE_WORDS = {
-            "智能", "睡眠", "母婴", "强力", "标准", "静音", "自动", "强效净化", "除甲醛", "净化"
-    };
-    /** 允许抽成卡标题后缀的共同词尾。*/
-    private static final String[] ALLOWED_SUFFIX = {"模式", "档位", "档", "级"};
+    private int C_WARN;   // v537 琥珀警告色（Ui.warn）
 
     private ScrollView mScroll;
     private LinearLayout mList;
     private TextView mDiagText;
+    /** v543：逐条维护卡默认收起，展开后才建行（上百条口令时不必每次渲染都建一遍）。*/
+    private boolean mMaintExpanded = false;
+
     /** v331：状态卡 / 诊断明细 / 别名与默认指令输入框，默认都收起。 */
     private boolean mStatusExpanded = false;
     private boolean mDiagExpanded = false;
@@ -155,10 +142,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
      */
     View create(Bundle savedInstanceState) {
         // 与模块其余页面共用同一套色板（见 colors.xml）
-        C_TEXT = ContextCompat.getColor(this, R.color.ink);
-        C_SUB = ContextCompat.getColor(this, R.color.ink_muted);
-        C_ACCENT = ContextCompat.getColor(this, R.color.accent_deep);
-        C_WARN = ContextCompat.getColor(this, R.color.call_set);
+        C_TEXT = Ui.ink(this);
+        C_SUB = Ui.muted(this);
+        C_ACCENT = Ui.accentDeep(this);
+        C_WARN = Ui.warn(this);
 
         ScrollView sv = new ScrollView(this);
         // 背景交给窗口统一画（themes.xml 的 windowBackground = bg_liquid）：
@@ -215,6 +202,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         mList.addView(probeCard(cfg));
         buildDiagnosisCard();
         buildEffectSection(cfg);
+        mList.addView(maintCard(cfg));
     }
 
     /** 顶部操作栏：刷新 / 生成，以及导出 / 导入 / 回退到备份（v448 从 9 颗压到 5 颗）。*/
@@ -322,19 +310,19 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         // v199：不再按 entityId 一条一条列，改成「设备族 + 操作类型」聚合。
         // 例如 4 房间 × 4 温度 + 5 模式 + 开关 = 37 条空调口令，收敛为 3 张卡；
         // 油烟机各档、扫地机各吸力、除醛仪各模式同样各自收敛为 1 张卡。
-        Map<String, Group> groups = new LinkedHashMap<>();
+        Map<String, VoiceRuleGrouping.Group> groups = new LinkedHashMap<>();
         List<VoiceRuleStore.Rule> others = new ArrayList<>();
         // v428：空调按「家庭 + 房间」合并，需要知道每条口令属于哪台设备
         final SimConfig devCfg0 = ConfigRepository.current();
         final List<SimDevice> devices0 = devCfg0 == null ? new ArrayList<SimDevice>() : devCfg0.devices;
         for (VoiceRuleStore.Rule r : cfg.rules) {
             if (!r.valid()) continue;
-            Group g = classify(r, devices0, cfg.aliases);
+            VoiceRuleGrouping.Group g = VoiceRuleGrouping.classify(r, devices0, cfg.aliases);
             if (g == null) {
                 others.add(r);
                 continue;
             }
-            Group exist = groups.get(g.key());
+            VoiceRuleGrouping.Group exist = groups.get(g.key());
             if (exist == null) {
                 groups.put(g.key(), g);
             } else {
@@ -354,9 +342,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         LinearLayout searchBar = new LinearLayout(this);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        EditText search = new EditText(this);
+        EditText search = new UiInput(this);
         search.setSingleLine(true);
-        search.setTextSize(13);
+        Ui.textSize(search, 13f);
         search.setTextColor(C_TEXT);
         search.setHintTextColor(C_SUB);
         search.setHint("搜口令 / 房间 / 设备名");
@@ -394,10 +382,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             // v332：卡片按设备表顺序显示，认不出设备的（历史口令）排末尾。
             final SimConfig devCfg = ConfigRepository.current();
             final List<SimDevice> devices = devCfg == null ? new ArrayList<>() : devCfg.devices;
-            List<Group> sortedGroups = new ArrayList<Group>(groups.values());
-            Collections.sort(sortedGroups, new java.util.Comparator<Group>() {
+            List<VoiceRuleGrouping.Group> sortedGroups = new ArrayList<>(groups.values());
+            Collections.sort(sortedGroups, new java.util.Comparator<VoiceRuleGrouping.Group>() {
                 @Override
-                public int compare(Group a, Group b) {
+                public int compare(VoiceRuleGrouping.Group a, VoiceRuleGrouping.Group b) {
                     int ia = DeviceOrder.indexOfGroup(a.homeKey, a.rooms, a.samplePhrase, devices, cfg.aliases);
                     int ib = DeviceOrder.indexOfGroup(b.homeKey, b.rooms, b.samplePhrase, devices, cfg.aliases);
                     if (ia < 0) ia = Integer.MAX_VALUE;
@@ -415,7 +403,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     return ia != ib ? ia - ib : a.phrase.compareTo(b.phrase);
                 }
             });
-            for (Group g : sortedGroups) {
+            for (VoiceRuleGrouping.Group g : sortedGroups) {
                 View v = groupCard(g);
                 mList.addView(v);
                 mFilterViews.add(v);
@@ -448,255 +436,51 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
 
     // ---------------- v199：通用分组引擎 ----------------
 
-    /** 一条规则的归并结果。key 相同则合成一张卡。*/
-    private static final class Group {
-        String kind;    // TEMP / CLIMATE_MODE / POWER / GEAR / MODE / ACTION / OTHER
-        String subject; // 归一后的设备族，如「空调」「油烟机」「扫地机」「除醛仪」
-        String suffix;  // 卡标题里 XX 后面的词尾：度 / 档 / 模式 / 空
-        String samplePhrase;
-        VoiceRuleStore.Rule sample;
-        final LinkedHashSet<String> variants = new LinkedHashSet<>();
-        final LinkedHashSet<String> rooms = new LinkedHashSet<>();
-        final LinkedHashSet<String> entities = new LinkedHashSet<>();
-        // v428：同类设备按「家庭 + 房间」汇总，一台设备的各种操作都列在同一张卡里
-        final LinkedHashSet<String> temps = new LinkedHashSet<>();
-        final LinkedHashSet<String> climateModes = new LinkedHashSet<>();
-        final LinkedHashSet<String> fans = new LinkedHashSet<>();
-        final LinkedHashSet<String> gears = new LinkedHashSet<>();
-        final LinkedHashSet<String> switchModes = new LinkedHashSet<>();
-        final LinkedHashSet<String> actions = new LinkedHashSet<>();
-        final LinkedHashSet<String> prefixes = new LinkedHashSet<>();
-        /** 组内全部口令原文，供搜索过滤用。*/
-        final List<String> phrases = new ArrayList<String>();
-        boolean powerOn;
-        boolean powerOff;
-        String homeKey = "";
-        /** 设备类型：空调 / 油烟机 / 空气净化器……同类型同房间才并成一张卡。*/
-        String family = "";
-        /** gears 那一行的标签：档位 / 数值。*/
-        String gearLabel = "档位";
-        int ruleCount;
-
-        String key() {
-            if ("DEVICE".equals(kind)) {
-                String room = rooms.isEmpty() ? "" : rooms.iterator().next();
-                return kind + "|" + homeKey + "|" + room + "|" + family;
-            }
-            return kind + "|" + subject;
-        }
-
-        /** 搜索用的可匹配文本：设备类型 + 设备名 + 房间 + 全部口令。*/
-        String searchText() {
-            StringBuilder b = new StringBuilder();
-            b.append(family).append(' ');
-            for (String s : prefixes) b.append(s).append(' ');
-            for (String s : rooms) b.append(s).append(' ');
-            for (String s : phrases) b.append(s).append(' ');
-            return b.toString();
-        }
-
-        void add(VoiceRuleStore.Rule r, String variant) {
-            if (r.phrase != null) phrases.add(r.phrase);
-            if (sample == null) {
-                sample = r;
-                samplePhrase = r.phrase;
-            }
-            if (!TextUtils.isEmpty(variant)) variants.add(variant);
-            if (!TextUtils.isEmpty(r.entityId)) entities.add(r.entityId);
-            ruleCount++;
-        }
-
-        void merge(Group other) {
-            variants.addAll(other.variants);
-            rooms.addAll(other.rooms);
-            temps.addAll(other.temps);
-            climateModes.addAll(other.climateModes);
-            fans.addAll(other.fans);
-            gears.addAll(other.gears);
-            switchModes.addAll(other.switchModes);
-            actions.addAll(other.actions);
-            prefixes.addAll(other.prefixes);
-            powerOn = powerOn || other.powerOn;
-            powerOff = powerOff || other.powerOff;
-            if (family.isEmpty()) family = other.family;
-            entities.addAll(other.entities);
-            if (suffix == null || suffix.isEmpty()) suffix = other.suffix;
-            ruleCount += other.ruleCount;
-        }
-    }
-
-    /**
-     * 把一条规则归类到某个设备族 + 操作类型，并抽出可变部分（温度/档位/模式/房间）。
-     * 识别不出来就返回 null，交给 ruleCard 单条展示。
-     */
-    private Group classify(VoiceRuleStore.Rule r, List<SimDevice> devices,
-                           Map<String, List<String>> aliases) {
-        String svc = r.service == null ? "" : r.service.trim();
-        String ph = r.phrase == null ? "" : r.phrase.trim();
-        if (ph.isEmpty()) return null;
-        SimDevice dev = deviceOf(ph, devices, aliases);
-        String prefix;
-
-        // 1) 温度
-        if ("climate.set_temperature".equals(svc)) {
-            Integer v = tempValue(r);
-            prefix = ph.replaceAll("[0-9０-９]+\\s*度$", "").trim();
-            Group g = deviceGroup(r, dev, prefix, "空调");
-            g.suffix = "度";
-            if (v != null) g.temps.add(String.valueOf(v));
-            g.add(r, v == null ? null : String.valueOf(v));
-            return g;
-        }
-
-        // 2) 空调模式
-        if ("climate.set_hvac_mode".equals(svc)) {
-            Object m = r.payload == null ? null : r.payload.opt("hvac_mode");
-            if (m == null && r.payload != null) m = r.payload.opt("mode");
-            String cn = modeCn(m == null ? "" : String.valueOf(m));
-            prefix = stripWord(ph, cn);
-            Group g = deviceGroup(r, dev, prefix, "空调");
-            g.climateModes.add(cn);
-            g.add(r, cn);
-            return g;
-        }
-
-        // 3) 空调风速
-        if ("climate.set_fan_mode".equals(svc)) {
-            String v = gearVariant(r);
-            if (!TextUtils.isEmpty(v)) {
-                prefix = stripWord(ph, v);
-                if (prefix.endsWith("风速")) prefix = prefix.substring(0, prefix.length() - 2).trim();
-                Group g = deviceGroup(r, dev, prefix, "空调");
-                g.fans.add(v);
-                g.add(r, v);
-                return g;
-            }
-        }
-
-        // 4) 档位 / 风速百分比 / 数值
-        if ("select.select_option".equals(svc) || "vacuum.set_fan_speed".equals(svc)
-                || "fan.set_speed".equals(svc) || "fan.set_percentage".equals(svc)
-                || "number.set_value".equals(svc)) {
-            String v = gearVariant(r);
-            if (!TextUtils.isEmpty(v)) {
-                prefix = stripWord(ph, v);
-                Group g = deviceGroup(r, dev, prefix, "");
-                g.gears.add(v);
-                g.gearLabel = "number.set_value".equals(svc) ? "数值" : "档位";
-                g.suffix = commonSuffix(g.gears);
-                g.add(r, v);
-                return g;
-            }
-        }
-
-        // 5) 模式开关（智能 / 睡眠 / 母婴…）
-        if (ph.endsWith("模式") && (svc.endsWith(".turn_on") || svc.endsWith(".turn_off"))) {
-            String mode = modeWordBefore("模式", ph);
-            if (!TextUtils.isEmpty(mode)) {
-                prefix = stripWord(ph, mode + "模式");
-                Group g = deviceGroup(r, dev, prefix, "");
-                g.switchModes.add(mode);
-                g.add(r, mode);
-                return g;
-            }
-        }
-
-        // 6) 电源开关
-        String power = powerWord(ph);
-        boolean on = svc.endsWith(".turn_on");
-        boolean off = svc.endsWith(".turn_off");
-        if ((on || off) && !TextUtils.isEmpty(power)) {
-            prefix = ph.substring(power.length()).trim();
-            Group g = deviceGroup(r, dev, prefix, "");
-            if (on) g.powerOn = true;
-            if (off) g.powerOff = true;
-            g.add(r, on ? "开" : "关");
-            return g;
-        }
-
-        // 7) 动作类（扫地机 / 按钮）
-        if (svc.startsWith("vacuum.") || "button.press".equals(svc)) {
-            String act = actionWord(ph);
-            if (!TextUtils.isEmpty(act)) {
-                prefix = stripWord(ph, act);
-                Group g = deviceGroup(r, dev, prefix, "");
-                g.actions.add(act);
-                g.add(r, act);
-                return g;
-            }
-        }
-
-        return null; // 认不出来就单条展示，绝不硬凑
-    }
-
     /** 渲染合并卡：一张卡 = 一个房间里的同类型设备，所有操作分行列出。*/
-    private LinearLayout groupCard(Group g) {
+    private LinearLayout groupCard(VoiceRuleGrouping.Group g) {
         LinearLayout c = card();
-        String prefixText = join(g.prefixes, " / ");
+        String prefixText = VoiceRuleGrouping.join(g.prefixes, " / ");
         if (g.prefixes.size() > 2) {
-            prefixText = join(new ArrayList<String>(g.prefixes).subList(0, 2), " / ")
+            prefixText = VoiceRuleGrouping.join(new ArrayList<String>(g.prefixes).subList(0, 2), " / ")
                     + " 等 " + g.prefixes.size() + " 台";
         }
-        String title;
-        switch (g.kind) {
-            case "DEVICE":
-                title = "喊「" + (TextUtils.isEmpty(prefixText) ? g.family : prefixText) + " …」";
-                break;
-            case "TEMP":
-                title = "喊「" + g.subject + " XX 度」";
-                break;
-            case "CLIMATE_MODE":
-                title = "喊「" + g.subject + " XX」";
-                break;
-            default:
-                title = "喊「" + g.samplePhrase + "」";
-                break;
-        }
+        // v542：kind 自 v428 起只会是 DEVICE（按「家庭 + 房间 + 设备类型」聚合），
+        // 旧的 TEMP / CLIMATE_MODE 分支已无来源，删掉。
+        String title = "喊「" + (TextUtils.isEmpty(prefixText) ? g.family : prefixText) + " …」";
         c.addView(text(title, 15, true, C_ACCENT));
 
         if ("DEVICE".equals(g.kind)) {
-            if (!g.temps.isEmpty()) c.addView(text("  → 温度 " + join(g.temps, " / ") + " 度", 14, false, C_TEXT));
-            if (!g.climateModes.isEmpty()) c.addView(text("  → 运行模式 " + join(g.climateModes, " / "), 14, false, C_TEXT));
-            if (!g.fans.isEmpty()) c.addView(text("  → 风速 " + join(g.fans, " / "), 14, false, C_TEXT));
+            if (!g.temps.isEmpty()) c.addView(text("  → 温度 " + VoiceRuleGrouping.join(g.temps, " / ") + " 度", 14, false, C_TEXT));
+            if (!g.climateModes.isEmpty()) c.addView(text("  → 运行模式 " + VoiceRuleGrouping.join(g.climateModes, " / "), 14, false, C_TEXT));
+            if (!g.fans.isEmpty()) c.addView(text("  → 风速 " + VoiceRuleGrouping.join(g.fans, " / "), 14, false, C_TEXT));
             if (!g.gears.isEmpty()) {
-                String joined = join(g.gears, " / ");
+                String joined = VoiceRuleGrouping.join(g.gears, " / ");
                 // 值本身已带词尾（弱档/强档）就不再补一次
                 String tail = TextUtils.isEmpty(g.suffix) || joined.contains(g.suffix) ? "" : " " + g.suffix;
                 c.addView(text("  → " + g.gearLabel + " " + joined + tail, 14, false, C_TEXT));
             }
-            if (!g.switchModes.isEmpty()) c.addView(text("  → 模式开关 " + join(g.switchModes, " / ") + " 模式", 14, false, C_TEXT));
-            if (!g.actions.isEmpty()) c.addView(text("  → " + join(g.actions, " / "), 14, false, C_TEXT));
+            if (!g.switchModes.isEmpty()) c.addView(text("  → 模式开关 " + VoiceRuleGrouping.join(g.switchModes, " / ") + " 模式", 14, false, C_TEXT));
+            if (!g.actions.isEmpty()) c.addView(text("  → " + VoiceRuleGrouping.join(g.actions, " / "), 14, false, C_TEXT));
             if (g.powerOn || g.powerOff) {
                 c.addView(text("  → 开关 " + (g.powerOn && g.powerOff ? "打开 / 关闭" : (g.powerOn ? "打开" : "关闭")),
                         14, false, C_TEXT));
             }
             StringBuilder f = new StringBuilder("  共 " + g.ruleCount + " 条口令");
-            if (!g.rooms.isEmpty()) f.append("　房间：").append(join(g.rooms, " / "));
-            if (g.prefixes.size() > 1) f.append("　设备：").append(join(g.prefixes, " / "));
+            if (!g.rooms.isEmpty()) f.append("　房间：").append(VoiceRuleGrouping.join(g.rooms, " / "));
+            if (g.prefixes.size() > 1) f.append("　设备：").append(VoiceRuleGrouping.join(g.prefixes, " / "));
             f.append("　实体 ").append(g.entities.size()).append(" 个");
             c.addView(text(f.toString(), 12, false, C_SUB));
             return c;
         }
 
-        String suffix = TextUtils.isEmpty(g.suffix) ? commonSuffix(g.variants) : g.suffix;
-        String vals = join(stripSuffix(g.variants, suffix), " / ");
-        String effect;
-        switch (g.kind) {
-            case "TEMP":
-                effect = "空调设到 " + vals + " 度（说哪个温度就设哪个）";
-                break;
-            case "CLIMATE_MODE":
-                effect = "空调模式设为 " + vals + "（说哪个模式就设哪个）";
-                break;
-            default:
-                effect = g.sample == null ? "" : describe(g.sample);
-                break;
-        }
+        String suffix = TextUtils.isEmpty(g.suffix) ? VoiceRuleGrouping.commonSuffix(g.variants) : g.suffix;
+        String vals = VoiceRuleGrouping.join(VoiceRuleGrouping.stripSuffix(g.variants, suffix), " / ");
+        String effect = g.sample == null ? "" : describe(g.sample);
         c.addView(text("  → " + effect, 14, false, C_TEXT));
 
         StringBuilder foot = new StringBuilder("  共 " + g.variants.size()
                 + " 种变化 / " + g.ruleCount + " 条口令");
-        if (!g.rooms.isEmpty()) foot.append("　房间：").append(join(g.rooms, " / "));
+        if (!g.rooms.isEmpty()) foot.append("　房间：").append(VoiceRuleGrouping.join(g.rooms, " / "));
         if (g.entities.size() == 1) {
             foot.append("　实体：").append(g.entities.iterator().next());
         } else {
@@ -706,186 +490,234 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         return c;
     }
 
-    /** 这条口令属于哪台设备；认不出来返回 null。*/
-    private SimDevice deviceOf(String phrase, List<SimDevice> devices, Map<String, List<String>> aliases) {
-        int i = DeviceOrder.indexOf(phrase, devices, aliases);
-        return i >= 0 && devices != null && i < devices.size() ? devices.get(i) : null;
-    }
+    // ---------------- v543：逐条维护 ----------------
 
-    /**
-     * v428：合并卡的最小单位是「家庭 + 房间 + 设备类型」。
-     * 一个房间里同类型的几台设备（挂机 + 中央空调、两台除醛仪…）并成一张卡。
-     */
-    private Group deviceGroup(VoiceRuleStore.Rule r, SimDevice dev, String prefix, String familyHint) {
-        Group g = new Group();
-        g.kind = "DEVICE";
-        String room = dev == null || dev.roomName == null ? "" : dev.roomName.trim();
-        if (room.isEmpty()) {
-            String ph = r.phrase == null ? "" : r.phrase;
-            for (String w : ROOM_WORDS) {
-                if (ph.contains(w)) { room = w; break; }
-            }
-        }
-        if (!room.isEmpty()) g.rooms.add(room);
-        g.homeKey = dev == null || dev.homeId == null ? "" : dev.homeId;
-        g.family = familyOf(dev, prefix, familyHint);
-        g.subject = g.family;
-        if (!TextUtils.isEmpty(prefix)) g.prefixes.add(prefix);
-        return g;
-    }
+    /** 逐条维护卡：改一条口令的说法、删一条，不用整表导出再导入。*/
+    private LinearLayout maintCard(final VoiceRuleStore.Config cfg) {
+        LinearLayout c = card();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text("逐条维护（改说法 / 删一条）", 15, true, C_TEXT);
+        title.setLayoutParams(weight(1f));
+        final TextView caret = text(mMaintExpanded ? "▴" : "▾", 15, false, C_SUB);
+        caret.setGravity(Gravity.END);
+        head.addView(title);
+        head.addView(caret);
+        c.addView(head);
 
-    /** 设备类型：优先按型号判，型号认不出来再用名字里剩下的词。*/
-    private String familyOf(SimDevice dev, String prefix, String hint) {
-        if (dev != null && dev.model != null) {
-            String m = dev.model.toLowerCase(Locale.ROOT);
-            if (m.contains("airc")) return "空调";
-            if (m.contains("airp")) return "空气净化器";
-            if (m.contains("hood")) return "油烟机";
-            if (m.contains("airer")) return "晾衣架";
-            if (m.contains("lock")) return "门锁";
-            if (m.contains("speaker")) return "音箱";
-            if (m.contains("car")) return "汽车";
-            if (m.contains("vacuum") || m.contains("robot")) return "扫地机";
-            if (m.contains("light")) return "灯";
-            if (m.contains("switch") || m.contains("plug")) return "开关";
-        }
-        if (!TextUtils.isEmpty(hint)) return hint;
-        String t = prefix == null ? "" : prefix;
-        for (String w : ROOM_WORDS) t = t.replace(w, "");
-        return t.isEmpty() ? "其它" : t;
-    }
+        TextView hint = text("只改「喊什么」，服务、实体、参数原样保留；改动可在「回退到备份」撤销。", 12, false, C_SUB);
+        hint.setPadding(0, dp(6), 0, dp(4));
+        c.addView(hint);
 
-    /** 去掉房间前缀，把房间记到 rooms，主体归一为设备族。*/
-    private String normalizeRoom(String subject, Set<String> rooms) {
-        String s = subject == null ? "" : subject.trim();
-        for (String room : ROOM_WORDS) {
-            if (s.startsWith(room) && s.length() > room.length()) {
-                rooms.add(room);
-                return s.substring(room.length()).trim();
-            }
-        }
-        return s;
-    }
-
-    /** 把词从口令尾部剥掉，剩下设备名。剥不掉就原样返回。*/
-    private String stripWord(String phrase, String word) {
-        if (TextUtils.isEmpty(word)) return phrase;
-        String p = phrase.trim();
-        return p.endsWith(word) ? p.substring(0, p.length() - word.length()).trim() : p;
-    }
-
-    /** 从「除醛仪智能模式」里取「智能」：优先已知词表，兜底取「模式」前两字。*/
-    private String modeWordBefore(String suffix, String phrase) {
-        String core = phrase.trim();
-        if (core.endsWith(suffix)) {
-            core = core.substring(0, core.length() - suffix.length()).trim();
-        }
-        for (int i = MODE_WORDS.length - 1; i >= 0; i--) {
-            String w = MODE_WORDS[i];
-            if (core.endsWith(w)) return w;
-        }
-        return core.length() >= 2 ? core.substring(core.length() - 2) : core;
-    }
-
-    /** 取口令开头的电源词（打开/关闭/开启/关掉）。*/
-    private String powerWord(String phrase) {
-        String[] words = {"打开", "关闭", "开启", "关掉"};
-        for (String w : words) if (phrase.startsWith(w)) return w;
-        return "";
-    }
-
-    /** 取口令尾部的动作词。长词优先，避免「清扫」抢在「开始清扫」前。*/
-    private String actionWord(String phrase) {
-        String[] words = ACTION_WORDS;
-        // ACTION_WORDS 已按长词在前排列
-        for (String w : words) if (phrase.endsWith(w)) return w;
-        return "";
-    }
-
-    /** 从 payload 里取档位值，英文风速翻成中文。*/
-    private String gearVariant(VoiceRuleStore.Rule r) {
-        try {
-            JSONObject p = r.payload;
-            if (p == null) return "";
-            Object o = null;
-            String[] keys = {"option", "fan_mode", "fan_speed", "speed", "percentage", "value"};
-            for (String k : keys) {
-                if (p.has(k)) { o = p.opt(k); break; }
-            }
-            if (o == null) return "";
-            String v = String.valueOf(o).trim();
-            switch (v) {
-                case "quiet": return "静音";
-                case "normal": return "标准";
-                case "max":
-                case "max_plus": return "强力";
-                case "low": return "低速";
-                case "medium": return "中速";
-                case "high": return "高速";
-                case "auto": return "自动";
-                default: return v;
-            }
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
-    /** 若所有取值共用同一个安全词尾，卡标题里只写一次 XX 词尾。*/
-    private String commonSuffix(Set<String> variants) {
-        for (String cand : ALLOWED_SUFFIX) {
-            boolean all = !variants.isEmpty();
-            for (String v : variants) {
-                if (v == null || !v.endsWith(cand)) { all = false; break; }
-            }
-            if (all) return cand;
-        }
-        return "";
-    }
-
-    private List<String> stripSuffix(Set<String> variants, String suffix) {
-        List<String> out = new ArrayList<>();
-        for (String v : variants) {
-            if (v == null) continue;
-            if (!TextUtils.isEmpty(suffix) && v.endsWith(suffix) && v.length() > suffix.length()) {
-                out.add(v.substring(0, v.length() - suffix.length()));
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        c.addView(body);
+        head.setOnClickListener(v -> {
+            mMaintExpanded = !mMaintExpanded;
+            if (mMaintExpanded) {
+                fillMaintRows(body, cfg);
+                body.setVisibility(View.VISIBLE);
             } else {
-                out.add(v);
+                body.removeAllViews();
+                body.setVisibility(View.GONE);
             }
+            caret.setText(mMaintExpanded ? "▴" : "▾");
+        });
+        if (mMaintExpanded) {
+            fillMaintRows(body, cfg);
+            body.setVisibility(View.VISIBLE);
+        } else {
+            body.setVisibility(View.GONE);
         }
-        Collections.sort(out);
-        return out;
+        return c;
     }
 
-    private String join(Set<String> set, String sep) {
-        StringBuilder sb = new StringBuilder();
-        for (String s : set) {
-            if (TextUtils.isEmpty(s)) continue;
-            if (sb.length() > 0) sb.append(sep);
-            sb.append(s);
-        }
-        return sb.toString();
+    /** 展开后的内容：搜索框 + 行列表 + 计数。行按需重建，收起时全部丢弃。*/
+    private void fillMaintRows(final LinearLayout body, final VoiceRuleStore.Config cfg) {
+        body.removeAllViews();
+        final EditText search = new UiInput(this);
+        search.setSingleLine(true);
+        Ui.textSize(search, 13f);
+        search.setTextColor(C_TEXT);
+        search.setHintTextColor(C_SUB);
+        search.setHint("搜口令 / 实体，例如「空调」或 climate.");
+        search.setBackgroundResource(R.drawable.bg_glass_pill);
+        search.setPadding(dp(12), dp(6), dp(12), dp(6));
+        body.addView(search);
+        final LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        body.addView(rows);
+        final TextView count = text("", 12, false, C_SUB);
+        count.setPadding(0, dp(4), 0, 0);
+        body.addView(count);
+        rebuildMaintRows(rows, count, cfg, "");
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                rebuildMaintRows(rows, count, cfg, s == null ? "" : s.toString().trim());
+            }
+        });
     }
 
-    private String join(List<String> list, String sep) {
-        StringBuilder sb = new StringBuilder();
-        for (String s : list) {
-            if (TextUtils.isEmpty(s)) continue;
-            if (sb.length() > 0) sb.append(sep);
-            sb.append(s);
+    /** 一次最多建 60 行：口令上百条时全建会卡，靠搜索缩小范围更实际。*/
+    private static final int MAINT_ROW_LIMIT = 60;
+
+    private void rebuildMaintRows(LinearLayout rows, TextView count,
+                                  VoiceRuleStore.Config cfg, String q) {
+        rows.removeAllViews();
+        int matched = 0;
+        int shown = 0;
+        for (VoiceRuleStore.Rule r : cfg.rules) {
+            if (!r.valid()) continue;
+            String ph = r.phrase == null ? "" : r.phrase;
+            String ent = r.entityId == null ? "" : r.entityId;
+            if (!q.isEmpty() && !ph.contains(q) && !ent.contains(q)) continue;
+            matched++;
+            if (shown >= MAINT_ROW_LIMIT) continue;
+            rows.addView(maintRow(r));
+            shown++;
         }
-        return sb.toString();
+        if (matched == 0) {
+            count.setText(q.isEmpty() ? "表里还没有口令" : "没有匹配的口令");
+        } else if (matched > shown) {
+            count.setText("共 " + matched + " 条，先列前 " + shown + " 条；输入关键词缩小范围");
+        } else {
+            count.setText("共 " + matched + " 条");
+        }
     }
 
-    /** 从规则 payload 取温度值。*/
-    private Integer tempValue(VoiceRuleStore.Rule r) {
-        try {
-            Object t = r.payload.opt("temperature");
-            if (t == null) t = r.payload.opt("temp");
-            if (t instanceof Number) return ((Number) t).intValue();
-            if (t != null) return Integer.valueOf(String.valueOf(t));
-        } catch (Throwable ignored) {
+    /** 一行：口令原文 + 改/删按钮；下一行小字是服务与实体，便于确认改的是哪一条。*/
+    private LinearLayout maintRow(final VoiceRuleStore.Rule r) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ph = text(r.phrase == null ? "" : r.phrase, 13, false, C_TEXT);
+        ph.setLayoutParams(weight(1f));
+        Button edit = button("改");
+        Button del = button("删");
+        del.setTextColor(Ui.warn(this));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(4);
+        edit.setLayoutParams(blp);
+        del.setLayoutParams(blp);
+        top.addView(ph);
+        top.addView(edit);
+        top.addView(del);
+        row.addView(top);
+
+        TextView meta = text((r.service == null ? "" : r.service) + " → "
+                + (r.entityId == null ? "" : r.entityId), 11, false, C_SUB);
+        meta.setPadding(0, dp(2), 0, 0);
+        row.addView(meta);
+
+        edit.setOnClickListener(v -> askRename(r));
+        del.setOnClickListener(v -> askDelete(r));
+        return row;
+    }
+
+    /** 改说法：预填原文，保存前先查空 / 超长 / 与同实体旧口令重复。*/
+    private void askRename(final VoiceRuleStore.Rule r) {
+        final EditText input = new UiInput(this);
+        input.setSingleLine(true);
+        Ui.textSize(input, 14f);
+        input.setTextColor(C_TEXT);
+        input.setHintTextColor(C_SUB);
+        input.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setText(r.phrase == null ? "" : r.phrase);
+        if (input.getText() != null) input.setSelection(input.getText().length());
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(6), dp(20), 0);
+        box.addView(input);
+        TextView tip = text("最长 " + VoiceRuleEdit.MAX_PHRASE_LEN
+                + " 字。服务、实体、参数都不变。", 12, false, C_SUB);
+        tip.setPadding(0, dp(6), 0, 0);
+        box.addView(tip);
+
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("改这条口令的说法")
+                .setView(box)
+                .setPositiveButton("保存", (d, w) -> doRename(r, input.getText().toString()))
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    private void doRename(VoiceRuleStore.Rule r, String newPhrase) {
+        String np = newPhrase == null ? "" : newPhrase.trim();
+        if (np.isEmpty()) {
+            Toasts.show(this, "新说法不能为空");
+            return;
         }
-        return null;
+        if (np.length() > VoiceRuleEdit.MAX_PHRASE_LEN) {
+            Toasts.show(this, "新说法最多 " + VoiceRuleEdit.MAX_PHRASE_LEN + " 字");
+            return;
+        }
+        String json = currentVoiceJson();
+        if (json == null || json.trim().isEmpty()) {
+            Toasts.show(this, "读不到口令表，先点刷新");
+            return;
+        }
+        if (VoiceRuleEdit.duplicated(json, np, r.service, r.entityId)) {
+            Toasts.show(this, "「" + np + "」已经指向同一个实体了，换个说法");
+            return;
+        }
+        String out = VoiceRuleEdit.rename(json, r.phrase, r.service, r.entityId, np);
+        if (out == null) {
+            Toasts.show(this, "没找到这条口令，表可能刚变过，已刷新");
+            render();
+            return;
+        }
+        if (!VoiceRuleStore.write(this, out)) {
+            Toasts.show(this, "写不进去：配置通道不可用");
+            return;
+        }
+        VoiceRuleStore.notifyChanged(this);
+        render();
+        Toasts.show(this, "已改：「" + r.phrase + "」→「" + np + "」");
+    }
+
+    private void askDelete(final VoiceRuleStore.Rule r) {
+        Ui.confirm(host, "删掉这条口令？",
+                "「" + r.phrase + "」→ " + describe(r)
+                        + "\n\n删掉以后喊这句话不再控制设备；可在「回退到备份」撤销。",
+                "删除", () -> doDelete(r));
+    }
+
+    private void doDelete(VoiceRuleStore.Rule r) {
+        String json = currentVoiceJson();
+        if (json == null || json.trim().isEmpty()) {
+            Toasts.show(this, "读不到口令表，先点刷新");
+            return;
+        }
+        String out = VoiceRuleEdit.remove(json, r.phrase, r.service, r.entityId);
+        if (out == null) {
+            Toasts.show(this, "没找到这条口令，表可能刚变过，已刷新");
+            render();
+            return;
+        }
+        if (!VoiceRuleStore.write(this, out)) {
+            Toasts.show(this, "写不进去：配置通道不可用");
+            return;
+        }
+        VoiceRuleStore.notifyChanged(this);
+        render();
+        Toasts.show(this, "已删「" + r.phrase + "」，可点「回退到备份」撤销");
     }
 
     /** 一条规则 = 一张小卡（分组识别失败时的兜底）。*/
@@ -912,7 +744,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             if ("climate.set_hvac_mode".equals(svc)) {
                 Object m = r.payload.opt("hvac_mode");
                 if (m == null) m = r.payload.opt("mode");
-                return "空调模式设为 " + modeCn(String.valueOf(m));
+                return "空调模式设为 " + VoiceRuleGrouping.modeCn(String.valueOf(m));
             }
             if ("select.select_option".equals(svc)) {
                 Object o = r.payload.opt("option");
@@ -948,20 +780,6 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         return s.replace('_', ' ').trim();
     }
 
-    private String modeCn(String m) {
-        if (m == null) return "?";
-        switch (m) {
-            case "cool": return "制冷";
-            case "heat": return "制热";
-            case "dry": return "除湿";
-            case "fan_only": return "送风";
-            case "auto": return "自动";
-            case "off": return "关机";
-            case "on": return "开机";
-            default: return m;
-        }
-    }
-
     /** v330：本地试一句，直接调 VoiceMatcher 看会命中哪条，不触发 HA / 真设备。 */
     private LinearLayout probeCard(final VoiceRuleStore.Config cfg) {
         LinearLayout c = card();
@@ -970,8 +788,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         hint.setPadding(0, dp(6), 0, dp(4));
         c.addView(hint);
 
-        final EditText input = new EditText(this);
-        input.setTextSize(13);
+        final EditText input = new UiInput(this);
+        Ui.textSize(input, 13f);
         input.setTextColor(C_TEXT);
         input.setHintTextColor(C_SUB);
         input.setHint("例如：打开除醛仪 / 除醛仪打开 / 主卧空调26度");
@@ -1222,7 +1040,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView tv = new TextView(this);
         tv.setText(s);
-        tv.setTextSize(13);
+        Ui.textSize(tv, 13f);
         tv.setLineSpacing(dp(2), 1.15f);
         tv.setPadding(0, dp(3), 0, dp(3));
         return tv;
@@ -1250,9 +1068,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             if (sb.length() > 0) sb.append('\n');
             sb.append(line.trigger).append('=').append(line.target);
         }
-        final EditText input = new EditText(this);
+        final EditText input = new UiInput(this);
         input.setText(sb.toString());
-        input.setTextSize(13);
+        Ui.textSize(input, 13f);
         input.setTextColor(C_TEXT);
         input.setHintTextColor(C_SUB);
         input.setHint("喊的口令=执行的口令（每行一条）");
@@ -1325,7 +1143,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private LinearLayout aliasCard(final VoiceRuleStore.Config cfg) {
         LinearLayout c = card();
         c.addView(text("设备别名（喊别名也能命中）", 15, true, C_TEXT));
-        TextView hint = text("建议逐台在「编辑设备」设置；此处按设备表顺序批量编辑。", 12, false, C_SUB);
+        TextView hint = text("两台以上才建议在这里批量改；单台改别名去「编辑设备」。"
+                + "两处写的是同一份 voice.json，改完从别的页面回来就会刷新。", 12, false, C_SUB);
         hint.setPadding(0, dp(6), 0, dp(4));
         c.addView(hint);
 
@@ -1343,11 +1162,11 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         StringBuilder sb = new StringBuilder();
         for (AliasLine line : lines) {
             if (sb.length() > 0) sb.append('\n');
-            sb.append(line.canon).append('=').append(join(line.vals, ","));
+            sb.append(line.canon).append('=').append(VoiceRuleGrouping.join(line.vals, ","));
         }
-        final EditText input = new EditText(this);
+        final EditText input = new UiInput(this);
         input.setText(sb.toString());
-        input.setTextSize(13);
+        Ui.textSize(input, 13f);
         input.setTextColor(C_TEXT);
         input.setHintTextColor(C_SUB);
         input.setHint("设备名=别名1,别名2（每行一组，顺序同设备表）");
@@ -1441,7 +1260,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         boolean orphan = "·".equals(line.mark);
         String mark = orphan ? "·" : line.mark + ".";
         String prefix = mark + " " + line.canon + "：";
-        SpannableString s = new SpannableString(prefix + join(line.vals, "、"));
+        SpannableString s = new SpannableString(prefix + VoiceRuleGrouping.join(line.vals, "、"));
         s.setSpan(new ForegroundColorSpan(orphan ? C_SUB : C_ACCENT), 0, mark.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         s.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, mark.length(),
@@ -1452,7 +1271,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView tv = new TextView(this);
         tv.setText(s);
-        tv.setTextSize(13);
+        Ui.textSize(tv, 13f);
         tv.setLineSpacing(dp(2), 1.15f);
         tv.setPadding(0, dp(3), 0, dp(3));
         return tv;
@@ -1488,12 +1307,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             }
         }
         if (warn.length() > 0) {
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("别名有重复")
-                    .setMessage(warn.toString() + "\n\n仍按当前内容保存？")
-                    .setPositiveButton("保存", (d, w) -> persistAliases(aliases))
-                    .setNegativeButton("返回修改", null)
-                    .show();
+            // v545：与设备编辑页单台保存同一套措辞与结构，免得同一类冲突在两处用两种说法
+            Ui.confirm(host, "别名有重复", warn + "\n\n仍按当前内容保存？",
+                    "仍然保存", "返回修改", () -> persistAliases(aliases), null);
             return;
         }
         persistAliases(aliases);
@@ -1545,17 +1361,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             return;
         }
         mPendingVoiceJson = json;
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/json");
-        i.putExtra(Intent.EXTRA_TITLE, "mijia-voice-rules-"
-                + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".json");
-        try {
-            startActivityForResult(i, REQ_EXPORT_VOICE);
-        } catch (Throwable t) {
-            mPendingVoiceJson = null;
-            Toasts.show(this, "打不开保存窗口：" + t.getMessage());
-        }
+        // v535：与可读表导出共用「另存为」窗口逻辑，两处原来逐行重复
+        if (!startSafExport(REQ_EXPORT_VOICE, "application/json", ".json")) mPendingVoiceJson = null;
     }
 
     /**
@@ -1577,16 +1384,22 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             return;
         }
         mPendingVoiceCsv = csv;
+        if (!startSafExport(REQ_EXPORT_CSV, "text/csv", ".csv")) mPendingVoiceCsv = null;
+    }
+
+    /** v535：两个导出共用的「另存为」窗口；返回 false 表示窗口没打开（调用方清掉待写内容）。*/
+    private boolean startSafExport(int reqCode, String mime, String ext) {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("text/csv");
+        i.setType(mime);
         i.putExtra(Intent.EXTRA_TITLE, "mijia-voice-rules-"
-                + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".csv");
+                + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ext);
         try {
-            startActivityForResult(i, REQ_EXPORT_CSV);
+            startActivityForResult(i, reqCode);
+            return true;
         } catch (Throwable t) {
-            mPendingVoiceCsv = null;
             Toasts.show(this, "打不开保存窗口：" + t.getMessage());
+            return false;
         }
     }
 
@@ -1788,24 +1601,16 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     .append(" 条既没填服务/实体、也没填本地转发，写进去也喊不出动作。");
         }
         if (diff.isEmpty() && bad == 0 && dangling == 0) {
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("导入可读表")
-                    .setMessage(msg.toString())
-                    .setPositiveButton("知道了", (d, w) -> {
+            Ui.confirm(host, "导入可读表", msg.toString(), "知道了", null,
+                    () -> {
                         if (after != null) after.run();
-                    })
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> abortImportQueue())
-                    .show();
+                    }, this::abortImportQueue);
             return;
         }
         msg.append("\n\n导入会整表覆盖当前 ").append(VoiceRuleStore.read(this).rules.size())
                 .append(" 条口令（开关、别名、默认指令保留）；导入前自动备份一份到 files/voice.import-backup.json。");
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("导入可读表")
-                .setMessage(msg.toString())
-                .setPositiveButton("应用这版", (d, w) -> doImportCsv(oldJson, rows, after))
-                .setNegativeButton(android.R.string.cancel, (d, w) -> abortImportQueue())
-                .show();
+        Ui.confirm(host, "导入可读表", msg.toString(), "应用这版", null,
+                () -> doImportCsv(oldJson, rows, after), this::abortImportQueue);
     }
 
     private void doImportCsv(String oldJson, List<VoiceCsv.Row> rows, final Runnable after) {
@@ -1866,13 +1671,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     private void warnNoBackup(final Runnable go) {
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("没有留下备份")
-                .setMessage("导入前的备份写不进应用目录（可能是存储满了）。\n\n"
-                        + "导入之后「撤销上次导入」会不可用，也没法再回到现在这张表。\n仍要导入吗？")
-                .setPositiveButton("仍然导入", (d, w) -> go.run())
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        Ui.confirm(host, "没有留下备份",
+                "导入前的备份写不进应用目录（可能是存储满了）。\n\n"
+                        + "导入之后「撤销上次导入」会不可用，也没法再回到现在这张表。\n仍要导入吗？",
+                "仍然导入", null, go, null);
     }
 
     private void startImportVoice() {
@@ -2011,12 +1813,11 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             msg.append("\n\n注意：这是本次全部导入的第 ").append(seq)
                     .append(" 份指令表，导入后会把前一份整表覆盖掉。");
         }
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(seq > 1 ? "导入指令表（第 " + seq + " 份，会覆盖前一份）" : "导入指令表")
-                .setMessage(msg.toString())
-                .setPositiveButton("覆盖导入", (d, w) -> doImportVoice(json, after))
-                .setNegativeButton(android.R.string.cancel, (d, w) -> abortImportQueue())
-                .show();
+        Ui.confirm(host,
+                seq > 1 ? "导入指令表（第 " + seq + " 份，会覆盖前一份）" : "导入指令表",
+                msg.toString(), "覆盖导入",
+                () -> doImportVoice(json, after),
+                this::abortImportQueue);
     }
 
     private void doImportVoice(final String json, final Runnable after) {
@@ -2062,7 +1863,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                         "只补齐缺失口令（保留现有，只追加新设备的）",
                         "重新生成（整表覆盖，生成前自动备份）"
                 }, (d, w) -> regenerate(w == 0))
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -2078,7 +1879,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     else if (w == 1) startExportCsv();
                     else startExportBoth();
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -2094,7 +1895,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                     else if (w == 1) startImportCsv();
                     else startImportAll();
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -2117,15 +1918,38 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             files.add(f);
             labels.add(kinds[i] + " · " + time + " · " + (n < 0 ? "?" : n) + " 条");
         }
+        // v531：先给「撤销上一次改动」一行——改单条、删一条、切开关也算，不必非得有备份文件。
+        final boolean hasUndo = VoiceRuleStore.hasUndo(this);
+        if (hasUndo) {
+            files.add(0, null);
+            labels.add(0, "撤销上一次改动 · " + fmtTime(VoiceRuleStore.undoStamp(this)));
+        }
         if (files.isEmpty()) {
             Toasts.show(this, "还没有备份：生成或导入时会自动留一份");
             return;
         }
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("回退到备份（当前 " + VoiceRuleStore.read(this).rules.size() + " 条）")
-                .setItems(labels.toArray(new String[0]), (d, w) -> confirmRestoreFile(files.get(w), labels.get(w)))
-                .setNegativeButton(android.R.string.cancel, null)
+                .setItems(labels.toArray(new String[0]), (d, w) -> {
+                    if (files.get(w) == null) undoLastChange();
+                    else confirmRestoreFile(files.get(w), labels.get(w));
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
+    }
+
+    /** 撤销上一次整表写入：改一条口令、删一条、切总开关都走这条路。*/
+    private void undoLastChange() {
+        int now = VoiceRuleStore.read(this).rules.size();
+        String label = fmtTime(VoiceRuleStore.undoStamp(this));
+        Ui.confirm(host, "撤销上一次改动",
+                "回到 " + label + " 之前那张表（当前 " + now + " 条）。"
+                        + "\n\n只留一步：撤销之后这次改动本身也会一起没了，没法再退回现在这张。",
+                "撤销", () -> {
+                    boolean ok = VoiceRuleStore.undoLast(this);
+                    Toasts.show(this, ok ? "已撤销到 " + label + " 之前" : "撤销失败：没有可回退的快照或配置未就绪");
+                    render();
+                });
     }
 
     private int countRules(java.io.File f) {
@@ -2152,21 +1976,21 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             Toasts.show(this, "备份文件坏了，没法恢复");
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("回退到：" + label)
-                .setMessage("会把当前 " + VoiceRuleStore.read(this).rules.size()
+        Ui.confirm(host, "回退到：" + label,
+                "会把当前 " + VoiceRuleStore.read(this).rules.size()
                         + " 条整表覆盖成这份备份的 " + n + " 条。\n\n"
-                        + "这份之后手工改过的口令会丢，但当前内容会先被备份一次。")
-                .setPositiveButton("回退", (d, w) -> {
-                    boolean ok = VoiceRuleStore.write(this, json);
-                    Toasts.show(this, ok ? "已回退：" + label : "回退失败：配置未就绪");
-                    if (ok) {
-                        VoiceRuleStore.notifyChanged(this);
-                        render();
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                        + "这份之后手工改过的口令会丢，但当前内容会先被备份一次。",
+                "回退", null, () -> doRestoreBackup(json, label), null);
+    }
+
+    /** v545：确认后整表回退（原样保留备份写入、提示与刷新，只是从对话框回调里搬出来）。*/
+    private void doRestoreBackup(String json, String label) {
+        boolean ok = VoiceRuleStore.write(this, json);
+        Toasts.show(this, ok ? "已回退：" + label : "回退失败：配置未就绪");
+        if (ok) {
+            VoiceRuleStore.notifyChanged(this);
+            render();
+        }
     }
 
     private void regenerate() {
@@ -2255,7 +2079,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         s.setSpan(new ForegroundColorSpan(C_TEXT), colon, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView tv = new TextView(this);
         tv.setText(s);
-        tv.setTextSize(sp);
+        Ui.textSize(tv, sp);
         tv.setLineSpacing(dp(2), 1.15f);
         tv.setPadding(0, dp(3), 0, dp(3));
         return tv;
@@ -2268,32 +2092,36 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         return "无";
     }
 
+    /**
+     * 状态卡里的「HA 连接」。
+     *
+     * <p>v543：以前只看配置里有没有填地址，地址填错、HA 掉线照样显示「已配置」——
+     * 和设置面板的健康度、体检页的实测三处结论可能互相打脸。现在读调用流水里的
+     * 健康条目（{@link HaHealth}），地址 + 同步结果一起给，没跑过同步就明说「未知」。</p>
+     */
     private String haStatus() {
         try {
             SimConfig cfg = ConfigRepository.current();
             String base = cfg == null ? null : cfg.haBaseUrl;
-            if (!TextUtils.isEmpty(base)) return "已配置 " + base;
-            // 兜底：老用户手动 push 的 ha.json
-            String file = ConfigChannel.rootFile("ha.json");
-            if (!TextUtils.isEmpty(file)) return "已配置（ha.json）";
-            return "未配置（口令能命中但无法下发）";
+            String where;
+            if (!TextUtils.isEmpty(base)) {
+                where = base;
+            } else if (!TextUtils.isEmpty(ConfigChannel.rootFile("ha.json"))) {
+                // 兜底：老用户手动 push 的 ha.json
+                where = "ha.json";
+            } else {
+                return "未配置（口令能命中但无法下发）";
+            }
+            HaHealth.Status st = HaHealth.read(System.currentTimeMillis(),
+                    ConfigChannel.readCallLog(this));
+            return where + " · " + HaHealth.describe(st);
         } catch (Throwable t) {
             return "未知";
         }
     }
 
     private LinearLayout card() {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        // 跟设备编辑页表单卡用同一张底：bg_glass_card_faint（更透，能透出背景色斑）
-        c.setBackgroundResource(R.drawable.bg_glass_card_faint);
-        int p = dp(14);
-        c.setPadding(p, p, p, p);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        c.setLayoutParams(lp);
-        return c;
+        return Ui.card(this);
     }
 
     private TextView section(String title) {
@@ -2311,17 +2139,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     }
 
     /** 药丸按钮：跟编辑页保存/取消/选房间同一套玻璃皮肤。手动设背景与字色，避免不同机型 defStyle 差异。 */
+    /** 药丸按钮：统一由 {@link Ui#pillButton} 构建（v532）。*/
     private Button button(String s) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setTextSize(13);
-        b.setBackgroundResource(R.drawable.bg_glass_pill);
-        b.setTextColor(ContextCompat.getColorStateList(this, R.color.button_text));
-        b.setAllCaps(false);
-        b.setMinHeight(dp(40));
-        b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        b.setStateListAnimator(null);
-        return b;
+        return Ui.pillButton(this, s);
     }
 
     private LinearLayout.LayoutParams weight(float w) {

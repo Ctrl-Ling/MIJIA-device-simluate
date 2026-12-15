@@ -114,25 +114,6 @@ public final class SpecFetcher {
         });
     }
 
-    /** 已经知道完整 urn（比如从别处抄来的）时直接下 spec。*/
-    public static void importByUrn(Context ctx, String urn, Listener l) {
-        final String want = safe(urn);
-        if (!want.startsWith("urn:miot-spec")) {
-            post(l, false, "", "urn 应以 urn:miot-spec 开头");
-            return;
-        }
-        POOL.execute(() -> {
-            try {
-                String spec = get(BASE + "/instance?type=" + want);
-                JSONObject parsed = store(ctx, spec, modelFromUrn(want), want);
-                if (parsed == null) return;
-                post(l, true, parsed.optString("model", modelFromUrn(want)), want);
-            } catch (Throwable t) {
-                post(l, false, want, "出错：" + msg(t));
-            }
-        });
-    }
-
     /** 核心流程；{@code skipIfLocal} 为真时先看一眼本地，已有就什么都不做。*/
     private static void start(Context ctx, String model, Listener l, boolean skipIfLocal) {
         final String want = safe(model);

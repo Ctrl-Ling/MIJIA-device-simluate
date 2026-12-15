@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HaHttp;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.HaServices;
 
 import org.json.JSONObject;
 
@@ -112,14 +113,6 @@ public final class VoiceBridge {
         return v;
     }
 
-    private static String servicePath(String service) {
-        String s = service == null ? "" : service.trim();
-        if (s.contains("/")) return s;
-        int dot = s.indexOf('.');
-        if (dot > 0) s = s.substring(0, dot) + "/" + s.substring(dot + 1);
-        return s;
-    }
-
     /** 命中口令后调用；同步返回是否成功发起（真正的 HTTP 在线程池里）。*/
     public static boolean fire(final Context ctx, final VoiceRuleStore.Rule rule, final String phrase) {
         if (rule == null || !rule.valid()) return false;
@@ -164,7 +157,7 @@ public final class VoiceBridge {
             body.put("entity_id", entityId.trim());
         } catch (Throwable ignored) {
         }
-        final String path = "/api/services/" + servicePath(service);
+        final String path = "/api/services/" + HaServices.path(service);
         POOL.execute(new Runnable() {
             @Override
             public void run() {

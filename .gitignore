@@ -1,3 +1,6 @@
+# 签名库：只留在本机 keystore/ 目录，不进版本库
+keystore/
+
 # 构建产物
 *.iml
 .gradle/

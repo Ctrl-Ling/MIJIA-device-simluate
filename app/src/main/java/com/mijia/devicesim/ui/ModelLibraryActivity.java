@@ -51,6 +51,7 @@ public class ModelLibraryActivity extends AppCompatActivity implements DeviceLib
         page = new DeviceLibraryPage(this, pickMode, importFile, exportFile,
                 pickMode ? this : null);
         setContentView(page.create(savedInstanceState));
+        EdgeToEdge.apply(this);
     }
 
     /** 挑型号模式：选中一行就把结果回传给编辑页。*/

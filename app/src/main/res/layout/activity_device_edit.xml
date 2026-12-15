@@ -58,6 +58,7 @@
                 android:orientation="horizontal">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_model"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -68,8 +69,8 @@
                     android:inputType="text"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted" />
 
@@ -108,6 +109,7 @@
                 android:textSize="@dimen/text_13" />
 
             <EditText
+                android:importantForAutofill="no"
                 android:id="@+id/input_name"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
@@ -116,8 +118,8 @@
                 android:hint="@string/hint_name"
                 android:inputType="text"
                 android:maxLines="1"
-                android:paddingLeft="@dimen/space_14"
-                android:paddingRight="@dimen/space_14"
+                android:paddingStart="@dimen/space_14"
+                android:paddingEnd="@dimen/space_14"
                 android:textColor="@color/ink"
                 android:textColorHint="@color/ink_muted"
                 android:textSize="@dimen/text_14" />
@@ -217,6 +219,7 @@
                 android:orientation="horizontal">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_parent_did"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -227,8 +230,8 @@
                     android:inputType="number"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted" />
 
@@ -257,6 +260,7 @@
                 android:orientation="horizontal">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_home"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -267,8 +271,8 @@
                     android:inputType="text"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted"
                     android:textSize="@dimen/text_14" />
@@ -298,6 +302,7 @@
                 android:orientation="horizontal">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_room"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -308,8 +313,8 @@
                     android:inputType="text"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted"
                     android:textSize="@dimen/text_14" />
@@ -347,6 +352,7 @@
                 android:paddingTop="@dimen/space_2">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_token"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -358,8 +364,8 @@
                     android:inputType="textCapCharacters"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted"
                     android:textSize="@dimen/text_12" />
@@ -390,6 +396,7 @@
                 android:paddingTop="@dimen/space_2">
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/input_mac"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
@@ -401,8 +408,8 @@
                     android:inputType="textCapCharacters"
                     android:maxLines="1"
                     android:minHeight="44dp"
-                    android:paddingLeft="@dimen/space_14"
-                    android:paddingRight="@dimen/space_14"
+                    android:paddingStart="@dimen/space_14"
+                    android:paddingEnd="@dimen/space_14"
                     android:textColor="@color/ink"
                     android:textColorHint="@color/ink_muted"
                     android:textSize="@dimen/text_12" />
@@ -482,7 +489,7 @@
                     android:layout_weight="1"
                     android:text="@string/label_props"
                     android:textColor="@color/ink"
-                    android:textSize="@dimen/text_15"
+                    android:textSize="@dimen/text_13"
                     android:textStyle="bold" />
 
                 <TextView

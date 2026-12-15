@@ -133,7 +133,7 @@ public class AutoMapV510Test {
     @Test
     public void nineGearsIntoSixPercentsMergesInsteadOfColliding() throws Exception {
         HaAutoMapper.Proposal p = new HaAutoMapper.Proposal("3:2", "climate.ac", "风速");
-        HaAutoMapper.fillGearPercentSlots(p, prop9(),
+        HaSlotFill.fillGearPercentSlots(p, prop9(),
                 new JSONArray(java.util.Arrays.asList("17", "33", "50", "67", "83", "100")));
 
         int live = 0;

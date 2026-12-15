@@ -157,6 +157,7 @@ public class ShellCommandActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         b = ActivityShellCommandBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
+        EdgeToEdge.apply(this);
         setTitle("生成米家Shell命令");
 
         b.spMode.setAdapter(modeAdapter());
@@ -255,7 +256,7 @@ public class ShellCommandActivity extends AppCompatActivity {
             if (d == null) {
                 b.etDid.setText("");
                 b.etKey.setText("");
-                b.tvHint.setText("没选到设备：请回设备库添加或导入模拟设备后再来。");
+                b.tvHint.setText("没选到设备：请回「模拟设备」页添加或导入模拟设备后再来。");
                 refreshKeysAdapter();
                 return;
             }
@@ -284,9 +285,9 @@ public class ShellCommandActivity extends AppCompatActivity {
                         + "（要拉全量清单约 7MB，稍等）…");
             } else if (!d.model.isEmpty() && failed.contains(d.model)) {
                 b.tvHint.setText("取不到 " + d.model + " 的 spec（详见上方提示），功能列表为空；"
-                        + "可回设备库重新导入该型号。");
+                        + "可回「模拟设备」页重新导入该型号。");
             } else {
-                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，可回设备库重新导入。");
+                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，可回「模拟设备」页重新导入。");
             }
             refreshKeysAdapter();
             if (!fns.isEmpty()) {

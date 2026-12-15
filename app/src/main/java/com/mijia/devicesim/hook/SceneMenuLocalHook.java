@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.hook;
 
+import com.mijia.devicesim.ui.UiInput;
+
 import com.mijia.devicesim.core.Toasts;
 
 import android.app.AlertDialog;
@@ -296,7 +298,7 @@ public final class SceneMenuLocalHook {
 
     private static void askRename(View v, Object frag, Object row, LocalSceneStore.Record rec) {
         Context ctx = v.getContext();
-        EditText et = new EditText(ctx);
+        EditText et = new UiInput(ctx);
         et.setSingleLine(true);
         et.setInputType(InputType.TYPE_CLASS_TEXT);
         et.setText(rec.name == null ? "" : rec.name);

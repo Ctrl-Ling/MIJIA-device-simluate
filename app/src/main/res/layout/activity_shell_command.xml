@@ -125,6 +125,7 @@
                 android:textSize="@dimen/text_12" />
 
             <EditText
+                android:importantForAutofill="no"
                 android:id="@+id/et_did"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -236,6 +237,7 @@
                 android:textSize="@dimen/text_12" />
 
             <EditText
+                android:importantForAutofill="no"
                 android:id="@+id/et_key"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -298,6 +300,7 @@
             </FrameLayout>
 
             <EditText
+                android:importantForAutofill="no"
                 android:id="@+id/et_value"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -328,6 +331,7 @@
                     android:textSize="@dimen/text_12" />
 
                 <EditText
+                    android:importantForAutofill="no"
                     android:id="@+id/et_args"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

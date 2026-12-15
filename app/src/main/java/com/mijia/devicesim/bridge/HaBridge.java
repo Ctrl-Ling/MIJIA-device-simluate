@@ -24,6 +24,7 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecRepository;
+import com.mijia.devicesim.core.HaServices;
 import com.mijia.devicesim.logic.EchoGate;
 import com.mijia.devicesim.logic.HaTimestamp;
 
@@ -36,6 +37,8 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -494,6 +497,26 @@ public final class HaBridge {
         sLastFailOutcome = null;
     }
 
+    /* v534：同步健康度写进调用流水，管理界面不用点「测试连接」也能看出 HA 掉没掉。*/
+    public static final String HEALTH_KEY = "HEALTH";
+    private static final String HEALTH_SERVICE = "ha-health";
+    private static final long HEALTH_MIN_GAP_MS = 60000L;
+    private static long sLastHealthAt;
+    private static boolean sLastHealthOk = true;
+
+    /**
+     * 只在「状态翻转」或「距上次写入满 60s」时落一条，成功轮询 1.5s 一次也不会刷屏。
+     * 写入对象是调用流水（跨进程可读），因为轮询跑在米家进程，界面在模块进程。
+     */
+    private static void noteHealth(Context ctx, boolean ok, String reason) {
+        long now = System.currentTimeMillis();
+        if (ok == sLastHealthOk && now - sLastHealthAt < HEALTH_MIN_GAP_MS) return;
+        sLastHealthOk = ok;
+        sLastHealthAt = now;
+        String out = ok ? "ok" : "fail " + sFailStreak + " " + (reason == null ? "" : reason);
+        recordHa(null == ctx ? ConfigRepository.context() : ctx, null, "", HEALTH_KEY, out, 0L, HEALTH_SERVICE);
+    }
+
     /**
      * v361：页面生命周期触发的「立即同步 HA」。与轮询不同，这个入口
      * <ol>
@@ -675,12 +698,16 @@ public final class HaBridge {
             if (code != 200) {
                 Log.w(TAG + " GET /api/states -> " + code);
                 String outcome = "HTTP " + code;
-                if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
+                if (markHaFail(outcome)) {
+                    recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
+                    noteHealth(ctx, false, outcome);
+                }
                 return -1;
             }
             String body = readAll(conn.getInputStream());
             JSONArray states = new JSONArray(body);
             markHaOk(); // v414：成功一次即清零退避，HA 恢复后立刻回到常速
+            noteHealth(ctx, true, "");
             if (!sPollLogged) {
                 sPollLogged = true;
                 recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
@@ -793,7 +820,10 @@ public final class HaBridge {
         } catch (Throwable t) {
             Log.e(TAG + " 拉取 HA 状态失败", t);
             String outcome = "异常 " + brief(t);
-            if (markHaFail(outcome)) recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
+            if (markHaFail(outcome)) {
+                recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
+                noteHealth(ctx, false, outcome);
+            }
             return -1;
         } finally {
             close(conn);
@@ -1228,41 +1258,49 @@ public final class HaBridge {
      * 只是打错了地址。这里统一把第一个点换成斜杠。
      * 若用户已经填了斜杠形式（switch/turn_on），保持原样不重复转换。
      */
-    private static String servicePath(String service) {
-        String s = service == null ? "" : service.trim();
-        if (s.contains("/")) return s;
-        int dot = s.indexOf('.');
-        if (dot > 0) s = s.substring(0, dot) + "/" + s.substring(dot + 1);
-        return s;
-    }
-
     private static void postService(final String service, final JSONObject payload, final Context ctx,
                                     final String did, final String model, final String key) {
-        final String path = "/api/services/" + servicePath(service);
+        final String path = "/api/services/" + HaServices.path(service);
         execute(new Runnable() {
             @Override
             public void run() {
-                HttpURLConnection conn = null;
                 long t0 = System.currentTimeMillis();
                 String outcome = "未执行";
-                try {
-                    conn = open("POST", path, payload.toString());
-                    int code = conn.getResponseCode();
-                    outcome = "HTTP " + code;
-                    if (code >= 200 && code < 300) {
-                        Log.v(TAG + " HA 命令已下发 " + path + " " + payload);
-                        sLastPoll = 0L;
-                        doPoll(ctx, "cmd", false);
-                    } else {
-                        Log.w(TAG + " HA 命令失败 " + path + " -> " + code);
+                // 写命令最多试两次：网络抖动、HA 正在重启这类瞬时失败重试一次就够，
+                // 4xx（令牌/服务名错）重试也没意义，直接记账。每次失败都写流水，
+                // 诊断里能看到 "HTTP 502 (重试 1)" 这样的痕迹。
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    HttpURLConnection conn = null;
+                    boolean retryable;
+                    try {
+                        conn = open("POST", path, payload.toString());
+                        int code = conn.getResponseCode();
+                        outcome = "HTTP " + code;
+                        if (code >= 200 && code < 300) {
+                            Log.v(TAG + " HA 命令已下发 " + path + " " + payload);
+                            sLastPoll = 0L;
+                            doPoll(ctx, "cmd", false);
+                            retryable = false;
+                        } else {
+                            Log.w(TAG + " HA 命令失败 " + path + " -> " + code);
+                            retryable = code >= 500;
+                        }
+                    } catch (Throwable t) {
+                        outcome = "异常 " + brief(t);
+                        Log.e(TAG + " HA 命令异常 " + path, t);
+                        retryable = true;
+                    } finally {
+                        close(conn);
+                        // 诊断里显示实际请求路径，下次导出一眼能看出拼对了没
+                        recordHa(ctx, did, model, key,
+                                attempt == 0 ? outcome : outcome + "（重试后）",
+                                System.currentTimeMillis() - t0, path);
                     }
-                } catch (Throwable t) {
-                    outcome = "异常 " + brief(t);
-                    Log.e(TAG + " HA 命令异常 " + path, t);
-                } finally {
-                    close(conn);
-                    // 诊断里显示实际请求路径，下次导出一眼能看出拼对了没
-                    recordHa(ctx, did, model, key, outcome, System.currentTimeMillis() - t0, path);
+                    if (!retryable || attempt == 1) break;
+                    try {
+                        Thread.sleep(400L);
+                    } catch (InterruptedException ignored) {
+                    }
                 }
             }
         });
@@ -1285,6 +1323,104 @@ public final class HaBridge {
     private static String brief(Throwable t) {
         String s = t == null ? "" : String.valueOf(t);
         return s.length() > 120 ? s.substring(0, 120) : s;
+    }
+
+    /**
+     * v536：一次校验整份 haMap —— 以前 v533 的「校验这条」只能逐条点，二十条要点二十次；
+     * 这里只拉一次 /api/states、一次 /api/services，再逐条本地比对，网络请求数与规则条数无关。
+     *
+     * <p>返回逐条结果（「第 3 条：✓ state=on」/「第 4 条：✗ 服务 light.turn_on 不存在」）；
+     * 网络级失败时返回单条说明，调用方直接展示。
+     */
+    public static List<String> probeAll(String baseUrl, String token, List<HaRuleProbe.Plan> plans) {
+        List<String> out = new ArrayList<>();
+        if (plans == null || plans.isEmpty()) return out;
+        final String base = normalizeBase(baseUrl);
+        final String tok = token == null ? null : token.trim();
+        if (base == null || base.isEmpty()) {
+            out.add("还没填 HA 地址。");
+            return out;
+        }
+        if (tok == null || tok.isEmpty()) {
+            out.add("还没填长期访问令牌。");
+            return out;
+        }
+
+        String statesJson;
+        HttpURLConnection conn = null;
+        try {
+            conn = HaHttp.open(base, tok, "GET", "/api/states", null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
+            int code = conn.getResponseCode();
+            if (code == 401 || code == 403) {
+                out.add("✗ 令牌无效（HTTP " + code + "）");
+                return out;
+            }
+            if (code != 200) {
+                out.add("✗ 拉实体清单失败：HTTP " + code);
+                return out;
+            }
+            statesJson = readAll(conn.getInputStream());
+        } catch (Throwable t) {
+            out.add("✗ 连不上：" + brief(t));
+            return out;
+        } finally {
+            close(conn);
+        }
+
+        boolean needService = false;
+        for (HaRuleProbe.Plan p : plans) {
+            if (p != null && p.needsService()) needService = true;
+        }
+        String servicesJson = "";
+        if (needService) {
+            conn = null;
+            try {
+                conn = HaHttp.open(base, tok, "GET", "/api/services", null,
+                        HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    out.add("✗ 读服务列表失败：HTTP " + code);
+                    return out;
+                }
+                servicesJson = readAll(conn.getInputStream());
+            } catch (Throwable t) {
+                out.add("✗ 读服务列表异常：" + brief(t));
+                return out;
+            } finally {
+                close(conn);
+            }
+        }
+
+        for (int i = 0; i < plans.size(); i++) {
+            HaRuleProbe.Plan p = plans.get(i);
+            int no = i + 1;
+            if (p == null || p.entity.isEmpty()) {
+                out.add("第 " + no + " 条：没填实体");
+                continue;
+            }
+            String state = HaRuleProbe.stateOf(statesJson, p.entity);
+            if (state == null) {
+                out.add("第 " + no + " 条：✗ " + p.entity + " 在 HA 里找不到");
+                continue;
+            }
+            if (p.checksAttr()) {
+                java.util.Set<String> keys = HaRuleProbe.attributesOf(statesJson, p.entity);
+                if (!keys.contains(p.attr)) {
+                    String have = HaRuleProbe.attrKeysText(keys);
+                    out.add("第 " + no + " 条：✗ " + p.entity + " 没有属性 " + p.attr
+                            + (have.isEmpty() ? "（没有可读属性）" : "（有：" + have + "）"));
+                    continue;
+                }
+            }
+            if (p.needsService() && !HaRuleProbe.hasService(servicesJson, p.service)) {
+                out.add("第 " + no + " 条：✗ 服务 " + p.service + " 不存在");
+                continue;
+            }
+            out.add("第 " + no + " 条：✓ state=" + state
+                    + (p.needsService() ? "，服务 " + p.service + " 在" : ""));
+        }
+        return out;
     }
 
     /* ---------- 连接测试（给管理界面「测试连接」按钮用） ---------- */
@@ -1398,6 +1534,101 @@ public final class HaBridge {
         final String key = entityCacheKey(base, tok);
         if (hotEntities(key, CACHE_FRESH_MS) != null) return;
         refreshEntities(base, tok, key);
+    }
+
+    /**
+     * 校验一条 haMap 规则引用的实体与服务（v533，纯只读）。调用方须已在子线程。
+     *
+     * <p>先 {@code GET /api/states} 找实体（顺带把 state 带回来），再 {@code GET /api/services}
+     * 看服务名拼没拼错。不发任何写命令，点一次不会把灯打开。
+     */
+    public static String probeRule(String baseUrl, String token, HaRuleProbe.Plan plan) {
+        if (plan == null || plan.entity.isEmpty()) return "这条规则没有填实体，先选一个实体。";
+        final String base = normalizeBase(baseUrl);
+        final String tok = token == null ? null : token.trim();
+        if (base == null || base.isEmpty()) return "还没填 HA 地址。";
+        if (tok == null || tok.isEmpty()) return "还没填长期访问令牌。";
+
+        StringBuilder sb = new StringBuilder();
+        JSONObject stateObj = null;   // v537：属性核对要用，作用域提到方法级
+        // ① 实体在不在
+        HttpURLConnection conn = null;
+        try {
+            conn = HaHttp.open(base, tok, "GET", "/api/states/" + plan.entity, null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
+            int code = conn.getResponseCode();
+            if (code == 404) {
+                return "✗ 实体 " + plan.entity + " 在 HA 里找不到（改名或已删除）。";
+            }
+            if (code == 401 || code == 403) return "✗ 令牌无效（HTTP " + code + "）。";
+            if (code != 200) return "✗ 读取实体失败：HTTP " + code + "。";
+            stateObj = new JSONObject(readAll(conn.getInputStream()));
+            sb.append("✓ 实体在，当前 state=").append(stateObj.optString("state", "?"));
+        } catch (Throwable t) {
+            return "✗ 连不上：" + brief(t);
+        } finally {
+            close(conn);
+        }
+
+        // v537：attr 写了实体上不存在的属性时，运行期读到 null（面板动、HA 不动）
+        if (plan.checksAttr()) {
+            java.util.Set<String> keys = HaRuleProbe.attributesOfState(stateObj);
+            if (!keys.contains(plan.attr)) {
+                String have = HaRuleProbe.attrKeysText(keys);
+                return "✗ 实体 " + plan.entity + " 没有属性 " + plan.attr
+                        + (have.isEmpty() ? "（这个实体没有可读属性）。" : "（它有：" + have + "）。");
+            }
+            sb.append("，✓ 属性 ").append(plan.attr).append(" 在");
+        }
+
+        if (!plan.needsService()) {
+            if (!plan.note.isEmpty()) sb.append("（").append(plan.note).append("）");
+            return sb.toString();
+        }
+
+        // ② 服务名在不在
+        conn = null;
+        try {
+            conn = HaHttp.open(base, tok, "GET", "/api/services", null,
+                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
+            int code = conn.getResponseCode();
+            if (code != 200) return sb + "；✗ 读服务列表失败：HTTP " + code + "。";
+            String body = readAll(conn.getInputStream());
+            if (!HaRuleProbe.hasService(body, plan.service)) {
+                return sb + "；✗ 服务 " + plan.service + " 不存在，检查服务名或实体域。";
+            }
+            sb.append("；✓ 服务 ").append(plan.service).append(" 存在");
+        } catch (Throwable t) {
+            return sb + "；✗ 读服务列表异常：" + brief(t);
+        } finally {
+            close(conn);
+        }
+        if (!plan.note.isEmpty()) sb.append("（").append(plan.note).append("）");
+        return sb.toString();
+    }
+
+    /**
+     * 同步拿一份实体 ID 集合（v532，体检核 haMap 用）。调用方必须已在子线程。
+     *
+     * <p>先看 2 分钟内的缓存：体检前脚刚测完连接，这里再拉一遍 MB 级的 /api/states
+     * 会让「正在检查」多卡一两秒；缓存没有才走网络。拉失败返回空集合，
+     * 体检那边按「本次没拿到清单，跳过映射核对」处理，不影响其它项。
+     */
+    public static java.util.Set<String> entityIdsNow(String baseUrl, String token) {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        final String base = normalizeBase(baseUrl);
+        final String tok = token == null ? null : token.trim();
+        if (base == null || base.isEmpty() || tok == null || tok.isEmpty()) return out;
+        java.util.List<HaEntity> list = hotEntities(entityCacheKey(base, tok), CACHE_TTL_MS);
+        if (list == null) {
+            EntityResult r = loadEntities(base, tok);
+            if (r.error != null) return out;
+            list = r.list;
+        }
+        if (list != null) {
+            for (HaEntity e : list) if (e != null && !e.id.isEmpty()) out.add(e.id);
+        }
+        return out;
     }
 
     private static void refreshEntities(final String base, final String tok, final String key) {

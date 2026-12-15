@@ -32,7 +32,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.annotation.NonNull;
@@ -252,7 +251,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         return b == null ? null : b.modelList;
     }
 
-    /* ---------- 型号库自己的菜单（宿主只在设备库 tab 转发过来） ---------- */
+    /* ---------- 型号库自己的菜单（宿主只在型号库 tab 转发过来） ---------- */
 
     /** 同步目录 / 恢复内置 / 导入 spec / 导出型号库都收在这里，界面把高度留给列表。*/
     boolean onCreateOptionsMenu(Menu menu) {
@@ -417,12 +416,12 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      */
     private void showSourceDialog() {
         String cur = CatalogUpdater.sourceUrl(this);
-        final EditText et = new EditText(this);
+        final EditText et = new UiInput(this);
         et.setText(CatalogUpdater.isDefaultSource(this) ? "" : cur);
         et.setHint(CatalogUpdater.DEFAULT_URL);
         et.setSingleLine(false);
         et.setMinLines(2);
-        et.setTextSize(13);
+        Ui.textSize(et, 13f);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
@@ -430,14 +429,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         box.addView(et, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView tip = new TextView(this);
-        tip.setTextSize(12);
+        Ui.textSize(tip, 12f);
         tip.setText("留空 = 用默认源。\n默认：" + CatalogUpdater.DEFAULT_URL
                 + "\n要能直接下到 gzip 压缩的 catalog.bin（raw 链接可用）。");
         tip.setPadding(0, pad / 2, 0, 0);
         box.addView(tip);
 
         new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("设备库更新源")
+                .setTitle("型号库更新源")
                 .setView(box)
                 .setPositiveButton("检查并更新", (d, w) -> {
                     final String url = et.getText().toString().trim();
@@ -462,14 +461,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                             } else {
                                 // 不通也给个选择：源可能是内网、要走代理，或临时挂了
                                 new androidx.appcompat.app.AlertDialog.Builder(this)
-                                        .setTitle("这个地址取不到设备库")
+                                        .setTitle("这个地址取不到型号库")
                                         .setMessage(pr.message + "\n\n可以稍后再更新；"
                                                 + "要继续用这个源，点「仍然保存」。")
                                         .setPositiveButton("仍然保存", (d2, w2) -> {
                                             try {
                                                 CatalogUpdater.setSourceUrl(this,
                                                         toDefault ? "" : url);
-                                                Toasts.show(this, "已保存，稍后再点「从仓库更新设备库」");
+                                                Toasts.show(this, "已保存，稍后再点「从仓库更新型号库」");
                                             } catch (Throwable ignored) {
                                             }
                                         })
@@ -493,7 +492,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                     }
                     Toasts.show(this, "已恢复默认更新源");
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -505,7 +504,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         if (syncing) return;
         syncing = true;
         invalidateOptionsMenu();
-        b.libraryHint.setText("正在从仓库检查设备库…");
+        b.libraryHint.setText("正在从仓库检查型号库…");
         new Thread(() -> {
             CatalogUpdater.Result r = CatalogUpdater.update(this);
             if (r.ok) CatalogUpdater.setLastOrigin(this, "仓库");
@@ -981,7 +980,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                         (d, w) -> apply.accept(new java.util.LinkedHashSet<>(adapter.picked)))
                 .setNeutralButton(R.string.filter_all,
                         (d, w) -> apply.accept(new java.util.LinkedHashSet<>()))
-                .setNegativeButton(R.string.action_cancel, null)
+                .setNegativeButton(Ui.cancelText(this), null)
                 .show();
     }
 
@@ -1000,9 +999,9 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         for (int i = 0; i < letters.size(); i++) {
             TextView tv = new TextView(this);
             tv.setText(String.valueOf(letters.get(i)));
-            tv.setTextSize(10);
+            Ui.textSize(tv, 10f);
             tv.setGravity(Gravity.CENTER);
-            tv.setTextColor(getColor(R.color.ink_muted));
+            tv.setTextColor(Ui.muted(this));
             tv.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
             bar.addView(tv);
@@ -1301,6 +1300,11 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         } else {
             Toasts.show(this, R.string.msg_spec_not_imported);
         }
+    }
+
+    /** 给宿主（设备页的全局搜索）用：按型号直接走一遍「新建设备」流程。*/
+    public void createDevice(String model) {
+        createDeviceWith(model);
     }
 
     private void createDeviceWith(String model) {

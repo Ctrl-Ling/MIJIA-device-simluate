@@ -10,6 +10,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.Devices;
 
 import java.lang.reflect.Method;
 import java.util.Set;
@@ -34,7 +35,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * {@link RnDeviceCallStub#actionBody} → {@code HaBridge.onAction} → HA 的 button.press，
  * 根本不需要真蓝牙。所以只要让这段「密码验证」回 TRUE，解锁动作就能落到 HA。
  *
- * <p>真设备的密码验证一个字节都不碰：只在 {@link #isSim()} 命中当前 RN 模块
+ * <p>真设备的密码验证一个字节都不碰：只在 {@link #Devices.isEnabledOwnDid()} 命中当前 RN 模块
  * 绑定的设备是「启用中的模拟 did」时才回包；其余一律放行原方法。
  *
  * <p>可控开关：默认开启；真机上如果需要临时关掉（排查问题），在菜单栏「诊断」里
@@ -116,7 +117,7 @@ public final class LockPasswordBypass {
                 // 当前 RN 模块绑定的是谁：thisObject 就是 MIOTBluetoothModuleCore，
                 // 沿它的 getDevice() 拿 DeviceStat，再提 did。
                 String did = boundDid(param.thisObject);
-                if (!isSim(did)) {
+                if (!Devices.isEnabledOwnDid(did)) {
                     logOnce("real:" + did, "真设备/未知设备，放行原验证");
                     return;
                 }
@@ -137,11 +138,6 @@ public final class LockPasswordBypass {
     /** RN 模块实例 → 绑定设备的 did。*/
     private static String boundDid(Object module) {
         return RnSpecHook.boundDid(module);
-    }
-
-    private static boolean isSim(String did) {
-        return Consts.isSimulatedDid(did)
-                && ConfigRepository.current().findEnabledByDid(did) != null;
     }
 
     /** RN 回调约定 {@code Reflect.invoke(Object[])}。*/
