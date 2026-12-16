@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: app_android/hook/homeassistant_sync
+title: Home Assistant 状态同步与自动家庭扫描 Hook
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/HaSyncWatchdog.java
+    - app/src/main/java/com/mijia/devicesim/hook/HaUiSyncTrigger.java
+    - app/src/main/java/com/mijia/devicesim/hook/HomeAutoScanHook.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: d7d9c9e8-ce7e-4616-aefb-5ed63dcc20b2
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 18346c4c-166a-43e8-bc4a-a5ca2f18bc70
+        title: Home Assistant 状态同步与自动家庭扫描 Hook
+    coding_conventions:
+        id: 2539afea-e871-442d-bd51-4c154ce0cb71
+        title: Home Assistant 状态同步与自动家庭扫描 Hook
+    overview:
+        id: a161fbaa-5477-4767-9413-4d3236f4af53
+        title: Home Assistant 状态同步与自动家庭扫描 Hook
+    tech_stack:
+        id: 806f93ef-c599-42d9-a9ff-8ef9a7d1552d
+        title: Home Assistant 状态同步与自动家庭扫描 Hook

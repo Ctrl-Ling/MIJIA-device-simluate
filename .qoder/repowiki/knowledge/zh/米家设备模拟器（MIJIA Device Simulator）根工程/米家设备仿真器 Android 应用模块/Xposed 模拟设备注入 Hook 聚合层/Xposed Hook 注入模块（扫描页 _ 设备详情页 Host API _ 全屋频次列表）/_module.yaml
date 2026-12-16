@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: app_android/hook/page_scan_hostapi_hooks
+title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/ScanPageHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/HostApiPanelHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/FreqDeviceHook.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 88c534ae-3a50-4623-8d3c-08c236986a17
+kk_ordinal: 7
+kk_cards:
+    architecture_design:
+        id: 911e7420-14f6-4093-a2ca-830e0c49eb0d
+        title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）
+    coding_conventions:
+        id: 52b60cc8-ac5a-43a5-aa3e-99f454fd543a
+        title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）
+    overview:
+        id: d8035712-4417-4918-a66f-eede014ccedf
+        title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）
+    tech_stack:
+        id: 93abaaa6-1ac1-42ef-89d3-5971ba92bf0d
+        title: Xposed Hook 注入模块（扫描页 / 设备详情页 Host API / 全屋频次列表）

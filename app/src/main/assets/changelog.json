@@ -1,5 +1,41 @@
 [
   {
+    "version": "1.26.12161424-v587-release",
+    "versionCode": 587,
+    "date": "2026-12-16",
+    "title": "展开融合设备中心卡片不再把模拟设备改成离线",
+    "changes": [
+      "定位到展开动作的代码：米家 MiJiaControlViewHostService 拿到单台设备的在线结果后，会直接 Device#toggleOnline(is_online != 0) 改本地 DeviceBean 的在线标记；云端不认识假 did，所以一展开就变成「设备离线」",
+      "新增 toggleOnline 守卫：did 属于模拟设备时，布尔入参一律换回模块里的「在线」开关，展开/刷新都不会再把状态改掉",
+      "云端在线表合并改为「就地纠正」：以前只追加缺失的 did，云端回的 is_online=0 占位会被原样读走（展开卡片只读 list[0]）；现在已存在的条目也会按模块设置改写",
+      "设备库、真设备、其他进程行为不变，读不到 did 的调用直接放行"
+    ]
+  },
+  {
+    "version": "1.26.12161404-v586-release",
+    "versionCode": 586,
+    "date": "2026-12-16",
+    "title": "融合设备中心在线态改从云端在线表上游接管（v585 只补下游表，部分设备仍显示离线）",
+    "changes": [
+      "v585 补的是 ControlDataUtils 下游那张表，实测只有部分模拟设备变在线，书房中央空调 / 除醛仪 仍标「设备离线」——说明它们的离线判定没走那张表",
+      "改为在真正的上游动手：hook DeviceApi#getDeviceOnline(Context, Collection, callback)，在回调 onSuccess 拿到云端响应后，把启用中模拟设备的 did 补进 list（is_online 跟模块里的在线开关一致）",
+      "好处是控制中心、桌面卡片、米家自己的控制中心页都从这一个响应取数，OS4 卡片模型与 SpecStateUpdater 也会跟着拿到在线",
+      "v585 的下游补表逻辑保留作兜底：两个挂点任一命中都不会重复补，已存在的 did 直接跳过"
+    ]
+  },
+  {
+    "version": "1.26.12161354-v585-release",
+    "versionCode": 585,
+    "date": "2026-12-16",
+    "title": "系统控制中心「融合设备中心」不再把模拟设备显示成离线",
+    "changes": [
+      "查清链路：融合设备中心由「设备互联」(com.milink.service) 把设备清单（DeviceInfo 列表）塞进 Bundle，调米家 content://com.xiaomi.smarthome.control_state（MijiaStateProvider，跑在米家独立进程 :widgetControl），米家再联网查在线态，用 ControlDataUtils 把 is_online / 名字两张表刷进卡片模型",
+      "新增 ControlCenterStateHook：在米家进程里把开启中模拟设备的 did 补进这两张表——在线设备写 1、关掉在线的写 0，融合面板的在线/离线与模块里的「在线」开关保持一致",
+      "只为补表，不改返回结构、不动列表；类名/方法名对不上时直接跳过，真设备与今日行为一致（体检页「钩子命中」里能看到 control-center 这一组）",
+      "顺带在 MijiaStateRequest#call 上留了一条诊断打点：控制中心来取数时，日志里能看到它问的方法名与返回键，便于后续对齐状态字段"
+    ]
+  },
+  {
     "version": "1.26.12160839-v584-release",
     "versionCode": 584,
     "date": "2026-12-16",

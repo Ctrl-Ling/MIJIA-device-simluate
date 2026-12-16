@@ -24,5 +24,6 @@ hookapk/
 .idea/
 .DS_Store
 
-# Qoder IDE 自动生成的代码 wiki（与 docs/ 重复，已停更）
-.qoder/
+# Qoder IDE：只忽略本地索引，wiki 正文（.qoder/repowiki）入库
+.qoder/*
+!.qoder/repowiki/

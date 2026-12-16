@@ -1,0 +1,27 @@
+schema_version: 1
+module_path: app_android/hook/device_list_hooks
+title: 设备列表与房间设备注入 Hook
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/DeviceListHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/HomeRoomDeviceHook.java
+    - app/src/main/java/com/mijia/devicesim/hook/NormalRoomDeviceHook.java
+source_files: []
+depends_on: []
+related_to:
+    - path: app_android/hook/homeassistant_sync
+      reason: HomeAutoScanHook/HomeRoomDeviceHook 等扫描类 Hook 采集的 did→家庭归属映射与 DeviceListHook 注入的设备列表共同完成「房间/家庭 → 设备」关系建立，是跨模块的实体关联。
+kk_module_id: 360bf671-88e3-4b11-9ad1-e10589324e33
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: b57929e9-a359-47c2-9f39-31a6a39a46f6
+        title: 设备列表与房间设备注入 Hook
+    coding_conventions:
+        id: af6b85cf-1c63-4a20-936c-d6dcea5fe414
+        title: 设备列表与房间设备注入 Hook
+    overview:
+        id: e014e6a8-bfb2-4e99-b7be-2c382c37210a
+        title: 设备列表与房间设备注入 Hook
+    tech_stack:
+        id: 67c4e93f-dfa5-445e-9abc-254b2565bd3a
+        title: 设备列表与房间设备注入 Hook

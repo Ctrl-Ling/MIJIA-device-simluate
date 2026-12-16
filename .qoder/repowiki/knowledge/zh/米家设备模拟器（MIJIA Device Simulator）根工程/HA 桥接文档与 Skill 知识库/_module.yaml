@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: docs_and_skill
+title: HA 桥接文档与 Skill 知识库
+scope:
+    - docs/
+    - skill/mijia-sim-ha-bridge/
+    - HA_BRIDGE.md
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: f7649303-680c-4b86-82c4-455c627f67e6
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 078b8d71-95d8-4b9f-8402-02f07689e5f3
+        title: HA 桥接文档与 Skill 知识库
+    coding_conventions:
+        id: d2ccc141-48ef-45b8-aea8-85d234523984
+        title: HA 桥接文档与 Skill 知识库
+    overview:
+        id: 24c6f0bc-9133-41db-b6b7-b9ac5b9cef27
+        title: HA 桥接文档与 Skill 知识库
+    tech_stack:
+        id: 50f6fc66-909f-4e00-87d9-f44cc9a00b3f
+        title: HA 桥接文档与 Skill 知识库
+    unique_setup_and_commands:
+        id: 4fdb0848-459e-4f87-bdba-80b4aea67e3b
+        title: HA 桥接文档与 Skill 知识库

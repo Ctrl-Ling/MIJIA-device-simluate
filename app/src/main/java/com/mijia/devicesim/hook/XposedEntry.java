@@ -157,6 +157,11 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 上游 v367（issue #7）：首页卡片快捷按钮 ↔ 详情页双向同步——卡片写落状态机、
             // 卡片读被状态机覆盖、假设备卡片 RPC 本地回成功；并通过 WriteListener 反向推卡片。
             CardPropSyncHook.install(lpparam);
+            // v585：系统控制中心「融合设备中心」的在线态不在主进程里算 —— 它经
+            // content://com.xiaomi.smarthome.control_state（米家 :widgetControl 进程）取数，
+            // 在线与否只认云端那张 is_online 表。这里把假 did 补进去，虚拟设备才不显示离线
+            // （见 ControlCenterStateHook 注释）
+            ControlCenterStateHook.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             if (ConfigRepository.current().probesEnabled) {

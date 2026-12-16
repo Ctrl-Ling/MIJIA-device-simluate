@@ -1,0 +1,28 @@
+schema_version: 1
+module_path: app_android/hook/rn_bridge_and_panel
+title: RN 插件桥接与设备面板状态劫持
+scope:
+    - app/src/main/java/com/mijia/devicesim/hook/RnBridgeProbe.java
+    - app/src/main/java/com/mijia/devicesim/hook/RnCloudStub.java
+    - app/src/main/java/com/mijia/devicesim/hook/SpecPanelHook.java
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: 285d74c6-4518-45d2-b9ec-4d88284b541a
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: 843fb859-fd22-4b7f-bc54-6efd2cdc28cb
+        title: RN 插件桥接与设备面板状态劫持
+    coding_conventions:
+        id: 048d9782-fc06-4b34-a5c7-8bbf756e5860
+        title: RN 插件桥接与设备面板状态劫持
+    overview:
+        id: b05bcaa7-ce4a-43b7-ac9f-20593e52d507
+        title: RN 插件桥接与设备面板状态劫持
+    tech_stack:
+        id: 08df3373-a047-41c3-8758-15bba6762930
+        title: RN 插件桥接与设备面板状态劫持
+    unique_setup_and_commands:
+        id: 6872c8ab-ede9-4c50-96ce-9a2506d16e19
+        title: RN 插件桥接与设备面板状态劫持
