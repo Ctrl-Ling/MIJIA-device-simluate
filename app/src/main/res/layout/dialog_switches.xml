@@ -36,7 +36,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_4"
-            android:text="改动点「保存」后生效；探针类开关要重启米家"
+            android:text="@string/msg_switches_note"
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_11" />
 

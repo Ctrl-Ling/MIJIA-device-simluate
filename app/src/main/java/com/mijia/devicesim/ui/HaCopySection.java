@@ -89,7 +89,7 @@ final class HaCopySection {
         LinearLayout wrap = new LinearLayout(act);
         wrap.setOrientation(LinearLayout.VERTICAL);
         int p = Ui.dp(act, 18);
-        wrap.setPadding(p, Ui.dp(act, 4), p, Ui.dp(act, 4));
+        wrap.setPadding(p, Ui.dp(act, Ui.SPACE_S), p, Ui.dp(act, Ui.SPACE_S));
         final List<CheckBox> boxes = new ArrayList<>();
         for (SimDevice d : others) {
             CheckBox cb = new CheckBox(act);
@@ -97,7 +97,7 @@ final class HaCopySection {
             Ui.textSize(cb, 14f);
             cb.setTextColor(Ui.ink(act));
             cb.setChecked(true);
-            cb.setPadding(0, Ui.dp(act, 6), 0, Ui.dp(act, 6));
+            cb.setPadding(0, Ui.dp(act, Ui.SPACE_SM), 0, Ui.dp(act, Ui.SPACE_SM));
             wrap.addView(cb);
             boxes.add(cb);
         }
@@ -111,10 +111,10 @@ final class HaCopySection {
                 + (sharedHint.isEmpty() ? "" : "\n\n" + sharedHint);
 
         new AlertDialog.Builder(act)
-                .setTitle("覆盖同型号设备")
+                .setTitle(com.mijia.devicesim.R.string.dlg_copy_hama_title)
                 .setMessage(msg)
                 .setView(sv)
-                .setPositiveButton("覆盖", (d, w) -> {
+                .setPositiveButton(com.mijia.devicesim.R.string.action_copy, (d, w) -> {
                     List<SimDevice> picked = new ArrayList<>();
                     for (int i = 0; i < boxes.size(); i++) {
                         if (boxes.get(i).isChecked()) picked.add(others.get(i));
@@ -125,7 +125,13 @@ final class HaCopySection {
                 .show();
     }
 
-    /** 写入 + 立即落盘（页面里未保存的文本框不受影响，只有映射会写出去）。*/
+    /**
+     * 写入 + 立即落盘（页面里未保存的文本框不受影响，只有映射会写出去）。
+     *
+     * <p>v570：写内存 / 落盘 / 失败回滚 / 通知米家重读统一走 {@link HaMapBulk}，
+     * 和 HA 总览页那条路径共用同一套后果；以前这里保存失败只弹一句提示，
+     * 内存里的覆盖既不回滚，也不通知米家进程重读。</p>
+     */
     private void apply(List<SimDevice> targets) {
         if (targets == null || targets.isEmpty()) {
             Toasts.show(act, "没有勾选设备");
@@ -137,41 +143,32 @@ final class HaCopySection {
             return;
         }
         undo.clear();
-        for (SimDevice t : targets) {
-            undo.put(t.did, HaBridge.haMapOf(t));
-            HaBridge.setHaMap(t, json);
+        HaMapBulk.Receipt receipt = HaMapBulk.apply(act, targets, json);
+        if (!receipt.saved) {
+            if (onChanged != null) onChanged.run();
+            Toasts.show(act, Ui.saveFail(act, com.mijia.devicesim.R.string.what_copy));
+            return;
         }
-        SimConfig cfgNow = UiBackend.config();
-        boolean saved = UiBackend.save(act, cfgNow);
+        undo.putAll(receipt.before);
         if (onChanged != null) onChanged.run();
         if (copyNote != null) {
-            copyNote.setText(HaMapCopy.appliedNote(targets.size()));
+            copyNote.setText(HaMapCopy.appliedNote(receipt.count));
             copyNote.setVisibility(View.VISIBLE);
         }
-        Toasts.show(act, saved ? "已覆盖 " + targets.size() + " 台并保存"
-                : "已覆盖 " + targets.size() + " 台，保存失败");
+        Toasts.show(act, "已复制到 " + receipt.count + " 台，可撤销一次");
     }
 
     /** 撤销上一次批量覆盖（只保留一次，快照用完即清）。*/
     void undoLast() {
         if (undo.isEmpty()) return;
-        SimConfig cfgNow = UiBackend.config();
-        if (cfgNow == null) return;
-        int n = 0;
-        for (Map.Entry<String, String> e : undo.entrySet()) {
-            for (SimDevice d : cfgNow.devices) {
-                if (d != null && e.getKey().equals(d.did)) {
-                    HaBridge.setHaMap(d, e.getValue());
-                    n++;
-                    break;
-                }
-            }
-        }
+        boolean ok = HaMapBulk.undo(act, undo);
+        int n = undo.size();
         undo.clear();
-        UiBackend.save(act, cfgNow);
         if (copyNote != null) copyNote.setVisibility(View.GONE);
         if (onChanged != null) onChanged.run();
-        Toasts.show(act, "已撤销 " + n + " 台");
+        Toasts.show(act, ok ? "已撤销 " + n + " 台"
+                : Ui.fail(act, com.mijia.devicesim.R.string.what_undo,
+                        com.mijia.devicesim.R.string.fail_channel));
     }
 
     /** 算「当前 haMap 里哪些实体已被别的设备映射」，写进提醒行；没有就隐藏。*/

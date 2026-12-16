@@ -191,7 +191,7 @@ public final class ForwardBridge {
                     setIntFieldByName(paramObj, "piid", to[1]);
                 }
             }
-            Log.d(TAG + " 已改写参数 → 真设备 " + rule.toDid + " " + rule.from + "->" + rule.to
+            Log.v(TAG + " 已改写参数 → 真设备 " + rule.toDid + " " + rule.from + "->" + rule.to
                     + " (" + rule.note + ")");
             return true;
         } catch (Throwable t) {

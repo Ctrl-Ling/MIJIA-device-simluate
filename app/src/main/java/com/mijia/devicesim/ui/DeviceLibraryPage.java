@@ -45,6 +45,7 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
+import com.mijia.devicesim.core.ModelFavStore;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -106,6 +107,17 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     private final java.util.LinkedHashSet<String> selSubs = new java.util.LinkedHashSet<>();
     private final java.util.LinkedHashSet<String> selBrands = new java.util.LinkedHashSet<>();
 
+    /** v560：浏览范围 0 = 全部，1 = 只看收藏，2 = 按最近使用排序（只当「最近」视图看）。*/
+    private int scope = 0;
+    /** 收藏/最近的快照：刷新时复用，只有真改过（收藏、清空最近）才重读文件。*/
+    private ModelFavStore.Snapshot fav;
+    /** 快照是否过期；v561 起不再每次刷新都读两遍 model-fav.json。*/
+    private boolean favDirty = true;
+    /** 搜索防抖：和首页同一个 150ms 口径，打字时不每键都全量匹配 12,160 条。*/
+    private final android.os.Handler searchUi =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable searchApply = this::refresh;
+
     /** 排序字段：1 = 名称，2 = 上市时间；默认就是上市时间。*/
     private int sortField = 2;
     /** 当前字段是否倒序：默认时间倒序（新机在前），点同一个按钮再切一次就翻。*/
@@ -162,7 +174,9 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
 
             @Override
             public void afterTextChanged(Editable e) {
-                refresh();
+                // v561：150ms 内的连续输入合成一次刷新（首页也是这个口径）
+                searchUi.removeCallbacks(searchApply);
+                searchUi.postDelayed(searchApply, 150L);
             }
         });
 
@@ -173,6 +187,11 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         b.btnSortName.setOnClickListener(v -> setSortField(1));
         b.btnSortTime.setOnClickListener(v -> setSortField(2));
         updateSortButtons();
+
+        b.btnScopeAll.setOnClickListener(v -> setScope(0));
+        b.btnScopeFav.setOnClickListener(v -> setScope(1));
+        b.btnScopeRecent.setOnClickListener(v -> setScope(2));
+        updateScopeButtons();
 
         // 筛选面板默认展开；向下浏览列表时收起，只留一行属性摘要，点摘要再展开
         b.filterSummary.setOnClickListener(v -> setFilterExpanded(true));
@@ -296,6 +315,20 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         }
         if (id == R.id.action_restore_builtin) {
             restoreCatalog();
+            return true;
+        }
+        if (id == R.id.action_clear_recent) {
+            if (ModelFavStore.recentCount(this) == 0) {
+                Toasts.show(this, R.string.msg_scope_recent_empty);
+            } else {
+                Ui.confirm(host, getString(R.string.action_clear_recent),
+                        getString(R.string.msg_recent_clear_confirm, ModelFavStore.recentCount(this)),
+                        getString(R.string.action_clear), () -> {
+                            ModelFavStore.clearRecents(this);
+                            refreshScopeCount();
+                            Toasts.show(this, R.string.msg_recent_cleared);
+                        });
+            }
             return true;
         }
         if (id == R.id.action_fill_used_specs) {
@@ -602,13 +635,57 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             }
         }
 
-        applySort();
+        if (fav == null || favDirty) {
+            fav = ModelFavStore.Snapshot.of(this);
+            favDirty = false;
+        }
+        if (scope == 1) {
+            // 收藏视图：只留收藏里的，顺序仍走当前排序（收藏本身没有「先后」的含义）
+            List<DeviceCatalog.Item> keep = new ArrayList<>();
+            for (DeviceCatalog.Item it : shown) if (fav.fav.contains(it.model)) keep.add(it);
+            shown.clear();
+            shown.addAll(keep);
+        } else if (scope == 2) {
+            // 最近视图：先滤掉没碰过的，再按「新的在前」排——这时的顺序就是时间，不再套排序字段
+            List<DeviceCatalog.Item> keep = new ArrayList<>();
+            for (DeviceCatalog.Item it : shown) if (fav.recentRank(it.model) != Integer.MAX_VALUE) keep.add(it);
+            shown.clear();
+            shown.addAll(keep);
+            shown.sort((x, y) -> Integer.compare(fav.recentRank(x.model), fav.recentRank(y.model)));
+        }
+        if (scope != 2) applySort();
         adapter.notifyDataSetChanged();
         updateHint(q);
         updateFilterSummary();
+        updateScopeButtons();
     }
 
     /* ---------- 排序 ---------- */
+
+    /** 切浏览范围：同一档再点一次不回「全部」，避免点了没反应——要回全部点左边那颗。*/
+    private void setScope(int next) {
+        if (scope == next) return;
+        scope = next;
+        refresh();
+    }
+
+    /** 三颗范围药丸：选中的那颗用主色绿 + 加粗，其余灰字，宽度三颗一样不跳。*/
+    private void updateScopeButtons() {
+        if (b == null) return;
+        int cntFav = fav == null ? ModelFavStore.favCount(this) : fav.fav.size();
+        int cntRecent = fav == null ? ModelFavStore.recentCount(this) : fav.recent.size();
+        int[] ids = {R.id.btn_scope_all, R.id.btn_scope_fav, R.id.btn_scope_recent};
+        for (int i = 0; i < ids.length; i++) {
+            android.widget.TextView v = b.getRoot().findViewById(ids[i]);
+            if (v == null) continue;
+            boolean on = scope == i;
+            v.setTextColor(on ? Ui.accent(this) : Ui.muted(this));
+            v.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        }
+        b.btnScopeAll.setText(R.string.scope_all);
+        b.btnScopeFav.setText(getString(R.string.scope_fav_title, cntFav));
+        b.btnScopeRecent.setText(getString(R.string.scope_recent_title, cntRecent));
+    }
 
     /** 点同一个按钮再点一次就是正↔倒；换字段从正序开始（默认那档是时间倒序）。*/
     private void setSortField(int field) {
@@ -674,6 +751,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
 
     private void updateHint(String q) {
         if (catalog == null) return;   // 退回清单时 hint 写的是失败原因，不要覆盖
+        if (shown.isEmpty() && q.isEmpty() && scope == 1) {
+            b.libraryHint.setText(R.string.msg_scope_fav_empty);
+            return;
+        }
+        if (shown.isEmpty() && q.isEmpty() && scope == 2) {
+            b.libraryHint.setText(R.string.msg_scope_recent_empty);
+            return;
+        }
         if (!q.isEmpty()) {
             // 搜索和筛选是叠加的：有筛选就把范围一同写出来，别让人以为是全库搜的
             String scope = scopeSummary();
@@ -1226,7 +1311,13 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /** 支持两种文件：单个 spec 对象，或 {model:spec} / [spec,...] 的批量格式。*/
     void doImportSpecs(Uri uri) {
         if (uri == null) return;
-        String text = UiBackend.readText(this, uri);
+        // v565：读文件挪到后台并加 2MB 上限 —— spec 批量包可以很大，以前在主线程一次读完
+        UiBackend.readImportText(this, uri, UiBackend.IMPORT_MAX_BYTES,
+                this::applyImportSpecs,
+                () -> Toasts.show(this, UiBackend.tooLargeText(UiBackend.IMPORT_MAX_BYTES)));
+    }
+
+    private void applyImportSpecs(String text) {
         if (text == null) {
             Toasts.show(this, R.string.msg_import_failed);
             return;
@@ -1271,24 +1362,40 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         return !model.isEmpty() && SpecRepository.importSpec(this, model, o.toString());
     }
 
-    void doExportSpecs(Uri uri) {
+    /**
+     * 导出全库 spec。
+     *
+     * <p>v567：整件事挪到后台。以前是在 {@code onActivityResult} 里同步跑完：
+     * 遍历几百个型号、每个型号都要从磁盘读一份 spec，再 {@code toString(2)} 拼成
+     * 几百 KB 的 JSON，最后写 SAF 流 —— 四步全在主线程，选完保存位置界面就定住。</p>
+     */
+    void doExportSpecs(final Uri uri) {
         if (uri == null) return;
-        List<String> known = new ArrayList<>(SpecRepository.knownModels(this));
-        java.util.Collections.sort(known);
-        JSONArray out = new JSONArray();
-        for (String model : known) {
-            MiotSpec spec = SpecRepository.forModel(this, model);
-            if (spec != null && spec.raw() != null && spec.raw().length() > 0) out.put(spec.raw());
-        }
-        String text;
-        try {
-            text = out.toString(2);
-        } catch (org.json.JSONException e) {
-            text = out.toString();   // 缩进失败不影响内容，退化成单行
-        }
-        boolean ok = UiBackend.writeText(this, uri, text);
-        Toasts.show(this, ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
-                : getString(R.string.msg_export_failed));
+        new Thread(() -> {
+            String msg;
+            try {
+                List<String> known = new ArrayList<>(SpecRepository.knownModels(host));
+                java.util.Collections.sort(known);
+                JSONArray out = new JSONArray();
+                for (String model : known) {
+                    MiotSpec spec = SpecRepository.forModel(host, model);
+                    if (spec != null && spec.raw() != null && spec.raw().length() > 0) out.put(spec.raw());
+                }
+                String text;
+                try {
+                    text = out.toString(2);
+                } catch (org.json.JSONException e) {
+                    text = out.toString();   // 缩进失败不影响内容，退化成单行
+                }
+                boolean ok = UiBackend.writeText(host, uri, text);
+                msg = ok ? getString(R.string.msg_exported) + " " + out.length() + " 个"
+                        : getString(R.string.msg_export_failed);
+            } catch (Throwable t) {
+                msg = getString(R.string.msg_export_failed);
+            }
+            final String finalMsg = msg;
+            runOnUiThread(() -> Toasts.show(host, finalMsg));
+        }, "export-specs").start();
     }
 
     /* ---------- 行操作 ---------- */
@@ -1307,7 +1414,9 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         String title = item.name.isEmpty() ? model : item.name + "\n" + model;
         String released = item.releasedAt > 0
                 ? "\n认证时间" + TimeFmt.dateTime(item.releasedAt * 1000L) : "";
+        final boolean isFav = ModelFavStore.isFav(this, model);
         String[] items = {
+                getString(isFav ? R.string.action_fav_remove : R.string.action_fav_add),
                 getString(R.string.title_device_detail),
                 getString(R.string.action_create_with_model),
                 "在线刷新该 spec",
@@ -1317,11 +1426,15 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         Ui.list(this, title,
                 SpecRepository.describe(this, model) + "\nurn=" + SpecRepository.urnFor(this, model) + released,
                 items, (d, which) -> {
-                    if (which == 0) openDetail(item);
-                    else if (which == 1) createDeviceWith(model);
-                    else if (which == 2) fetchOneSpec(model);
-                    else if (which == 3) listOnlineCandidates(model);
-                    else if (which == 4) deleteImportedSpec(model);
+                    if (which == 0) {
+                        boolean now = ModelFavStore.toggleFav(this, model);
+                        Toasts.show(this, getString(now ? R.string.msg_fav_added : R.string.msg_fav_removed));
+                        refreshScopeCount();
+                    } else if (which == 1) openDetail(item);
+                    else if (which == 2) createDeviceWith(model);
+                    else if (which == 3) fetchOneSpec(model);
+                    else if (which == 4) listOnlineCandidates(model);
+                    else if (which == 5) deleteImportedSpec(model);
                 });
     }
 
@@ -1330,21 +1443,40 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      * 建/刷新/匹配这些仍留在长按菜单里，免得三点菜单又变成一长串。
      */
     private void showQuickMenu(DeviceCatalog.Item item) {
+        final boolean isFav = ModelFavStore.isFav(this, item.model);
         String[] items = {
+                getString(isFav ? R.string.action_fav_remove : R.string.action_fav_add),
                 getString(R.string.title_device_detail),
                 getString(R.string.action_delete_spec),
         };
         Ui.list(this, item.name.isEmpty() ? item.model : item.name, items, (d, which) -> {
-            if (which == 0) openDetail(item);
+            if (which == 0) {
+                boolean now = ModelFavStore.toggleFav(this, item.model);
+                Toasts.show(this, getString(now ? R.string.msg_fav_added : R.string.msg_fav_removed));
+                refreshScopeCount();
+            } else if (which == 1) openDetail(item);
             else deleteImportedSpec(item.model);
         });
     }
 
     private void openDetail(DeviceCatalog.Item item) {
+        ModelFavStore.touchRecent(this, item.model);
+        refreshScopeCount();
         Intent i = new Intent(this, DeviceDetailActivity.class);
         i.putExtra(DeviceDetailActivity.EXTRA_MODEL, item.model);
         i.putExtra(DeviceDetailActivity.EXTRA_NAME, item.name);
         startActivity(i);
+    }
+
+    /** 收藏/最近变过：只把三颗药丸的数字与高亮刷一遍，列表该重排时由调用方 refresh。*/
+    private void refreshScopeCount() {
+        favDirty = true;
+        if (fav == null || favDirty) {
+            fav = ModelFavStore.Snapshot.of(this);
+            favDirty = false;
+        }
+        updateScopeButtons();
+        if (scope != 0) refresh();
     }
 
     private void deleteImportedSpec(String model) {
@@ -1362,6 +1494,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     }
 
     private void createDeviceWith(String model) {
+        ModelFavStore.touchRecent(this, model);
         SimConfig cfg = UiBackend.config();
         java.util.Set<String> taken = new java.util.HashSet<>();
         for (SimDevice d : cfg.devices) taken.add(d.did);

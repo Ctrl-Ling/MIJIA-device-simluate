@@ -41,13 +41,6 @@ public final class SpecKeys {
         return c < 0 ? "" : full.substring(c + 1);
     }
 
-    /** urn 里的种类段：property / action / event / service。*/
-    public static String kind(String type) {
-        String full = of(type);
-        int c = full.indexOf(':');
-        return c < 0 ? "" : full.substring(0, c);
-    }
-
     /**
      * 兼容旧行为：拿值段；不是合法 urn 时退回官方中文名/描述。
      * ForwardAligner 等已上线逻辑走这个入口，保证改实现不改行为。

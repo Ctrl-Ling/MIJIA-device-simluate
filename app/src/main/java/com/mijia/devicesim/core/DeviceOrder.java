@@ -161,6 +161,28 @@ public final class DeviceOrder {
         return true;
     }
 
+    /**
+     * v563：把置顶的设备提到最前（相对顺序不变），其余按原样跟随。
+     *
+     * <p>「置顶 = 不管怎么排都别把它埋了」，所以每一条会改动顺序的路径（按名称/时间排序、
+     * 取消排序还原、详情页切置顶）都要先过一遍这里。没置顶的设备一台不动。</p>
+     */
+    public static List<SimDevice> liftPinned(List<SimDevice> src) {
+        if (src == null) return new ArrayList<SimDevice>();
+        boolean has = false;
+        for (SimDevice d : src) {
+            if (d != null && d.pinned) {
+                has = true;
+                break;
+            }
+        }
+        if (!has) return src;
+        List<SimDevice> out = new ArrayList<SimDevice>(src.size());
+        for (SimDevice d : src) if (d != null && d.pinned) out.add(d);
+        for (SimDevice d : src) if (d == null || !d.pinned) out.add(d);
+        return out;
+    }
+
     /** sort 从 1 开始按当前顺序重排：注入顺序 = 界面顺序，看得见的就是生效的。*/
     public static void resequence(List<SimDevice> devices) {
         if (devices == null) return;
@@ -172,6 +194,18 @@ public final class DeviceOrder {
      * 未登记的家庭/房间排已知的后面：它们的顺序本来就没有权威来源，别抢占已登记的位置。
      */
     public static Comparator<SimDevice> comparator(final Layout layout) {
+        return comparator(layout, true);
+    }
+
+    /**
+     * v568：可按需忽略置顶。
+     *
+     * <p>首页房间视图拿这个 comparator 排序，<b>顺带决定分组先后</b>。置顶设备若无条件排最前，
+     * 它所在的那个房间会整组提前到别的房间前面，组内也会被打乱 —— 和房间视图「跟米家一致、
+     * 组内保持底层顺序」的说法直接冲突。所以房间视图传 {@code pinnedFirst = false}：
+     * 置顶只影响设备视图的顺序。</p>
+     */
+    public static Comparator<SimDevice> comparator(final Layout layout, final boolean pinnedFirst) {
         final Layout l = layout == null ? new Layout() : layout;
         final Collator coll = Collator.getInstance(Locale.CHINA);
         coll.setStrength(Collator.PRIMARY);
@@ -179,6 +213,9 @@ public final class DeviceOrder {
             @Override
             public int compare(SimDevice a, SimDevice b) {
                 if (a == b) return 0;
+                // v562：置顶的设备在设备视图里排最前，否则「置顶」换个排序就失效
+                // v568：房间视图传 pinnedFirst = false，理由见上面那个重载的注释
+                if (pinnedFirst && a.pinned != b.pinned) return a.pinned ? -1 : 1;
                 int ha = l.homeRank(a.homeId);
                 int hb = l.homeRank(b.homeId);
                 if (ha != hb) return ha < hb ? -1 : 1;

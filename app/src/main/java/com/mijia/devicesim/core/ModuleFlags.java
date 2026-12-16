@@ -31,6 +31,8 @@ public final class ModuleFlags {
      */
     public static boolean systemFlag(String key, boolean fallback) {
         try {
+            // PrivateApi：persist.* 系统属性只能走 SystemProperties；
+            // 模块要靠它做「不重启改开关」，没有公开 API 可用。
             Class<?> sp = Class.forName("android.os.SystemProperties");
             Method m = sp.getMethod("get", String.class);
             Object v = m.invoke(null, key);

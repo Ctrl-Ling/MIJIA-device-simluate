@@ -72,7 +72,7 @@ public final class HostApiCaller {
             if (ap == null) return false;
             // 第三个参数 Callback 传 null：我们不关心回调，命令已经交给米家原生链路
             XposedHelpers.callMethod(api, "doAction", ctx, ap, null);
-            Log.d(TAG + " doAction → " + did + " " + siid + ":" + aiid
+            Log.v(TAG + " doAction → " + did + " " + siid + ":" + aiid
                     + (args == null || args.isEmpty() ? "" : " args=" + args.size()));
             return true;
         } catch (Throwable t) {
@@ -94,7 +94,7 @@ public final class HostApiCaller {
                     XposedHelpers.findClass(PROP_PARAM, cl), did, siid, piid);
             XposedHelpers.callMethod(pp, "setValue", value);
             XposedHelpers.callMethod(api, "setPropertyValue", ctx, pp, null);
-            Log.d(TAG + " setProperty → " + did + " " + siid + ":" + piid + " = " + value);
+            Log.v(TAG + " setProperty → " + did + " " + siid + ":" + piid + " = " + value);
             return true;
         } catch (Throwable t) {
             Log.w(TAG + " setProperty 异常: " + HookMsg(t));

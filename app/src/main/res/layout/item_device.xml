@@ -29,16 +29,19 @@
         android:layout_width="28dp"
         android:layout_height="48dp"
         android:gravity="center"
-        android:text="○"
+        android:text="@string/glyph_unchecked"
         android:textColor="@color/ink_muted"
         android:textSize="@dimen/text_18"
         android:visibility="gone" />
 
+    <!-- v564：拖拽把手是纯手势面，读屏不该停在这；排序的无障碍替代在长按菜单的「上移/下移」 -->
     <TextView
         android:id="@+id/drag_handle"
         android:layout_width="28dp"
         android:layout_height="48dp"
+        android:contentDescription="@null"
         android:gravity="center"
+        android:importantForAccessibility="no"
         android:text="@string/drag_handle_glyph"
         android:textColor="@color/drag_handle"
         android:textSize="@dimen/text_20" />
@@ -51,15 +54,33 @@
         android:paddingStart="@dimen/space_6"
         android:paddingEnd="@dimen/space_2">
 
-        <TextView
-            android:id="@+id/device_name"
+        <!-- 名称行：置顶设备前面挂一枚小图钉，否则「被钉住了」在列表里完全看不出来 -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="@color/ink"
-            android:textSize="@dimen/text_16"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/pin_badge"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_marginEnd="@dimen/space_2"
+                android:contentDescription="@string/pin_badge_desc"
+                android:src="@drawable/ic_pin_14"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/device_name"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_16"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <!-- 第二行：接入类型 + 型号/房间/网关/异常。
              类型排在最前、按类型上色当「标签」，后面跟一行灰字；did 不再显示。 -->

@@ -49,6 +49,7 @@
     <color name="row_pressed">#59FFFFFF</color>
     <color name="dialog_fill">#F7FFFFFF</color>
     <!-- 三点菜单弹出层：完全不透明白，压在列表上也读得清字 -->
+    <color name="on_accent">#FFFFFFFF</color>
     <color name="popup_top">#FFFFFFFF</color>
     <color name="popup_bottom">#FFF6FAFF</color>
 

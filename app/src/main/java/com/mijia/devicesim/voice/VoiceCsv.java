@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * 语音口令表的「可读表」形态：一行一条口令，五列
- * {@code 口令,服务,HA实体,参数,本地转发}。
+ * {@code 口令,服务,HA实体,参数,本地转发,启用}（v569 加最后一列，老表缺列时默认启用）。
  *
  * <p>存在的理由只有一个：口令表要能交给别人改。JSON 里全是 {@code 2:1} 属性键和
  * payload 嵌套，别人看不懂；CSV 用 Excel / WPS 就能逐行核。既然导出了，就必须能导回来，
@@ -25,7 +25,7 @@ public final class VoiceCsv {
     private VoiceCsv() {
     }
 
-    public static final String HEADER = "口令,服务,HA实体,参数,本地转发";
+    public static final String HEADER = "口令,服务,HA实体,参数,本地转发,启用";
 
     /** 带 BOM：Excel 双击打开中文不乱码。*/
     public static String build(List<Row> rows) {
@@ -37,7 +37,8 @@ public final class VoiceCsv {
                         .append(cell(r.service)).append(',')
                         .append(cell(r.entity)).append(',')
                         .append(cell(r.payload)).append(',')
-                        .append(cell(r.localForward)).append("\r\n");
+                        .append(cell(r.localForward)).append(',')
+                        .append(cell(r.enabled ? "1" : "0")).append("\r\n");
             }
         }
         return sb.toString();
@@ -70,13 +71,17 @@ public final class VoiceCsv {
                         || (cols.size() >= 2 && cols.get(1).trim().contains("服务"));
                 if (looksHead) continue;
             }
-            while (cols.size() < 5) cols.add("");
+            while (cols.size() < 6) cols.add("");
             Row r = new Row();
             r.phrase = cols.get(0).trim();
             r.service = cols.get(1).trim();
             r.entity = cols.get(2).trim();
             r.payload = cols.get(3).trim();
             r.localForward = cols.get(4).trim();
+            // 第 6 列「启用」：1/是/空 = 启用，0/否 = 停用。老表没有这一列时按启用处理。
+            String en = cols.get(5).trim().toLowerCase(java.util.Locale.ROOT);
+            r.enabled = !("0".equals(en) || "false".equals(en) || "否".equals(en)
+                    || "停用".equals(en) || "no".equals(en));
             if (r.phrase.isEmpty()) continue;
             out.add(r);
         }
@@ -150,6 +155,8 @@ public final class VoiceCsv {
         public String entity = "";
         public String payload = "";
         public String localForward = "";
+        /** v569：这一条是否参与匹配（导出成「1/0」，老表缺这列时默认启用）。*/
+        public boolean enabled = true;
 
         public static Row of(String phrase, String service, String entity,
                              String payload, String localForward) {
@@ -159,6 +166,13 @@ public final class VoiceCsv {
             r.entity = entity == null ? "" : entity;
             r.payload = payload == null ? "" : payload;
             r.localForward = localForward == null ? "" : localForward;
+            return r;
+        }
+
+        public static Row of(String phrase, String service, String entity, String payload,
+                             String localForward, boolean enabled) {
+            Row r = of(phrase, service, entity, payload, localForward);
+            r.enabled = enabled;
             return r;
         }
 
@@ -175,7 +189,8 @@ public final class VoiceCsv {
         }
 
         public String content() {
-            return payload.trim() + '\u0001' + localForward.trim();
+            return payload.trim() + '\u0001' + localForward.trim()
+                    + '\u0001' + (enabled ? "1" : "0");
         }
 
         /** 既没有 HA 目标也没有本地转发，喊了也没动作。*/

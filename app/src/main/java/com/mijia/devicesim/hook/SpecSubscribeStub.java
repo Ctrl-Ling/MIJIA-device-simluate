@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-15 19:05:14 +08:00
+ * Last Modified At: 2026-12-04 00:36:35 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -118,10 +118,6 @@ public final class SpecSubscribeStub {
                 }
                 Log.d("RN 订阅(sim): did=" + did + " model=" + dev.model
                         + " subId=" + subId + " 推送 " + attrs.length() + " 项");
-                // v537：订阅这一刻 = 页面已挂好 _out_* 监听（subProps 只会在收到 spec 就绪后跑），
-                // 这是在「页面还活着且订阅已生效」时补发连接态的唯一确定时机。
-                // connect 时直发往往比页面订阅早几十毫秒，页面收不到；这里补一遍。
-                LockBleSimStub.onSimPanelSubscribed(param.thisObject, did);
             } catch (Throwable t) {
                 Log.w("RN subscribeDeviceV2 异常: " + HookUtil.shortMsg(t));
             }

@@ -41,6 +41,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <LinearLayout
@@ -70,7 +71,7 @@
                 android:layout_marginTop="4dp"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
-                android:text="模拟设备"
+                android:text="@string/tab_devices"
                 android:textColor="@color/tab_item_color"
                 android:textSize="@dimen/text_tab" />
         </LinearLayout>
@@ -103,7 +104,7 @@
                 android:layout_marginTop="4dp"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
-                android:text="型号库"
+                android:text="@string/tab_library"
                 android:textColor="@color/tab_item_color"
                 android:textSize="@dimen/text_tab" />
         </LinearLayout>
@@ -135,7 +136,7 @@
                 android:layout_marginTop="4dp"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
-                android:text="语音指令表"
+                android:text="@string/tab_voice"
                 android:textColor="@color/tab_item_color"
                 android:textSize="@dimen/text_tab" />
         </LinearLayout>
@@ -167,7 +168,7 @@
                 android:layout_marginTop="4dp"
                 android:duplicateParentState="true"
                 android:includeFontPadding="false"
-                android:text="更多"
+                android:text="@string/tab_more"
                 android:textColor="@color/tab_item_color"
                 android:textSize="@dimen/text_tab" />
         </LinearLayout>

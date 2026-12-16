@@ -30,7 +30,9 @@ import org.json.JSONObject;
 public final class DelayedVoiceRunner {
 
     private static final String TAG = "VoiceDelayRun";
+    /** 有任务时最长 10 秒轮一次；队列空则退避到 60 秒，别为了空表每 10 秒跨进程读一次。*/
     private static final long TICK_MS = 10000L;
+    private static final long TICK_IDLE_MS = 60000L;
 
     @SuppressLint("StaticFieldLeak")   // 进程级常驻，存的是 Application Context，与应用同寿
     private static volatile Context sCtx;
@@ -40,13 +42,14 @@ public final class DelayedVoiceRunner {
     private static final Runnable TICK = new Runnable() {
         @Override
         public void run() {
+            long next = TICK_IDLE_MS;
             try {
-                tick();
+                next = tick();
             } catch (Throwable t) {
                 Log.w(TAG + " tick 异常: " + t);
             }
             Handler h = sHandler;
-            if (h != null) h.postDelayed(this, TICK_MS);
+            if (h != null) h.postDelayed(this, next);
         }
     };
 
@@ -80,19 +83,31 @@ public final class DelayedVoiceRunner {
         Log.v(TAG + " 延时语音任务执行器已安装");
     }
 
-    private static void tick() {
+    /**
+     * 跑一次队列，返回下一次该等多久（毫秒）。
+     *
+     * <p>v558：以前固定 10 秒一轮，队列常年是空的也照读 —— 每次 tick 都是一次跨进程
+     * ContentProvider 调用。现在空表退避到 60 秒，有任务就按最近一条的到点时间精确唤醒
+     * （仍然最多等 10 秒，避免共享 HA 那边的时间漂移）。新增任务本来就有 observer 立刻触发。</p>
+     */
+    private static long tick() {
         Context ctx = sCtx;
-        if (ctx == null) return;
+        if (ctx == null) return TICK_IDLE_MS;
         JSONArray arr = DelayedVoiceTasks.read(ctx);
-        if (arr.length() == 0) return;
+        if (arr.length() == 0) return TICK_IDLE_MS;
         long now = System.currentTimeMillis();
+        long nextAt = Long.MAX_VALUE;
         boolean changed = false;
         // 倒序遍历，删除元素不影响后续下标
         for (int i = arr.length() - 1; i >= 0; i--) {
             JSONObject task = arr.optJSONObject(i);
             if (task == null) continue;
             long executeAt = task.optLong("executeAt", 0L);
-            if (executeAt <= 0L || executeAt > now) continue;
+            if (executeAt <= 0L) continue;
+            if (executeAt > now) {
+                if (executeAt < nextAt) nextAt = executeAt;
+                continue;
+            }
             String service = task.optString("service", "").trim();
             String entity = task.optString("entityId", "").trim();
             String phrase = task.optString("phrase", "");
@@ -105,6 +120,9 @@ public final class DelayedVoiceRunner {
             record(ctx, phrase, ok ? "已下发 HA" : "下发失败", action);
         }
         if (changed) DelayedVoiceTasks.write(ctx, arr);
+        if (nextAt == Long.MAX_VALUE) return TICK_IDLE_MS;
+        long wait = nextAt - System.currentTimeMillis();
+        return Math.max(500L, Math.min(TICK_MS, wait));
     }
 
     private static void record(Context ctx, String phrase, String outcome, String note) {

@@ -69,14 +69,25 @@ public final class VoiceRuleStore {
          * value 可选（属性写入值 / 动作按值分派用）。为 null 时只走默认透传。
          */
         public final JSONObject localForward;
+        /**
+         * v569：单条停用。{@code false} 时这条口令保留在表里（可以随时再打开），
+         * 但任何一层匹配都不再命中它。缺省 true，老表不用改。
+         */
+        public final boolean enabled;
 
         Rule(String phrase, String service, String entityId, JSONObject payload,
              JSONObject localForward) {
+            this(phrase, service, entityId, payload, localForward, true);
+        }
+
+        Rule(String phrase, String service, String entityId, JSONObject payload,
+             JSONObject localForward, boolean enabled) {
             this.phrase = phrase;
             this.service = service;
             this.entityId = entityId;
             this.payload = payload;
             this.localForward = localForward;
+            this.enabled = enabled;
         }
 
         public boolean hasLocalForward() {
@@ -166,7 +177,8 @@ public final class VoiceRuleStore {
                             r.optString("service", ""),
                             r.optString("entityId", ""),
                             payload == null ? new JSONObject() : payload,
-                            lf));
+                            lf,
+                            r.optBoolean("enabled", true)));
                 }
             }
             Map<String, List<String>> aliases = readAliases(o);
@@ -407,6 +419,54 @@ public final class VoiceRuleStore {
         } catch (Throwable t) {
             Log.w("删除设备清理语音配置失败: " + t);
             return false;
+        }
+    }
+
+    /**
+     * v559：设备改名后，把这台设备自己的口令里的旧名一起换掉。
+     *
+     * <p>口令（rules.phrase）是用户喊出来的整句，比如「打开次卧空调」；它既不是别名也不是
+     * 默认指令，所以改设备名时不会被 {@code commitAliases}/{@code commitDefaults} 带走。
+     * 结果就是设备改叫「书房空调」以后，喊新名字不认、喊旧名字才动 —— 只能去语音页一条条
+     * 手改。这里按 localForward.did 认出属于这台设备的口令，把句中的旧名替换成新名。</p>
+     *
+     * @return 被改写的口令条数（0 表示没有需要同步的）
+     */
+    public static int renameDevicePhrases(Context ctx, String did, String oldName, String newName) {
+        if (ctx == null) return 0;
+        String from = oldName == null ? "" : oldName.trim();
+        String to = newName == null ? "" : newName.trim();
+        if (from.isEmpty() || to.isEmpty() || from.equals(to)) return 0;
+        if (did == null || did.trim().isEmpty()) return 0;   // 没有 did 就认不出归属，宁可不改
+        String json = ConfigChannel.rootFile(FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        if (json == null) return 0;
+        try {
+            JSONObject o = new JSONObject(json);
+            JSONArray rules = o.optJSONArray("rules");
+            if (rules == null || rules.length() == 0) return 0;
+            int fixed = 0;
+            for (int i = 0; i < rules.length(); i++) {
+                JSONObject r = rules.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject lf = r.optJSONObject("localForward");
+                String lfDid = lf == null ? "" : lf.optString("did", "").trim();
+                if (!did.trim().equals(lfDid)) continue;
+                String phrase = r.optString("phrase", "");
+                if (phrase.isEmpty() || !phrase.contains(from)) continue;
+                r.put("phrase", phrase.replace(from, to));
+                fixed++;
+            }
+            if (fixed == 0) return 0;
+            String out = o.toString();
+            if (!write(ctx, out)) return 0;
+            ConfigChannel.writeRootFile(FILE_VOICE, out);
+            notifyChanged(ctx);
+            return fixed;
+        } catch (Throwable t) {
+            Log.w("改名同步语音口令失败: " + t);
+            return 0;
         }
     }
 

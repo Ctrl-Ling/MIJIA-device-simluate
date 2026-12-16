@@ -5,7 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
-import android.app.AlertDialog;
+import androidx.appcompat.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.Editable;
@@ -21,6 +21,7 @@ import android.widget.TextView;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.SimConfig;
@@ -129,17 +130,17 @@ public class HaOverviewActivity extends SimActivity {
         // v549：页面标题交给 ActionBar（带返回箭头），页内不再重复一遍同名大标题
         TextView intro = text("每台设备绑了哪些 HA 实体、哪台漏了、哪个实体被多台抢着绑。点一行进那台设备改。",
                 12, false, C_SUB);
-        intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XL));
         root.addView(intro);
 
         TextView brief = text(summaryText(sum), 13, true,
                 sum.broken > 0 ? C_WARN : C_TEXT);
-        brief.setPadding(0, 0, 0, Ui.dp(this, 6));
+        brief.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_SM));
         root.addView(brief);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(0, 0, 0, Ui.dp(this, 10));
+        bar.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_L));
         Button copy = Ui.pillButton(this, "复制成文本");
         copy.setOnClickListener(v -> copyText(sum));
         bar.addView(copy);
@@ -147,11 +148,18 @@ public class HaOverviewActivity extends SimActivity {
             Button undo = Ui.pillButton(this, "撤销上次批量复制");
             LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ulp.leftMargin = Ui.dp(this, 8);
+            ulp.leftMargin = Ui.dp(this, Ui.SPACE_M);
             undo.setOnClickListener(v -> undoCopy());
             bar.addView(undo, ulp);
         }
         root.addView(bar);
+
+        // v561：本页只摊平「映射绑得对不对」，Hook / HA 连通 / root 这些归体检页。
+        // 以前两边互不相认，排障要在菜单里来回找，这里给一条直达。
+        TextView toHealth = text("映射之外的问题（Hook 命中、HA 连通、root、状态漂移）→ 体检与调试", 12, false, C_SUB);
+        toHealth.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_L));
+        toHealth.setOnClickListener(v -> startActivity(new Intent(this, HealthActivity.class)));
+        root.addView(toHealth);
 
         if (sum.shared.isEmpty() && sum.mapped == 0) {
             LinearLayout empty = Ui.card(this);
@@ -165,7 +173,7 @@ public class HaOverviewActivity extends SimActivity {
         root.addView(searchBox());
         root.addView(filterChips());
         countLabel = text("", 12, false, C_SUB);
-        countLabel.setPadding(0, 0, 0, Ui.dp(this, 6));
+        countLabel.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_SM));
         root.addView(countLabel);
 
         if (!sum.shared.isEmpty()) root.addView(sharedCard(sum));
@@ -181,7 +189,7 @@ public class HaOverviewActivity extends SimActivity {
         searchRow = Ui.searchRow(this, "搜设备名、房间、HA 实体或米家属性");
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.bottomMargin = Ui.dp(this, 8);
+        rlp.bottomMargin = Ui.dp(this, Ui.SPACE_M);
         searchRow.row.setLayoutParams(rlp);
         searchRow.box.setText(keyword);
         searchRow.box.addTextChangedListener(new TextWatcher() {
@@ -207,7 +215,7 @@ public class HaOverviewActivity extends SimActivity {
     private android.view.View filterChips() {
         android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
-        hs.setPadding(0, 0, 0, Ui.dp(this, 10));
+        hs.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_L));
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -229,7 +237,7 @@ public class HaOverviewActivity extends SimActivity {
     private void addChip(LinearLayout bar, TextView chip) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = Ui.dp(this, 6);
+        lp.rightMargin = Ui.dp(this, Ui.SPACE_SM);
         bar.addView(chip, lp);
     }
 
@@ -269,7 +277,7 @@ public class HaOverviewActivity extends SimActivity {
             TextView none = text(sum.devices.isEmpty() ? "设备表是空的。"
                     : (filtered ? "没有符合条件的设备，换个关键词或切回「全部」。" : "没有匹配的设备，换个关键词试试。"),
                     12, false, C_SUB);
-            none.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            none.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, Ui.dp(this, Ui.SPACE_SM));
             listBox.addView(none);
             if (filtered) {
                 Button reset = Ui.pillButton(this, "清除筛选");
@@ -283,7 +291,7 @@ public class HaOverviewActivity extends SimActivity {
                 });
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.topMargin = Ui.dp(this, 6);
+                rlp.topMargin = Ui.dp(this, Ui.SPACE_SM);
                 listBox.addView(reset, rlp);
             }
             return;
@@ -301,7 +309,7 @@ public class HaOverviewActivity extends SimActivity {
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Ui.dp(this, 6);
+            lp.topMargin = Ui.dp(this, Ui.SPACE_SM);
             listBox.addView(more, lp);
         }
     }
@@ -324,7 +332,7 @@ public class HaOverviewActivity extends SimActivity {
         card.addView(text("被多台设备共用的实体（" + sum.shared.size() + "）", 13, true, C_WARN));
         TextView hint = text("一台 HA 实体被两台虚拟设备同时指到，回读会互相盖。多半是复制映射时没改实体名。",
                 12, false, C_SUB);
-        hint.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        hint.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_SM));
         card.addView(hint);
         for (HaOverview.SharedEntity se : sum.shared) {
             StringBuilder names = new StringBuilder();
@@ -353,7 +361,7 @@ public class HaOverviewActivity extends SimActivity {
 
         if (!row.mapped()) {
             TextView miss = text("这台还没绑 HA 实体。点一下进编辑页 → HA 桥接。", 12, false, C_SUB);
-            miss.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+            miss.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XS));
             card.addView(miss);
         } else {
             for (HaOverview.Entry e : row.entries) {
@@ -371,18 +379,25 @@ public class HaOverviewActivity extends SimActivity {
                 TextView warn = text("其中 " + row.broken + " 条结构有问题"
                         + (first.isEmpty() ? "" : "（例：" + first + "）")
                         + "。点进编辑页会逐条列出。", 11, false, C_WARN);
-                warn.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+                warn.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XS));
                 card.addView(warn);
             }
         }
         if (row.mapped() && row.device != null) {
+            // v558：总览页也能直接试写/试读，不必为了验证一条映射再进编辑页
+            Button probe = Ui.pillButton(this, "校验映射（试写/试读）");
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.topMargin = Ui.dp(this, Ui.SPACE_M);
+            probe.setOnClickListener(v -> probeDevice(row, probe));
+            card.addView(probe, plp);
             List<SimDevice> others = HaMapCopy.sameModelOthers(
                     cfgDevices(), row.device.did, row.device.model);
             if (!others.isEmpty()) {
                 Button bulk = Ui.pillButton(this, "复制到同型号 " + others.size() + " 台");
                 LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                blp.topMargin = Ui.dp(this, 8);
+                blp.topMargin = Ui.dp(this, Ui.SPACE_M);
                 bulk.setOnClickListener(v -> showBulkCopy(row.device, others));
                 card.addView(bulk, blp);
             }
@@ -407,6 +422,78 @@ public class HaOverviewActivity extends SimActivity {
         return line;
     }
 
+    /**
+     * v558：对这台设备的每条映射跑一次只读校验（实体在不在、服务能不能调、属性读得到吗）。
+     *
+     * <p>以前只有编辑页「自动映射」的候选项旁边能点校验，已经落库的映射反倒没法验 ——
+     * 面板点了没反应时，用户只能自己去 HA 开发者工具里对。</p>
+     */
+    private void probeDevice(final HaOverview.DeviceRow row, final Button btn) {
+        if (row.device == null) return;
+        SimConfig cfg = ConfigRepository.current();
+        final String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl;
+        final String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken;
+        if (url.trim().isEmpty() || token.trim().isEmpty()) {
+            Toasts.show(this, "先到「更多 → HA 连接设置」填地址与长期令牌");
+            return;
+        }
+        JSONArray arr;
+        try {
+            arr = new JSONArray(HaBridge.haMapOf(row.device));
+        } catch (Throwable t) {
+            Toasts.show(this, "这台没有可校验的映射");
+            return;
+        }
+        final List<HaRuleProbe.Plan> plans = new ArrayList<HaRuleProbe.Plan>();
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            plans.add(HaRuleProbe.of(o));
+        }
+        if (plans.isEmpty()) {
+            Toasts.show(this, "这台没有可校验的映射");
+            return;
+        }
+        btn.setEnabled(false);
+        btn.setText(getString(com.mijia.devicesim.R.string.verify_progress, 0, plans.size()));
+        new Thread(() -> {
+            final StringBuilder sb = new StringBuilder();
+            int pass = 0;
+            for (int i = 0; i < plans.size(); i++) {
+                HaRuleProbe.Plan plan = plans.get(i);
+                String out;
+                try {
+                    out = HaBridge.probeRule(url, token, plan);
+                } catch (Throwable t) {
+                    out = "✗ 校验异常：" + t;
+                }
+                boolean ok = out != null && out.startsWith("✓");
+                if (ok) pass++;
+                sb.append(ok ? "✓ " : "✗ ").append(plan.entity).append('\n')
+                        .append(out == null ? "没有返回结果" : out).append("\n\n");
+                final int done = i + 1;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        btn.setText(getString(com.mijia.devicesim.R.string.verify_progress, done, plans.size()));
+                    }
+                });
+            }
+            final int okCount = pass;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                btn.setEnabled(true);
+                btn.setText(okCount == plans.size()
+                        ? "✓ " + okCount + " 条全部通过"
+                        : "✗ " + (plans.size() - okCount) + " 条未通过，点看详情");
+                if (okCount == plans.size()) {
+                    Toasts.show(this, "映射校验通过：" + okCount + " 条都能用");
+                } else {
+                    Ui.info(this, "校验结果（" + row.device.name + "）", sb.toString().trim());
+                }
+            });
+        }, "ha-probe-overview").start();
+    }
+
     private List<SimDevice> cfgDevices() {
         SimConfig c = ConfigRepository.current();
         return c == null || c.devices == null ? new ArrayList<SimDevice>() : c.devices;
@@ -427,7 +514,7 @@ public class HaOverviewActivity extends SimActivity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         int p = Ui.dp(this, 18);
-        wrap.setPadding(p, Ui.dp(this, 4), p, Ui.dp(this, 4));
+        wrap.setPadding(p, Ui.dp(this, Ui.SPACE_S), p, Ui.dp(this, Ui.SPACE_S));
         final List<CheckBox> boxes = new ArrayList<>();
         for (SimDevice d : others) {
             CheckBox cb = new CheckBox(this);
@@ -435,17 +522,17 @@ public class HaOverviewActivity extends SimActivity {
             Ui.textSize(cb, 14f);
             cb.setTextColor(Ui.ink(this));
             cb.setChecked(true);
-            cb.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            cb.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, Ui.dp(this, Ui.SPACE_SM));
             wrap.addView(cb);
             boxes.add(cb);
         }
         ScrollView sv = new ScrollView(this);
         sv.addView(wrap);
         new AlertDialog.Builder(this)
-                .setTitle("复制到同型号设备")
+                .setTitle(com.mijia.devicesim.R.string.dlg_copy_hama_title)
                 .setMessage(HaMapCopy.confirmMessage(entries, others.size()))
                 .setView(sv)
-                .setPositiveButton("复制", (d, w) -> {
+                .setPositiveButton(com.mijia.devicesim.R.string.action_copy, (d, w) -> {
                     List<SimDevice> picked = new ArrayList<>();
                     for (int i = 0; i < boxes.size(); i++) {
                         if (boxes.get(i).isChecked()) picked.add(others.get(i));
@@ -456,6 +543,7 @@ public class HaOverviewActivity extends SimActivity {
                 .show();
     }
 
+    /** v570：写入 / 回滚 / 通知米家与设备编辑页共用 {@link HaMapBulk}，两处不再各写一套。*/
     private void applyBulkCopy(SimDevice src, List<SimDevice> targets) {
         if (targets == null || targets.isEmpty()) {
             Toasts.show(this, "没有勾选设备");
@@ -467,36 +555,24 @@ public class HaOverviewActivity extends SimActivity {
             return;
         }
         copyUndo.clear();
-        for (SimDevice t : targets) {
-            copyUndo.put(t.did, HaBridge.haMapOf(t));
-            HaBridge.setHaMap(t, json);
-        }
-        SimConfig cfg = UiBackend.config();
-        boolean saved = UiBackend.save(this, cfg);
-        if (!saved) {
-            // 保存失败就把内存里的覆盖还原，避免界面显示已复制、实际没落库
-            UiBackend.revert(this);
-            copyUndo.clear();
-            Toasts.show(this, "保存失败，没有覆盖");
+        HaMapBulk.Receipt receipt = HaMapBulk.apply(this, targets, json);
+        if (!receipt.saved) {
+            Toasts.show(this, Ui.saveFail(this, com.mijia.devicesim.R.string.what_copy));
+            reload();
             return;
         }
-        ConfigChannel.notifyConfigChanged(this);
-        Toasts.show(this, "已覆盖 " + targets.size() + " 台，可撤销一次");
+        copyUndo.putAll(receipt.before);
+        Toasts.show(this, "已复制到 " + receipt.count + " 台，可撤销一次");
         reload();
     }
 
     private void undoCopy() {
         if (copyUndo.isEmpty()) return;
-        SimConfig cfg = UiBackend.config();
-        if (cfg == null) return;
-        for (Map.Entry<String, String> e : copyUndo.entrySet()) {
-            SimDevice d = cfg.findByDid(e.getKey());
-            if (d != null) HaBridge.setHaMap(d, e.getValue());
-        }
-        boolean saved = UiBackend.save(this, cfg);
-        if (!saved) UiBackend.revert(this);
+        boolean ok = HaMapBulk.undo(this, copyUndo);
         copyUndo.clear();
-        Toasts.show(this, saved ? "已撤销上次批量复制" : "撤销保存失败");
+        Toasts.show(this, ok ? "已撤销上次批量复制"
+                : Ui.fail(this, com.mijia.devicesim.R.string.what_undo,
+                        com.mijia.devicesim.R.string.fail_channel));
         reload();
     }
 
@@ -543,8 +619,5 @@ public class HaOverviewActivity extends SimActivity {
         return Ui.text(this, s, sp, bold, color);
     }
 
-    private void toast(String s) {
-        Toasts.show(this, s);
-    }
 
 }

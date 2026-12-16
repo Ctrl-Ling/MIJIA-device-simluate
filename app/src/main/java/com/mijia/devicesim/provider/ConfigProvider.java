@@ -20,8 +20,10 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HomeLaunch;
 import com.mijia.devicesim.core.Log;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.io.FileOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
@@ -30,7 +32,9 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -73,6 +77,8 @@ public class ConfigProvider extends ContentProvider {
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
     private static final String FILE_HISTORY = "history.json";
+    /** v558：属性历史改成 append-only 行日志，一行一个采样点。*/
+    private static final String FILE_HISTORY_LOG = "history.log";
     /** v469：万能遥控按键抓到的红外波形（hook/IrCaptureHook 写，界面读）。*/
     private static final String FILE_IRCAP = "ircap.json";
     private static final String DIR_SPECS = "specs";
@@ -96,6 +102,30 @@ public class ConfigProvider extends ContentProvider {
             "com.android.shell"             // adb shell 调试通道
     };
 
+    /** 调用方是不是「system uid 且不是本进程」（本进程读写配置不需要脱敏）。*/
+    private static boolean isSystemUidCaller() {
+        try {
+            int uid = Binder.getCallingUid();
+            return uid == 1000 && uid != Process.myUid();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 把配置里的 HA 长期令牌抹成空串，其它字段原样保留。解析失败就整份不返回（宁缺勿泄）。*/
+    private static String redactHaToken(String json) {
+        if (json == null || json.trim().isEmpty()) return json;
+        try {
+            JSONObject o = new JSONObject(json);
+            if (!o.has("haToken")) return json;
+            o.put("haToken", "");
+            return o.toString();
+        } catch (Throwable t) {
+            Log.w("配置脱敏失败，按空返回: " + t);
+            return null;
+        }
+    }
+
     /** 入口鉴权：同进程直接放行；跨进程按 uid 反查包名比对白名单。*/
     private boolean callerTrusted(String method) {
         try {
@@ -103,7 +133,18 @@ public class ConfigProvider extends ContentProvider {
             if (uid == Process.myUid()) return true;
             // MIUI 的系统应用（如超级小爱）可能跑在 system uid 而非独立 uid，
             // 放行以免白名单漏包打断已验证的语音链路；系统 UID 应用本身已是高信任级。
-            if (uid == 1000) return true;
+            //
+            // v558 窄化：system uid 只放行读取与运行时数据写入，不再放行整份配置写入。
+            // 配置里带 haToken / haUrl，任意以 uid 1000 运行的进程都能改写它，等于把
+            // 长期令牌的写权限摊给了所有系统进程；而 super 小爱只要读口令表、写 voicecmd.json，
+            // 不需要替用户改设备清单。写配置只有模块自己的界面该做（同进程已直接放行）。
+            if (uid == 1000) {
+                if (Consts.CALL_PUT_CONFIG.equals(method)) {
+                    Log.w("Provider 拒绝 system uid 写整份配置");
+                    return false;
+                }
+                return true;
+            }
             String[] pkgs = getContext() == null ? null
                     : getContext().getPackageManager().getPackagesForUid(uid);
             if (pkgs != null) {
@@ -183,9 +224,17 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_PING:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, "1");
                     break;
-                case Consts.CALL_GET_CONFIG:
-                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_CONFIG));
+                case Consts.CALL_GET_CONFIG: {
+                    String cfgJson = read(FILE_CONFIG);
+                    // v559：uid 1000（system / 超级小爱）能读整份配置，但读回来的 HA 长期令牌
+                    // 是全模块最敏感的东西 —— 它等于 HA 的完全访问权，而 system uid 是所有
+                    // 系统进程共用的一张通行证。读取侧同样抹掉，跟 v558 的写侧窄化对齐。
+                    // 真需要令牌的地方（模块界面、米家进程内的 HaBridge）都在自己进程里
+                    // 走 ConfigRepository，不经过这里。
+                    if (isSystemUidCaller()) cfgJson = redactHaToken(cfgJson);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, cfgJson);
                     break;
+                }
                 case Consts.CALL_PUT_CONFIG:
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CONFIG, payload));
                     notify(Consts.PATH_CONFIG);
@@ -389,19 +438,129 @@ public class ConfigProvider extends ContentProvider {
     /** v421：历史改为环形缓冲——撞到预算就覆盖最旧采样，不再停写。留 64KB 余量给 write() 的 2MB 硬上限。*/
     private static final int HISTORY_BUDGET_BYTES = MAX_BYTES - 64 * 1024;
 
-    /** 读某台设备的属性历史数组；did 为空时返回整份。*/
+    /**
+     * 读某台设备的属性历史数组；did 为空时返回整份（{did: [...]}）。
+     *
+     * <p>v558：存储从「按 did 分组的大 JSON」改成 append-only 行日志 {@code history.log}，
+     * 一行一个采样点 {@code {"d":did,"t":毫秒,"k":"siid:piid","v":值}}。</p>
+     *
+     * <p>为什么改：旧实现每来一个采样点都要把整份 history.json 读出来、parse、追加、
+     * 再整体序列化写回（撞预算时还要全局排序），而调用方是米家进程的写入路径，
+     * 一次同步跨进程调用就是几百 KB 起的读写。改成追加一行之后，写入是 O(1)，
+     * 代价只在「打开属性历史」这一次读取上。</p>
+     */
     private String readHistoryFor(String did) {
-        String all = read(FILE_HISTORY);
-        if (all == null) return null;
-        if (did == null || did.isEmpty()) return all;
-        // v421：历史已改环形缓冲，撞到预算只覆盖最旧采样、不再停写，故不再注入"暂停记录"提示。
+        synchronized (HISTORY_LOCK) {
+            try {
+                migrateHistoryOnce();
+                File f = historyLogFile();
+                if (!f.isFile()) {
+                    return did == null || did.isEmpty() ? null : new JSONArray().toString();
+                }
+                long cutoff = System.currentTimeMillis() - HISTORY_RETENTION_MS;
+                Map<String, List<JSONObject>> buckets = new LinkedHashMap<String, List<JSONObject>>();
+                BufferedReader br = new BufferedReader(new InputStreamReader(
+                        new FileInputStream(f), UTF8));
+                try {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        if (line.isEmpty()) continue;
+                        JSONObject o;
+                        try {
+                            o = new JSONObject(line);
+                        } catch (Throwable bad) {
+                            continue;   // 半行/坏行跳过，别让一行毁掉整次回放
+                        }
+                        if (o.optLong("t", 0L) < cutoff) continue;
+                        String d = o.optString("d", "");
+                        if (d.isEmpty()) continue;
+                        List<JSONObject> list = buckets.get(d);
+                        if (list == null) {
+                            list = new ArrayList<JSONObject>();
+                            buckets.put(d, list);
+                        }
+                        list.add(o);
+                    }
+                } finally {
+                    br.close();
+                }
+
+                if (did != null && !did.isEmpty()) {
+                    JSONArray arr = new JSONArray();
+                    List<JSONObject> list = buckets.get(did);
+                    if (list != null) {
+                        int from = Math.max(0, list.size() - HISTORY_MAX_PER_DEVICE);
+                        for (int i = from; i < list.size(); i++) arr.put(pointOf(list.get(i)));
+                    }
+                    return arr.toString();
+                }
+                JSONObject root = new JSONObject();
+                for (Map.Entry<String, List<JSONObject>> e : buckets.entrySet()) {
+                    JSONArray arr = new JSONArray();
+                    List<JSONObject> list = e.getValue();
+                    int from = Math.max(0, list.size() - HISTORY_MAX_PER_DEVICE);
+                    for (int i = from; i < list.size(); i++) arr.put(pointOf(list.get(i)));
+                    if (arr.length() > 0) root.put(e.getKey(), arr);
+                }
+                return root.toString();
+            } catch (Throwable t) {
+                Log.w("历史读取失败 did=" + did + ": " + t);
+                return null;
+            }
+        }
+    }
+
+    /** 行日志里的一行 -> 界面要的 {t,k,v}（去掉 d，和旧格式保持一致）。*/
+    private static JSONObject pointOf(JSONObject line) throws org.json.JSONException {
+        JSONObject o = new JSONObject();
+        o.put("t", line.optLong("t", 0L));
+        o.put("k", line.optString("k", ""));
+        o.put("v", line.has("v") ? line.opt("v") : JSONObject.NULL);
+        return o;
+    }
+
+    private File historyLogFile() {
+        return new File(root(), FILE_HISTORY_LOG);
+    }
+
+    /** 旧版 history.json 只在第一次访问时迁移一次，迁完删掉；失败就留着下次再试。*/
+    private void migrateHistoryOnce() {
+        File legacy = new File(root(), FILE_HISTORY);
+        if (!legacy.isFile()) return;
         try {
-            JSONArray arr = new JSONObject(all).optJSONArray(did);
-            if (arr == null) arr = new JSONArray();
-            return arr.toString();
+            String all = read(FILE_HISTORY);
+            StringBuilder sb = new StringBuilder();
+            if (all != null) {
+                JSONObject old = new JSONObject(all);
+                java.util.Iterator<String> keys = old.keys();
+                while (keys.hasNext()) {
+                    String d = keys.next();
+                    JSONArray arr = old.optJSONArray(d);
+                    if (arr == null) continue;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject one = arr.optJSONObject(i);
+                        if (one == null) continue;
+                        JSONObject line = new JSONObject();
+                        line.put("d", d);
+                        line.put("t", one.optLong("t", 0L));
+                        line.put("k", one.optString("k", ""));
+                        line.put("v", one.has("v") ? one.opt("v") : JSONObject.NULL);
+                        sb.append(line.toString()).append('\n');
+                    }
+                }
+            }
+            if (sb.length() > 0) {
+                FileOutputStream out = new FileOutputStream(historyLogFile(), true);
+                try {
+                    out.write(sb.toString().getBytes(UTF8));
+                } finally {
+                    out.close();
+                }
+            }
+            if (!legacy.delete()) Log.w("旧 history.json 删除失败，下次再迁");
+            Log.d("属性历史已迁移到 history.log");
         } catch (Throwable t) {
-            Log.w("历史读取失败 did=" + did + ": " + t);
-            return null;
+            Log.w("属性历史迁移失败（保留旧文件）: " + t);
         }
     }
 
@@ -789,7 +948,10 @@ public class ConfigProvider extends ContentProvider {
 
     /**
      * 追加一批采样点（payload 是 JSON 数组，元素 {"t":毫秒,"k":"siid:piid","v":值}），
-     * 同时做 185 天 / 1000 条两级裁剪。写入走 .tmp+rename，不在米家进程里做重活。
+     * 直接往 {@code history.log} 末尾写行：O(1)，不再读整份、不再整体重写。
+     *
+     * <p>185 天与单设备 1000 条在「读」时裁剪；总容量只在文件超过预算时做一次压缩，
+     * 压缩频率取决于采样量，通常是几天才一次。</p>
      */
     private boolean appendHistory(String did, String payload) {
         if (did == null || did.isEmpty() || payload == null) return false;
@@ -802,29 +964,28 @@ public class ConfigProvider extends ContentProvider {
         }
         synchronized (HISTORY_LOCK) {
             try {
-                JSONObject root;
-                String all = read(FILE_HISTORY);
-                root = all == null ? new JSONObject() : new JSONObject(all);
-                JSONArray arr = root.optJSONArray(did);
-                if (arr == null) arr = new JSONArray();
-
-                long cutoff = System.currentTimeMillis() - HISTORY_RETENTION_MS;
-                // 先塞新点，再整体按时间淘汰，保证顺序稳定
+                migrateHistoryOnce();
+                StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < add.length(); i++) {
                     JSONObject one = add.optJSONObject(i);
-                    if (one != null) arr.put(one);
-                }
-                JSONArray kept = new JSONArray();
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject one = arr.optJSONObject(i);
                     if (one == null) continue;
-                    if (one.optLong("t", 0L) < cutoff) continue;
-                    kept.put(one);
+                    JSONObject line = new JSONObject();
+                    line.put("d", did);
+                    line.put("t", one.optLong("t", System.currentTimeMillis()));
+                    line.put("k", one.optString("k", ""));
+                    line.put("v", one.has("v") ? one.opt("v") : JSONObject.NULL);
+                    sb.append(line.toString()).append('\n');
                 }
-                while (kept.length() > HISTORY_MAX_PER_DEVICE) kept.remove(0);
-                root.put(did, kept);
-                trimHistoryToBudget(root);
-                return write(FILE_HISTORY, root.toString());
+                if (sb.length() == 0) return true;
+                File f = historyLogFile();
+                FileOutputStream out = new FileOutputStream(f, true);
+                try {
+                    out.write(sb.toString().getBytes(UTF8));
+                } finally {
+                    out.close();
+                }
+                compactHistoryIfNeeded(f);
+                return true;
             } catch (Throwable t) {
                 Log.e("历史追加失败 did=" + did, t);
                 return false;
@@ -833,56 +994,62 @@ public class ConfigProvider extends ContentProvider {
     }
 
     /**
-     * v421：历史环形缓冲。总大小撞到预算时，按采样时间全局升序淘汰最旧条目，
-     * 直到回到预算内——2MB 从「停止写入条件」变成「容量参数」。淘汰跨设备生效：
-     * 某台设备长期不活跃时，它的旧采样会先被活跃设备的新采样覆盖，总大小恒定。
-     * 单设备 1000 条 / 185 天两级裁剪仍在 appendHistory 之前执行，环只兜总容量。
+     * 总容量兜底：文件超过 {@link #HISTORY_BUDGET_BYTES} 时重写一遍，丢掉过期采样、
+     * 每台设备只留最近 1000 条。写入走 .tmp + rename，中途被杀不会留下半个文件。
      */
-    private static void trimHistoryToBudget(JSONObject root) {
+    private void compactHistoryIfNeeded(File f) {
         try {
-            long total = root.toString().getBytes(UTF8).length;
-            if (total <= HISTORY_BUDGET_BYTES) return;
-            final List<Object[]> items = new ArrayList<>();   // {t, did, 条目对象}
-            java.util.Iterator<String> keys = root.keys();
-            while (keys.hasNext()) {
-                String did = keys.next();
-                JSONArray arr = root.optJSONArray(did);
-                if (arr == null) continue;
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject one = arr.optJSONObject(i);
-                    if (one != null) items.add(new Object[]{one.optLong("t", 0L), did, one});
+            if (f.length() <= HISTORY_BUDGET_BYTES) return;
+            long t0 = System.currentTimeMillis();
+            long cutoff = System.currentTimeMillis() - HISTORY_RETENTION_MS;
+            Map<String, List<JSONObject>> buckets = new LinkedHashMap<String, List<JSONObject>>();
+            BufferedReader br = new BufferedReader(new InputStreamReader(
+                    new FileInputStream(f), UTF8));
+            try {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.isEmpty()) continue;
+                    JSONObject o;
+                    try {
+                        o = new JSONObject(line);
+                    } catch (Throwable bad) {
+                        continue;
+                    }
+                    if (o.optLong("t", 0L) < cutoff) continue;
+                    String d = o.optString("d", "");
+                    if (d.isEmpty()) continue;
+                    List<JSONObject> list = buckets.get(d);
+                    if (list == null) {
+                        list = new ArrayList<JSONObject>();
+                        buckets.put(d, list);
+                    }
+                    list.add(o);
                 }
+            } finally {
+                br.close();
             }
-            java.util.Collections.sort(items, new java.util.Comparator<Object[]>() {
-                @Override public int compare(Object[] a, Object[] b) {
-                    long x = (Long) a[0], y = (Long) b[0];
-                    return x < y ? -1 : (x > y ? 1 : 0);
-                }
-            });
-            for (Object[] item : items) {
-                JSONArray arr = root.optJSONArray((String) item[1]);
-                if (arr == null) continue;
-                for (int i = 0; i < arr.length(); i++) {
-                    if (arr.opt(i) == item[2]) {
-                        JSONObject one = (JSONObject) item[2];
-                        total -= one.toString().getBytes(UTF8).length + 1; // +1 为数组分隔符
-                        arr.remove(i);
-                        break;
+            File tmp = new File(f.getAbsolutePath() + ".tmp");
+            FileOutputStream os = new FileOutputStream(tmp);
+            try {
+                for (Map.Entry<String, List<JSONObject>> e : buckets.entrySet()) {
+                    List<JSONObject> list = e.getValue();
+                    int from = Math.max(0, list.size() - HISTORY_MAX_PER_DEVICE);
+                    for (int i = from; i < list.size(); i++) {
+                        os.write(list.get(i).toString().getBytes(UTF8));
+                        os.write('\n');
                     }
                 }
-                if (total <= HISTORY_BUDGET_BYTES) break;
+            } finally {
+                os.close();
             }
-            // 清掉被淘汰空的设备桶，避免残留空数组
-            List<String> empty = new ArrayList<>();
-            keys = root.keys();
-            while (keys.hasNext()) {
-                String k = keys.next();
-                JSONArray arr = root.optJSONArray(k);
-                if (arr == null || arr.length() == 0) empty.add(k);
+            if (!tmp.renameTo(f)) {
+                tmp.delete();
+                Log.w("历史压缩改名失败，保留原文件");
+                return;
             }
-            for (String k : empty) root.remove(k);
+            Log.d("属性历史已压缩 " + (System.currentTimeMillis() - t0) + "ms -> " + f.length() + "B");
         } catch (Throwable t) {
-            Log.w("历史环形裁剪失败（保留未裁剪内容）: " + t);
+            Log.w("历史压缩失败（保留原文件）: " + t);
         }
     }
 

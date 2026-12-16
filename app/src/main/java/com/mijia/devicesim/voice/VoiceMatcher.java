@@ -234,6 +234,19 @@ public final class VoiceMatcher {
         String tn = normalize(raw);
         if (tn.isEmpty()) return null;
 
+        // v569：单条停用的口令不参与任何一层匹配（表里仍留着，随时能再打开）。
+        // 只有真的存在停用项才复制一份，避免正常路径多一次分配。
+        for (VoiceRuleStore.Rule r : rules) {
+            if (r == null || r.enabled) continue;
+            List<VoiceRuleStore.Rule> live = new ArrayList<VoiceRuleStore.Rule>(rules.size());
+            for (VoiceRuleStore.Rule x : rules) {
+                if (x != null && x.enabled) live.add(x);
+            }
+            if (live.isEmpty()) return null;
+            rules = live;
+            break;
+        }
+
         // 第一层：原始精确包含（旧行为；仅拦「别打开」「打开了吗」这类明确反向语气）
         // v330：以前同长口令命中多条时静默取第一条，两个「除醛仪」指令字面相同但动作不同
         // 就会误控。现在比较目标签名，指向不同动作一律放弃，不能让模糊层再兜回来。

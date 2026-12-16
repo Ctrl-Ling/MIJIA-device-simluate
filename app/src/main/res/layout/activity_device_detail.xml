@@ -76,6 +76,22 @@
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_13" />
 
+            <!-- v567：详情页以前完全没有「这台在哪个房间」，要确认或临时换房间只能退回编辑页 -->
+            <TextView
+                android:id="@+id/detail_room"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_row_input"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="@dimen/space_12"
+                android:paddingTop="@dimen/space_6"
+                android:paddingEnd="@dimen/space_12"
+                android:paddingBottom="@dimen/space_6"
+                android:layout_marginTop="@dimen/space_10"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_13" />
+
             <TextView
                 android:id="@+id/detail_meta"
                 android:layout_width="match_parent"

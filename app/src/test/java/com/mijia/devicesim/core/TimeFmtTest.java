@@ -67,4 +67,35 @@ public class TimeFmtTest {
         int last = thisYear() - 1;
         assertEquals(last + "-12-31 08:05:30", TimeFmt.shortSec(at(last, 12, 31, 8, 5, 30)));
     }
+
+    /* ---------- v559：HA ISO-8601 解析从 logic/HaTimestamp 收进来后的回归 ---------- */
+
+    @Test
+    public void 解析带毫秒与时区的HA时间() {
+        assertEquals(at(2026, 12, 5, 13, 42, 18) + 123L,
+                TimeFmt.parseIso("2026-12-05T13:42:18.123+08:00"));
+    }
+
+    @Test
+    public void HA微秒截到毫秒再解析() {
+        // HA 给的是 6 位微秒，超出毫秒的部分直接截掉，不能进毫秒位
+        assertEquals(at(2026, 12, 5, 13, 42, 18) + 123L,
+                TimeFmt.parseIso("2026-12-05T13:42:18.123456+08:00"));
+    }
+
+    @Test
+    public void 解析Z结尾与非时区时间() {
+        assertEquals(at(2026, 12, 5, 13, 42, 18),
+                TimeFmt.parseIso("2026-12-05T05:42:18Z"));
+        assertEquals(at(2026, 12, 5, 13, 42, 18),
+                TimeFmt.parseIso("2026-12-05T13:42:18"));
+    }
+
+    @Test
+    public void 解析失败返回0() {
+        assertEquals(0L, TimeFmt.parseIso(""));
+        assertEquals(0L, TimeFmt.parseIso(null));
+        assertEquals(0L, TimeFmt.parseIso("unknown"));
+        assertEquals(0L, TimeFmt.parseIso("2026-13-45T99:99:99"));
+    }
 }

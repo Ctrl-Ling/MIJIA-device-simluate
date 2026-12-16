@@ -26,8 +26,16 @@ const APK = process.argv[2] || 'hookapk/mijia_11.10.703.apk';
 const OUT = 'app/src/main/assets/catalog/catalog.bin';
 // 子类名单独存一份：App 内「同步米家目录」在手机上重解析时也要用，避免 Java 里再抄一遍。
 const OUT_SUBS = 'app/src/main/assets/catalog/subs.json';
-// 全字段快照：给「设备详情」页用。JSONL，一行一个型号，gzip 后约 1.5MB。
-const OUT_DETAILS = 'app/src/main/assets/catalog/details.bin';
+// 全字段快照：给「设备详情」页用。JSONL，一行一个型号，整体 gzip 后约 1.5MB。
+// 按型号哈希切成 SHARDS 片分别压：查一个型号只需解一片，不用把 17MB 全解一遍。
+const OUT_DETAILS_DIR = 'app/src/main/assets/catalog/details';
+const SHARDS = 16;
+/** 分片函数，必须与 DeviceCatalog.detailShard() 一致。 */
+const shardOf = (model) => {
+  let h = 0;
+  for (let i = 0; i < model.length; i++) h = (31 * h + model.charCodeAt(i)) | 0;
+  return Math.abs(h) % SHARDS;
+};
 
 /* subcategory_id -> 中文子类名；顺序无所谓，没列到的会退回「其他设备」。*/
 const SUBS = {
@@ -145,10 +153,22 @@ const payload = JSON.stringify({ ts, cats: outCats });fs.mkdirSync(path.dirname(
 const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 9 });
 fs.writeFileSync(OUT, gz);
 fs.writeFileSync(OUT_SUBS, JSON.stringify(SUBS));
-const detailGz = zlib.gzipSync(Buffer.from(detailLines.join('\n'), 'utf8'), { level: 9 });
-fs.writeFileSync(OUT_DETAILS, detailGz);
+const detailBuckets = Array.from({ length: SHARDS }, () => []);
+for (const line of detailLines) {
+  let model = '';
+  try { model = String(JSON.parse(line).model || ''); } catch { model = ''; }
+  detailBuckets[shardOf(model)].push(line);
+}
+fs.rmSync(OUT_DETAILS_DIR, { recursive: true, force: true });
+fs.mkdirSync(OUT_DETAILS_DIR, { recursive: true });
+let detailGz = 0;
+detailBuckets.forEach((lines, i) => {
+  const buf = zlib.gzipSync(Buffer.from(lines.join('\n'), 'utf8'), { level: 9 });
+  fs.writeFileSync(path.join(OUT_DETAILS_DIR, `s${i}.bin`), buf);
+  detailGz += buf.length;
+});
 
 const total = outCats.reduce((a, c) => a + c.subs.reduce((x, s) => x + s.items.length, 0), 0);
 console.log(`cats=${outCats.length} devices=${total} raw=${(payload.length / 1024).toFixed(0)}KB ` +
     `gz=${(gz.length / 1024).toFixed(0)}KB -> ${OUT}`);
-console.log(`details=${detailLines.length} gz=${(detailGz.length / 1024).toFixed(0)}KB -> ${OUT_DETAILS}`);
+console.log(`details=${detailLines.length} shards=${SHARDS} gz=${(detailGz / 1024).toFixed(0)}KB -> ${OUT_DETAILS_DIR}`);

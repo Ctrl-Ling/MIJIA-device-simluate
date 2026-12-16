@@ -159,6 +159,8 @@ public class DeviceDetailActivity extends SimActivity {
     private SimDevice statusDevice;
     private static final int DETAIL_SPEC_COUNT = 68;
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
+    /** 「使用情况」的行：更新最后一行的分隔线要用到，异步回填日志时也得能取到那一行。*/
+    private final java.util.List<RowDetailFieldBinding> usageRows = new java.util.ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -266,19 +268,24 @@ public class DeviceDetailActivity extends SimActivity {
         }
         b.detailActions.removeAllViews();
         b.detailActions.setVisibility(View.VISIBLE);
+        // v562：顶栏从四个按钮收到三个 —— 「删除」不再占一颗等宽按钮。
+        // 四个中文标签在一行里被压到 80dp 左右，长一点的名字就换行；更要紧的是「删除」
+        // 是这里唯一不可逆的入口，放在顶栏最右很容易被误点。按行菜单的老规矩
+        //（v473：危险项沉底）把它挪进「更多」的最后一项，既腾出宽度也少一次误触。
         addAction("编辑", false, this::editThis);
-        addAction("克隆", false, this::cloneThis);
+        // v564：跟首页行菜单同名同义 —— 「复制到…」下面才是「新建副本 / 同步映射」两条路。
+        // 以前这里是「克隆」按钮 + 「更多」里另有一条「同步映射」，同一个能力两个名字两个位置。
+        addAction("复制到…", false, this::showCopyMenu);
         addAction("更多", false, this::showMore);
-        addAction("删除", true, this::deleteThis);
     }
 
     private void addAction(String label, boolean danger, Runnable task) {
         Button btn = Ui.pillButton(this, label);
         if (danger) btn.setTextColor(Ui.ERR_COLOR);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 44), 1f);
-        lp.setMarginStart(Ui.dp(this, 4));
-        lp.setMarginEnd(Ui.dp(this, 4));
+                0, Ui.dp(this, Ui.H_CONTROL), 1f);
+        lp.setMarginStart(Ui.dp(this, Ui.SPACE_S));
+        lp.setMarginEnd(Ui.dp(this, Ui.SPACE_S));
         btn.setLayoutParams(lp);
         btn.setOnClickListener(v -> task.run());
         b.detailActions.addView(btn);
@@ -303,6 +310,15 @@ public class DeviceDetailActivity extends SimActivity {
         SimConfig cfg = UiBackend.config();
         SimDevice dev = cfg == null ? null : cfg.findByDid(did);
         if (dev == null) return;
+        // v566：总开关关着时，改单台启用没有任何意义（米家那边整片设备都不注入）。
+        // 首页行尾开关早就这么拦了，这里以前照改不误 —— 同一个开关两套规则。
+        if (!cfg.injectEnabled) {
+            statusFilling = true;
+            b.statusEnable.setChecked(dev.enabled);
+            statusFilling = false;
+            Toasts.show(this, getString(R.string.msg_inject_off_hint));
+            return;
+        }
         boolean before = dev.enabled;
         dev.enabled = checked;
         if (!UiBackend.save(this, cfg)) {
@@ -310,10 +326,15 @@ public class DeviceDetailActivity extends SimActivity {
             statusFilling = true;
             b.statusEnable.setChecked(before);
             statusFilling = false;
-            Toasts.show(this, "保存失败，启用状态没有改");
+            Toasts.show(this, Ui.saveFail(this, R.string.what_enable));
             return;
         }
         ConfigChannel.notifyConfigChanged(this);
+        // v566：和「批量启停」一样进撤销栈（交给首页认领），单台开关也能退回
+        MainActivity.BatchUndo undo = new MainActivity.BatchUndo(getString(checked
+                ? R.string.undo_enable_device : R.string.undo_disable_device, dev.name));
+        undo.enabled.put(dev.did, before);
+        UndoStore.savePending(this, undo, null);
         b.statusSummary.setText(checked ? R.string.detail_status_enabled
                 : R.string.detail_status_disabled);
     }
@@ -336,6 +357,7 @@ public class DeviceDetailActivity extends SimActivity {
         SimDevice dev = cfg == null ? null : cfg.findByDid(did);
         statusDevice = dev;
         if (dev == null) {
+            b.detailRoom.setVisibility(View.GONE);
             b.statusSummary.setText(R.string.detail_status_gone);
             b.statusEnable.setEnabled(false);
             b.statusHa.setText(R.string.detail_ha_none);
@@ -344,6 +366,11 @@ public class DeviceDetailActivity extends SimActivity {
             b.statusPropToggle.setText(getString(R.string.detail_props_open, 0));
             return;
         }
+        // v567：房间行 —— 用的是和首页分组完全一样的口径（effectiveRoom）
+        b.detailRoom.setVisibility(View.VISIBLE);
+        b.detailRoom.setText(getString(R.string.detail_room_line,
+                com.mijia.devicesim.core.Consts.effectiveRoom(dev.roomName)));
+
         statusFilling = true;
         b.statusEnable.setEnabled(true);
         b.statusEnable.setChecked(dev.enabled);
@@ -370,7 +397,7 @@ public class DeviceDetailActivity extends SimActivity {
             b.statusProps.removeAllViews();
             b.statusPropToggle.setText(getString(R.string.detail_props_open, 0));
             TextView tv = Ui.text(this, getString(R.string.detail_no_spec), 12, false, Ui.muted(this));
-            tv.setPadding(0, Ui.dp(this, 6), 0, 0);
+            tv.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, 0);
             b.statusProps.addView(tv);
             return;
         }
@@ -412,7 +439,7 @@ public class DeviceDetailActivity extends SimActivity {
                 if (readOnly) return;
                 boolean ok = StateBridge.writeProp(this, statusDevice.did, prop.key(), value);
                 if (!ok) {
-                    Toasts.show(this, "写回失败，检查米家进程是否在跑");
+                    Toasts.show(this, Ui.fail(this, R.string.what_writeback, R.string.msg_writeback_fail));
                     return;
                 }
                 if (rowRef[0] != null) {
@@ -438,57 +465,97 @@ public class DeviceDetailActivity extends SimActivity {
         SimConfig cfg = UiBackend.config();
         final SimDevice dev = cfg == null ? null : cfg.findByDid(did);
         if (dev == null) {
-            Toasts.show(this, "这台设备已不在配置里");
+            Toasts.show(this, R.string.msg_device_gone);
             return;
         }
+        // v566：顺序照抄首页行菜单的交集（置顶 → 导出 → 历史 → 重置 → 删除）。
+        // 以前这里是 历史 → 重置 → 导出 → 置顶 → 删除，同一批动作在两处位置不同，
+        // 靠肌肉记忆操作会点到隔壁那一项（尤其末尾的删除）。
+        // v564：映射复制挪到「复制到…」按钮里，这里不再重复出现
         Ui.list(this, getString(R.string.detail_more_title), new String[]{
+                dev.pinned ? getString(R.string.action_unpin) : getString(R.string.action_pin),
+                getString(R.string.action_export_device),
                 getString(R.string.action_history),
                 getString(R.string.action_reset_state),
-                getString(R.string.action_sync_map),
-                getString(R.string.action_export_device)
+                getString(R.string.action_delete)
         }, (dialog, which) -> {
             if (which == 0) {
-                DeviceHistoryDialog.show(this, dev);
+                togglePinThis(dev);
             } else if (which == 1) {
-                Ui.confirm(this, getString(R.string.action_reset_state),
-                        "只清本地状态，不动配置和 HA 映射；重启米家后会按初始值重新起。",
-                        getString(R.string.action_reset_state), () -> {
-                            if (StateBridge.resetDevice(this, dev.did)) {
-                                renderStatusCard();
-                                Toasts.show(this, getString(R.string.msg_detail_state_reset));
-                            } else {
-                                Toasts.show(this, "重置失败：读不到本地状态");
-                            }
-                        }, null);
-            } else if (which == 2) {
-                if (!DeviceActions.hasHaMap(dev)) {
-                    Toasts.show(this, getString(R.string.msg_no_ha_map));
-                    return;
-                }
-                Intent i = new Intent(this, DeviceEditActivity.class);
-                i.putExtra(DeviceEditActivity.EXTRA_DID, dev.did);
-                i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
-                startActivity(i);
-            } else if (which == 3) {
                 exportThis(dev);
+            } else if (which == 2) {
+                DeviceHistoryDialog.show(this, dev);
+            } else if (which == 3) {
+                Ui.confirm(this, getString(R.string.action_reset_state),
+                        "只清本地状态，不动配置和 HA 映射；重启米家后会按初始值重新起。"
+                                + "\n\n重置后可以点首页底部的「撤销」整份还原。",
+                        getString(R.string.action_reset_state), () -> {
+                            Map<String, Object> before = StateBridge.readDevice(this, dev.did);
+                            // v567：与首页行菜单共用 DeviceActions.resetState
+                            String err = DeviceActions.resetState(this, dev);
+                            if (err != null) {
+                                Toasts.show(this, err);
+                                return;
+                            }
+                            // v565：和首页同一个动作要有同一份后悔药 —— 把这一步交接给首页的撤销栈
+                            MainActivity.BatchUndo undo =
+                                    new MainActivity.BatchUndo("重置状态「" + dev.name + "」");
+                            undo.stateBefore.put(dev.did, before);
+                            UndoStore.savePending(this, undo, null);
+                            renderStatusCard();
+                            Toasts.show(this, getString(R.string.msg_state_reset));
+                        }, null);
+            } else if (which == 4) {
+                deleteThis();
             }
         });
     }
 
+    /**
+     * v563：详情页也能切置顶。首页行菜单有、进来就没有，是入口不齐 —— 同一个开关
+     * 在两处应该都能改。改完立刻重排 + 落库，回首页时列表顺序已经是新的。
+     */
+    private void togglePinThis(SimDevice dev) {
+        SimConfig cfg = UiBackend.config();
+        if (dev == null || cfg == null) return;
+        // v565：先留一份「动手之前」的快照（顺序 + 这台设备），再改。以前这里直接落库走人，
+        // 首页同一个置顶开关点错了还能退回原位，详情页点错了只能再点一次。
+        final java.util.List<SimDevice> before = new java.util.ArrayList<>(cfg.devices);
+        String snapshot = null;
+        try {
+            snapshot = dev.toJson().toString();
+        } catch (Throwable ignored) {
+            // 快照取不到就不带这条撤销；置顶本身照旧生效
+        }
+        final String devBefore = snapshot;
+        dev.pinned = !dev.pinned;
+        java.util.List<SimDevice> ordered =
+                com.mijia.devicesim.core.DeviceOrder.liftPinned(new java.util.ArrayList<>(cfg.devices));
+        cfg.devices.clear();
+        cfg.devices.addAll(ordered);
+        if (!UiBackend.save(this, cfg)) {
+            dev.pinned = !dev.pinned;   // 写不进去就把开关退回去，别让界面说假话
+            Toasts.show(this, getString(R.string.msg_save_failed));
+            return;
+        }
+        MainActivity.BatchUndo undo = new MainActivity.BatchUndo(dev.pinned
+                ? "置顶「" + SimDevice.plainName(dev.name, dev.model) + "」"
+                : "取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
+        undo.order = before;
+        if (dev.did != null && devBefore != null) undo.devicesBefore.put(dev.did, devBefore);
+        UndoStore.savePending(this, undo, null);
+        Toasts.show(this, dev.pinned
+                ? "已置顶「" + SimDevice.plainName(dev.name, dev.model) + "」，排序时也留在最前"
+                : "已取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
+    }
+
     private void exportThis(final SimDevice dev) {
-        Ui.list(this, "导出配置：要脱敏吗？", new String[]{
-                "完整（含令牌）", "脱敏（令牌替换为 ***）"
-        }, (dialog, which) -> {
-            try {
-                JSONObject o = dev.toJson();
-                if (which == 1) o.put("token", "***REDACTED***");
-                UiKit.copy(this, o.toString(2), "复制失败：没有内容", "米家单设备配置",
-                        "已复制「" + (dev.name.isEmpty() ? dev.model : dev.name)
-                                + "」配置" + (which == 1 ? "（令牌已脱敏）" : "（完整）"));
-            } catch (Throwable t) {
-                Toasts.show(this, "复制失败：" + t.getMessage());
-            }
-        });
+        // v567：房间行点一下直接进编辑页改房间（详情页以前看不到房间，也没有入口）
+        b.detailRoom.setOnClickListener(v -> editThis());
+
+        // v563：与首页导出共用同一套「脱敏 / 完整」选择，脱敏项固定排第一
+        // v565：与首页行菜单共用 DeviceActions.exportOne，两处文案不会再分叉
+        Ui.redactChoice(this, redact -> DeviceActions.exportOne(this, dev, redact));
     }
 
     private void editThis() {
@@ -497,11 +564,38 @@ public class DeviceDetailActivity extends SimActivity {
         startActivity(i);
     }
 
+    /**
+     * v564：「复制到…」= 首页行菜单那一套（新建副本 / 同步映射到同型号）。
+     * 两条路都在搬现成配置，合成一个入口后，详情页不再有两个名字做着同一件事。
+     */
+    private void showCopyMenu() {
+        SimConfig cfg = UiBackend.config();
+        final SimDevice dev = cfg == null ? null : cfg.findByDid(did);
+        if (dev == null) {
+            Toasts.show(this, R.string.msg_device_gone);
+            return;
+        }
+        Ui.list(this, "复制「" + SimDevice.plainName(dev.name, dev.model) + "」到…",
+                new String[]{"新建副本（整机克隆）", getString(R.string.action_sync_map)},
+                (dialog, which) -> {
+                    if (which == 0) {
+                        cloneThis();
+                    } else if (!DeviceActions.hasHaMap(dev)) {
+                        Toasts.show(this, getString(R.string.msg_no_ha_map));
+                    } else {
+                        Intent i = new Intent(this, DeviceEditActivity.class);
+                        i.putExtra(DeviceEditActivity.EXTRA_DID, dev.did);
+                        i.putExtra(DeviceEditActivity.EXTRA_AUTO_HA_COPY, true);
+                        startActivity(i);
+                    }
+                });
+    }
+
     private void cloneThis() {
         SimConfig cfg = UiBackend.config();
         SimDevice src = cfg == null ? null : cfg.findByDid(did);
         if (src == null) {
-            Toasts.show(this, "这台设备已不在配置里");
+            Toasts.show(this, R.string.msg_device_gone);
             return;
         }
         CloneDeviceDialog.show(this, cfg, src, created -> {
@@ -521,16 +615,16 @@ public class DeviceDetailActivity extends SimActivity {
         SimConfig cfg = UiBackend.config();
         SimDevice src = cfg == null ? null : cfg.findByDid(did);
         if (src == null) {
-            Toasts.show(this, "这台设备已不在配置里");
+            Toasts.show(this, R.string.msg_device_gone);
             return;
         }
+        // v566：文案与首页共用一份（DeviceActions.deleteConfirmText），不再各写一段
         Ui.confirm(this, "删除「" + src.name + "」",
-                "会从模块配置里移除这台模拟设备，并清掉本地状态和指向它的语音口令；"
-                        + "删错了可回列表点「撤销」。",
-                "删除", null, () -> {
+                DeviceActions.deleteConfirmText(this, src),
+                getString(R.string.action_delete), null, () -> {
                     DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, src);
                     if (receipt == null) {
-                        Toasts.show(this, "删除失败：配置写不进去");
+                        Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
                         return;
                     }
                     Intent data = new Intent();
@@ -554,6 +648,7 @@ public class DeviceDetailActivity extends SimActivity {
      */
     private void renderUsage() {
         b.listUsage.removeAllViews();
+        usageRows.clear();
         final String selfDid = did == null ? "" : did.trim();
         java.util.List<SimDevice> same = new java.util.ArrayList<>();
         SimDevice self = null;
@@ -572,47 +667,51 @@ public class DeviceDetailActivity extends SimActivity {
         } catch (Throwable ignored) {
         }
 
-        // 流水按时间倒序取前 5 条；同时统计 24 小时内的调用次数
-        java.util.List<JSONObject> hits = new java.util.ArrayList<>();
-        long dayAgo = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
-        com.mijia.devicesim.core.CallStats.Tally tally = null;
-        try {
-            String rawLog = UiBackend.readCallLog(this);
-            // v555：带 did 时按这一台统计；从型号库进来没有 did，才退回同型号合计
-            tally = selfDid.isEmpty()
-                    ? com.mijia.devicesim.core.CallStats.ofModel(rawLog, model, dayAgo)
-                    : com.mijia.devicesim.core.CallStats.ofDevice(rawLog, selfDid, dayAgo);
-            JSONArray arr = new JSONArray(rawLog);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                if (!selfDid.isEmpty()) {
-                    if (!selfDid.equals(o.optString("did", ""))) continue;
-                } else if (!model.equals(o.optString("model", ""))) {
-                    continue;
-                }
-                if (hits.size() < 5) hits.add(o);
-            }
-        } catch (Throwable ignored) {
-        }
-
-        java.util.List<String[]> rows = new java.util.ArrayList<>();
         if (!selfDid.isEmpty()) {
             String name = self == null ? "这台已不在配置里" : self.name;
-            rows.add(new String[]{"这台设备", "did",
-                    name + (self == null ? "" : (self.enabled ? "（启用）" : "（停用）"))});
+            addUsageRow("这台设备", "did",
+                    name + (self == null ? "" : (self.enabled ? "（启用）" : "（停用）")));
         }
         if (same.isEmpty()) {
-            rows.add(new String[]{"同型号", "count", "还没建过这个型号的模拟设备"});
+            addUsageRow("同型号", "count", "还没建过这个型号的模拟设备");
         } else {
-            rows.add(new String[]{"同型号", "count", same.size() + " 台（启用 " + enabled + " 台）"});
+            addUsageRow("同型号", "count", same.size() + " 台（启用 " + enabled + " 台）");
         }
-        if (hits.isEmpty()) {
-            rows.add(new String[]{"最近调用", "log",
-                    same.isEmpty() ? "没有调用记录" : "24 小时 0 次；调用一次后这里会出现时间与结果"});
-        } else {
-            rows.add(new String[]{"最近调用", "log",
-                    com.mijia.devicesim.core.CallStats.describe(tally) + "；下面是最近 5 条"});
+
+        // 最近调用这段依赖调用流水（Provider 里最多 1MB），以前在主线程读一次再全量解析三遍。
+        // v570：先占一行「读取中」，读到再回填，页面打开不再等日志。
+        final RowDetailFieldBinding logRow = addUsageRow("最近调用", "log", "读取中…");
+        final boolean noDevices = same.isEmpty();
+        CallLogCache.load(this, rawLog -> {
+            if (isFinishing() || isDestroyed() || logRow.getRoot().getParent() == null) return;
+            long dayAgo = System.currentTimeMillis() - 24L * 60 * 60 * 1000;
+            java.util.List<JSONObject> hits = new java.util.ArrayList<>();
+            com.mijia.devicesim.core.CallStats.Tally tally = null;
+            try {
+                // v555：带 did 时按这一台统计；从型号库进来没有 did，才退回同型号合计
+                tally = selfDid.isEmpty()
+                        ? com.mijia.devicesim.core.CallStats.ofModel(rawLog, model, dayAgo)
+                        : com.mijia.devicesim.core.CallStats.ofDevice(rawLog, selfDid, dayAgo);
+                JSONArray arr = new JSONArray(rawLog);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (!selfDid.isEmpty()) {
+                        if (!selfDid.equals(o.optString("did", ""))) continue;
+                    } else if (!model.equals(o.optString("model", ""))) {
+                        continue;
+                    }
+                    if (hits.size() < 5) hits.add(o);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (hits.isEmpty()) {
+                logRow.fieldValue.setText(noDevices ? "没有调用记录"
+                        : "24 小时 0 次；调用一次后这里会出现时间与结果");
+                return;
+            }
+            logRow.fieldValue.setText(com.mijia.devicesim.core.CallStats.describe(tally)
+                    + "；下面是最近 5 条");
             for (JSONObject o : hits) {
                 String key = o.optString("key", "");
                 String in = o.optString("in", "");
@@ -621,25 +720,30 @@ public class DeviceDetailActivity extends SimActivity {
                 if (!out.isEmpty()) detail += " → " + out;
                 long ms = o.optLong("ms", 0);
                 if (ms > 0) detail += "  " + ms + "ms";
-                rows.add(new String[]{timeStamp(o.optLong("ts", 0)),
-                        com.mijia.devicesim.core.CallStats.opLabel(o.optString("op", "")), detail});
+                addUsageRow(timeStamp(o.optLong("ts", 0)),
+                        com.mijia.devicesim.core.CallStats.opLabel(o.optString("op", "")), detail);
             }
-        }
+        });
+    }
 
+    /** 「使用情况」的每一行都走这里，保证长按复制、分隔线（最后一行不画）两处口径一致。*/
+    private RowDetailFieldBinding addUsageRow(String label, String key, String value) {
         LayoutInflater inf = LayoutInflater.from(this);
-        for (int i = 0; i < rows.size(); i++) {
-            RowDetailFieldBinding row = RowDetailFieldBinding.inflate(inf, b.listUsage, false);
-            row.fieldLabel.setText(rows.get(i)[0]);
-            row.fieldKey.setText(rows.get(i)[1]);
-            row.fieldValue.setText(rows.get(i)[2]);
-            final String label = rows.get(i)[0];
-            row.getRoot().setOnLongClickListener(v -> {
-                copyValue(label, row.fieldValue.getText().toString());
-                return true;
-            });
-            row.fieldDivider.setVisibility(i == rows.size() - 1 ? View.GONE : View.VISIBLE);
-            b.listUsage.addView(row.getRoot());
+        RowDetailFieldBinding row = RowDetailFieldBinding.inflate(inf, b.listUsage, false);
+        row.fieldLabel.setText(label);
+        row.fieldKey.setText(key);
+        row.fieldValue.setText(value);
+        row.getRoot().setOnLongClickListener(v -> {
+            copyValue(label, row.fieldValue.getText().toString());
+            return true;
+        });
+        b.listUsage.addView(row.getRoot());
+        usageRows.add(row);
+        for (int i = 0; i < usageRows.size(); i++) {
+            usageRows.get(i).fieldDivider.setVisibility(
+                    i == usageRows.size() - 1 ? View.GONE : View.VISIBLE);
         }
+        return row;
     }
 
     /** 流水时间戳：当天的只显示时分秒，隔天的带上月日时分秒（与首页属性历史同一口径）。*/

@@ -84,6 +84,7 @@ public final class SecurityPasswordBypass {
      */
     private static boolean enabled() {
         try {
+            // PrivateApi：persist.* 系统属性只有 SystemProperties 能读，SDK 没有公开替代
             Class<?> sp = Class.forName("android.os.SystemProperties");
             String v = String.valueOf(sp.getMethod("get", String.class)
                     .invoke(null, "persist.mijia.secpwd"));

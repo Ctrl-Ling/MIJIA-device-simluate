@@ -69,25 +69,25 @@ public final class HaSettingsSheet {
     private void show() {
         // v555：和「更多开关」共用白玻璃设置壳，底部按钮不再交给系统 AlertDialog 画。
         View shell = LayoutInflater.from(act).inflate(R.layout.dialog_settings_shell, null, false);
-        ((TextView) shell.findViewById(R.id.settings_title)).setText("Home Assistant 连接");
+        ((TextView) shell.findViewById(R.id.settings_title)).setText(R.string.ha_settings_title);
         TextView subtitle = shell.findViewById(R.id.settings_subtitle);
-        subtitle.setText("地址与令牌保存在模块配置里；测试连接不需要先保存。");
+        subtitle.setText(R.string.ha_settings_subtitle);
         subtitle.setVisibility(View.VISIBLE);
         LinearLayout box = shell.findViewById(R.id.settings_content);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, Ui.dp(act, 6), 0, 0);
+        box.setPadding(0, Ui.dp(act, Ui.SPACE_SM), 0, 0);
 
         // 开关风格跟模块全局一致（浅灰关 / 主色绿开），不用系统 CheckBox 方框
         SwitchCompat on = new SwitchCompat(act);
-        on.setText("启用 HA 双向同步");
+        on.setText(R.string.ha_switch_enable);
         Ui.textSize(on, 14f);
         on.setTextColor(ContextCompat.getColor(act, R.color.ink));
         on.setChecked(cfg.haEnabled);
-        on.setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 8));
+        on.setPadding(0, Ui.dp(act, Ui.SPACE_M), 0, Ui.dp(act, Ui.SPACE_M));
         box.addView(on);
 
         // v534：同步健康度常驻一行 —— 以前只有点「测试连接」才知道 HA 掉没掉
-        TextView healthLine = hint("", 12f, 0, Ui.dp(act, 8));
+        TextView healthLine = hint("", 12f, 0, Ui.dp(act, Ui.SPACE_M));
         box.addView(healthLine);
         refreshHealth(healthLine);
 
@@ -95,16 +95,29 @@ public final class HaSettingsSheet {
                 cfg.haBaseUrl, InputType.TYPE_TEXT_VARIATION_URI);
         EditText token = field(box, "长期访问令牌", "HA → 个人资料 → 安全 → 长期访问令牌",
                 cfg.haToken, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        EditText poll = field(box, "轮询间隔（毫秒）", "1500",
+        EditText poll = field(box, "轮询间隔（毫秒，基础值）", "1500",
                 String.valueOf(cfg.haPollMs > 0 ? cfg.haPollMs : 1500L), InputType.TYPE_CLASS_NUMBER);
+        // v561：以前这一格只写「轮询间隔」，用户填 500 会以为熄屏也 0.5 秒刷一次。
+        // 实际还有两档硬编码下限，这里把「填的值只是基础频率」讲明白。
+        TextView pollHint = hint("填的是基础频率，下限 500 毫秒。实际不会比这更快，只会更慢："
+                + "息屏时最慢 10 秒一次，一台设备都没参与 HA 时退到 60 秒一次；"
+                + "HA 连续失败还会按 3/10/30/60 秒退避。", 12f, Ui.dp(act, Ui.SPACE_XS), Ui.dp(act, Ui.SPACE_S));
+        pollHint.setTextColor(Ui.DIM_COLOR);
+        box.addView(pollHint);
 
         // 测试连接：用输入框当前值直测，不依赖米家进程里的全局 token
-        TextView testHint = hint("测试连接（用上方地址与令牌，无需先保存）", 13f, Ui.dp(act, 12), Ui.dp(act, 2));
+        TextView testHint = hint("测试连接（用上方地址与令牌，无需先保存）", 13f, Ui.dp(act, Ui.SPACE_XL), Ui.dp(act, Ui.SPACE_XS));
         box.addView(testHint);
         Button btnTest = pillButton("测试连接");
         box.addView(btnTest);
-        TextView testResult = hint("200=通 · 401=令牌错 · 连不上=地址/网络问题", 12f, Ui.dp(act, 4), Ui.dp(act, 4));
+        TextView testResult = hint("200=通 · 401=令牌错 · 连不上=地址/网络问题", 12f, Ui.dp(act, Ui.SPACE_S), Ui.dp(act, Ui.SPACE_S));
         box.addView(testResult);
+        // v560：明文 HTTP 说明。HA 内网地址基本都是 http://，拦不掉也不该拦，但得说清风险
+        TextView plainHint = hint("用 http:// 时地址、令牌和状态都在局域网里明文传输（含令牌）；"
+                + "建议只在内网使用，不要把 8123 端口映射到公网，外网请走 HTTPS 反向代理。",
+                12f, Ui.dp(act, Ui.SPACE_S), Ui.dp(act, Ui.SPACE_S));
+        plainHint.setTextColor(Ui.DIM_COLOR);
+        box.addView(plainHint);
         btnTest.setOnClickListener(v -> {
             btnTest.setEnabled(false);
             final String u = url.getText().toString().trim();
@@ -125,16 +138,16 @@ public final class HaSettingsSheet {
         // 手动同步所有 HA 映射设备：真正的拉取在米家进程做（回写要落那份内存状态机），
         // 这里只投递请求号，再回读流水。
         TextView syncHint = hint("同步 HA 设备状态（把所有已映射设备从 HA 拉一遍当前值，"
-                + "用于 HA 侧改过状态后立即对齐）", 13f, Ui.dp(act, 16), Ui.dp(act, 2));
+                + "用于 HA 侧改过状态后立即对齐）", 13f, Ui.dp(act, 16), Ui.dp(act, Ui.SPACE_XS));
         box.addView(syncHint);
         Button btnSync = pillButton("立即同步 HA 设备状态");
         box.addView(btnSync);
-        TextView syncResult = hint("点一次即让米家进程拉取 /api/states，并把变化写回对应假设备",
-                12f, Ui.dp(act, 4), Ui.dp(act, 4));
+        TextView syncResult = hint(act.getString(R.string.ha_sync_hint),
+                12f, Ui.dp(act, Ui.SPACE_S), Ui.dp(act, Ui.SPACE_S));
         box.addView(syncResult);
         btnSync.setOnClickListener(v -> {
             if (!on.isChecked()) {
-                syncResult.setText("请先勾选上方「启用 HA 双向同步」并保存");
+                syncResult.setText(R.string.ha_need_enable);
                 syncResult.setTextColor(Ui.ERR_COLOR);
                 return;
             }
@@ -144,13 +157,12 @@ public final class HaSettingsSheet {
 
             boolean ok = ConfigRepository.requestHaSync(act);
             if (ok) {
-                syncResult.setText("已通知米家进程同步，正在等待结果…");
+                syncResult.setText(R.string.ha_syncing);
                 syncResult.setTextColor(Ui.DIM_COLOR);
                 refresh.run();
                 awaitHaSyncResult(syncResult, healthLine);
             } else {
-                syncResult.setText("投递失败：模块 Provider 不可达，"
-                        + "请确认模块已在 LSPosed 启用作用域并重启作用域");
+                syncResult.setText(R.string.ha_sync_fail);
                 syncResult.setTextColor(Ui.ERR_COLOR);
             }
         });
@@ -198,14 +210,12 @@ public final class HaSettingsSheet {
     private void awaitHaSyncResult(final TextView out, final TextView health) {
         awaitHaSync(act, System.currentTimeMillis(), hit -> {
             if (hit != null) {
-                out.setText("同步完成：" + hit);
+                out.setText(act.getString(R.string.ha_sync_done, hit));
                 out.setTextColor(Ui.OK_COLOR);
                 refresh.run();
                 refreshHealth(health);
             } else {
-                out.setText("已投递请求，但没等到米家进程的回应。"
-                        + "确认米家正在运行（可点首页「打开米家」），"
-                        + "它会在这之后自动完成这次同步。");
+                out.setText(R.string.ha_sync_delivered);
                 out.setTextColor(Ui.WARN_COLOR);
             }
         });
@@ -265,7 +275,7 @@ public final class HaSettingsSheet {
         TextView t = new TextView(act);
         t.setText(label);
         Ui.textSize(t, 13f);
-        t.setPadding(0, Ui.dp(act, 10), 0, Ui.dp(act, 2));
+        t.setPadding(0, Ui.dp(act, Ui.SPACE_L), 0, Ui.dp(act, Ui.SPACE_XS));
         box.addView(t);
         EditText e = new UiInput(act);
         e.setHint(hint);

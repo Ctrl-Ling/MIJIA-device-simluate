@@ -94,6 +94,7 @@ public final class LockPasswordBypass {
 
     private static String androidProp(String key) {
         try {
+            // PrivateApi：persist.* 系统属性只有 SystemProperties 能读，SDK 没有公开替代
             Class<?> sp = Class.forName("android.os.SystemProperties");
             Method m = sp.getMethod("get", String.class);
             return (String) m.invoke(null, key);

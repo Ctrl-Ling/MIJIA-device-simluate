@@ -17,6 +17,7 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.DeviceClone;
+import com.mijia.devicesim.core.ModelFavStore;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -44,7 +45,7 @@ public final class CloneDeviceDialog {
     public static void show(Activity act, SimConfig cfg, SimDevice src, Callback callback) {
         if (act == null || cfg == null || src == null) return;
         if (src.model == null || src.model.trim().isEmpty()) {
-            Toasts.show(act, "这台还没有型号，先把型号补好再克隆");
+            Toasts.show(act, R.string.msg_clone_no_model);
             return;
         }
 
@@ -56,7 +57,7 @@ public final class CloneDeviceDialog {
         }
         SimDevice preview = DeviceClone.of(src, taken, names);
         if (preview == null) {
-            Toasts.show(act, "这台还没有型号，先把型号补好再克隆");
+            Toasts.show(act, R.string.msg_clone_no_model);
             return;
         }
 
@@ -80,7 +81,7 @@ public final class CloneDeviceDialog {
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(act, 16);
-        box.setPadding(pad, Ui.dp(act, 4), pad, 0);
+        box.setPadding(pad, Ui.dp(act, Ui.SPACE_S), pad, 0);
         box.addView(qty);
         if (hasMap) box.addView(suffixBox);
 
@@ -101,16 +102,23 @@ public final class CloneDeviceDialog {
                     List<SimDevice> created = DeviceActions.createCopies(
                             cfg, src, n, hasMap && suffixBox.isChecked());
                     if (created.isEmpty()) {
-                        Toasts.show(act, "型号不可用，没有克隆出设备");
+                        Toasts.show(act, R.string.msg_clone_bad_model);
                         return;
                     }
                     if (!UiBackend.save(act, cfg)) {
                         for (SimDevice c : created) cfg.devices.remove(c);
                         UiBackend.revert(act);
-                        Toasts.show(act, "克隆失败：配置写不进去");
+                        Toasts.show(act, Ui.saveFail(act, R.string.what_clone));
                         return;
                     }
                     ConfigChannel.notifyConfigChanged(act);
+                    // v562：「最近」不只记型号库页里点过的型号。克隆/新建同样是用过这个型号，
+                    // 以前只有 DeviceLibraryPage 记，从首页克隆永远进不了最近列表。
+                    for (SimDevice c : created) {
+                        if (c.model != null && !c.model.trim().isEmpty()) {
+                            ModelFavStore.touchRecent(act, c.model.trim());
+                        }
+                    }
                     if (callback != null) callback.onCloned(created);
                 })
                 .setNegativeButton(Ui.cancelText(act), null)

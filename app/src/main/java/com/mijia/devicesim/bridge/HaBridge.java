@@ -271,6 +271,31 @@ public final class HaBridge {
         return out;
     }
 
+    /**
+     * v560：这台设备在 HA 侧关联到的实体 id（含 caseMap 里的互斥实体），给首页搜索用。
+     *
+     * <p>以前搜「客厅灯」只能搜到米家自己的名字，用户想按 HA 实体找设备（比如
+     * {@code light.ke_ting_zhu_deng}）就只能一台台点开看。</p>
+     */
+    public static java.util.List<String> mappedEntities(SimDevice dev) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (dev == null || dev.extra == null) return out;
+        for (Rule r : rulesOf(dev)) {
+            if (!r.entity.isEmpty() && !out.contains(r.entity)) out.add(r.entity);
+            if (!r.caseMap.isEmpty()) {
+                for (Case c : casesOf(r.caseMap)) {
+                    if (!c.entity.isEmpty() && !out.contains(c.entity)) out.add(c.entity);
+                }
+            }
+        }
+        // 老配置的单映射字段也一起算进来，不然只有 haEntityId 的设备搜不到
+        String single = dev.extra.get("haEntityId");
+        if (single != null && !single.trim().isEmpty() && !out.contains(single.trim())) {
+            out.add(single.trim());
+        }
+        return out;
+    }
+
     /** 找到处理该属性键的规则；没有精确匹配就找默认规则（prop 为空或 "*"）。*/
     private static Rule ruleFor(SimDevice dev, String propKey) {
         java.util.List<Rule> rules = rulesOf(dev);
@@ -341,6 +366,20 @@ public final class HaBridge {
     private static volatile String sBaseUrl;
     private static volatile String sToken;
     private static volatile long sPollMs = 1500L;
+    /**
+     * 引用实体不超过这个数就逐个取，超过退回一次全量拉取。
+     *
+     * <p>v560：v559 定的 40 太松——40 个实体意味着每 1.5 秒 40 个 GET，
+     * 最坏约 26 请求/秒，HA 的 access log 直接被刷爆（HA 自己还要落盘 recorder）。
+     * 降到 10：10 个实体时逐取仍在 7 请求/秒上下，比整份 states（几百个实体、几百 KB）
+     * 省得多；再往上就一次全量更划算。</p>
+     */
+    private static final int FOCUS_MAX_ENTITIES = 10;
+    /** 上一轮没有任何设备在读 HA（空轮）：把间隔拉到 IDLE_GAP_MS，别再空打。*/
+    private static volatile boolean sPollIdle;
+    private static final long IDLE_GAP_MS = 60000L;
+    /** 息屏时的轮询上限：屏幕黑着没人看，没必要维持 1.5 秒。*/
+    private static final long SCREEN_OFF_GAP_MS = 10000L;
     /** 配置指纹：app 配置优先，没配时才看 ha.json；变了才重载。*/
     private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
@@ -473,11 +512,27 @@ public final class HaBridge {
      * 成功一次即清零恢复常速；manual 入口（refreshNow）不查这个，仍可立即同步。
      */
     private static long effectivePollGap() {
-        if (sFailStreak <= 0) return sPollMs;
+        long base = sPollMs;
+        if (sPollIdle) base = Math.max(base, IDLE_GAP_MS);
+        if (base <= SCREEN_OFF_GAP_MS && isScreenOff()) base = SCREEN_OFF_GAP_MS;
+        if (sFailStreak <= 0) return base;
         long[] steps = {3000L, 10000L, 30000L, 60000L};
         int i = sFailStreak - 1;
         if (i >= steps.length) i = steps.length - 1;
-        return Math.max(sPollMs, steps[i]);
+        return Math.max(base, steps[i]);
+    }
+
+    /** 屏幕是否亮着。轮询跑在米家进程里，这里只读电源状态，不需要任何权限。*/
+    private static boolean isScreenOff() {
+        try {
+            Context c = ConfigRepository.context();
+            if (c == null) return false;
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return pm != null && !pm.isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 失败计数 +1；返回 true = 失败摘要变化（调用方此时才记一条流水，同错不刷屏）。*/
@@ -691,35 +746,25 @@ public final class HaBridge {
     /* ---------- HA -> Mi Home ---------- */
 
     private static int pollNow(Context ctx, String reason) {
-        HttpURLConnection conn = null;
+        SimConfig cfg = ConfigRepository.current();
+        java.util.Set<String> want = wantedEntities(cfg);
+        sPollIdle = want.isEmpty();
+        if (sPollIdle) {
+            // v559：没有任何「启用 + HA 开关打开」的设备在读 HA，就没必要每 1.5 秒
+            // 把 HA 的整份 states 拉回来解析一遍（几百个实体、几百 KB，HA 侧日志也跟着刷）。
+            markHaOk();
+            return 0;
+        }
+        final boolean focus = want.size() <= FOCUS_MAX_ENTITIES;
         try {
-            conn = open("GET", "/api/states", null);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                Log.w(TAG + " GET /api/states -> " + code);
-                String outcome = "HTTP " + code;
-                if (markHaFail(outcome)) {
-                    recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
-                    noteHealth(ctx, false, outcome);
-                }
-                return -1;
-            }
-            String body = readAll(conn.getInputStream());
-            JSONArray states = new JSONArray(body);
+            java.util.Map<String, JSONObject> byId = focus ? fetchFocus(want) : fetchAll();
             markHaOk(); // v414：成功一次即清零退避，HA 恢复后立刻回到常速
             noteHealth(ctx, true, "");
             if (!sPollLogged) {
                 sPollLogged = true;
-                recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
+                recordHa(ctx, null, "", "GET /api/states",
+                        "ok " + byId.size() + " entities" + (focus ? "（只取映射用到的）" : ""), 0L);
             }
-            java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
-            for (int i = 0; i < states.length(); i++) {
-                JSONObject one = states.optJSONObject(i);
-                if (one == null) continue;
-                String eid = one.optString("entity_id", "");
-                if (!eid.isEmpty()) byId.put(eid, one);
-            }
-            SimConfig cfg = ConfigRepository.current();
             int changed = 0;
             java.util.Set<String> changedDids = new java.util.HashSet<>();
             for (SimDevice dev : cfg.enabledDevices()) {
@@ -825,8 +870,79 @@ public final class HaBridge {
                 noteHealth(ctx, false, outcome);
             }
             return -1;
+        }
+    }
+
+    /**
+     * v559：这次轮询真正需要哪些实体。
+     *
+     * <p>以前是「配置了 HA 地址就每 1.5 秒拉 /api/states 全量」，一台 HA 有几百个实体时，
+     * 一次就是几百 KB，回写只用得上其中几个。这里先把「启用 + 设备级 HA 开关打开」的设备
+     * 引用到的实体收成一个集合，数量少就逐个按实体取，多才退回全量。</p>
+     */
+    private static java.util.Set<String> wantedEntities(SimConfig cfg) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if (cfg == null) return out;
+        for (SimDevice dev : cfg.enabledDevices()) {
+            if (!isDeviceSwitchOn(dev)) continue;
+            java.util.List<Rule> rules = rulesOf(dev);
+            for (Rule r : rules) {
+                if (!r.read || !r.actionService.isEmpty()) continue;   // 纯动作规则不读状态
+                if (r.entity != null && !r.entity.isEmpty()) out.add(r.entity);
+                if (!r.caseMap.isEmpty()) {
+                    for (Case c : casesOf(r.caseMap)) {
+                        if (c.entity != null && !c.entity.isEmpty()) out.add(c.entity);
+                    }
+                }
+            }
+            if (rules.isEmpty() && dev.extra != null) {
+                String eid = dev.extra.get(K_ENTITY);
+                if (eid != null && !eid.trim().isEmpty()) out.add(eid.trim());
+            }
+        }
+        return out;
+    }
+
+    /** 只取映射用到的实体：N 个小请求，响应体通常几百字节。*/
+    private static java.util.Map<String, JSONObject> fetchFocus(java.util.Set<String> entities) throws Exception {
+        java.util.Map<String, JSONObject> byId = new java.util.HashMap<String, JSONObject>();
+        for (String eid : entities) {
+            HttpURLConnection c = null;
+            try {
+                c = open("GET", "/api/states/" + eid, null);
+                int code = c.getResponseCode();
+                if (code != 200) {
+                    // 实体被改名/删掉是常见情况：记一次就够，别让整轮轮询失败
+                    if (c.getErrorStream() != null) readAll(c.getErrorStream());
+                    Log.w(TAG + " GET /api/states/" + eid + " -> " + code);
+                    continue;
+                }
+                byId.put(eid, new JSONObject(readAll(c.getInputStream())));
+            } finally {
+                // 读干净后不 disconnect，让连接回到池子里复用（断开才是真的每次重建 TCP）
+                if (c != null && byId.get(eid) == null) HaHttp.close(c);
+            }
+        }
+        return byId;
+    }
+
+    /** 全量兜底：映射引用到的实体多到逐个取不划算时用。*/
+    private static java.util.Map<String, JSONObject> fetchAll() throws Exception {
+        HttpURLConnection c = open("GET", "/api/states", null);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new java.io.IOException("HTTP " + code);
+            JSONArray states = new JSONArray(readAll(c.getInputStream()));
+            java.util.Map<String, JSONObject> byId = new java.util.HashMap<String, JSONObject>();
+            for (int i = 0; i < states.length(); i++) {
+                JSONObject one = states.optJSONObject(i);
+                if (one == null) continue;
+                String eid = one.optString("entity_id", "");
+                if (!eid.isEmpty()) byId.put(eid, one);
+            }
+            return byId;
         } finally {
-            close(conn);
+            HaHttp.close(c);
         }
     }
 
@@ -983,11 +1099,11 @@ public final class HaBridge {
             if (hit != null) {
                 postCase(hit, true, ctx, did, model, key);
                 for (Case c : cases) if (c != hit) postCase(c, false, ctx, did, model, key);
-                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → " + hit.entity);
+                Log.v("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → " + hit.entity);
             } else {
                 // 未命中的枚举值（如米家 6=关机）：把组内所有模式实体都关掉
                 for (Case c : cases) postCase(c, false, ctx, did, model, key);
-                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → 全关");
+                Log.v("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → 全关");
             }
             return;
         }
@@ -1053,7 +1169,7 @@ public final class HaBridge {
                         return;
                     }
                     postService(svc.trim(), payload, ctx, did, model, key);
-                    Log.d(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
+                    Log.v(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
                             + " → " + haVal + " → " + svc);
                     return;
                 }
@@ -1156,7 +1272,7 @@ public final class HaBridge {
             int piid = Integer.parseInt(parts[1].trim());
             Object applied = DeviceStateStore.write(ctx, dev,
                     SpecRepository.forModelOnline(ctx, dev.model), siid, piid, autoMi);
-            Log.d(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
+            Log.v(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
                     + " -> " + fanRule.prop + "=" + applied);
         } catch (Throwable t) {
             Log.v(TAG + " 模式联动失败: " + brief(t));

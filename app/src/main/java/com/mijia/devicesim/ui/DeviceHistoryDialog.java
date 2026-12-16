@@ -63,13 +63,13 @@ public final class DeviceHistoryDialog {
         }
 
         View shell = LayoutInflater.from(act).inflate(R.layout.dialog_settings_shell, null, false);
-        ((TextView) shell.findViewById(R.id.settings_title)).setText("属性历史 · " + d.name);
+        ((TextView) shell.findViewById(R.id.settings_title)).setText(act.getString(R.string.hist_title, d.name));
         TextView subtitle = shell.findViewById(R.id.settings_subtitle);
-        subtitle.setText("按秒采样，本地最多 1000 条 / 185 天；点一行复制，长按写回这个值");
+        subtitle.setText(R.string.hist_subtitle);
         subtitle.setVisibility(View.VISIBLE);
         LinearLayout box = shell.findViewById(R.id.settings_content);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, Ui.dp(act, 4), 0, 0);
+        box.setPadding(0, Ui.dp(act, Ui.SPACE_S), 0, 0);
 
         Spinner spinner = new Spinner(act);
         spinner.setAdapter(UiKit.spinnerAdapter(act, (Object[]) choices));
@@ -77,14 +77,14 @@ public final class DeviceHistoryDialog {
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(act, controlHeight())));
 
         TextView summary = Ui.text(act, "", 11, false, Ui.muted(act));
-        summary.setPadding(Ui.dp(act, 4), Ui.dp(act, 8), Ui.dp(act, 4), 0);
+        summary.setPadding(Ui.dp(act, Ui.SPACE_S), Ui.dp(act, Ui.SPACE_M), Ui.dp(act, Ui.SPACE_S), 0);
         box.addView(summary);
 
         SparkView chart = new SparkView(act);
         chart.setVisibility(View.GONE);
         LinearLayout.LayoutParams chartLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(act, 110));
-        chartLp.topMargin = Ui.dp(act, 6);
+        chartLp.topMargin = Ui.dp(act, Ui.SPACE_SM);
         box.addView(chart, chartLp);
         TextView chartHint = Ui.text(act, "", 11, false, Ui.muted(act));
         chartHint.setVisibility(View.GONE);
@@ -113,7 +113,7 @@ public final class DeviceHistoryDialog {
                 TextView row = Ui.text(act,
                         TimeFmt.shortSec(e.time) + "   " + key + " = " + value,
                         12, false, Ui.ink(act));
-                row.setPadding(Ui.dp(act, 6), Ui.dp(act, 7), Ui.dp(act, 6), Ui.dp(act, 7));
+                row.setPadding(Ui.dp(act, Ui.SPACE_SM), Ui.dp(act, 7), Ui.dp(act, Ui.SPACE_SM), Ui.dp(act, 7));
                 row.setBackgroundResource(R.drawable.bg_pill_ripple);
                 row.setOnClickListener(v -> UiKit.copy(act, key + "=" + value,
                         "这条没有值", "属性历史", "已复制 " + key));
@@ -128,8 +128,9 @@ public final class DeviceHistoryDialog {
                 });
                 rows.addView(row);
             }
-            summary.setText("显示最近 " + shown + " 条（倒序）"
-                    + (all.size() > maxRows ? "；更早的记录可在导出里查" : ""));
+            summary.setText(all.size() > maxRows
+                    ? act.getString(R.string.hist_summary_more, shown)
+                    : act.getString(R.string.hist_summary, shown));
 
             List<Double> series = new ArrayList<Double>();
             if (only != null) {
@@ -150,7 +151,7 @@ public final class DeviceHistoryDialog {
                 chart.setSeries(series);
                 chart.setVisibility(View.VISIBLE);
                 chartHint.setVisibility(View.VISIBLE);
-                chartHint.setText("最近 " + series.size() + " 个数值点 · 纵轴按最小/最大自适应");
+                chartHint.setText(act.getString(R.string.hist_chart_hint, series.size()));
             } else {
                 chart.setVisibility(View.GONE);
                 chartHint.setVisibility(View.GONE);

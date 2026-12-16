@@ -169,4 +169,80 @@ public class VoiceRuleEditTest {
         String out = VoiceRuleEdit.rename(src, " 开灯 ", " switch.turn_on ", "switch.x", " 打开灯 ");
         assertEquals("打开灯", phraseOf(out, 0));
     }
+    /** v569：停用只是把 enabled 置 false，条目与参数原样留着，恢复时连键都删掉。*/
+    @Test
+    public void 停用写false_恢复删键() throws Exception {
+        String src = json("开灯|switch.turn_on|switch.x|{\"k\":1}");
+        String off = VoiceRuleEdit.setEnabled(src, "开灯", "switch.turn_on", "switch.x", false);
+        JSONObject o = new JSONObject(off);
+        JSONObject r = o.getJSONArray("rules").getJSONObject(0);
+        assertEquals(false, r.getBoolean("enabled"));
+        assertEquals("开灯", r.getString("phrase"));
+        assertEquals(1, r.getJSONObject("payload").getInt("k"));
+
+        String on = VoiceRuleEdit.setEnabled(off, "开灯", "switch.turn_on", "switch.x", true);
+        assertFalse("恢复后不该留下 enabled 键",
+                new JSONObject(on).getJSONArray("rules").getJSONObject(0).has("enabled"));
+    }
+
+    @Test
+    public void 停用状态本来就对时返回null() {
+        String src = json("开灯|switch.turn_on|switch.x|");
+        assertNull("本来就是启用，再启用没意义",
+                VoiceRuleEdit.setEnabled(src, "开灯", "switch.turn_on", "switch.x", true));
+        String off = VoiceRuleEdit.setEnabled(src, "开灯", "switch.turn_on", "switch.x", false);
+        assertNull(VoiceRuleEdit.setEnabled(off, "开灯", "switch.turn_on", "switch.x", false));
+        assertNull(VoiceRuleEdit.setEnabled(src, "关灯", "switch.turn_off", "switch.x", false));
+        assertNull(VoiceRuleEdit.setEnabled("{broken", "a", "b", "c", false));
+    }
+
+    @Test
+    public void 只停用三元组对上的那一条() throws Exception {
+        String src = json("开灯|switch.turn_on|switch.x|", "开灯|select.select_option|select.x|");
+        String out = VoiceRuleEdit.setEnabled(src, "开灯", "switch.turn_on", "switch.x", false);
+        JSONArray rules = new JSONObject(out).getJSONArray("rules");
+        assertFalse(rules.getJSONObject(0).optBoolean("enabled", true));
+        assertTrue("另一条同说法、不同服务的不该被波及",
+                rules.getJSONObject(1).optBoolean("enabled", true));
+        assertEquals(1, VoiceRuleEdit.countDisabled(out));
+        assertEquals(0, VoiceRuleEdit.countDisabled(src));
+        assertEquals(0, VoiceRuleEdit.countDisabled("{broken"));
+    }
+    /** v570：重新生成口令表时，停用状态要跟着「同一条口令」过去。*/
+    @Test
+    public void 生成口令表保留停用状态() throws Exception {
+        String old = json("开灯|switch.turn_on|switch.x|{\"k\":1}", "关灯|switch.turn_off|switch.x|");
+        String off = VoiceRuleEdit.setEnabled(old, "开灯", "switch.turn_on", "switch.x", false);
+
+        // 新表把两条都重排了一遍（顺序相反、payload 相同），停用的那条仍应保持停用
+        String newJson = "{\"rules\":["
+                + "{\"phrase\":\"关灯\",\"service\":\"switch.turn_off\",\"entityId\":\"switch.x\",\"payload\":{}},"
+                + "{\"phrase\":\"开灯\",\"service\":\"switch.turn_on\",\"entityId\":\"switch.x\",\"payload\":{\"k\":1}}"
+                + "]}";
+        JSONArray rules = new JSONObject(VoiceRuleEdit.preserveDisabled(off, newJson))
+                .getJSONArray("rules");
+        assertFalse("停用状态没跟过来", rules.getJSONObject(1).optBoolean("enabled", true));
+        assertTrue("另一条不该被误停用", rules.getJSONObject(0).optBoolean("enabled", true));
+    }
+
+    @Test
+    public void 说法或目标变了就当成新口令() throws Exception {
+        String old = json("开灯|switch.turn_on|switch.x|");
+        String off = VoiceRuleEdit.setEnabled(old, "开灯", "switch.turn_on", "switch.x", false);
+        String changed = "{\"rules\":[{\"phrase\":\"开灯\",\"service\":\"switch.turn_off\","
+                + "\"entityId\":\"switch.x\",\"payload\":{}}]}";
+        JSONArray rules = new JSONArray(
+                new JSONObject(VoiceRuleEdit.preserveDisabled(off, changed)).getJSONArray("rules")
+                        .toString());
+        assertFalse(rules.getJSONObject(0).has("enabled"));
+    }
+
+    @Test
+    public void 没有停用项时原样返回() {
+        String old = json("开灯|switch.turn_on|switch.x|");
+        String newJson = "{\"rules\":[{\"phrase\":\"开灯\"}]}";
+        assertEquals(newJson, VoiceRuleEdit.preserveDisabled(old, newJson));
+        assertEquals(newJson, VoiceRuleEdit.preserveDisabled(null, newJson));
+        assertEquals(newJson, VoiceRuleEdit.preserveDisabled("{broken", newJson));
+    }
 }

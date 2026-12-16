@@ -6,9 +6,12 @@ package com.mijia.devicesim.ui;
 
 import android.app.Activity;
 
+import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.DeviceClone;
+import com.mijia.devicesim.core.DeviceOrder;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.voice.VoiceRuleStore;
@@ -58,23 +61,106 @@ public final class DeviceActions {
      *
      * @return 成功返回回执；配置写不进去返回 null
      */
+    /**
+     * v566：删除确认的统一口径 —— 首页行菜单 / 批量栏 / 详情页「更多」共用这一份。
+     *
+     * <p>以前两处各写一段：首页说「云端解绑、关联自动化失效」，详情页只说「移除、清本地状态」。
+     * 同一个删除按钮给出两种后果，用户在详情页删完才发现自动化挂了。</p>
+     */
+    public static String deleteConfirmText(Activity act, SimDevice d) {
+        if (act == null || d == null) return "";
+        String did = d.did == null || d.did.trim().isEmpty() ? "/" : d.did;
+        return act.getString(R.string.confirm_delete_title) + "\n"
+                + d.name + " / " + did + "\n\n"
+                + act.getString(R.string.confirm_delete_body);
+    }
+
+    /**
+     * v567：重置一台设备的实时状态，首页行菜单和详情页「更多」共用。
+     *
+     * <p>以前两页各自调 {@code StateBridge.resetDevice}，失败还说两套原因：首页「钩子没连上
+     * （米家是否在运行、模块作用域是否勾选）」，详情页「读不到本地状态」。底层只有一种失败，
+     * 说清楚一次就够。</p>
+     *
+     * @return 失败时返回给用户看的原因；成功返回 {@code null}
+     */
+    public static String resetState(Activity act, SimDevice d) {
+        if (act == null || d == null) return act == null ? null : act.getString(R.string.msg_reset_failed);
+        if (d.did == null || d.did.trim().isEmpty()) return act.getString(R.string.msg_reset_failed);
+        try {
+            return StateBridge.resetDevice(act, d.did) ? null : act.getString(R.string.msg_reset_failed);
+        } catch (Throwable t) {
+            return act.getString(R.string.msg_reset_failed);
+        }
+    }
+
+    /**
+     * v567：批量删除共用同一份后果说明。
+     *
+     * <p>以前批量删除写的是「删掉的只是模块里的模拟设备配置，米家那边重启后会跟着消失」，
+     * 单台删除写的是「云端解绑、关联自动化会失效」——同一件事两种后果，用户批量删完
+     * 才发现自动化挂了。现在后果段完全复用 {@link R.string#confirm_delete_body}。</p>
+     */
+    public static String deleteConfirmText(Activity act, int count, String names) {
+        if (act == null) return "";
+        return act.getString(R.string.confirm_delete_batch_title, count) + "\n"
+                + (names == null ? "" : names) + "\n\n"
+                + act.getString(R.string.confirm_delete_body);
+    }
+
     public static DeleteReceipt delete(Activity act, SimConfig cfg, SimDevice d) {
-        if (act == null || cfg == null || d == null) return null;
-        int index = cfg.devices.indexOf(d);
-        if (index < 0) return null;
+        List<DeleteReceipt> one = deleteMany(act, cfg,
+                java.util.Collections.singletonList(d));
+        return one == null || one.isEmpty() ? null : one.get(0);
+    }
+
+    /**
+     * v558：删除多台（首页批量删除、同步删除米家侧已删、单台删除都走这里）。
+     *
+     * <p>之前同一套「从配置移除 → 复位状态机 → 清语音口令 → 落库」写了三份，
+     * 批量删除那份还是内联在 MainActivity 里，改一处忘一处就会出现「批量删完留下死口令」
+     * 这种只有批量才有的问题。统一到这里之后，落库只有一次，撤销用的原位置由回执带回去。</p>
+     *
+     * @return 成功返回每台的回执（顺序与入参一致）；配置写不进去返回 null（已回滚）
+     */
+    public static List<DeleteReceipt> deleteMany(Activity act, SimConfig cfg, List<SimDevice> devices) {
+        if (act == null || cfg == null || devices == null || devices.isEmpty()) return null;
+        // 撤销要连语音表一起还原，所以在动手之前先留一份原样
         String voice = VoiceRuleStore.rawSnapshot(act);
-        cfg.devices.remove(index);
-        resequence(cfg);
+        final List<SimDevice> gone = new ArrayList<SimDevice>();
+        final List<Integer> at = new ArrayList<Integer>();
+        for (SimDevice d : devices) {
+            if (d == null) continue;
+            int i = cfg.devices.indexOf(d);
+            if (i < 0) continue;
+            gone.add(d);
+            at.add(i);
+        }
+        if (gone.isEmpty()) return null;
+        // 从后往前删，前面记录的下标才不会因为删除而位移
+        List<Integer> order = new ArrayList<Integer>(at);
+        java.util.Collections.sort(order, java.util.Collections.reverseOrder());
+        for (int i : order) cfg.devices.remove((int) i);
+        DeviceOrder.resequence(cfg.devices);
         if (!UiBackend.save(act, cfg)) {
-            int back = Math.max(0, Math.min(index, cfg.devices.size()));
-            cfg.devices.add(back, d);
-            resequence(cfg);
+            // 写不进去就按原位插回，状态机和语音都还没动，用户看不到任何副作用
+            for (int k = 0; k < gone.size(); k++) {
+                int back = Math.max(0, Math.min(at.get(k), cfg.devices.size()));
+                cfg.devices.add(back, gone.get(k));
+            }
+            DeviceOrder.resequence(cfg.devices);
             return null;
         }
-        StateBridge.resetDevice(act, d.did);
-        boolean voiceRemoved = VoiceRuleStore.removeForDevice(act, d.did, d.name);
+        List<DeleteReceipt> out = new ArrayList<DeleteReceipt>();
+        boolean voiceRemoved = false;
+        for (int k = 0; k < gone.size(); k++) {
+            SimDevice d = gone.get(k);
+            StateBridge.resetDevice(act, d.did);
+            if (VoiceRuleStore.removeForDevice(act, d.did, d.name)) voiceRemoved = true;
+            out.add(new DeleteReceipt(d, at.get(k), voice, voiceRemoved));
+        }
         ConfigChannel.notifyConfigChanged(act);
-        return new DeleteReceipt(d, index, voice, voiceRemoved);
+        return out;
     }
 
     /**
@@ -106,8 +192,27 @@ public final class DeviceActions {
             names.add(copy.name);
             created.add(copy);
         }
-        resequence(cfg);
+        DeviceOrder.resequence(cfg.devices);
         return created;
+    }
+
+    /**
+     * v565：单设备配置复制到剪贴板 —— 首页行菜单与详情页共用这一份。
+     *
+     * <p>以前两处各写一遍「取 JSON → 打码 token → 拼提示」，文案已经开始分叉
+     * （一处带「（完整）」、一处的失败兜底不一样）。</p>
+     */
+    public static void exportOne(Activity act, SimDevice d, boolean redact) {
+        if (act == null || d == null) return;
+        try {
+            org.json.JSONObject o = d.toJson();
+            if (redact) o.put("token", "***REDACTED***");
+            UiKit.copy(act, o.toString(2), "复制失败：没有内容", "米家单设备配置",
+                    "已复制「" + (d.name == null || d.name.isEmpty() ? d.model : d.name)
+                            + "」配置" + (redact ? "（令牌已脱敏）" : "（完整）"));
+        } catch (Throwable t) {
+            Toasts.show(act, Ui.fail(act, R.string.what_copy, t.getMessage()));
+        }
     }
 
     /** 是否有 HA 映射；克隆确认框据此决定要不要显示「加实体后缀」。 */
@@ -150,8 +255,4 @@ public final class DeviceActions {
                 + "\n不想让两台抢同一个实体，就勾选上面的「加后缀」。";
     }
 
-    private static void resequence(SimConfig cfg) {
-        if (cfg == null) return;
-        for (int i = 0; i < cfg.devices.size(); i++) cfg.devices.get(i).sort = i + 1;
-    }
 }

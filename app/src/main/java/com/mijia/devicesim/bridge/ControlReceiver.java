@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.bridge;
 
+import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -76,6 +77,12 @@ public class ControlReceiver extends BroadcastReceiver {
         return UNKNOWN_SENDER;
     }
 
+    /**
+     * ROOT_UID / SHELL_UID / SYSTEM_UID 是 API 29 才公开的常量，但都是 {@code static final int}
+     * 编译期内联，运行时不会去查字段，所以 minSdk 28 上照用安全（lint 的 InlinedApi 只是提示）。
+     * 这里显式抑制，避免每次 lint 都要重新判断一遍是不是真问题。
+     */
+    @SuppressLint("InlinedApi")
     private static boolean trusted(int uid) {
         return uid == UNKNOWN_SENDER        // -1：adb shell / root 发的广播系统记不到发送者（权限已由 DUMP 兜底）
                 || uid == Process.ROOT_UID          // 0：su / root shell

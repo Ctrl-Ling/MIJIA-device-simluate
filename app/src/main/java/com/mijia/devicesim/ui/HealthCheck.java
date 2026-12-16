@@ -186,6 +186,10 @@ public final class HealthCheck {
         Check structure = haMapStructureCheck(cfg);
         if (structure != null) r.checks.add(structure);
 
+        // ④.7 映射属性是否还在当前型号的 spec 里（v559）：批量改型号后旧 prop 会留在原地
+        Check propSpec = haMapSpecCheck(ctx, cfg);
+        if (propSpec != null) r.checks.add(propSpec);
+
         // ⑤ 转发目标 did 是否还在真设备清单里；顺带算出可一键迁移的漂移
         r.drifts.addAll(findDrifts(ctx, cfg));
         Set<String> realDids = realDids(ctx);
@@ -262,7 +266,7 @@ public final class HealthCheck {
         // ⑧ 钩子报告里有没有 FAIL（黄色 SKIP 是版本自适应正常现象，不算病）
         JSONObject report = UiBackend.hostReport(ctx);
         if (report == null) {
-            r.checks.add(new Check(WARN, "钩子报告", "米家还没上报，重启米家后再体检。", "debug"));
+            r.checks.add(new Check(WARN, "钩子报告", "米家还没上报。去「更多」点「重启作用域」后回米家里点开一台假设备，再回来体检。", "debug"));
         } else {
             int fails = 0;
             JSONArray rows = report.optJSONArray("rows");
@@ -541,6 +545,63 @@ public final class HealthCheck {
         return new Check(WARN, "HA 映射结构有 " + badCount + " 处问题",
                 bad + "这些条目运行期会被跳过：米家面板照常响应、HA 一动不动。"
                         + "点这一行打开对应设备的映射设置改。",
+                firstDid == null ? null : "device:" + firstDid);
+    }
+
+    /**
+     * v559：haMap 里的 prop 在当前型号的 spec 里还存不存在。
+     *
+     * <p>批量改型号、或者手动把设备换成另一台机器以后，haMap 是原样带过来的：
+     * 旧的 2:1 在新型号里可能是完全不同的功能（甚至是只读属性），运行期要么写错东西，
+     * 要么被静默跳过 —— 界面上看不出任何异常。这里逐台逐条对 spec 核一遍。</p>
+     */
+    static Check haMapSpecCheck(Context ctx, SimConfig cfg) {
+        if (ctx == null || cfg == null) return null;
+        int bad = 0, checked = 0;
+        String firstDid = null;
+        StringBuilder detail = new StringBuilder();
+        for (SimDevice d : cfg.enabledDevices()) {
+            String raw = HaBridge.haMapOf(d).trim();
+            if (raw.isEmpty()) continue;
+            MiotSpec spec = SpecRepository.forModel(ctx, d.model);
+            if (spec == null) continue;   // 没 spec 就没法核，交给「型号缺 spec」那条
+            JSONArray arr;
+            try {
+                arr = new JSONArray(raw);
+            } catch (Throwable t) {
+                continue;   // 结构问题归 haMapStructureCheck
+            }
+            String name = d.name == null || d.name.isEmpty() ? d.did : d.name;
+            int miss = 0;
+            String sample = "";
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                String prop = o == null ? "" : o.optString("prop", "").trim();
+                if (prop.isEmpty()) continue;
+                checked++;
+                if (specHasProp(spec, prop)) continue;
+                miss++;
+                if (sample.isEmpty()) sample = prop;
+            }
+            if (miss == 0) continue;
+            bad += miss;
+            if (firstDid == null) firstDid = d.did;
+            if (detail.length() < 200) {
+                detail.append(name).append("（").append(d.model).append("）→ ")
+                        .append(miss).append(" 个属性不在当前型号里");
+                if (!sample.isEmpty()) detail.append("，如 ").append(sample);
+                detail.append("；");
+            }
+        }
+        if (checked == 0) return null;
+        if (bad == 0) {
+            return new Check(OK, "HA 映射属性",
+                    "已核对的 " + checked + " 条映射，属性在当前型号里都存在。", null);
+        }
+        return new Check(WARN, "HA 映射属性有 " + bad + " 处对不上",
+                detail + "换过型号（批量改型号 / 手动改）以后映射会留在旧属性上："
+                        + "米家面板照常响应，HA 那边可能没反应或动错功能。"
+                        + "点这一行打开对应设备，按新型号重新生成映射。",
                 firstDid == null ? null : "device:" + firstDid);
     }
 

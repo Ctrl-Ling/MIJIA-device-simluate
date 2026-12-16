@@ -85,4 +85,26 @@ public class VoiceHealthTest {
         assertTrue(r.emptyTable);
         assertTrue(r.verdict().contains("还没有"));
     }
+    /** v570：停用的口令喊不响，不能算「这台设备已有口令」。*/
+    @Test
+    public void disabledRulesDoNotCountAsCoverage() {
+        List<SimDevice> devices = new ArrayList<>(Arrays.asList(
+                dev("1", "plug.1", "客厅插座")));
+        String voice = "{\"rules\":[{\"phrase\":\"打开客厅插座\",\"service\":\"switch.turn_on\","
+                + "\"entityId\":\"switch.x\",\"enabled\":false}],\"generatedAt\":1000}";
+        VoiceHealth.Report r = VoiceHealth.check(devices, voice, 1000);
+        assertEquals(0, r.covered);
+        assertEquals(1, r.missing);
+        assertEquals(1, r.disabledCount);
+        assertTrue("全部停用等于没有口令", r.hasIssue());
+    }
+
+    @Test
+    public void disabledCountIsZeroForNormalTable() {
+        List<SimDevice> devices = new ArrayList<>(Arrays.asList(
+                dev("1", "plug.1", "客厅插座")));
+        VoiceHealth.Report r = VoiceHealth.check(devices, json(1000, "打开客厅插座"), 1000);
+        assertEquals(0, r.disabledCount);
+        assertEquals(1, r.covered);
+    }
 }

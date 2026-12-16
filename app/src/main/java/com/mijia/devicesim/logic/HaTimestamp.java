@@ -3,9 +3,7 @@
  */
 package com.mijia.devicesim.logic;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import com.mijia.devicesim.core.TimeFmt;
 
 /**
  * HA state 的时间戳解析与「谁更新」判定。
@@ -23,22 +21,8 @@ public final class HaTimestamp {
      * 依次尝试三种格式：带毫秒 / 不带小数 / 纯秒。微秒超过 3 位先截到毫秒。
      */
     public static long parse(String value) {
-        if (value == null || value.isEmpty()) return 0L;
-        String ms = value.replaceFirst("(\\.\\d{3})\\d*", "$1");
-        SimpleDateFormat[] formats = {
-                new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US),
-                new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US),
-                new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
-        };
-        for (SimpleDateFormat f : formats) {
-            try {
-                f.setLenient(false);
-                Date d = f.parse(ms);
-                if (d != null) return d.getTime();
-            } catch (Throwable ignored) {
-            }
-        }
-        return 0L;
+        // v559：pattern 与解析实现收进 TimeFmt，这里只保留「HA 时间戳」这层语义
+        return TimeFmt.parseIso(value);
     }
 
     /** 规则读 attributes（brightness / temperature / fan_mode）看 last_updated，读 state 看 last_changed。*/

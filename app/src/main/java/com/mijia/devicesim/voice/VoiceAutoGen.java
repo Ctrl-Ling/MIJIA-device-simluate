@@ -431,10 +431,19 @@ public final class VoiceAutoGen {
     }
 
     /** 读取当前 voice.json 的 aliases 字段，供重新生成时原样保留。 */
-    private static JSONObject readOldAliases(Context ctx) {
+    /**
+     * v570：当前生效的 voice.json 原文。三个 old* 读法原来各自把
+     * 「root 文件 → Provider → 镜像」三跳写了一遍，生成一次要读三遍同一份配置。
+     */
+    private static String readCurrentVoiceJson(Context ctx) {
         String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
         if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
         if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        return json;
+    }
+
+    private static JSONObject readOldAliases(Context ctx) {
+        String json = readCurrentVoiceJson(ctx);
         if (json == null) return null;
         try {
             return new JSONObject(json).optJSONObject("aliases");
@@ -445,9 +454,7 @@ public final class VoiceAutoGen {
 
     /** 读取当前 voice.json 的 defaults 字段，供重新生成时原样保留。 */
     private static JSONObject readOldDefaults(Context ctx) {
-        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
-        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
-        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        String json = readCurrentVoiceJson(ctx);
         if (json == null) return null;
         try {
             return new JSONObject(json).optJSONObject("defaults");
@@ -459,9 +466,7 @@ public final class VoiceAutoGen {
     /** 读取旧 voice.json 的全部口令（补齐模式用；不区分是否本地转发）。 */
     private static List<Rule> readOldRules(Context ctx) {
         List<Rule> out = new ArrayList<Rule>();
-        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
-        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
-        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        String json = readCurrentVoiceJson(ctx);
         if (json == null) return out;
         try {
             JSONArray arr = new JSONObject(json).optJSONArray("rules");
@@ -715,12 +720,19 @@ public final class VoiceAutoGen {
             Log.w(TAG + " 生成失败，未写入: " + (r.notes.isEmpty() ? "" : r.notes.get(0)));
             return -1;
         }
+        // v570：生成是全量重建，原来每条上的 enabled 不会跟过来；这里按「口令 + 目标签名」
+        // 把停用状态回填，避免用户停用过的口令在重新生成后静默复活。
+        final String oldJson = readCurrentVoiceJson(ctx);
+        final String outJson = VoiceRuleEdit.preserveDisabled(oldJson, r.json);
+        final int keptOff = VoiceRuleEdit.countDisabled(outJson);
         backupExistingRules(ctx);
-        boolean ok = VoiceRuleStore.write(ctx, r.json);
+        boolean ok = VoiceRuleStore.write(ctx, outJson);
         if (ok) VoiceRuleStore.notifyChanged(ctx);
-        Log.v(TAG + " 写入 " + (ok ? "成功" : "失败") + " rules=" + r.count);
+        Log.v(TAG + " 写入 " + (ok ? "成功" : "失败") + " rules=" + r.count
+                + (keptOff > 0 ? "，保留 " + keptOff + " 条停用" : ""));
         try {
-            CallLog.record(ctx, "VOICEGEN", null, "voice", "自动生成", "生成 " + r.count + " 条",
+            CallLog.record(ctx, "VOICEGEN", null, "voice", "自动生成",
+                    "生成 " + r.count + " 条" + (keptOff > 0 ? "（保留 " + keptOff + " 条停用）" : ""),
                     ok ? "WRITE OK" : "WRITE FAIL", 0L, "autogen");
             // 冲突也进调用流水：诊断包里能看到「口令冲突」记录，不只靠弹窗一闪而过
             for (String n : r.notes) {

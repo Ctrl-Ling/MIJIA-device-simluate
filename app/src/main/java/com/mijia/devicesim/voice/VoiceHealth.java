@@ -32,6 +32,8 @@ public final class VoiceHealth {
         public int missing;
         public final List<String> missingNames = new ArrayList<>();
         public int ruleCount;
+        /** v570：其中被单条停用的条数（不参与覆盖统计，也不进「有效口令」）。*/
+        public int disabledCount;
         public boolean stale;
         public boolean unknownTime;
         public boolean emptyTable;
@@ -82,6 +84,12 @@ public final class VoiceHealth {
             for (int i = 0; i < rules.length(); i++) {
                 JSONObject o = rules.optJSONObject(i);
                 if (o == null) continue;
+                // v570：停用的口令喊不响，不能算进「这台设备已有口令」；
+                // 否则一台设备的几条口令全被停用，健康度还报「已覆盖」。
+                if (!o.optBoolean("enabled", true)) {
+                    r.disabledCount++;
+                    continue;
+                }
                 String phrase = o.optString("phrase", "");
                 if (!phrase.isEmpty()) phrases.add(phrase);
                 JSONObject lf = o.optJSONObject("localForward");

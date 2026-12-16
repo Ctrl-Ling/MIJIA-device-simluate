@@ -90,6 +90,30 @@ final class StateBridge {
         }
     }
 
+    /**
+     * v559：把一台设备的覆盖值整份写回（「重置实时状态」的撤销用）。
+     * 传空表等于清掉这台设备的覆盖值，和 {@link #resetDevice} 等效。
+     */
+    static boolean restoreDevice(Context ctx, String did, Map<String, Object> props) {
+        if (ctx == null || did == null || did.trim().isEmpty()) return false;
+        JSONObject root = root(ctx);
+        try {
+            if (props == null || props.isEmpty()) {
+                if (!root.has(did)) return true;
+                root.remove(did);
+            } else {
+                JSONObject per = new JSONObject();
+                for (Map.Entry<String, Object> e : props.entrySet()) {
+                    per.put(e.getKey(), e.getValue());
+                }
+                root.put(did, per);
+            }
+            return ConfigChannel.writeState(ctx, root.toString());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /* v413：移除 rootStateShadowed()。state 读取已不走根兜底（ConfigChannel 方案 A），
      * 根目录残留 state.json 不再影响界面写入，这个提示已失真。
      * config 的根兜底仍是早期 adb 播种的合法流程，rootConfigShadowed() 保留。*/

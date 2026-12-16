@@ -39,8 +39,6 @@ public final class Consts {
     public static final String REPO_URL = "https://github.com/shinnaluo/MIJIA-device-simluate";
     /** 上游仓库：fork 来源，保留署名与跳转，符合 GitHub fork 的引用惯例。*/
     public static final String UPSTREAM_REPO_URL = "https://github.com/Ctrl-Ling/MIJIA-device-simluate";
-    /** 上游作者：源码文件头 Author: Ctrl-Ling，关于页与说明里保留署名。*/
-    public static final String UPSTREAM_AUTHOR = "Ctrl-Ling";
 
     public static final String PROVIDER_AUTHORITY = "com.mijia.devicesim.provider";
     public static final String PROVIDER_BASE = "content://" + PROVIDER_AUTHORITY;

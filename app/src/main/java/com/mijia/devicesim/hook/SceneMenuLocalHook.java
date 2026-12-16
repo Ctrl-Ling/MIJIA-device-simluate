@@ -113,9 +113,11 @@ public final class SceneMenuLocalHook {
         protected void afterHookedMethod(MethodHookParam param) {
             try {
                 Object frag = HookUtil.readFieldQuiet(param.thisObject, F_INNER_FRAG);
-                Log.d("scene-menu-local fire, frag=" + (frag == null ? "null" : frag.getClass().getName()));
+                Log.v("scene-menu-local fire, frag=" + (frag == null ? "null" : frag.getClass().getName()));
                 if (frag == null) return;
-                diagSelection(frag);
+                // v567：临时诊断只在「详细日志」开着时跑。以前每次菜单注入都无条件打一行，
+                // 而 Log.d 不受开关控制 —— 等于把调试用的东西塞进了正常使用路径。
+                if (Log.verboseEnabled()) diagSelection(frag);
                 Object row = singleLocalSelection(frag);
                 if (row == null) return;
                 forceMenu(frag);
@@ -125,7 +127,7 @@ public final class SceneMenuLocalHook {
         }
     };
 
-    /** 临时诊断：把每个适配器选中表的大小 / 键 / 值类型 / 行 id 全打出来。*/
+    /** 临时诊断（v567：只在「详细日志」开着时调用）：把选中表的大小 / 键 / 值类型 / 行 id 打出来。*/
     private static void diagSelection(Object frag) {
         for (Object adapter : adapters(frag)) {
             Map<?, ?> map = selectionMap(adapter);
@@ -306,7 +308,10 @@ public final class SceneMenuLocalHook {
         new AlertDialog.Builder(ctx)
                 .setTitle("重命名自动化")
                 .setView(et)
-                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                // 这里跑在米家进程里、用的是米家的 Context，取不到本模块的 R.string；
+                // 但「取消」走框架资源 android.R.string.cancel，任何 Context 都能取到，
+                // 所以按钮文字仍与模块内其它弹窗一致（v569）。
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
                         String name = et.getText().toString().trim();
@@ -321,7 +326,7 @@ public final class SceneMenuLocalHook {
                         toast(v, "已重命名为「" + name + "」");
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(com.mijia.devicesim.ui.Ui.cancelText(ctx), null)
                 .show();
     }
 
@@ -344,7 +349,7 @@ public final class SceneMenuLocalHook {
                         toast(v, "已删除该自动化");
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(com.mijia.devicesim.ui.Ui.cancelText(ctx), null)
                 .show();
     }
 
