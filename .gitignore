@@ -23,3 +23,6 @@ hookapk/
 # IDE
 .idea/
 .DS_Store
+
+# Qoder IDE 自动生成的代码 wiki（与 docs/ 重复，已停更）
+.qoder/
