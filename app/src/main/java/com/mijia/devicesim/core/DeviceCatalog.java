@@ -839,19 +839,6 @@ public final class DeviceCatalog {
         return 0;
     }
 
-    private static String readString(JsonReader r) throws IOException {
-        JsonToken t = r.peek();
-        if (t == JsonToken.STRING) return r.nextString();
-        if (t == JsonToken.NUMBER) return String.valueOf(r.nextLong());
-        if (t == JsonToken.BOOLEAN) return String.valueOf(r.nextBoolean());
-        if (t == JsonToken.NULL) {
-            r.nextNull();
-            return "";
-        }
-        r.skipValue();
-        return "";
-    }
-
     private static String trim(String s) {
         return s == null ? "" : s.trim();
     }

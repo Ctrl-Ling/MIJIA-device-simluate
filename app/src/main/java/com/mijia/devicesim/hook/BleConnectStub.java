@@ -450,7 +450,11 @@ public final class BleConnectStub {
 
             Object result = newMap.invoke(null);
             Object services = newArray.invoke(null);
-            for (String[] profile : LockBleSimStub.discoveryProfiles()) {
+            // v573（合并上游 v560）：按 mac 认型号 —— 音箱回 FE95/001A/001B（插件 _checkBleSpec
+            // 只认这组），门锁回 0100/FF60，和广播发现事件同一份判定。
+            String mac = param.args != null && param.args.length > 0 && param.args[0] instanceof String
+                    ? (String) param.args[0] : null;
+            for (String[] profile : LockBleSimStub.discoveryProfiles(mac)) {
                 Object svc = newMap.invoke(null);
                 putString.invoke(svc, "uuid", profile[0]);
                 Object chars = newArray.invoke(null);

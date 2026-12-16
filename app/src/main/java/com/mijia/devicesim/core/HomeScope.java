@@ -226,12 +226,14 @@ public final class HomeScope {
     private static String stringOfDid(Object d) {
         if (d == null) return null;
         if (d instanceof String) {
-            String s = (String) d;
-            return s.trim().isEmpty() ? null : s.trim();
+            // v579：原来 trim() 调两次 = 名单每元素多一次整串复制（首页 getDids 每帧都进）
+            String s = ((String) d).trim();
+            return s.isEmpty() ? null : s;
         }
         // 少数实现里 did 是 bean，取常见的 did 字段
         try {
-            java.lang.reflect.Method m = d.getClass().getMethod("getDid");
+            java.lang.reflect.Method m = getDidMethod(d.getClass());
+            if (m == null) return null;
             Object v = m.invoke(d);
             if (v != null) {
                 String s = String.valueOf(v).trim();
@@ -240,6 +242,43 @@ public final class HomeScope {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /**
+     * v579：{@code getDid} 反射方法按类缓存。
+     *
+     * <p>名单里 did 是 bean 时，原来每个元素都要走一次 {@code Class.getMethod}（内部要
+     * 查方法表 + 复制成员数组）。首页刷新时同一批 bean 会被反复遍历，缓存后只剩 invoke。
+     * 用 Map 存「方法或空标记」，找不到的类也记下来，避免每次重试。
+     */
+    private static final java.util.Map<Class<?>, Object> sGetDidMethods =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<Class<?>, Object>());
+    private static final Object NO_GET_DID = new Object();
+
+    private static java.lang.reflect.Method getDidMethod(Class<?> cls) {
+        Object cached = sGetDidMethods.get(cls);
+        if (cached == null) {
+            java.lang.reflect.Method m;
+            try {
+                m = cls.getMethod("getDid");
+            } catch (Throwable t) {
+                m = null;
+            }
+            cached = m == null ? NO_GET_DID : m;
+            sGetDidMethods.put(cls, cached);
+        }
+        return cached == NO_GET_DID ? null : (java.lang.reflect.Method) cached;
+    }
+
+    /** {@code trim()} 但空白本来就干净时直接返回原串，省一次整串复制。*/
+    private static String trimIfNeeded(String s) {
+        if (s == null || s.isEmpty()) return s;
+        char first = s.charAt(0);
+        char last = s.charAt(s.length() - 1);
+        boolean padFirst = first <= ' ';
+        boolean padLast = last <= ' ';
+        if (!padFirst && !padLast) return s;
+        return s.trim();
     }
 
     /**
@@ -253,10 +292,12 @@ public final class HomeScope {
     public static boolean deviceMatchesHome(SimDevice d, String currentHomeId) {
         if (d == null) return false;
         SwitchPerfProbe.onDeviceMatch();   // v421：逐台归属判定计数（切家庭线性开销）
-        String want = d.homeId == null ? "" : d.homeId.trim();
-        if (want.isEmpty()) return true;
-        if (currentHomeId == null || currentHomeId.trim().isEmpty()) return true;
-        return want.equals(currentHomeId.trim());
+        // v579：这条按设备逐个调用（首页每次刷新 × 每台），trim 只在真有空白时才复制
+        String want = trimIfNeeded(d.homeId);
+        if (want == null || want.isEmpty()) return true;
+        String cur = trimIfNeeded(currentHomeId);
+        if (cur == null || cur.isEmpty()) return true;
+        return want.equals(cur);
     }
 
     /** 记录一个家庭（名字 + 房间），并在内容变化时推 homes.json 给模块界面。*/

@@ -159,6 +159,67 @@ public class DeviceDetailActivity extends SimActivity {
     private SimDevice statusDevice;
     private static final int DETAIL_SPEC_COUNT = 68;
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
+
+    /* ---------- v581：可见期间的「状态跟随」 ---------- */
+
+    /**
+     * 详情页停留时按 2 秒读一次状态机（跨进程），值真变了才改文字。
+     *
+     * <p>原来只在 onResume 读一次快照：HA 那边把灯打开，用户盯着详情页看不到变化，
+     * 必须退出再进。这里补一个只在可见期间的轻量心跳 —— 读在后台线程，比较用 Map.equals，
+     * 没变化一个控件都不碰，所以不会引起重绘/掉帧。
+     */
+    private static final long LIVE_TICK_MS = 2000L;
+    /** v582：属性区收起时没人看这些值，心跳降到 12 秒一拍（只是「万一展开了」的兜底）。*/
+    private static final long LIVE_TICK_IDLE_MS = 12000L;
+    private final android.os.Handler liveTick = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable liveTickTask = new Runnable() {
+        @Override
+        public void run() {
+            pollLiveOnce();
+            liveTick.postDelayed(this, statusPropsExpanded ? LIVE_TICK_MS : LIVE_TICK_IDLE_MS);
+        }
+    };
+    /** 渲染属性行时记下「属性 → 行」，心跳只改文字，不重建视图。*/
+    private final java.util.List<MiotSpec.Prop> statusRowProps = new java.util.ArrayList<MiotSpec.Prop>();
+    private final java.util.List<RowPropBinding> statusRowViews = new java.util.ArrayList<RowPropBinding>();
+    private Map<String, Object> lastLive;
+
+    private void pollLiveOnce() {
+        if (isFinishing() || did == null || did.trim().isEmpty()) return;
+        // v582：属性区收起时没有可更新的行，读回来也只能丢掉 —— 省掉这次跨进程读
+        if (!statusPropsExpanded) return;
+        final String target = did;
+        try {
+            pool.execute(() -> {
+                Map<String, Object> live = null;
+                try {
+                    live = StateBridge.readDevice(this, target);
+                } catch (Throwable ignored) {
+                }
+                final Map<String, Object> snapshot = live;
+                runOnUiThread(() -> applyLive(snapshot));
+            });
+        } catch (Throwable ignored) {
+            // 线程池已关（页面正在销毁）：这一拍丢掉就行
+        }
+    }
+
+    private void applyLive(Map<String, Object> live) {
+        if (isFinishing() || isDestroyed() || live == null) return;
+        if (live.equals(lastLive)) return;      // 没变化：一个控件都不碰
+        lastLive = live;
+        if (!statusPropsExpanded) return;       // 属性区收起来时不更新（展开时会整体重建）
+        for (int i = 0; i < statusRowProps.size() && i < statusRowViews.size(); i++) {
+            MiotSpec.Prop p = statusRowProps.get(i);
+            Object v = live.get(p.key());
+            if (v == null) continue;
+            RowPropBinding row = statusRowViews.get(i);
+            String text = PropRows.display(p, v);
+            if (!text.contentEquals(row.propValue.getText())) row.propValue.setText(text);
+        }
+    }
+
     /** 「使用情况」的行：更新最后一行的分隔线要用到，异步回填日志时也得能取到那一行。*/
     private final java.util.List<RowDetailFieldBinding> usageRows = new java.util.ArrayList<>();
 
@@ -209,6 +270,15 @@ public class DeviceDetailActivity extends SimActivity {
     protected void onResume() {
         super.onResume();
         renderStatusCard();
+        lastLive = null;
+        liveTick.removeCallbacks(liveTickTask);
+        liveTick.postDelayed(liveTickTask, LIVE_TICK_MS);   // v581：可见期间跟随状态机
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        liveTick.removeCallbacks(liveTickTask);
     }
 
     @Override
@@ -321,22 +391,26 @@ public class DeviceDetailActivity extends SimActivity {
         }
         boolean before = dev.enabled;
         dev.enabled = checked;
-        if (!UiBackend.save(this, cfg)) {
-            dev.enabled = before;
-            statusFilling = true;
-            b.statusEnable.setChecked(before);
-            statusFilling = false;
-            Toasts.show(this, Ui.saveFail(this, R.string.what_enable));
-            return;
-        }
-        ConfigChannel.notifyConfigChanged(this);
-        // v566：和「批量启停」一样进撤销栈（交给首页认领），单台开关也能退回
-        MainActivity.BatchUndo undo = new MainActivity.BatchUndo(getString(checked
-                ? R.string.undo_enable_device : R.string.undo_disable_device, dev.name));
-        undo.enabled.put(dev.did, before);
-        UndoStore.savePending(this, undo, null);
-        b.statusSummary.setText(checked ? R.string.detail_status_enabled
-                : R.string.detail_status_disabled);
+        // v582：落盘挪到后台，失败再回滚开关并说明原因
+        UiBackend.saveAsync(this, cfg, ok -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!ok) {
+                dev.enabled = before;
+                statusFilling = true;
+                b.statusEnable.setChecked(before);
+                statusFilling = false;
+                Toasts.show(this, Ui.saveFail(this, R.string.what_enable));
+                return;
+            }
+            ConfigChannel.notifyConfigChanged(this);
+            // v566：和「批量启停」一样进撤销栈（交给首页认领），单台开关也能退回
+            MainActivity.BatchUndo undo = new MainActivity.BatchUndo(getString(checked
+                    ? R.string.undo_enable_device : R.string.undo_disable_device, dev.name));
+            undo.enabled.put(dev.did, before);
+            UndoStore.savePending(this, undo, null);
+            b.statusSummary.setText(checked ? R.string.detail_status_enabled
+                    : R.string.detail_status_disabled);
+        });
     }
 
     private void applySpecFold() {
@@ -426,6 +500,9 @@ public class DeviceDetailActivity extends SimActivity {
         if (!statusPropsExpanded) return;
 
         Map<String, Object> live = StateBridge.readDevice(this, statusDevice.did);
+        lastLive = live;
+        statusRowProps.clear();
+        statusRowViews.clear();
         for (MiotSpec.Prop p : statusPropList) {
             final boolean ha = statusDevice.hasHaMapping(p.key());
             final boolean readOnly = !p.writable() || ha;
@@ -447,6 +524,8 @@ public class DeviceDetailActivity extends SimActivity {
                 }
             });
             RowPropBinding row = rowRef[0];
+            statusRowProps.add(p);      // v581：心跳按这个顺序改文字
+            statusRowViews.add(row);
             String label = MiotLabels.propLabel(p);
             if (ha) label += " · " + getString(R.string.detail_prop_ha);
             else if (!p.writable()) label += " · " + getString(R.string.detail_prop_ro);
@@ -487,7 +566,7 @@ public class DeviceDetailActivity extends SimActivity {
                 DeviceHistoryDialog.show(this, dev);
             } else if (which == 3) {
                 Ui.confirm(this, getString(R.string.action_reset_state),
-                        "只清本地状态，不动配置和 HA 映射；重启米家后会按初始值重新起。"
+                        "只清本地状态，不动配置和 HA 映射；重启作用域后会按初始值重新起。"
                                 + "\n\n重置后可以点首页底部的「撤销」整份还原。",
                         getString(R.string.action_reset_state), () -> {
                             Map<String, Object> before = StateBridge.readDevice(this, dev.did);
@@ -533,20 +612,24 @@ public class DeviceDetailActivity extends SimActivity {
                 com.mijia.devicesim.core.DeviceOrder.liftPinned(new java.util.ArrayList<>(cfg.devices));
         cfg.devices.clear();
         cfg.devices.addAll(ordered);
-        if (!UiBackend.save(this, cfg)) {
-            dev.pinned = !dev.pinned;   // 写不进去就把开关退回去，别让界面说假话
-            Toasts.show(this, getString(R.string.msg_save_failed));
-            return;
-        }
-        MainActivity.BatchUndo undo = new MainActivity.BatchUndo(dev.pinned
-                ? "置顶「" + SimDevice.plainName(dev.name, dev.model) + "」"
-                : "取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
-        undo.order = before;
-        if (dev.did != null && devBefore != null) undo.devicesBefore.put(dev.did, devBefore);
-        UndoStore.savePending(this, undo, null);
-        Toasts.show(this, dev.pinned
-                ? "已置顶「" + SimDevice.plainName(dev.name, dev.model) + "」，排序时也留在最前"
-                : "已取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
+        // v582：顺序重排后整份配置落盘，挪到后台执行
+        UiBackend.saveAsync(this, cfg, ok -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!ok) {
+                dev.pinned = !dev.pinned;   // 写不进去就把开关退回去，别让界面说假话
+                Toasts.show(this, getString(R.string.msg_save_failed));
+                return;
+            }
+            MainActivity.BatchUndo undo = new MainActivity.BatchUndo(dev.pinned
+                    ? "置顶「" + SimDevice.plainName(dev.name, dev.model) + "」"
+                    : "取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
+            undo.order = before;
+            if (dev.did != null && devBefore != null) undo.devicesBefore.put(dev.did, devBefore);
+            UndoStore.savePending(this, undo, null);
+            Toasts.show(this, dev.pinned
+                    ? "已置顶「" + SimDevice.plainName(dev.name, dev.model) + "」，排序时也留在最前"
+                    : "已取消置顶「" + SimDevice.plainName(dev.name, dev.model) + "」");
+        });
     }
 
     private void exportThis(final SimDevice dev) {
@@ -678,9 +761,9 @@ public class DeviceDetailActivity extends SimActivity {
             addUsageRow("同型号", "count", same.size() + " 台（启用 " + enabled + " 台）");
         }
 
-        // 最近调用这段依赖调用流水（Provider 里最多 1MB），以前在主线程读一次再全量解析三遍。
+        // 最近调用这段依赖调用流水（Provider 里最多 200 条），以前在主线程读一次再全量解析三遍。
         // v570：先占一行「读取中」，读到再回填，页面打开不再等日志。
-        final RowDetailFieldBinding logRow = addUsageRow("最近调用", "log", "读取中…");
+        final RowDetailFieldBinding logRow = addUsageRow("最近调用", "log", getString(R.string.msg_loading));
         final boolean noDevices = same.isEmpty();
         CallLogCache.load(this, rawLog -> {
             if (isFinishing() || isDestroyed() || logRow.getRoot().getParent() == null) return;

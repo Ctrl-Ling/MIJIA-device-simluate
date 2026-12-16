@@ -279,20 +279,25 @@ public final class DeviceBeanFactory {
      * 占位图。这里按型号从米家自带的产品目录里取 {@code icon_real} 填上，形状与真设备
      * 一致（真设备的 devPicInfo 一般是 null，所以这里不写它，免得变成另一条分支）。
      */
-    /** 每个 did 只补一次图标：补过之后命中缓存就直接返回，不再做字段反射。*/
-    private static final java.util.Set<String> sIconDone = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * 每个 did 只补一次图标：补过之后命中缓存就直接返回，不再做字段反射。
+     *
+     * <p>v577：原来是「did|型号」拼字符串进 Set —— 这张表在设备列表/卡片每次取 bean 时都要查一次，
+     * 等于每次命中缓存都新分配一个字符串。改成 did → 型号 的映射表，查表零分配；
+     * 型号变了（编辑页换型号）映射值不等，照样会重新补图。
+     */
+    private static final java.util.Map<String, String> sIconDone = new java.util.concurrent.ConcurrentHashMap<>();
 
     static void ensureIcon(Object bean, Context ctx, SimDevice cfg) {
         if (bean == null || cfg == null) return;
-        // 按 did+型号 记「补过」：型号改了要重新补，不能拿旧型号的标记挡住。
-        String key = cfg.did == null ? null : cfg.did + '|' + (cfg.model == null ? "" : cfg.model);
-        if (key != null && sIconDone.contains(key)) return;
+        String model = cfg.model == null ? "" : cfg.model;
+        if (cfg.did != null && model.equals(sIconDone.get(cfg.did))) return;
         try {
             String url = MijiaIcons.iconFor(ctx, cfg.model);
             if (url == null) return;   // 目录还没就绪或这个型号没有图：不记标记，下次再试（只是一次查表）
             setIfPresent(bean, "icon", url);
             setIfPresent(bean, "deviceIconReal", url);
-            if (key != null) sIconDone.add(key);
+            if (cfg.did != null) sIconDone.put(cfg.did, model);
             synchronized (sIconLogged) {
                 if (sIconLogged.add(cfg.model)) {
                     Log.d("设备图已补: " + cfg.model + " → " + url);

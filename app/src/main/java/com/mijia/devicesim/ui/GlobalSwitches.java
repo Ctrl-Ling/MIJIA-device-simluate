@@ -107,15 +107,20 @@ public final class GlobalSwitches {
             cfg.passwordBypass = state[6];
             cfg.autoLaunchHome = state[7];
             Log.setVerbose(state[4]);
-            boolean ok = UiBackend.save(act, cfg);
-            Toasts.show(act, act.getString(ok ? R.string.msg_saved : R.string.msg_save_failed));
-            // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
-            if (cfg.probesEnabled != oldProbes) {
-                Toasts.show(act, "诊断探针已" + (cfg.probesEnabled ? "开启" : "关闭")
-                        + "，去底部「更多」重启作用域后生效");
-            }
+            // v582：8 个开关一次写完，落盘挪到后台，弹窗先关掉别让用户等
+            final boolean probesChanged = cfg.probesEnabled != oldProbes;
+            final boolean probesOn = cfg.probesEnabled;
             dlg.dismiss();
-            if (ok && onSaved != null) onSaved.run();
+            UiBackend.saveAsync(act, cfg, ok -> {
+                if (act.isFinishing() || act.isDestroyed()) return;
+                Toasts.show(act, act.getString(ok ? R.string.msg_saved : R.string.msg_save_failed));
+                // 探针只在米家进程启动时装配，改开关需重启才生效，明确提示避免误以为没生效
+                if (probesChanged) {
+                    Toasts.show(act, "诊断探针已" + (probesOn ? "开启" : "关闭")
+                            + "，去底部「更多」重启作用域后生效");
+                }
+                if (ok && onSaved != null) onSaved.run();
+            });
         });
         dlg.setOnShowListener(d -> {
             Ui.applyGlassWindow(dlg);

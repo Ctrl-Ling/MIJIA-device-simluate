@@ -162,10 +162,13 @@ public final class FreqDeviceHook {
             try {
                 if (param.args == null || param.args.length == 0) return;
                 Object device = param.args[0];
-                String did = DeviceListHook.strField(device, "did");
+                String did = DeviceListHook.didOfBean(device);
                 if (!Consts.isSimulatedDid(did)) return;
                 Object model = param.getResult();
-                Log.d("全屋卡片模型: did=" + did + (model == null ? " 造卡失败(null，卡片会被丢)" : " 正常"));
+                // v579：造卡是首页渲染热路径（每台每帧一次），探针默认不出日志，免得刷 Xposed 日志文件
+                if (Log.verboseEnabled()) {
+                    Log.v("全屋卡片模型: did=" + did + (model == null ? " 造卡失败(null，卡片会被丢)" : " 正常"));
+                }
             } catch (Throwable t) {
                 Log.v("全屋卡片探针跳过: " + HookUtil.shortMsg(t));
             }
@@ -198,7 +201,7 @@ public final class FreqDeviceHook {
                 List<Object> list = result == null ? new ArrayList<>() : (List<Object>) result;
                 Set<String> present = new HashSet<>();
                 for (Object o : list) {
-                    String did = DeviceListHook.strField(o, "did");
+                    String did = DeviceListHook.didOfBean(o);
                     if (did != null) present.add(did);
                 }
 

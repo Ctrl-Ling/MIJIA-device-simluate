@@ -15,12 +15,18 @@
     <queries>
         <package android:name="com.xiaomi.smarthome" />
         <package android:name="com.duokan.phone.remotecontroller" />
+        <!-- v573：作用域列表要判断小爱是否装了，不声明就永远显示「未安装」-->
+        <package android:name="com.miui.voiceassist" />
     </queries>
 
     <!-- 从 miot-spec.org 拉取型号 spec（Phase 0 素材扩充）-->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- v469：红外命令页「本机试发」直接走 ConsumerIrManager（普通权限，安装即授予）-->
     <uses-permission android:name="android.permission.TRANSMIT_IR" />
+    <!-- 声明为可选：没有红外发射器的设备（平板 / 部分机型）依然能装，只是「本机试发」不可用 -->
+    <uses-feature
+        android:name="android.hardware.consumerir"
+        android:required="false" />
 
     <application
         android:allowBackup="false"

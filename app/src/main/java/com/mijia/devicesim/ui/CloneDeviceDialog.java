@@ -105,21 +105,24 @@ public final class CloneDeviceDialog {
                         Toasts.show(act, R.string.msg_clone_bad_model);
                         return;
                     }
-                    if (!UiBackend.save(act, cfg)) {
-                        for (SimDevice c : created) cfg.devices.remove(c);
-                        UiBackend.revert(act);
-                        Toasts.show(act, Ui.saveFail(act, R.string.what_clone));
-                        return;
-                    }
-                    ConfigChannel.notifyConfigChanged(act);
-                    // v562：「最近」不只记型号库页里点过的型号。克隆/新建同样是用过这个型号，
-                    // 以前只有 DeviceLibraryPage 记，从首页克隆永远进不了最近列表。
-                    for (SimDevice c : created) {
-                        if (c.model != null && !c.model.trim().isEmpty()) {
-                            ModelFavStore.touchRecent(act, c.model.trim());
+                    // v582：一次克隆最多 20 台，整份配置序列化 + 跨进程落盘不再压在主线程上
+                    UiBackend.saveAsync(act, cfg, ok -> {
+                        if (!ok) {
+                            for (SimDevice c : created) cfg.devices.remove(c);
+                            UiBackend.revert(act);
+                            Toasts.show(act, Ui.saveFail(act, R.string.what_clone));
+                            return;
                         }
-                    }
-                    if (callback != null) callback.onCloned(created);
+                        ConfigChannel.notifyConfigChanged(act);
+                        // v562：「最近」不只记型号库页里点过的型号。克隆/新建同样是用过这个型号，
+                        // 以前只有 DeviceLibraryPage 记，从首页克隆永远进不了最近列表。
+                        for (SimDevice c : created) {
+                            if (c.model != null && !c.model.trim().isEmpty()) {
+                                ModelFavStore.touchRecent(act, c.model.trim());
+                            }
+                        }
+                        if (callback != null) callback.onCloned(created);
+                    });
                 })
                 .setNegativeButton(Ui.cancelText(act), null)
                 .show();

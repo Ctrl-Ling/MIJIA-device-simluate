@@ -120,7 +120,7 @@ public final class HealthCheck {
         boolean host = UiBackend.hostInjected(ctx);
         if (self || host) {
             r.checks.add(new Check(OK, "模块已生效",
-                    "米家进程" + (host ? "已载入模块，配置/注入可用" : "暂无报告，重启米家后更新；小爱语音独立按流水判定"),
+                    "米家进程" + (host ? "已载入模块，配置/注入可用" : "暂无报告，到「更多」点「重启作用域」后更新；小爱语音独立按流水判定"),
                     null));
         } else {
             r.checks.add(new Check(FAIL, "模块未生效",
@@ -280,38 +280,31 @@ public final class HealthCheck {
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
         }
 
-        // ⑨ 语音口令指向：批量删除会级联清理，但导入别人的表能把旧设备的口令带回来，
-        //    这种口令喊了不出声也不报错，只能靠体检主动翻出来。
+        // ⑨ 语音口令：和语音页状态卡用同一套口径（VoiceHealth），两页不再各算各的。
+        //    v573：原来这里自己数一遍「指向已删设备 / 既无 HA 也无本地转发」，不看 enabled，
+        //    也不认识「指向已停用设备的休眠口令」；语音页又是另一套，于是同一张表两边数字不同。
         try {
-            java.util.Set<String> dids = new java.util.HashSet<String>();
-            for (SimDevice d : cfg.devices) {
-                if (d.did != null) dids.add(d.did);
-            }
-            int dead = 0;
-            int dangling = 0;
-            int total = 0;
-            for (com.mijia.devicesim.voice.VoiceRuleStore.Rule rule
-                    : com.mijia.devicesim.voice.VoiceRuleStore.read(ctx).rules) {
-                total++;
-                if (rule.hasLocalForward()) {
-                    String did = rule.localForward.optString("did", "").trim();
-                    if (!did.isEmpty() && !dids.contains(did)) dead++;
-                }
-                boolean ha = rule.service != null && !rule.service.trim().isEmpty()
-                        && rule.entityId != null && !rule.entityId.trim().isEmpty();
-                if (!ha && !rule.hasLocalForward()) dangling++;
-            }
-            if (dead + dangling > 0) {
+            String voiceRaw = com.mijia.devicesim.voice.VoiceRuleStore.rawOrDefault(ctx);
+            com.mijia.devicesim.voice.VoiceHealth.Report vh =
+                    com.mijia.devicesim.voice.VoiceHealth.check(cfg.devices, voiceRaw, cfg.updatedAt);
+            int cleanable = vh.cleanable();
+            if (cleanable > 0) {
                 StringBuilder vb = new StringBuilder();
-                if (dead > 0) vb.append(dead).append(" 条指向已删除的设备");
-                if (dangling > 0) {
+                if (vh.orphanDeleted > 0) vb.append(vh.orphanDeleted).append(" 条指向已删除的设备");
+                if (vh.dangling > 0) {
                     if (vb.length() > 0) vb.append("；");
-                    vb.append(dangling).append(" 条既没有 HA 目标也没有本地转发");
+                    vb.append(vh.dangling).append(" 条既没有 HA 目标也没有本地转发");
                 }
-                r.checks.add(new Check(WARN, "语音口令 " + (dead + dangling) + " 条失效",
-                        vb + "，这些口令喊了不会有动作；到语音页「生成语音指令表 → 只补齐缺失口令」或逐条删掉。", "voice"));
-            } else if (total > 0) {
-                r.checks.add(new Check(OK, "语音口令", total + " 条口令都指向现有设备。", "voice"));
+                r.checks.add(new Check(WARN, "语音口令 " + cleanable + " 条失效",
+                        vb + "，这些口令喊了不会有动作；点下面「清理」一次摘掉，或在语音页逐条删。",
+                        "voice"));
+            } else if (vh.ruleCount > 0) {
+                r.checks.add(new Check(OK, "语音口令", vh.ruleCount + " 条口令都指向现有设备。", "voice"));
+            }
+            if (vh.missing > 0) {
+                r.checks.add(new Check(WARN, "语音口令缺 " + vh.missing + " 台设备",
+                        "有 " + vh.missing + " 台启用设备没有口令，喊它不会有反应；到语音页「一键补齐缺失口令」。",
+                        "voice"));
             }
         } catch (Throwable t) {
             Log.w("语音口令体检失败: " + t);
@@ -814,13 +807,12 @@ public final class HealthCheck {
             // v422：把本进程内存流水（含超时的 PROVIDER_TIMEOUT / FALLBACK_UNAVAILABLE，
             // 它们走 recordQuiet 不跨进程 flush）合并进来，诊断包里能看到是哪次读超时。
             o.put("callLog", mergeCallLogs(UiBackend.readCallLog(ctx), CallLog.snapshotJson()));
+            // v573：三跳读取统一走 VoiceRuleStore，这里不再复制一份
             String voice = null;
             try {
-                voice = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
+                voice = VoiceRuleStore.rawOrDefault(ctx);
             } catch (Throwable ignored) {
             }
-            if (voice == null) voice = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
-            if (voice == null) voice = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
             o.put("voiceRules", voice == null ? new JSONObject() : new JSONObject(voice));
             // v422 / 6.3：真机清单只读一次，避免重复的跨进程 call。
             String reals = ConfigChannel.readRealDevs(ctx);

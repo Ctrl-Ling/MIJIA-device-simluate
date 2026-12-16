@@ -274,6 +274,77 @@ public final class ConfigRepository {
         return ok;
     }
 
+    /** v581：异步保存完成回调（在主线程回调）。*/
+    public interface SaveCb {
+        void done(boolean ok);
+    }
+
+    /**
+     * v581：保存挪到后台线程，界面线程只做「内存态替换」。
+     *
+     * <p>原来点保存时在主线程同步跑 {@code toJsonString()} + 跨进程 {@code writeConfig}：
+     * 整份配置（每台设备都带着 haMap 文本）序列化一遍再交给 Provider 落盘，设备几十台时
+     * 按钮会明显顿一下。现在内存里的 {@code sConfig} 立刻换成新对象（界面马上读到新值），
+     * 序列化 + 落盘排到单线程队列里按顺序做，完成后在主线程回调结果。
+     *
+     * <p>失败时内存态已经是新的了 —— 只影响「米家进程能不能看到这次修改」，
+     * 所以回调里必须提示保存失败，不能让用户以为已经生效。
+     */
+    public static void saveAsync(Context ctx, SimConfig config, SaveCb cb) {
+        if (ctx == null || config == null) {
+            if (cb != null) cb.done(false);
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext() == null ? ctx : ctx.getApplicationContext();
+        config.version = SimConfig.CURRENT_VERSION;
+        config.updatedAt = System.currentTimeMillis();
+        config.invalidateEnabledCache();
+        synchronized (LOCK) {
+            sConfig = config;
+            sSource = Consts.SOURCE_PROVIDER;
+            sLoaded = true;
+            sRetriedSinceEvent = false;
+        }
+        try {
+            SAVE_QUEUE.execute(new Runnable() {
+                @Override
+                public void run() {
+                    boolean ok;
+                    try {
+                        ok = save(appCtx, config);
+                    } catch (Throwable t) {
+                        Log.e("配置保存失败", t);
+                        ok = false;
+                    }
+                    final boolean result = ok;
+                    if (cb != null) {
+                        new android.os.Handler(android.os.Looper.getMainLooper())
+                                .post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        cb.done(result);
+                                    }
+                                });
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.e("配置保存排队失败", t);
+            if (cb != null) cb.done(false);
+        }
+    }
+
+    /** 保存串行队列：两次快速保存不会互相插队，落盘顺序和点击顺序一致。*/
+    private static final java.util.concurrent.ExecutorService SAVE_QUEUE =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "mijia-config-save");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
     public static void addListener(Runnable r) {
         synchronized (sListeners) {
             if (r != null && !sListeners.contains(r)) sListeners.add(r);

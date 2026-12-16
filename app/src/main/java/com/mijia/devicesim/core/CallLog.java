@@ -38,6 +38,11 @@ public final class CallLog {
 
     private static final int CAP = 200;
     private static final Deque<Entry> sEntries = new ArrayDeque<>();
+    /**
+     * v573：自上次成功落盘以来的新记录（与 {@link #sEntries} 同锁保护）。
+     * 落盘只发这一批增量，不再整份读+整份写；满了也跟着 CAP 截断，丢掉的最老记录本来也留不住。
+     */
+    private static final Deque<Entry> sUnflushed = new ArrayDeque<>();
     /* v423：落盘线程独立于调用方。v422 之前 scheduleFlush 取 Looper.myLooper()，
      * 而 record() 大多发生在米家 UI 线程的读属性 hook 里 —— mergeWithStored 的跨进程
      * 读 + 排序 + 回写全部落在主线程，打开列表就是一阵一阵的掉帧。*/
@@ -129,6 +134,8 @@ public final class CallLog {
         synchronized (sEntries) {
             sEntries.addFirst(e);
             while (sEntries.size() > CAP) sEntries.removeLast();
+            sUnflushed.addFirst(e);
+            while (sUnflushed.size() > CAP) sUnflushed.removeLast();
         }
         // v484：详细日志关闭时不再拼这一长串。热路径上每条注入都会走到这里，
         // 参数先拼好再交给 Log.v 判断，等于白造一个 StringBuilder。
@@ -149,6 +156,7 @@ public final class CallLog {
     public static void clear() {
         synchronized (sEntries) {
             sEntries.clear();
+            sUnflushed.clear();
         }
     }
 
@@ -192,9 +200,28 @@ public final class CallLog {
         try {
             // 多进程合并：米家主进程 / pushservice / 小爱进程各自持有一份内存流水，
             // 若各自整份覆盖写回，后写的会把别人的记录冲掉（真机日志里只剩 INJECT 就是这个原因）。
-            // 写回前先读 Provider 里现有的记录，按 (ts+op+did+key+in) 去重合并后再写。
-            String merged = mergeWithStored(ctx, snapshotJson());
-            ConfigChannel.writeCallLog(ctx, merged);
+            // v573：只发「上次落盘之后的新记录」，由 Provider 侧去重合并 + 截断；
+            // 没新记录就一次跨进程都不做（空闲时原来每 800ms 也要搬 200 条 JSON）。
+            java.util.List<Entry> batch;
+            JSONArray delta = new JSONArray();
+            synchronized (sEntries) {
+                if (sUnflushed.isEmpty()) return;
+                batch = new java.util.ArrayList<>(sUnflushed);
+                for (Entry e : batch) delta.put(e.toJson());
+            }
+            if (ConfigChannel.appendCallLog(ctx, delta.toString())) {
+                synchronized (sEntries) {
+                    sUnflushed.removeAll(batch);   // 只摘已经确认写进去的这批
+                }
+            } else {
+                // Provider 追加不可用（老版本模块 / 被拦）：退回整份合并写回，宁可慢也不能丢
+                String merged = mergeWithStored(ctx, snapshotJson());
+                if (ConfigChannel.writeCallLog(ctx, merged)) {
+                    synchronized (sEntries) {
+                        sUnflushed.removeAll(batch);
+                    }
+                }
+            }
         } catch (Throwable t) {
             Log.v("调用流水写回失败: " + t);
         } finally {

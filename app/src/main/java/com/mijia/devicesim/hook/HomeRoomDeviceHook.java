@@ -113,20 +113,28 @@ public final class HomeRoomDeviceHook {
                 String roomId = DeviceListHook.strField(room, "id");
                 String homeId = HomeScope.homeIdOfRoom(room, roomId);
 
-                List<Object> want = new ArrayList<>();
+                // v579：先筛后造 —— 已在返回列表里的假设备不再进工厂（见 NormalRoomDeviceHook 同款说明）
+                List<SimDevice> matched = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     boolean hit = d.roomId != null && !d.roomId.isEmpty()
                             ? d.roomId.equals(roomId)
                             : wantRoom.equals(normalize(Consts.effectiveRoom(d.roomName)));
                     if (!hit) continue;
-                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d, DeviceListHook.stamp(cfg));
-                    if (bean != null) want.add(bean);
+                    matched.add(d);
                 }
-                if (want.isEmpty()) return;
+                if (matched.isEmpty()) return;
 
+                final android.content.Context ctx = DeviceListHook.context();
+                final int stamp = DeviceListHook.stamp(cfg);
                 Object result = param.getResult();
                 if (result == null) {
+                    List<Object> want = new ArrayList<>(matched.size());
+                    for (SimDevice d : matched) {
+                        Object bean = DeviceBeanFactory.deviceFor(ctx, d, stamp);
+                        if (bean != null) want.add(bean);
+                    }
+                    if (want.isEmpty()) return;
                     param.setResult(want);
                     record(param, roomName, 0, want.size());
                     return;
@@ -136,13 +144,15 @@ public final class HomeRoomDeviceHook {
 
                 Set<String> present = new HashSet<>();
                 for (Object o : list) {
-                    String did = DeviceListHook.strField(o, "did");
+                    String did = DeviceListHook.didOfBean(o);
                     if (did != null) present.add(did);
                 }
                 List<Object> extra = new ArrayList<>();
-                for (Object bean : want) {
-                    String did = DeviceListHook.strField(bean, "did");
-                    if (did == null || !present.add(did)) continue;
+                for (SimDevice d : matched) {
+                    if (present.contains(d.did)) continue;
+                    Object bean = DeviceBeanFactory.deviceFor(ctx, d, stamp);
+                    if (bean == null) continue;
+                    present.add(d.did);
                     extra.add(bean);
                 }
                 if (extra.isEmpty()) return;

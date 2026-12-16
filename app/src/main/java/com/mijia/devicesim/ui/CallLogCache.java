@@ -4,22 +4,28 @@
  */
 package com.mijia.devicesim.ui;
 
+
+import com.mijia.devicesim.core.Bg;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
  * v570：调用流水的「短缓存 + 后台读」。
  *
- * <p>流水是米家进程落在 Provider 里的一份 JSON，最多能到 1MB。原来三个界面
+ * <p>流水是米家进程落在 Provider 里的一份 JSON（最多 200 条）。原来三个界面
  * （设备详情页、语音页诊断区、调试页）各自在主线程 {@code readCallLog} + 全量解析：
  * 详情页一次要解析三遍（两次统计 + 一次取明细），语音页每点一次「停用/改/删」重画都要再读一趟。
  * 日志一多，开页面就能看出卡。</p>
  *
- * <p>这里只做两件事：2 秒内的重复请求直接吃缓存；过期了就在后台线程读，
- * 读完回主线程交给调用方。命中缓存时同步回调，界面不会闪「读取中」。</p>
+ * <p>这里只做三件事：2 秒内的重复请求直接吃缓存；过期了就在后台线程读，
+ * 读完回主线程交给调用方（命中缓存时同步回调，界面不会闪「读取中」）；
+ * 同一时刻多个界面一起要，只真读一次，结果分发给所有等待者 ——
+ * v571 之前每个 miss 各起一条线程，切页时三处同时读同一份文件。</p>
  */
 final class CallLogCache {
 
@@ -29,6 +35,8 @@ final class CallLogCache {
     private static final Object LOCK = new Object();
     private static String sJson;
     private static long sAt;
+    /** 正在读的等待者；非 null 表示后台读在飞，后来的请求只排队不再起线程。*/
+    private static List<Consumer<String>> sWaiting;
 
     private CallLogCache() {
     }
@@ -55,15 +63,36 @@ final class CallLogCache {
             return;
         }
         final Context app = ctx == null ? null : ctx.getApplicationContext();
-        final Handler main = new Handler(Looper.getMainLooper());
-        new Thread(() -> {
+        synchronized (LOCK) {
+            // 已经在读了：挂到等待队列，读完后一起回，别为一个界面再起一条线程
+            if (sWaiting != null) {
+                sWaiting.add(cb);
+                return;
+            }
+            sWaiting = new ArrayList<>(2);
+            sWaiting.add(cb);
+        }
+        Bg.io("call-log-read", () -> {
             String json = UiBackend.readCallLog(app);
+            List<Consumer<String>> waiters;
             synchronized (LOCK) {
                 sJson = json;
                 sAt = System.currentTimeMillis();
+                waiters = sWaiting;
+                sWaiting = null;
             }
-            main.post(() -> cb.accept(json));
-        }, "call-log-read").start();
+            Handler main = new Handler(Looper.getMainLooper());
+            final List<Consumer<String>> list = waiters == null
+                    ? new ArrayList<Consumer<String>>(1) : waiters;
+            main.post(() -> {
+                for (Consumer<String> c : list) {
+                    try {
+                        c.accept(json);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        });
     }
 
     /** 主动作废缓存：刚做过会写流水的操作（重启作用域、同步 HA）之后用。*/
@@ -72,5 +101,16 @@ final class CallLogCache {
             sJson = null;
             sAt = 0L;
         }
+    }
+
+    /**
+     * 作废并重读：用户手点「刷新」时用。
+     *
+     * <p>{@link #invalidate()} 之后再 {@link #load} 即可，单独开一个方法只是为了让
+     * 「我要最新的一份」这件事在调用点一眼看得懂。</p>
+     */
+    static void reload(Context ctx, Consumer<String> cb) {
+        invalidate();
+        load(ctx, cb);
     }
 }

@@ -18,6 +18,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.bridge.HaBridge;
@@ -456,7 +457,7 @@ public class HaOverviewActivity extends SimActivity {
         }
         btn.setEnabled(false);
         btn.setText(getString(com.mijia.devicesim.R.string.verify_progress, 0, plans.size()));
-        new Thread(() -> {
+        Bg.io("ha-probe-overview", () -> {
             final StringBuilder sb = new StringBuilder();
             int pass = 0;
             for (int i = 0; i < plans.size(); i++) {
@@ -491,7 +492,7 @@ public class HaOverviewActivity extends SimActivity {
                     Ui.info(this, "校验结果（" + row.device.name + "）", sb.toString().trim());
                 }
             });
-        }, "ha-probe-overview").start();
+        });
     }
 
     private List<SimDevice> cfgDevices() {
@@ -555,15 +556,17 @@ public class HaOverviewActivity extends SimActivity {
             return;
         }
         copyUndo.clear();
-        HaMapBulk.Receipt receipt = HaMapBulk.apply(this, targets, json);
-        if (!receipt.saved) {
-            Toasts.show(this, Ui.saveFail(this, com.mijia.devicesim.R.string.what_copy));
+        HaMapBulk.applyAsync(this, targets, json, receipt -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!receipt.saved) {
+                Toasts.show(this, Ui.saveFail(this, com.mijia.devicesim.R.string.what_copy));
+                reload();
+                return;
+            }
+            copyUndo.putAll(receipt.before);
+            Toasts.show(this, "已复制到 " + receipt.count + " 台，可撤销一次");
             reload();
-            return;
-        }
-        copyUndo.putAll(receipt.before);
-        Toasts.show(this, "已复制到 " + receipt.count + " 台，可撤销一次");
-        reload();
+        });
     }
 
     private void undoCopy() {

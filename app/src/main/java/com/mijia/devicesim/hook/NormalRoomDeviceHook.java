@@ -135,8 +135,12 @@ public final class NormalRoomDeviceHook {
                 Object roomIdObj = param.args == null || param.args.length == 0 ? null : param.args[0];
                 String roomId = roomIdObj == null ? "" : String.valueOf(roomIdObj);
                 Object raw = param.getResult();
-                Log.d("房间设备仓库调用: room=" + roomId + " 返回="
-                        + (raw == null ? "null" : (raw instanceof List ? ((List<?>) raw).size() : raw.getClass().getSimpleName())));
+                // v579：这条是「每次列表刷新必跑」的调用日志，原来直接写 Xposed 日志文件；
+                // 首页滑动时每帧都在刷，改为 verbose 才输出（要排查时在模块里开详细日志）。
+                if (Log.verboseEnabled()) {
+                    Log.v("房间设备仓库调用: room=" + roomId + " 返回="
+                            + (raw == null ? "null" : (raw instanceof List ? ((List<?>) raw).size() : raw.getClass().getSimpleName())));
+                }
 
                 SimConfig cfg = ConfigRepository.current();
                 if (!cfg.injectEnabled) return;
@@ -149,23 +153,34 @@ public final class NormalRoomDeviceHook {
                     return;
                 }
 
-                List<Object> want = new ArrayList<>();
+                // v579：先按配置筛出「这个房间该有哪些假设备」，再和返回列表比对；
+                // 已经在列表里的不再造。老实现每条都在 deviceFor 里进全局锁 + 两次查表 + 补图检查，
+                // 首页多设备滑动时（列表每帧重建）白跑上百次。
+                String wantRoomNorm = aggregate ? null : normalize(wantRoom);
+                List<SimDevice> matched = new ArrayList<>();
                 for (SimDevice d : cfg.enabledDevices()) {
                     if (!HomeScope.deviceMatchesHome(d, homeId)) continue;
                     if (!aggregate) {
                         // roomId 优先，名字兜底：房间改名不影响已绑定 id 的设备
                         boolean hit = d.roomId != null && !d.roomId.isEmpty()
                                 ? d.roomId.equals(roomId)
-                                : normalize(wantRoom).equals(normalize(Consts.effectiveRoom(d.roomName)));
+                                : wantRoomNorm.equals(normalize(Consts.effectiveRoom(d.roomName)));
                         if (!hit) continue;
                     }
-                    Object bean = DeviceBeanFactory.deviceFor(DeviceListHook.context(), d, DeviceListHook.stamp(cfg));
-                    if (bean != null) want.add(bean);
+                    matched.add(d);
                 }
-                if (want.isEmpty()) return;
+                if (matched.isEmpty()) return;
 
+                final android.content.Context ctx = DeviceListHook.context();
+                final int stamp = DeviceListHook.stamp(cfg);
                 Object result = param.getResult();
                 if (result == null) {
+                    List<Object> want = new ArrayList<>(matched.size());
+                    for (SimDevice d : matched) {
+                        Object bean = DeviceBeanFactory.deviceFor(ctx, d, stamp);
+                        if (bean != null) want.add(bean);
+                    }
+                    if (want.isEmpty()) return;
                     param.setResult(want);
                     record(param, roomId, 0, want.size());
                     return;
@@ -175,13 +190,15 @@ public final class NormalRoomDeviceHook {
 
                 Set<String> present = new HashSet<>();
                 for (Object o : list) {
-                    String did = DeviceListHook.strField(o, "did");
+                    String did = DeviceListHook.didOfBean(o);
                     if (did != null) present.add(did);
                 }
                 List<Object> extra = new ArrayList<>();
-                for (Object bean : want) {
-                    String did = DeviceListHook.strField(bean, "did");
-                    if (did == null || !present.add(did)) continue;
+                for (SimDevice d : matched) {
+                    if (present.contains(d.did)) continue;
+                    Object bean = DeviceBeanFactory.deviceFor(ctx, d, stamp);
+                    if (bean == null) continue;
+                    present.add(d.did);
                     extra.add(bean);
                 }
                 if (extra.isEmpty()) return;

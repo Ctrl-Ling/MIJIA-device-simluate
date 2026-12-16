@@ -15,6 +15,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -120,12 +121,12 @@ public class IrShellCommandActivity extends CommandPage {
     /* ---------- 读取抓码 ---------- */
 
     private void refresh() {
-        new Thread(() -> {
+        Bg.io("ir-cap-read", () -> {
             final String json = ConfigChannel.providerGet(
                     getApplicationContext(), Consts.CALL_GET_IRCAP, null);
             final List<Cap> parsed = parse(json);
             runOnUiThread(() -> apply(parsed, json));
-        }, "ir-cap-read").start();
+        });
     }
 
     private static List<Cap> parse(String json) {
@@ -263,7 +264,7 @@ public class IrShellCommandActivity extends CommandPage {
             return;
         }
         b.tvResult.setText("试发中…");
-        new Thread(() -> {
+        Bg.io("ir-test-send", () -> {
             String out;
             try {
                 ConsumerIrManager ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
@@ -283,7 +284,7 @@ public class IrShellCommandActivity extends CommandPage {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) b.tvResult.setText(text);
             });
-        }, "ir-test-send").start();
+        });
     }
 
     private void openRemote() {
@@ -307,14 +308,14 @@ public class IrShellCommandActivity extends CommandPage {
         Ui.confirm(this, "清空抓码列表",
                 "会把已经抓到的 " + caps.size() + " 段波形全部删掉，删了只能回万能遥控重新按。",
                 "清空", () -> {
-                    new Thread(() -> {
+                    Bg.io("ir-cap-clear", () -> {
                         ConfigChannel.providerPut(getApplicationContext(),
                                 Consts.CALL_CLEAR_IRCAP, null, null);
                         runOnUiThread(() -> {
                             Toasts.show(this, "已清空");
                             refresh();
                         });
-                    }, "ir-cap-clear").start();
+                    });
                 });
     }
 

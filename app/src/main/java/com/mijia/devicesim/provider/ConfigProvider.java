@@ -274,6 +274,10 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CALLLOG, payload));
                     notify(Consts.PATH_CALLLOG);
                     break;
+                case Consts.CALL_APPEND_CALLLOG:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, appendCallLog(payload));
+                    notify(Consts.PATH_CALLLOG);
+                    break;
                 case Consts.CALL_GET_ROOMS:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_ROOMS));
                     break;
@@ -895,6 +899,64 @@ public class ConfigProvider extends ContentProvider {
      * <p>只做校验、去重、封顶，不解释波形——波形的语义（是开机还是 26 度）在万能遥控里，
      * 模块只负责把这一下原样抄下来。写入仍是 .tmp + rename，抓码和界面读取不会互相截断。
      */
+    /** 调用流水最多留这么多条（与 {@code CallLog.CAP} 同值，Provider 侧独立兜底）。*/
+    private static final int CALLLOG_CAP = 200;
+    private static final Object CALLLOG_LOCK = new Object();
+
+    /**
+     * v573：调用流水增量追加。payload 是一个 JSON 数组（本进程自上次落盘以来的新记录）。
+     *
+     * <p>两条历史：① 早期各进程各自整份覆盖写，后写的把别人的冲掉（真机只剩 INJECT）；
+     * ② 改成「先读整份、合并、再整份写回」，正确但每 800ms 搬 200 条 JSON，属于写放大。
+     * 现在合并放在 Provider 里做一次，调用方只发增量，跨进程读也省了。</p>
+     */
+    private boolean appendCallLog(String payload) {
+        if (payload == null || payload.trim().isEmpty()) return false;
+        synchronized (CALLLOG_LOCK) {
+            try {
+                java.util.LinkedHashMap<String, JSONObject> byKey = new java.util.LinkedHashMap<>();
+                // 先放已有的（其它进程写的），再放本进程新记录，同键以新记录为准覆盖
+                collectCallLog(byKey, read(FILE_CALLLOG));
+                collectCallLog(byKey, payload);
+                java.util.List<JSONObject> list = new java.util.ArrayList<>(byKey.values());
+                java.util.Collections.sort(list, new java.util.Comparator<JSONObject>() {
+                    @Override
+                    public int compare(JSONObject a, JSONObject b) {
+                        long ta = a.optLong("ts", 0), tb = b.optLong("ts", 0);
+                        return tb > ta ? 1 : (tb < ta ? -1 : 0);
+                    }
+                });
+                JSONArray out = new JSONArray();
+                int n = 0;
+                for (JSONObject o : list) {
+                    if (n++ >= CALLLOG_CAP) break;
+                    out.put(o);
+                }
+                return write(FILE_CALLLOG, out.toString());
+            } catch (Throwable t) {
+                Log.w("调用流水追加失败: " + t);
+                return false;
+            }
+        }
+    }
+
+    /** 按 (ts+op+did+key+in) 去重收集；键格式与 {@code CallLog} 那边保持一致。*/
+    private static void collectCallLog(java.util.Map<String, JSONObject> byKey, String json) {
+        if (json == null || json.trim().isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String k = o.optLong("ts", 0) + "|" + o.optString("op", "")
+                        + "|" + o.optString("did", "") + "|" + o.optString("key", "")
+                        + "|" + o.optString("in", "");
+                byKey.put(k, o);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private boolean appendIrCapture(String payload) {
         if (payload == null) return false;
         JSONObject one;

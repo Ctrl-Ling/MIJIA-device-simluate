@@ -48,8 +48,15 @@ import java.util.Map;
  */
 public class DebugActivity extends SimActivity {
 
+    /** 一次最多画多少条：再多手机上滚动也不实用，靠过滤缩小范围。*/
+    private static final int MAX_SHOWN = 60;
+
     private ActivityDebugBinding b;
     private SimConfig cfg;
+    /** 最近一次读到的流水原文：过滤时直接在内存里重画，不再读 Provider（v572）。*/
+    private String mCallsRaw;
+    /** 过滤词（小写），空 = 不过滤。*/
+    private String mCallFilter = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,6 +69,23 @@ public class DebugActivity extends SimActivity {
         b.btnClearLog.setOnClickListener(v -> clearCalls());
         b.reportList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         b.callLogList.setMovementMethod(new android.text.method.ScrollingMovementMethod());
+        // v572：流水以前只画最近 60 条且不说「还有多少」，一下滚到底就没了；
+        // 现在给一个过滤框 + 条数提示，找某台设备 / 某个属性不用再翻眼睛。
+        b.callLogFilter.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int st, int c, int a) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int st, int b2, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                mCallFilter = e == null ? "" : e.toString().trim().toLowerCase(Locale.ROOT);
+                renderCallList();
+            }
+        });
 
         refresh();
     }
@@ -240,7 +264,7 @@ public class DebugActivity extends SimActivity {
 
     /* ---------- 调用流水 ---------- */
 
-    /** v570：流水最多 1MB，原来在打开页面时同步读 + 解析，现在与其他两处共用短缓存和后台读。*/
+    /** v570：流水在 Provider 里最多 200 条，原来在打开页面时同步读 + 解析，现在与其他两处共用短缓存和后台读。*/
     private void renderCalls() {
         b.callLogList.setText("正在读调用流水…");
         CallLogCache.load(this, this::renderCallsFrom);
@@ -248,20 +272,34 @@ public class DebugActivity extends SimActivity {
 
     private void renderCallsFrom(String raw) {
         if (isFinishing() || isDestroyed()) return;
-        JSONArray a;
+        mCallsRaw = raw;
+        renderCallList();
+    }
+
+    /** 按当前过滤词重画流水；纯内存操作，改一个字就重画不吃 IO（v572）。*/
+    private void renderCallList() {
+        if (isFinishing() || isDestroyed()) return;
+        JSONArray a = null;
         try {
-            a = new JSONArray(raw);
-        } catch (Throwable t) {
+            a = new JSONArray(mCallsRaw == null ? "[]" : mCallsRaw);
+        } catch (Throwable ignored) {
+        }
+        if (a == null || a.length() == 0) {
             b.callLogList.setText("还没有调用记录：先在米家里点开一台假设备的控制面板");
+            b.callLogCount.setText("");
             return;
         }
-        if (a.length() == 0) {
-            b.callLogList.setText("还没有调用记录：先在米家里点开一台假设备的控制面板");
-            return;
-        }
+        // 只画最近 MAX_SHOWN 条，但条数提示要说清「一共多少 / 有没有被截」
+        int total = a.length();
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(a.length(), 60); i++) {
+        int shown = 0;
+        int scanned = 0;
+        for (int i = 0; i < total && shown < MAX_SHOWN; i++) {
             JSONObject e = a.optJSONObject(i);
+            if (e == null) continue;
+            scanned++;
+            if (!mCallFilter.isEmpty() && !matches(e, mCallFilter)) continue;
+            shown++;
             sb.append(TimeFmt.clock(e.optLong("ts"))).append(' ')
                     .append(cut(e.optString("op"), 8)).append(' ')
                     .append(e.optString("did")).append(' ')
@@ -274,7 +312,25 @@ public class DebugActivity extends SimActivity {
             if (ms >= 0) sb.append(String.format(Locale.ROOT, "  %dms", ms));
             sb.append('\n');
         }
-        b.callLogList.setText(sb.toString());
+        if (shown == 0) {
+            b.callLogList.setText(getString(R.string.debug_calls_none));
+        } else {
+            b.callLogList.setText(sb.toString());
+        }
+        boolean truncated = total > MAX_SHOWN && shown >= MAX_SHOWN;
+        b.callLogCount.setText(truncated
+                ? getString(R.string.debug_calls_truncated, shown, total, MAX_SHOWN)
+                : getString(R.string.debug_calls_shown, shown, total));
+    }
+
+    /** 过滤：设备 id、属性名、操作、收发值都参与，大小写不敏感。*/
+    private static boolean matches(JSONObject e, String q) {
+        String[] fields = {"did", "key", "op", "in", "out"};
+        for (String f : fields) {
+            String v = e.optString(f, "");
+            if (!v.isEmpty() && v.toLowerCase(Locale.ROOT).contains(q)) return true;
+        }
+        return false;
     }
 
     private void clearCalls() {

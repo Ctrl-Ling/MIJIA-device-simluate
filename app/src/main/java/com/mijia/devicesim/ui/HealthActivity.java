@@ -40,6 +40,7 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.HaMapCleanup;
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Log;
@@ -359,13 +360,23 @@ public class HealthActivity extends SimActivity {
                 "将摘掉指向已删除设备的本地转发；既没有 HA 目标、又没有本地转发的整条口令会删掉。\n"
                         + "删除前会保留上一版，语音页「撤销上一次改动」可退回。",
                 "清理", null, () -> {
-                    java.util.Set<String> dids = new java.util.HashSet<String>();
-                    if (cfg != null) for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
-                        if (d.did != null) dids.add(d.did);
-                    }
-                    int n = VoiceRuleStore.cleanDead(this, dids, false);
-                    Toasts.show(this, n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的口令");
-                    if (n > 0) startCheck();
+                    // v574：清理 = 跨进程读 + 跨进程写，原来直接跑在 UI 线程上（点一下卡几十毫秒）。
+                    // 语音页那边早就是后台了，这里对齐。
+                    final com.mijia.devicesim.core.SimConfig snapCfg = cfg;
+                    Bg.io("health-clean-voice", () -> {
+                        java.util.Set<String> dids = new java.util.HashSet<String>();
+                        if (snapCfg != null) for (com.mijia.devicesim.core.SimDevice d : snapCfg.devices) {
+                            if (d.did != null) dids.add(d.did);
+                        }
+                        final int n = VoiceRuleStore.cleanDead(this, dids, false);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toasts.show(this, n > 0
+                                    ? "已清理 " + n + " 处失效引用，重新体检中"
+                                    : "没有可清理的口令");
+                            if (n > 0) startCheck();
+                        });
+                    });
                 }, null);
     }
 
@@ -375,13 +386,30 @@ public class HealthActivity extends SimActivity {
                 "只删结构坏了、或 HA 里已经找不到实体的条目；同一条设备上的其它映射不动。\n"
                         + "保存前会自动留一份上一版配置。",
                 "清理", null, () -> {
-                    int n = HaMapCleanup.cleanDead(cfg.devices, haIds, false);
-                    if (n > 0) {
-                        ConfigRepository.save(this, cfg);
-                        ConfigChannel.notifyConfigChanged(this);
-                    }
-                    Toasts.show(this, n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的映射");
-                    if (n > 0) startCheck();
+                    // v574：同上一处——结构清理本身很轻，但 save 是一次跨进程整份写配置，
+                    // 放 UI 线程等于点一下卡一帧以上。改完再回主线程提示。
+                    final com.mijia.devicesim.core.SimConfig snapCfg = cfg;
+                    final java.util.Set<String> ids = haIds;
+                    Bg.io("health-clean-ha", () -> {
+                        final int n = HaMapCleanup.cleanDead(snapCfg.devices, ids, false);
+                        boolean ok = false;
+                        if (n > 0) {
+                            ok = ConfigRepository.save(this, snapCfg);
+                            if (ok) ConfigChannel.notifyConfigChanged(this);
+                        }
+                        final boolean saved = ok;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (n > 0) {
+                                Toasts.show(this, saved
+                                        ? "已清理 " + n + " 处失效映射，重新体检中"
+                                        : "已清理 " + n + " 处，但保存失败（Provider 不可达）");
+                                startCheck();
+                            } else {
+                                Toasts.show(this, "没有可清理的映射");
+                            }
+                        });
+                    });
                 }, null);
     }
 

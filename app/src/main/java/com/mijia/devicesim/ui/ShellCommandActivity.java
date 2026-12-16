@@ -16,6 +16,7 @@ import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
@@ -545,7 +546,7 @@ public class ShellCommandActivity extends CommandPage {
         }
         b.tvAck.setText("发送中…");
         final String json = cmd.toString();
-        new Thread(() -> {
+        Bg.io("cmd-wait", () -> {
             String reply = ConfigChannel.controlResult(ShellCommandActivity.this, json);
             long seq = 0L;
             if (reply != null) {
@@ -558,7 +559,7 @@ public class ShellCommandActivity extends CommandPage {
                     ? ConfigChannel.controlWait(ShellCommandActivity.this, seq, 8000L) : null;
             final String out = "收单：" + String.valueOf(reply) + "\n回执：" + String.valueOf(wait);
             runOnUiThread(() -> b.tvAck.setText(out));
-        }, "cmd-wait").start();
+        });
     }
 
     /** describe：把这台设备 spec 派生的属性/动作清单打进下方文本框，方便核对 key。*/
@@ -569,11 +570,11 @@ public class ShellCommandActivity extends CommandPage {
             return;
         }
         b.tvAck.setText("读取功能清单…");
-        new Thread(() -> {
+        Bg.io("cmd-describe", () -> {
             final String out = ConfigChannel.describe(this, did);
             runOnUiThread(() -> b.tvAck.setText(
                     "describe：\n" + (out == null ? "读不到（Provider 不可达或型号无 spec）" : out)));
-        }, "cmd-describe").start();
+        });
     }
 
     /* ---------- 小工具 ---------- */

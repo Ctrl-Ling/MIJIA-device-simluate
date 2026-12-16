@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-01 12:59:00 +08:00
+ * Last Modified At: 2026-12-15 20:09:31 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -56,6 +56,16 @@ public final class DeviceStateStore {
     private static volatile ScheduledFuture<?> sReloadFuture;
     /** 本进程写过 sState 的次数：重载期间有新写入就放弃这次替换，避免盖掉新值（v417 语义）。*/
     private static final AtomicLong sWriteSeq = new AtomicLong();
+
+    /**
+     * v581：状态机版本号，给「读侧做无变化快进」用（首页卡片属性表、详情页刷新）。
+     *
+     * <p>它就是 {@link #sWriteSeq}：本地写、HA 回写、整台重置都会 +1。读侧记下上次扫过
+     * 的版本，版本没变就不用再逐条比对一遍属性。
+     */
+    public static long version() {
+        return sWriteSeq.get();
+    }
     private static final long RELOAD_DEBOUNCE_MS = 250L;
     private static volatile Handler sMainHandler;
     private static volatile boolean sObserving;
@@ -296,8 +306,9 @@ public final class DeviceStateStore {
         // v393：强制默认值必须放在 live 之前。
         // v392 把它放在 live 之后，一旦插件页把「未连接」写回状态机（或历史状态里残留 1），
         // live 就会盖掉强制值，页面依旧显示未连接——这正是 11:17 诊断里看到的现象。
-        // 1) 连接状态（connect-state，蓝牙音箱/门锁/麦克风普遍带）：虚拟设备没有真实链路，
-        //    没有 HA 映射时一律强制回「已连接」（oh3s 是枚举 2）；配了 HA 映射就走 HA 真实状态。
+        // 1) 连接状态（connect-state，蓝牙音箱/门锁/麦克风普遍带；v538 起 wifi-state 也并入）：
+        //    虚拟设备没有真实链路，没有 HA 映射时一律强制回「已连接」（oh3s 是枚举 2、wifi 是 3）；
+        //    配了 HA 映射就走 HA 真实状态。
         if (def != null && def.isConnectState() && !mapped) {
             Object connected = def.connectedValue();
             if (connected != null) {
@@ -307,6 +318,16 @@ public final class DeviceStateStore {
         }
         // 2) 电量：没有 HA 映射才强制 100（避免「电量不足」拦住添加用户流程）。
         if (def != null && def.isBatteryLevel() && !mapped) return 100;
+        // 2.5) v560：本地音乐同步状态（sync-state）。spec 默认值是枚举第一项 Synchronizing，
+        //      虚拟设备没有任何同步任务，照发会让 oh3s 面板永远挂着「音乐下载中 0/0」横幅。
+        //      没配 HA 映射时强制回 Idle（带 HA 的设备走真实同步状态）。
+        if (def != null && def.isSyncState() && !mapped) {
+            Object idle = def.idleSyncValue();
+            if (idle != null) {
+                logForced(ctx, dev, key, idle, "sync-state->idle");
+                return idle;
+            }
+        }
         Map<String, Object> per = sState.get(dev.did);
         if (per != null) {
             Object live = per.get(key);
@@ -443,9 +464,10 @@ public final class DeviceStateStore {
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
         MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
         try {
-            String[] parts = key.split(":");
-            if (spec != null && parts.length == 2) {
-                MiotSpec.Prop def = spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+            // v581：键解析按串缓存，不再每条回写 split + 两次 parseInt
+            int[] sp = Consts.parseKey(key);
+            if (spec != null && sp != null) {
+                MiotSpec.Prop def = spec.findProp(sp[0], sp[1]);
                 if (def != null) applied = spec.coerce(def, value);
             }
         } catch (Throwable t) {

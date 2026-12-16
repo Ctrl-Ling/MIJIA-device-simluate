@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Toasts;
 
@@ -1987,7 +1988,7 @@ public class DeviceEditActivity extends SimActivity {
         final HaRuleProbe.Plan plan = HaRuleProbe.ofProposal(p);
         btn.setEnabled(false);
         btn.setText("校验中…");
-        new Thread(() -> {
+        Bg.io(() -> {
             String out;
             try {
                 out = HaBridge.probeRule(url, token, plan);
@@ -2006,7 +2007,7 @@ public class DeviceEditActivity extends SimActivity {
                     Ui.info(this, "校验结果（这一条）", res);
                 }
             });
-        }).start();
+        });
     }
 
     /**
@@ -2581,7 +2582,7 @@ public class DeviceEditActivity extends SimActivity {
             // v565：解析整份目录（catalog.bin + 图标 + 16 个详情分片）是几 MB 的活，
             // 以前在主线程干，第一次点「转发到真机」会明显顿一下；现在后台装好再弹。
             Toasts.show(this, "正在准备型号图标…");
-            new Thread(() -> {
+            Bg.io("catalog-for-picker", () -> {
                 DeviceCatalog loaded = null;
                 try {
                     loaded = DeviceCatalog.load(this);
@@ -2593,7 +2594,7 @@ public class DeviceEditActivity extends SimActivity {
                     if (isFinishing() || isDestroyed()) return;
                     showRealDeviceList(rows, homeNames, pickedHome, ok);
                 });
-            }, "catalog-for-picker").start();
+            });
             return;
         }
         showRealDeviceList(rows, homeNames, pickedHome, catalog);
@@ -3338,7 +3339,23 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
-        if (UiBackend.save(this, cfg)) {
+        // v580：这台设备参与 HA 桥接时，保存顺手带一个「立即同步」请求号。
+        // 配置本来就要写这一次盘，请求号捎在同一份 JSON 里，米家进程的看门狗 300ms 内
+        // 就会拉一次 HA —— 用户改完映射回到首页立刻能用，不用等下一轮 1.5s 轮询
+        // （以前常被当成「映射没生效」，回头再点一遍保存）。
+        try {
+            if (cfg != null && cfg.haEnabled && HaBridge.isDeviceSwitchOn(dev)) {
+                cfg.haSyncReq = System.currentTimeMillis();
+            }
+        } catch (Throwable ignored) {
+        }
+        // v581：写盘挪到后台（主线程只换内存态），设备多、haMap 长时点保存不再顿一下
+        UiBackend.saveAsync(this, cfg, ok -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!ok) {
+                Toasts.show(this, R.string.msg_save_failed);
+                return;
+            }
             // v562：编辑页选/改过的型号也算「最近用过」，否则从首页新建的同型号设备不进最近列表
             if (dev.model != null && !dev.model.trim().isEmpty()) {
                 com.mijia.devicesim.core.ModelFavStore.touchRecent(this, dev.model.trim());
@@ -3356,8 +3373,6 @@ public class DeviceEditActivity extends SimActivity {
             undo.putExtra(EXTRA_UNDO_JSON, deviceSnapshotBeforeEdit);
             setResult(RESULT_OK, undo);
             finish();
-        } else {
-            Toasts.show(this, R.string.msg_save_failed);
-        }
+        });
     }
 }

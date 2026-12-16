@@ -132,8 +132,31 @@ public final class VoiceRuleStore {
         }
     }
 
+    /**
+     * v572：一份「读一次」的快照 —— 解析好的配置 + 原始 JSON。
+     *
+     * <p>状态卡既要口令条数（用解析后的 Config），又要 generatedAt / aliases（只有原文里有），
+     * 以前这两件事分别调 {@code read()} 和 {@code rawSnapshot()}，等于一次重画读两遍整张表。
+     * 现在读一遍就都拿到。</p>
+     */
+    public static final class Snapshot {
+        public final Config config;
+        /** 生效那份表的原文；三路都读不到时为 null。*/
+        public final String raw;
+
+        Snapshot(Config config, String raw) {
+            this.config = config;
+            this.raw = raw;
+        }
+    }
+
     /** 和 ConfigChannel.readConfigWithSource 同构，但走 voice 专用路径。*/
     public static Config read(Context ctx) {
+        return readSnapshot(ctx).config;
+    }
+
+    /** 读一次，同时给出解析结果与原文（v572）。*/
+    public static Snapshot readSnapshot(Context ctx) {
         String root = ConfigChannel.rootFile(FILE_VOICE);
         String source = Consts.SOURCE_ROOT;
         String json = root;
@@ -154,9 +177,9 @@ public final class VoiceRuleStore {
             source = Consts.SOURCE_MIRROR;
         }
         if (json == null) {
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
+            return new Snapshot(new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
                     Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>(),
-                    new LinkedHashMap<String, String>());
+                    new LinkedHashMap<String, String>()), null);
         }
         try {
             JSONObject o = new JSONObject(json);
@@ -185,11 +208,13 @@ public final class VoiceRuleStore {
             Map<String, String> defaults = readDefaults(o);
             Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size()
                     + " aliases=" + aliases.size() + " defaults=" + defaults.size());
-            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases, defaults);
+            return new Snapshot(new Config(enabled, minLen, maxLen, dedupMs, rules, source,
+                    aliases, defaults), json);
         } catch (Throwable t) {
             Log.w("语音口令表解析失败: " + t);
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
-                    new LinkedHashMap<String, List<String>>(), new LinkedHashMap<String, String>());
+            return new Snapshot(new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
+                    new LinkedHashMap<String, List<String>>(),
+                    new LinkedHashMap<String, String>()), json);
         }
     }
 
@@ -555,6 +580,17 @@ public final class VoiceRuleStore {
         return currentRaw(ctx);
     }
 
+    /**
+     * v573：口令表原文的唯一入口 —— 「root 文件 → Provider → 镜像」这套三跳读法
+     * 以前在三处各写了一遍（{@link #readSnapshot}、语音页、体检的诊断包），
+     * 谁改一处就漏一处。现在都走这里。
+     *
+     * @return 生效那份的原文；三路都空时返回 null
+     */
+    public static String rawOrDefault(Context ctx) {
+        return currentRaw(ctx);
+    }
+
     /** v549：把快照原样写回（含口令、别名、默认指令），并通知小爱侧重读。*/
     public static boolean restoreRaw(Context ctx, String json) {
         if (json == null || json.isEmpty()) return false;
@@ -563,10 +599,25 @@ public final class VoiceRuleStore {
         return ok;
     }
 
+    /**
+     * 写表代数：每次落盘成功自增。
+     *
+     * <p>v572：界面侧的口令表缓存靠它判断「手里这份是不是已经被自己写旧了」，
+     * 省掉每个写点手动失效缓存（漏一个就会显示旧表）。</p>
+     */
+    private static final java.util.concurrent.atomic.AtomicLong sWriteGen =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /** 当前写表代数；变了就说明表被写过。*/
+    public static long writeGen() {
+        return sWriteGen.get();
+    }
+
     /** 真正落盘：Provider + root 文件 + 本进程镜像三处同步，和 write() 原来那套一致。*/
     private static boolean writeRaw(Context ctx, String json) {
         boolean ok = ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
         if (!ok || json == null) return ok;
+        sWriteGen.incrementAndGet();
         try {
             ConfigChannel.writeRootFile(FILE_VOICE, json);
         } catch (Throwable t) {

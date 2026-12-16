@@ -142,6 +142,8 @@ public final class DeviceActions {
         java.util.Collections.sort(order, java.util.Collections.reverseOrder());
         for (int i : order) cfg.devices.remove((int) i);
         DeviceOrder.resequence(cfg.devices);
+        // 这里保持同步保存：写不进去要立刻按原位插回（撤销语义依赖同步结果）。
+        // 一次删除只有这一次写，不随台数变化，所以不值得为它改成回调。
         if (!UiBackend.save(act, cfg)) {
             // 写不进去就按原位插回，状态机和语音都还没动，用户看不到任何副作用
             for (int k = 0; k < gone.size(); k++) {
@@ -153,12 +155,16 @@ public final class DeviceActions {
         }
         List<DeleteReceipt> out = new ArrayList<DeleteReceipt>();
         boolean voiceRemoved = false;
+        // v582：状态清理一次写完。原来每台 resetDevice 都跨进程把整份 state.json 读出来改一份再写回，
+        // 批量删 20 台就是 20 次全量读改写（全在主线程），删完界面要愣一下。
+        List<String> cleaned = new ArrayList<String>();
         for (int k = 0; k < gone.size(); k++) {
             SimDevice d = gone.get(k);
-            StateBridge.resetDevice(act, d.did);
+            if (d.did != null && !d.did.trim().isEmpty()) cleaned.add(d.did);
             if (VoiceRuleStore.removeForDevice(act, d.did, d.name)) voiceRemoved = true;
             out.add(new DeleteReceipt(d, at.get(k), voice, voiceRemoved));
         }
+        StateBridge.resetDevices(act, cleaned);
         ConfigChannel.notifyConfigChanged(act);
         return out;
     }

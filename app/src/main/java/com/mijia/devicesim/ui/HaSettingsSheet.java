@@ -15,6 +15,7 @@ import android.widget.TextView;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.content.ContextCompat;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -124,7 +125,7 @@ public final class HaSettingsSheet {
             final String t = token.getText().toString().trim();
             testResult.setText("正在测试…");
             testResult.setTextColor(Ui.DIM_COLOR);
-            new Thread(() -> {
+            Bg.io("ha-state-sync", () -> {
                 final HaBridge.TestResult r = HaBridge.testConnection(u, t);
                 act.runOnUiThread(() -> {
                     btnTest.setEnabled(true);
@@ -132,7 +133,7 @@ public final class HaSettingsSheet {
                     testResult.setTextColor(r.ok ? Ui.OK_COLOR : Ui.ERR_COLOR);
                     refreshHealth(healthLine);
                 });
-            }, "ha-state-sync").start();
+            });
         });
 
         // 手动同步所有 HA 映射设备：真正的拉取在米家进程做（回写要落那份内存状态机），
@@ -189,9 +190,27 @@ public final class HaSettingsSheet {
         dlg.show();
     }
 
-    /** 读流水里的健康条目并刷到那一行；读不到就是「未知」，不报错。*/
-    private void refreshHealth(TextView out) {
-        HaHealth.Status st = HaHealth.read(System.currentTimeMillis(), ConfigChannel.readCallLog(act));
+    /**
+     * 读流水里的健康条目并刷到那一行；读不到就是「未知」，不报错。
+     *
+     * <p>v571：原来直接在主线程 {@code readCallLog} 再解析 —— 打开设置弹窗、点完「测试连接」、
+     * 手动同步成功后各来一次，日志一多就是三处卡顿。改走 {@link CallLogCache}。</p>
+     */
+    private void refreshHealth(final TextView out) {
+        String hit = CallLogCache.peek();
+        if (hit != null) {
+            applyHealth(out, hit);
+            return;
+        }
+        out.setText("同步健康度：" + act.getString(R.string.msg_loading));
+        CallLogCache.load(act, raw -> {
+            if (act.isFinishing()) return;
+            applyHealth(out, raw);
+        });
+    }
+
+    private void applyHealth(TextView out, String rawLog) {
+        HaHealth.Status st = HaHealth.read(System.currentTimeMillis(), rawLog);
         out.setText(HaHealth.describe(st));
         out.setTextColor(st.known && !st.ok ? Ui.ERR_COLOR : Ui.DIM_COLOR);
     }
@@ -213,6 +232,7 @@ public final class HaSettingsSheet {
                 out.setText(act.getString(R.string.ha_sync_done, hit));
                 out.setTextColor(Ui.OK_COLOR);
                 refresh.run();
+                CallLogCache.invalidate();   // 刚跑完一轮同步，别让 2 秒缓存把旧健康度端回来
                 refreshHealth(health);
             } else {
                 out.setText(R.string.ha_sync_delivered);
@@ -228,26 +248,36 @@ public final class HaSettingsSheet {
      * 失败写原因）。读不到不报错 —— 米家没在跑时请求会躺在 config 里等它下次起来消费。
      * 菜单入口（超时静默）和对话框入口（超时给提示）共用它，行为差异由回调决定。
      */
-    public static void awaitHaSync(Activity act, long issuedAt, Consumer<String> cb) {
+    public static void awaitHaSync(final Activity act, final long issuedAt, final Consumer<String> cb) {
         if (act == null || cb == null) return;
         final int[] tries = {0};
         final Handler h = new Handler(Looper.getMainLooper());
-        h.postDelayed(new Runnable() {
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = new Runnable() {
             @Override
             public void run() {
+                if (act.isFinishing()) return;
                 tries[0]++;
-                String hit = findRefreshEntry(act, issuedAt);
-                if (hit != null) {
-                    cb.accept(hit);
-                    return;
-                }
-                if (tries[0] >= 8) {
-                    cb.accept(null);
-                    return;
-                }
-                h.postDelayed(this, 800L);
+                // v571：这一拍原来是主线程跨进程读整份流水，8 拍就是 8 次卡顿。
+                // 现在每拍丢到后台读，结果回主线程再决定要不要继续。
+                Bg.io("ha-sync-poll", () -> {
+                    final String hit = findRefreshEntry(act, issuedAt);
+                    act.runOnUiThread(() -> {
+                        if (act.isFinishing()) return;
+                        if (hit != null) {
+                            cb.accept(hit);
+                            return;
+                        }
+                        if (tries[0] >= 8) {
+                            cb.accept(null);
+                            return;
+                        }
+                        h.postDelayed(tick[0], 800L);
+                    });
+                });
             }
-        }, 800L);
+        };
+        h.postDelayed(tick[0], 800L);
     }
 
     /** 在调用流水里找一条不早于 issuedAt-2s 的 REFRESH/ui-manual，返回可读结果。*/

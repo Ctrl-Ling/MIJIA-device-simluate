@@ -8,6 +8,7 @@ package com.mijia.devicesim.ui;
 import android.content.Context;
 import android.net.Uri;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -60,6 +61,10 @@ final class UiBackend {
     }
 
     /** 保存 = 写 Provider + 触发米家进程重载；返回 false 说明 Provider 不通。*/
+    static void saveAsync(Context ctx, SimConfig cfg, ConfigRepository.SaveCb cb) {
+        ConfigRepository.saveAsync(ctx, cfg, cb);
+    }
+
     static boolean save(Context ctx, SimConfig cfg) {
         return ConfigRepository.save(ctx, cfg);
     }
@@ -165,7 +170,7 @@ final class UiBackend {
         StringBuilder sb = new StringBuilder(head);
         sb.append("\n米家进程 Hook：");
         if (!"?".equals(mine) && !mine.equals(reported)) {
-            sb.append("报告版本 ").append(reported).append("（旧进程，重启米家后更新为 ")
+            sb.append("报告版本 ").append(reported).append("（旧进程，到「更多」点「重启作用域」后会更新为 ")
                     .append(mine).append("）。此版本差不影响小爱语音。");
         } else {
             sb.append("已是当前版本 ").append(reported);
@@ -206,7 +211,7 @@ final class UiBackend {
         String reported = r == null ? null : r.optString("moduleVersion", "?");
         if (reported != null && !"?".equals(mine) && !mine.equals(reported)) {
             sb.append("（与米家进程 Hook 版本 ").append(reported)
-                    .append(" 不一致，请重启米家）");
+                    .append(" 不一致，请到「更多」点「重启作用域」）");
         }
         return sb.toString();
     }
@@ -278,6 +283,22 @@ final class UiBackend {
         return sb.toString();
     }
 
+    /**
+     * 小爱是否装了：装了却「未生效」才是提醒勾作用域，没装就该直接说没装
+     * —— 以前两种情况共用一句「勾小爱作用域」，没装小爱的机器上等于指错方向。
+     */
+    static boolean voiceInstalled(Context ctx) {
+        if (ctx == null) return false;
+        for (String pkg : Consts.VOICE_PACKAGES) {
+            try {
+                ctx.getPackageManager().getPackageInfo(pkg, 0);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     /** 目标 App 是否装了：没装的话提示用户先去装米家。*/
     static boolean targetInstalled(Context ctx) {
         try {
@@ -304,12 +325,12 @@ final class UiBackend {
             return;
         }
         final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        new Thread(() -> {
+        Bg.io("export-writer", () -> {
             final boolean ok = writeText(app, uri, text);
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 if (then != null) then.accept(ok);
             });
-        }, "export-writer").start();
+        });
     }
 
     static boolean writeText(Context ctx, Uri uri, String text) {
@@ -363,7 +384,7 @@ final class UiBackend {
                                final java.util.function.Consumer<String> ok,
                                final Runnable tooLarge) {
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        new Thread(() -> {
+        Bg.io("import-reader", () -> {
             final boolean[] big = new boolean[1];
             final String text = readTextCapped(ctx, uri, maxBytes, big);
             h.post(() -> {
@@ -373,7 +394,7 @@ final class UiBackend {
                 }
                 if (ok != null) ok.accept(text);
             });
-        }, "import-reader").start();
+        });
     }
 
     /** 超限时统一说这句话，免得几个页面几种说法。*/

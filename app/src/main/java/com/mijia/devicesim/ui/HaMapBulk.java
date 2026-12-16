@@ -43,18 +43,30 @@ final class HaMapBulk {
         }
     }
 
+    /** v582：落盘结果异步回调（主线程）。*/
+    interface ApplyCb {
+        void done(Receipt receipt);
+    }
+
     /**
      * 把同一份 haMap 写到若干台设备并落盘。
      *
+     * <p>v582：落盘改成后台（{@code saveAsync}）。覆盖十几台设备时整份配置要序列化一遍再跨进程
+     * 写，同步做会把「复制」按钮按下去的那一下卡住；这里内存里的 haMap 先改好，结果回主线程给。
+     *
      * @param mapJson 已确认非空的 haMap 原文（调用方负责先判空）
      */
-    static Receipt apply(Activity act, List<SimDevice> targets, String mapJson) {
+    static void applyAsync(Activity act, List<SimDevice> targets, String mapJson, ApplyCb cb) {
         Map<String, String> before = new LinkedHashMap<>();
         if (act == null || targets == null || targets.isEmpty()) {
-            return new Receipt(false, 0, before);
+            cb.done(new Receipt(false, 0, before));
+            return;
         }
         String json = mapJson == null ? "" : mapJson.trim();
-        if (json.isEmpty()) return new Receipt(false, 0, before);
+        if (json.isEmpty()) {
+            cb.done(new Receipt(false, 0, before));
+            return;
+        }
 
         for (SimDevice t : targets) {
             if (t == null || t.did == null) continue;
@@ -62,15 +74,21 @@ final class HaMapBulk {
             HaBridge.setHaMap(t, json);
         }
         SimConfig cfg = UiBackend.config();
-        boolean saved = cfg != null && UiBackend.save(act, cfg);
-        if (!saved) {
-            // 落盘失败就把内存里的覆盖还原，避免界面显示已覆盖、实际没落库
-            UiBackend.revert(act);
-            before.clear();
-            return new Receipt(false, 0, before);
+        if (cfg == null) {
+            cb.done(new Receipt(false, 0, before));
+            return;
         }
-        ConfigChannel.notifyConfigChanged(act);
-        return new Receipt(true, before.size(), before);
+        final Map<String, String> snapshot = before;
+        UiBackend.saveAsync(act, cfg, ok -> {
+            if (!ok) {
+                // 落盘失败就把内存里的覆盖还原，避免界面显示已覆盖、实际没落库
+                UiBackend.revert(act);
+                cb.done(new Receipt(false, 0, new LinkedHashMap<String, String>()));
+                return;
+            }
+            ConfigChannel.notifyConfigChanged(act);
+            cb.done(new Receipt(true, snapshot.size(), snapshot));
+        });
     }
 
     /** 用上一次的覆盖结果回滚（只做一次，调用方用完清空自己的快照）。*/
@@ -85,6 +103,7 @@ final class HaMapBulk {
             HaBridge.setHaMap(d, e.getValue());
             n++;
         }
+        // 撤销同样是「结果立刻决定提示与回滚」，且只写一次，保持同步即可
         boolean saved = UiBackend.save(act, cfg);
         if (!saved) UiBackend.revert(act);
         return saved && n > 0;

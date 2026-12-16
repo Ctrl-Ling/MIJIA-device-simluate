@@ -21,8 +21,9 @@
          XposedEntry 遍历 Consts.VOICE_PACKAGES 兜底匹配，用户手动勾了照样生效，
          不放进推荐列表是为了免得 LSPosed 里出现一堆「未安装」项干扰。 -->
     <string-array name="xposed_scope">
+        <!-- v572：原来这里还列了 com.mijia.devicesim 自己。LSPosed 不允许把模块作用域
+             勾到自己身上（勾了也不生效），留在推荐列表里只会让人白勾一项。 -->
         <item>com.xiaomi.smarthome</item>
-        <item>com.mijia.devicesim</item>
         <item>com.miui.voiceassist</item>
         <item>com.duokan.phone.remotecontroller</item>
     </string-array>
@@ -61,6 +62,7 @@
     <string name="label_mac">MAC 地址</string>
 
     <string name="hint_no_device">还没有设备。点「新增设备」挑个型号开始。</string>
+    <string name="msg_loading">读取中…</string>
     <string name="msg_module_inactive">LSPosed 里启用本模块并勾选米家，再重启米家。</string>
 
     <string name="dlg_unsaved_title">还没保存</string>
@@ -493,4 +495,11 @@
     <!-- v570：HA 映射批量复制的共用文案（编辑页与 HA 总览页原来各写一套） -->
     <string name="dlg_copy_hama_title">复制 HA 映射到同型号设备</string>
     <string name="action_copy">复制</string>
+    <string name="hint_call_log_filter">按设备 / 属性 / 操作过滤</string>
+    <string name="debug_calls_shown">显示 %1$d / 共 %2$d 条</string>
+    <string name="debug_calls_truncated">显示 %1$d / 共 %2$d 条（只画最近 %3$d 条，用过滤缩小范围）</string>
+    <string name="debug_calls_none">没有匹配的记录</string>
+    <string name="msg_loading_table">正在读口令表…</string>
+    <!-- v575：属性行的手输框。读屏念不出「这是什么」，只能听到「编辑框」-->
+    <string name="desc_prop_input">属性值输入</string>
 </resources>

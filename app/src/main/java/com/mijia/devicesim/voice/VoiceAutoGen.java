@@ -436,10 +436,8 @@ public final class VoiceAutoGen {
      * 「root 文件 → Provider → 镜像」三跳写了一遍，生成一次要读三遍同一份配置。
      */
     private static String readCurrentVoiceJson(Context ctx) {
-        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
-        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
-        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
-        return json;
+        // v573：三跳读取收口到 VoiceRuleStore.rawOrDefault，本类不再自己写一遍
+        return VoiceRuleStore.rawOrDefault(ctx);
     }
 
     private static JSONObject readOldAliases(Context ctx) {
@@ -492,9 +490,7 @@ public final class VoiceAutoGen {
     /** 读取旧 voice.json 里带 localForward 的口令，供重新生成时原样保留。 */
     private static List<Rule> readOldLocalRules(Context ctx) {
         List<Rule> out = new ArrayList<>();
-        String json = ConfigChannel.rootFile(VoiceRuleStore.FILE_VOICE);
-        if (json == null) json = ConfigChannel.providerGet(ctx, VoiceRuleStore.CALL_GET_VOICE, null);
-        if (json == null) json = ConfigChannel.mirrorRead(ctx, VoiceRuleStore.MIRROR_VOICE);
+        String json = VoiceRuleStore.rawOrDefault(ctx);
         if (json == null) return out;
         try {
             JSONArray arr = new JSONObject(json).optJSONArray("rules");

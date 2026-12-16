@@ -143,19 +143,20 @@ final class HaCopySection {
             return;
         }
         undo.clear();
-        HaMapBulk.Receipt receipt = HaMapBulk.apply(act, targets, json);
-        if (!receipt.saved) {
+        HaMapBulk.applyAsync(act, targets, json, receipt -> {
+            if (!receipt.saved) {
+                if (onChanged != null) onChanged.run();
+                Toasts.show(act, Ui.saveFail(act, com.mijia.devicesim.R.string.what_copy));
+                return;
+            }
+            undo.putAll(receipt.before);
             if (onChanged != null) onChanged.run();
-            Toasts.show(act, Ui.saveFail(act, com.mijia.devicesim.R.string.what_copy));
-            return;
-        }
-        undo.putAll(receipt.before);
-        if (onChanged != null) onChanged.run();
-        if (copyNote != null) {
-            copyNote.setText(HaMapCopy.appliedNote(receipt.count));
-            copyNote.setVisibility(View.VISIBLE);
-        }
-        Toasts.show(act, "已复制到 " + receipt.count + " 台，可撤销一次");
+            if (copyNote != null) {
+                copyNote.setText(HaMapCopy.appliedNote(receipt.count));
+                copyNote.setVisibility(View.VISIBLE);
+            }
+            Toasts.show(act, "已复制到 " + receipt.count + " 台，可撤销一次");
+        });
     }
 
     /** 撤销上一次批量覆盖（只保留一次，快照用完即清）。*/

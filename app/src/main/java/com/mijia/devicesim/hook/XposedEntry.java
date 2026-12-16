@@ -32,8 +32,10 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *   <li>{@link CloudSyncGuard}：云端下发列表时别把假设备冲掉。</li>
  * </ol>
  *
- * <p>另外本模块自己也在工作区作用域里（{@code xposed_scope} 第二项），所以界面进程会走到
+ * <p>另外本模块也会被注入到自己身上（用户手动在工作区里勾上本模块时），所以界面进程会走到
  * {@link #hookSelf()} —— 用「自挂探针」证明框架确实在给本模块下钩子，界面上的「已生效」不是猜的。
+ * v572：{@code xposed_scope} 推荐列表里已去掉本模块自己 —— LSPosed 不会给模块自勾，
+ * 列在推荐项里只会让用户白勾。
  */
 public class XposedEntry implements IXposedHookLoadPackage {
 

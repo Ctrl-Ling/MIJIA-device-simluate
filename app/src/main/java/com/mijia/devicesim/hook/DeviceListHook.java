@@ -800,9 +800,10 @@ public final class DeviceListHook {
                 }
 
                 // 只有 getRoomList 触发时才带房间清单；getId/dids 触发传 null（HomeScope 保留旧房间）
+                // v577：原来先把房间列表序列化成 JSON 字符串再 new JSONArray 解回来，
+                // 每次家庭登记白跑一次「序列化 + 解析」；现在直接构造数组，两种输出共用同一个清洗函数。
                 Object rooms = isRoom ? param.getResult() : null;
-                String roomsStr = rooms instanceof List ? roomsJson((List<?>) rooms) : null;
-                JSONArray arr = roomsStr == null ? null : new JSONArray(roomsStr);
+                JSONArray arr = rooms instanceof List ? roomsArray((List<?>) rooms) : null;
                 HomeScope.captureHome(context(), id, name, arr);
                 sHomeBrief.put(home, new String[]{id, name == null ? "" : name});
             } catch (Throwable t) {
@@ -855,9 +856,15 @@ public final class DeviceListHook {
         }
     }
 
-    private static String roomsJson(List<?> rooms) {
+    /**
+     * 米家房间对象 → {id,name} 数组（同名房间只留第一个）。
+     *
+     * <p>v577：抽出来给两个用途共用 —— 推给模块界面要字符串（{@link #roomsJson}），
+     * 登记家庭归属要 JSONArray 本身。原来后一条路是「先序列化再解析」，纯白跑。
+     */
+    private static JSONArray roomsArray(List<?> rooms) {
+        JSONArray arr = new JSONArray();
         try {
-            JSONArray arr = new JSONArray();
             Set<String> seen = new HashSet<>();
             for (Object r : rooms) {
                 if (r == null) continue;
@@ -871,10 +878,13 @@ public final class DeviceListHook {
                 o.put("name", name);
                 arr.put(o);
             }
-            return arr.toString();
-        } catch (Throwable t) {
-            return null;
+        } catch (Throwable ignored) {
         }
+        return arr;
+    }
+
+    private static String roomsJson(List<?> rooms) {
+        return roomsArray(rooms).toString();
     }
 
     /**
@@ -1238,10 +1248,30 @@ public final class DeviceListHook {
         Set<String> out = new HashSet<>();
         if (list == null) return out;
         for (Object o : list) {
-            String did = strField(o, "did");
+            String did = didOfBean(o);
             if (did != null) out.add(did);
         }
         return out;
+    }
+
+    /**
+     * 读一个米家设备 bean 的 did，并按对象身份缓存结论。
+     *
+     * <p>v579：首页列表/房间 tab 每次重建都要对返回列表里每台设备读一次 did
+     * （{@code didsIn}、频次/房间注入的 present 集合）。这些 bean 是米家自己缓存的对象，
+     * did 一辈子不变，但每次都要一次反射 + JNI。按身份缓存之后，滑动时同一批卡片
+     * 只在新 bean 第一次出现时读一次；用弱引用表，bean 被米家回收后条目自动消失。
+     */
+    private static final java.util.Map<Object, String> sDidOfBean =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, String>());
+
+    static String didOfBean(Object bean) {
+        if (bean == null) return null;
+        String cached = sDidOfBean.get(bean);
+        if (cached != null) return cached;
+        String did = strField(bean, "did");
+        if (did != null && !did.isEmpty()) sDidOfBean.put(bean, did);
+        return did;
     }
 
     /* ---------- 真实设备清单推送（米家写、模块界面读，供「真设备转发映射」选择） ---------- */
@@ -1268,11 +1298,21 @@ public final class DeviceListHook {
      * homeId 从设备 bean 的常见字段读，读不到时用 roomId 经 HomeScope 反查；
      * 都拿不到就留空（老配置/老清单兼容，界面会把它们归到「未分组」）。
      */
+    /** v576：真设备清单采集的最小间隔。*/
+    private static final long CAPTURE_GAP_MS = 800L;
+    private static volatile long sLastCaptureAt;
+
     static void captureRealDevices(Collection<?> devices) {
         if (devices == null || devices.isEmpty()) return;
         // v353：绑定真实设备关闭时整条采集链空转（getDeviceByDid 每次调用都会进来，
         // 这是米家卡顿的最大热点）。开关关闭 = 不做任何反射/JSON/写盘。
         if (!bindingEnabled()) return;
+        // v576：开关打开时这条链仍会被首页下拉刷新、房间切换、插件页取设备连着触发，
+        // 每次都是「逐台反射读 did/model/name/homeId + 比对旧清单」。真设备清单不会
+        // 在半秒内变两次，按 800ms 节流；被跳过的那些 getter 本来也不改结果。
+        long capNow = System.currentTimeMillis();
+        if (capNow - sLastCaptureAt < CAPTURE_GAP_MS) return;
+        sLastCaptureAt = capNow;
         try {
             boolean changed = false;
             for (Object o : devices) {

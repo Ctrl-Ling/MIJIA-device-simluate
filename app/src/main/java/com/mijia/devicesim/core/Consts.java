@@ -111,6 +111,8 @@ public final class Consts {
     public static final String CALL_GET_REPORT = "getReport";
     public static final String CALL_PUT_CALLLOG = "putCallLog";
     public static final String CALL_GET_CALLLOG = "getCallLog";
+    /** v573：调用流水按「增量追加」写回，Provider 侧合并去重，调用方不再整份读+整份写。*/
+    public static final String CALL_APPEND_CALLLOG = "appendCallLog";
     public static final String CALL_PUT_ROOMS = "putRooms";
     public static final String CALL_GET_ROOMS = "getRooms";
     public static final String CALL_PUT_HOMES = "putHomes";
@@ -227,7 +229,8 @@ public final class Consts {
         return t.isEmpty() ? DEFAULT_ROOM : t;
     }
 
-    public static boolean isSimulatedDid(String did) {        if (did == null || did.length() != SIM_DID_LENGTH) return false;
+    public static boolean isSimulatedDid(String did) {
+        if (did == null || did.length() != SIM_DID_LENGTH) return false;
         if (did.charAt(0) != '9') return false;
         for (int i = 0; i < did.length(); i++) {
             char c = did.charAt(i);
@@ -236,9 +239,65 @@ public final class Consts {
         return true;
     }
 
+    /**
+     * v577：属性键缓存。
+     *
+     * <p>{@code propKey} 在面板读属性的热路径上被调用（每条属性每帧一次），旧实现每次
+     * 拼一个新字符串 —— 这些键只是 map 的查询键，内容在 siid/piid 范围内完全可复用。
+     * 按 siid/piid 惰性缓存，面板一屏几十条属性、几十帧下来省掉上千次分配。
+     * 越界的 siid/piid 直接走原路径拼接，不建大表。
+     */
+    private static final int KEY_CACHE_DIM = 64;
+    private static final String[][] KEY_CACHE = new String[KEY_CACHE_DIM][];
+
     public static String propKey(int siid, int piid) {
-        return siid + KEY_SEPARATOR + piid;
+        if (siid < 0 || siid >= KEY_CACHE_DIM || piid < 0 || piid >= KEY_CACHE_DIM) {
+            return siid + KEY_SEPARATOR + piid;
+        }
+        String[] row = KEY_CACHE[siid];
+        if (row == null) {
+            row = new String[KEY_CACHE_DIM];
+            KEY_CACHE[siid] = row;
+        }
+        String key = row[piid];
+        if (key == null) {
+            key = siid + KEY_SEPARATOR + piid;
+            row[piid] = key;
+        }
+        return key;
     }
+
+    /**
+     * v581：{@code "1:2"} → {@code [1, 2]}，按 key 串缓存解析结果。
+     *
+     * <p>HA 回写（applyRemote）和卡片属性读（GET_ONE）都要把键拆回 siid/piid，旧实现每次
+     * {@code split(":")} 加两次 {@code parseInt}，一轮轮询十几项、一次卡片刷新几十条属性，
+     * 全是同一个键的重复解析。键串本身由 {@link #propKey} 复用，这里按串缓存就够了。
+     *
+     * @return 解析结果数组（共享实例，调用方不得改写）；格式不对返回 null
+     */
+    public static int[] parseKey(String key) {
+        if (key == null || key.isEmpty()) return null;
+        int[] hit = KEY_PARSE_CACHE.get(key);
+        if (hit != null) return hit;
+        int colon = key.indexOf(KEY_SEPARATOR);
+        if (colon <= 0 || colon >= key.length() - 1) return null;
+        int siid;
+        int piid;
+        try {
+            siid = Integer.parseInt(key.substring(0, colon));
+            piid = Integer.parseInt(key.substring(colon + 1));
+        } catch (Throwable t) {
+            return null;
+        }
+        int[] parsed = new int[]{siid, piid};
+        if (KEY_PARSE_CACHE.size() > 512) KEY_PARSE_CACHE.clear();   // 键空间有限，超了就重来
+        KEY_PARSE_CACHE.put(key, parsed);
+        return parsed;
+    }
+
+    private static final java.util.Map<String, int[]> KEY_PARSE_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<String, int[]>();
 
     public static String actionKey(int siid, int aiid) {
         return siid + ACTION_SEPARATOR + aiid;
