@@ -8,7 +8,7 @@
 
 一个 LSPosed 模块：把**任意米家认证型号**做成"假设备"塞进米家 App，让它在首页、房间、详情页、自动化、添加流程里表现成一台真设备——读数、开关、动作、扫描卡片、自动化能力全部由本地状态机和本地登记表应答，不联网、不改账号、不碰 token 校验。
 
-本 fork 在原版基础上加了六块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**红外抓码 → service call 命令**（hook 系统发射接口取真实波形）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v582**（`1.26.12160742-v582-release`）。
+本 fork 在原版基础上加了六块能力：**HA 双向桥接**（假设备 ↔ Home Assistant 实体）、**小爱语音控制**（喊口令 → 下发 HA 或本地米家）、**真设备转发 / 夺舍**（操作假设备，命令落到米家账号里的真设备）、**门锁模拟**（无锁硬件也能走完添加密码 / 指纹 / 用户 / 开锁流程）、**红外抓码 → service call 命令**（hook 系统发射接口取真实波形）、**一键体检 + 诊断包**（把常见故障变成可自动跑的检查项）。当前版本 **v584**（`1.26.12160839-v584-release`）。
 
 实测环境：小米手机（HyperOS / Android 17）+ 米家 **11.11.501**（此前 11.10.623、11.9.705 也验证过）。模块本身支持 Android 9.0（API 28）及以上。钩子全部按"形状指纹"定位而不是写死混淆类名，米家小版本升级大概率仍然有效。
 
@@ -257,10 +257,12 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 ## 版本历史（本 fork）
 
-最近 6 版；**完整 176 条记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**，App 内「关于 → 更新日志」读 `app/src/main/assets/changelog.json`。
+最近 6 版；**完整 178 条记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)**，App 内「关于 → 更新日志」读 `app/src/main/assets/changelog.json`。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v584 | 2026-12-16 | 体检页「打开 HA 映射总览」改为整行宽长按钮（点击热区从标签宽扩到整行），上下补留白、高度沿用 44dp |
+| v583 | 2026-12-16 | 体检页说明卡恢复 14dp 横向内边距（不再贴边/顶圆角）、去掉多余底部外边距、did 漂移空状态并入检查卡不再单独成卡 |
 | v582 | 2026-12-16 | 滑条松手才提交（拖动期间零写入）、批量重置/删除合并为一次状态读写、克隆/新建/开关/置顶/映射复制改后台落盘、状态键解析复用缓存、详情页心跳收起时降频 |
 | v581 | 2026-12-16 | 卡片属性同步加版本闸（未写过就不扫表）、详情页停留期跟随状态机 2 秒自更新、编辑页保存移出主线程、属性键解析缓存、HA 五处 GET 请求收敛并统一还池 |
 | v580 | 2026-12-16 | HA 操作响应提速：开关类零延迟下发（原来和无极滑条共用 180ms 合并窗）、HA 请求改连接复用不再每次重握手、轮询独占线程不挡命令、命令后不再无脑重拉全量 states、改完映射保存即刻生效 |
@@ -335,7 +337,7 @@ PR [#14](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/14) 为 v423–
 | [`docs/PRIVACY.md`](docs/PRIVACY.md) | 在意权限的人 | 只申请哪两个权限、数据存哪、网络只去哪、令牌怎么保护 |
 | [`docs/HOOKS.md`](docs/HOOKS.md) | 改 Hook 的人 | 钩子点清单与形状指纹（米家升级后补候选看这份） |
 | [`docs/OFFICIAL_API_MAP.md`](docs/OFFICIAL_API_MAP.md) | 改 Hook 的人 | 米家官方 API ↔ 模块 Hook 映射表 |
-| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 所有人 | 完整 176 条版本记录（README 只留最近 6 版） |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 所有人 | 完整 178 条版本记录（README 只留最近 6 版） |
 | [`docs/VOICE_NLU_RESEARCH.md`](docs/VOICE_NLU_RESEARCH.md) | 设计参考 | 全屋智能模糊指令方案调研与演进建议 |
 | [`docs/THIRD_PARTY_POSSESSION.md`](docs/THIRD_PARTY_POSSESSION.md) | 设计参考 | 用第三方设备夺舍米家设备的可行性与方案 |
 | [`skill/mijia-sim-ha-bridge/`](skill/mijia-sim-ha-bridge/) | AI 助手 | 实战手册（HA 桥接 / 转发 / 选型 / 编译发版 / 排障） |

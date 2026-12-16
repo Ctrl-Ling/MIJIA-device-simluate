@@ -198,7 +198,17 @@ public class HealthActivity extends SimActivity {
         // v561：四套诊断入口（本页 / HA 映射总览 / 实时调试 / HA 连接设置里的健康行）以前互不相认，
         // 排障时只能靠记菜单顺序找。这里一句话说清分工，再给一条直达总览的入口。
         LinearLayout footer = card();
-        footer.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, 0);
+        // v583：说明卡以前整块 setPadding(0, 6dp, 0, 0)，把卡片自带的 14dp 横向内边距一起清成 0，
+        // 文字和按钮直接贴着卡片左右边线、右侧顶到圆角，与上面几张卡的内缩对不齐。
+        // 这里只收紧上下，横向沿用 card() 的 14dp，保证所有卡内容边界一致。
+        footer.setPadding(footer.getPaddingLeft(), Ui.dp(this, Ui.SPACE_SM),
+                footer.getPaddingRight(), 0);
+        // v583：card() 给每张卡 10dp bottomMargin 用来分隔相邻卡；最后一张卡下面没有卡，
+        // 再留这 10dp 会让底部空白（26dp）明显大于左右（16dp），底部观感不对称，这里归零。
+        ViewGroup.LayoutParams flp = footer.getLayoutParams();
+        if (flp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) flp).bottomMargin = 0;
+        }
         TextView role = text("这一页查的是「模块整体还健康吗」：Hook 是否命中、HA 连得上吗、"
                 + "root 可用吗、实时状态跟配置有没有漂移。想看哪台设备漏绑 HA 实体，去「HA 映射总览」；"
                 + "想看每条控制调用的流水，去「实时调试」；诊断包在本页导出。", 12, false, C_SUB);
@@ -206,9 +216,13 @@ public class HealthActivity extends SimActivity {
         footer.addView(role);
         Button toOverview = button("打开 HA 映射总览");
         toOverview.setOnClickListener(v -> startActivity(new Intent(this, HaOverviewActivity.class)));
+        // v584：这颗入口原来是 wrap_content 的小药丸，缩在说明卡左下角，点击热区只有标签那么宽，
+        // 和页面上其他整行宽的按钮也不一致。改成整行宽的药丸：左右靠卡片内边距（14dp）内缩，
+        // 上留 8dp、下留与左右同宽的 14dp，高度沿用 pillButton 的 44dp 最小高。
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Ui.dp(this, Ui.SPACE_SM);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, Ui.SPACE_M);
+        lp.bottomMargin = footer.getPaddingLeft();   // = 卡片横向内边距 14dp，四边留白成比例
         footer.addView(toOverview, lp);
         root.addView(footer);
 
@@ -307,9 +321,14 @@ public class HealthActivity extends SimActivity {
         driftBox.removeAllViews();
         driftChecks.clear();
         if (result.drifts.isEmpty()) {
-            TextView none = text("没有疑似 did 漂移的设备。", 13, false, C_SUB);
-            driftBox.addView(none);
+            // v583：空状态以前单独占一张卡（整张卡只装一行字），夹在检查卡和说明卡之间像一颗孤立气泡，
+            // 也破坏了「检查结果都在同一张卡里」的边界。没有漂移时收进检查卡末尾当一条正常结果；
+            // 真检出漂移时仍用独立卡承载勾选列表，避免只读结果和可勾选行混在一起。
+            driftBox.setVisibility(View.GONE);
+            checksBox.addView(checkRow(new HealthCheck.Check(HealthCheck.OK, "did 漂移",
+                    "没有疑似 did 漂移的设备。", null)));
         } else {
+            driftBox.setVisibility(View.VISIBLE);
             driftBox.addView(text("疑似 did 漂移（重建真设备后旧 did 失效）", 14, true, C_SUB));
             TextView hint = text("勾选后把转发目标换成新 did；按型号+房间匹配，请确认。", 12, false, C_SUB);
             hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, Ui.SPACE_SM));
