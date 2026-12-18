@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 05:16:00 +08:00
+  Last Modified At: 2026-12-19 05:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附五十八 | 601 到底有没有 `renderCardFromJson`；旧线自己读不读在线态；`commonInfo` 为 null 会怎样 | 有，就在 `MiJiaFusionDeviceRender`（classes11，PUBLIC FINAL，302 code unit，入边 2 处全在 `MiJiaControlViewHostService`）；它整段没有 `isOnline`，只做 `getLayoutData` → `buildLine` → `attachItemSideEffects`（纯埋点 + `item.OooOOoo()` 刷新），所以旧线在线态仍只在 item 层（`BaseControlCardItem.OooOO0O()`），`getOnline(JSONObject)` 依旧零入边；且形参 `commonInfoData` 被 `Intrinsics.checkNotNullParameter` 钉死非空，而两处调用点传的都是可空 `optJSONObject("commonInfo")` → `commonInfo` 缺失时会在第 0 条指令 NPE，**「换旧扁平 schema 渲染」这条路实际跑不通**，`FORCE_JSON_ONLINE` 的 `common == null → continue` 不是缺口、不用补 |
 | 附五十七 | 「`commonInfo` 缺失换渲染路线」是不是只有配置变更一种场景 | 不是。主建卡协程 `createCardDevice$…$onCreate$1.invokeSuspend` 的 `0037 if-nez $commonInfoData, 0056` 就在同一个分流：非空走 `createEmptyViewFromJsom`，为空走 `createCardRootFromJson` + `renderCardFromJson`。旁证：`tinyJsonMode` 两版都有 true 写点（601 `_m_j/p1a.onChanged` 00d5、623 `OoooO0` 007c，日志 `createView From Tiny Json start`），所以附五十六 的分流运行期可达、不是死代码；兜底要放更上游的 JSON 建卡入口，别只改 `OooOo0` |
 | 附五十六 | `FORCE_JSON_ONLINE` 里 `commonInfo` 为 null 时跳过，算不算漏 | `MiJiaControlViewHostService.OooOo0()`（= `rebuildTinyFromCacheOnConfigChanged`）在 `0086` 按 `json.optJSONObject("commonInfo")` 分流：非空走 `OooO0o0`→`OooO0OO`（v631 两处挂点覆盖的那条），为空走 `createCardRootFromJson` + `renderCardFromJson(View,int,Device,topComponent,commonInfoData,titleAndChild,Resources)` 旧扁平 schema，在线态取 `commonInfoData.isOnline`。所以跳过不是漏判；要兜旧 schema 就改顶层 `commonInfoData`，**别造 `commonInfo`**（会让宿主换渲染器） |
 | 附二十四 | 列表里正常、点开就写「设备离线」是为什么 | 副标题自己算了一遍：短路条件看 `DeviceInfo.mijiaParams`，模拟设备没有这份云端数据，短路失效 → `pid != 6` 把非蓝牙设备判成离线 |
@@ -4931,3 +4932,76 @@ prologue 0002: const/4 v1, #1            // v1 = true，0x45–0xd5 之间没有
 601 对应的混淆名本轮没定位到，所以「旧渲染器内部到底怎么处理 null 的 commonInfoData、在线态是否还有别的兜底」
 仍无字节码结论 —— 下轮从 `MiJiaFusionDeviceRender` 的方法表按「7 个形参、View/int/Device/JSONObject/JSONObject/JSONArray/Resources」
 的形状找入口再读。
+
+---
+
+## 附五十八、601 的旧渲染入口 `renderCardFromJson` 其实就在原地；它自己不读在线态，且要求 `commonInfo` 非空
+
+第 12 轮留了个悬案：「601 的 `MiJiaFusionDeviceRender` 里好像没有 `renderCardFromJson`，那 623 的名字对不上」。
+本轮按「7 形参」去 `index.tsv` 里查，**一条就命中**：
+
+```
+Lcom/xiaomi/smarthome/fusion/card/MiJiaFusionDeviceRender;
+  renderCardFromJson  (Landroid/view/View;ILcom/xiaomi/smarthome/device/Device;
+                       Lorg/json/JSONObject;Lorg/json/JSONObject;Lorg/json/JSONArray;
+                       Landroid/content/res/Resources;)V   classes11.dex
+```
+
+第 12 轮之所以没找到，是当时按「方法名不在该类」下了结论，属于**查询问题不是数据问题**。该方法是
+`PUBLIC FINAL`、`registers=27 / ins=8 / outs=10`、302 code unit，两处入边都在
+`MiJiaControlViewHostService`：主建卡续体 `onCreate$1` 的 `0085`、配置变更重建 `OooOo0` 的 `00b7`。
+
+### 一、它自己不读在线态
+
+方法体里从头到尾没有 `isOnline` 字面量，也没有碰 `Device.isOnline`，只做三件事：
+
+- `0011` 起是 `checkNotNullParameter` 五连（`rootView` / `device` / `commonInfoData` / `titleAndChild` / `resources`），
+  然后打日志 `renderCardFromJson cardId=… model=… rows=…`（tag `FusionDeviceRender`）；
+- `getLayoutData(titleAndChild)` 拆行 → 逐行 `buildLine(行号, valueList, 行类型表, 卡类型, 行 JSON, 组件 JSON, 两个 LinearLayout, resources)`；
+- 收尾对每个 item 调 `attachItemSideEffects(item, device, cardId)`——里面只有埋点
+  （`item_type`/`item_name`/`switch_multi_state`/`item_position`/`expose`，走 `getTrack().OooO0Oo(...)`）和
+  `item.OooOOoo()`（也就是附四十九 说的那个「离线时配色/使能/`--`」统一刷新入口）。
+
+也就是说旧线的在线态仍旧只在 **item 层**读：`BaseControlCardItem.OooOO0O()` → `commonInfo.isOnline`，
+fallback `commonInfoData.isOnline`。同类的 `MiJiaFusionDeviceRender.getOnline(JSONObject)`
+（`commonInfoData.optBoolean("isOnline")`，12 code unit）**依旧零入边**，是死方法。
+
+### 二、旧线不需要新增兜底（`FORCE_JSON_ONLINE` 已经盖住）
+
+item 层读的两个键，`FORCE_JSON_ONLINE` 改的正是 `commonInfo.isOnline`；
+fallback 那半边只在 `commonInfo` 缺失时才会被读到——而下面这条证据说明那种情形根本渲染不出来。
+
+### 三、关键新证据：`commonInfo` 缺失时旧线会在入口 NPE，不可能「渲染成旧 schema」
+
+`renderCardFromJson` 的 prologue 对第 5 个形参做了 `checkNotNullParameter`：
+
+```
+0016: const-string v1, "commonInfoData"      // 形参名（= 调用方说的 commonInfo）
+0018: move-object/from16 v15, v24
+001a: invoke-static {v15, v1}, L_m_j/v48;.OooOo0:(Ljava/lang/Object;Ljava/lang/String;)V
+```
+
+`_m_j/v48` 就是被 R8 改名的 `kotlin.jvm.internal.Intrinsics`——同一个类里同时存在
+`OooOo0(Object,String)V` 与 `OooOo00(Object,String)V` 两个同签名方法，正是
+`checkNotNullParameter` 与 `checkNotNullExpressionValue` 这对。
+
+而两处调用点传进去的第 5 实参，都是 `json.optJSONObject("commonInfo")`：
+
+- 主建卡：`MiJiaControlViewHostService.createCardDevice` 里边先
+  `access$getCommonInfoData(this, result)`（体内就一句 `result.optJSONObject("commonInfo")`），
+  拿到 `v9` 之后还专门打了 `" commonInfoNull="` 日志，说明**源码层面认为它可能是 null**；
+  然后 `move-object v6, v9` 塞进续体构造，续体里 `0035 iget $commonInfoData`、`0074` 原样当第 5 实参传给 `renderCardFromJson`。
+- 配置变更重建：`OooOo0` 里 `005f optJSONObject("commonInfo")`，`00b7` 同样原样传入。
+
+结论：**只要 `commonInfo` 为 null，`renderCardFromJson` 在第 0 条指令就会抛 NPE，根本走不到
+`attachItemSideEffects`。** 所以：
+
+1. 附五十六 / 五十七 说的「`commonInfo` 缺失 → 换旧扁平 schema 渲染」在字节码层面是**不成立的**——
+   那条分支的落地动作会先崩，真正能渲染出卡片的只有 `commonInfo` 非空这一路；
+2. 因此 `FORCE_JSON_ONLINE` 里 `common == null → continue` **不是缺口、也不是漏判，是无需处理**
+   （宿主自己都渲染不了），不必补旧 schema fallback；
+3. 「造一个 `commonInfo`」这个方向更该继续否决：造了会把宿主从「旧线」推到
+   `createEmptyViewFromJsom` 新线，等于换渲染器；而且现在知道旧线本来就跑不通，造对象的收益是负的。
+4. 遗留可写的疑问（不影响上面三条）：`$commonInfoData` 字段是可空的、被塞进声明非空的形参，
+   这在 Kotlin 里本该编译不过——推测 `access$getCommonInfoData` 作为 Java 风格 synthetic 返回的是平台类型，
+   让编译器放行了。若真机上偶尔见到融合卡片「一点开就崩」，第一个怀疑点就是这里。
