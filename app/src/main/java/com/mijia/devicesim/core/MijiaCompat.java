@@ -27,6 +27,14 @@ import java.util.regex.Pattern;
  *
  * <p>阈值取 {@code 11.11.600}：501（{@code 11.11.501}）实测可用，601（{@code 11.11.601}）
  * 起是新的合并形态；更早的 {@code 11.10.7xx} 按字典序也在阈值之下，判为可用。
+ *
+ * <p>v605 对 501 补了一轮静态核对：{@code SpecSceneDeviceListViewModel#OooOOo0()}（无参返回
+ * List）、仓库的 {@code o0000o0}/{@code o000000}/{@code o0ooOO0} 与 {@code o0000oO0}/
+ * {@code o00000O0}/{@code o0Oo0oo}、{@code LocalDataResource#OooOoo0}、ViewModel 的
+ * {@code o0OOo0OO}(did) / {@code o0OOoO0}(model) 字段全部在位，所以这一档「能选设备、能建场景、
+ * 能回看」的判定成立。但它有一条和 601 相同的限制：能力列表要有内容，型号得是米家本地已配过
+ * TCA 的 —— 501 上没法按 spec 现造（623 那套构造链用的是 {@code _m_j.aps$OooO00o} /
+ * {@code _m_j.u2$OooO00o} 两个工厂，501 里这两个类不存在）。
  */
 public final class MijiaCompat {
 

@@ -1232,3 +1232,54 @@ for (t14 item : list)            // check-cast L_m_j/t14;
 填一个米家没见过的型号，就只能是空列表 —— 模块无法代劳。
 
 这条已经写进 `MijiaCompat#sceneEditorNote` 和 skill 的排错表。
+
+---
+
+## 附十七 · 501 的挂点核对（"支持 501"到底支持到哪一步）
+
+`MijiaCompat` 把 501 判为「可用」，601 起才是实验性。但 501 的三类场景钩子从来没有对着
+501 的包逐个核过 —— 这轮补上了。本机有 `hookapk/mijia-11.11.501.apk`（84 个 dex）。
+
+### 在位的（判定成立的部分）
+
+| 目标 | 501 实际 | 结论 |
+|---|---|---|
+| `SpecSceneDeviceListViewModel` | 类在，18 条方法记录 | ✓ |
+| 选设备列表出口 `M_COLLECT="OooOOO"` | **这个名字没有**，但有 `OooOOo0(): List`（无参、返回 List） | 兜底正则 `[Oo0]{6,9}` + `Shape.noArgs("List")` 接住 ✓ |
+| 仓库三路缓存 `o0000o0`/`o000000`/`o0ooOO0` | 全在 | ✓ |
+| 仓库三路远端 `o0000oO0`/`o00000O0`/`o0Oo0oo` | 全在 | ✓ |
+| `LocalDataResource#OooOoo0`（过期判定） | 在 | ✓ |
+| ViewModel 字段 `o0OOo0OO`(did) / `o0OOoO0`(model) | 都在（`classes19.dex`） | ✓ |
+| `DeviceManagerImpl` 的 `(String)->Device` | 7 个，不含 `OooOoo`/`Ooooo00` | 见附十四 ✓ |
+
+这里要说明一点：`M_COLLECT` 写的是 `OooOOO`，501 上没有。**这不是 bug** —— `HookSniper.resolve`
+的逻辑是「先按名字找，名字找不到再用 shape + nameRegex 扫全类」，501 的 `OooOOo0()` 正好
+落在 `[Oo0]{6,9}` 且无参返回 `List`，所以照常命中。名字常量只是「首选名」，兜底才是主力。
+
+### 不在位的（能力列表那条路）
+
+`SceneTcaDataHook` 的构造链（`newAps` → `wrapItem` → `wrapResult`）在 501 上**整套不成立**：
+
+| 名字 | 623 用途 | 501 实际 |
+|---|---|---|
+| `_m_j.aps` | 触发详情 | 只有一个 `OooO00o(bxa)bxa` 转换函数，没有详情构造 |
+| `_m_j.aps$OooO00o` | 详情工厂 | **不存在** |
+| `_m_j.u2$OooO00o` | 动作详情工厂 | **不存在** |
+| `_m_j.x38` | 触发项包装 | `OooO00o(JSONObject,List,pxa)` —— JSON 解析工具 |
+| `_m_j.oa7` | 动作项包装 | 有 `<init>()` 和 List 字段，但是另一套东西 |
+| `_m_j.und` / `_m_j.gxo` / `_m_j.oOO00000` | 包装 | 名字在，语义未逐一核（不影响结论） |
+
+`factoryCall` 找不到类就返回 `null`，于是 `fromSpec` 里造出来的每一条都会被
+`if (aps == null) continue;` 跳过 —— **501 上"本地没有该型号配置就按自身 spec 现造"这条路
+不是没跑，是必然返回空列表。**
+
+### 所以 501 的能力边界
+
+- 能选到模拟设备、能建场景、能存、能回看 —— 这些靠选设备页与设备查询链，已核实 ✓
+- 能力列表（触发/条件/动作的具体项）要有内容，**型号必须是米家本地已配过 TCA 的**
+- 501 没有 601 那样的提示文案（`sceneEditorNote` 对 available 档返回 `null`），
+  所以用户在这种情况下看不到任何解释 —— 这是已知的表述缺口，没有改判定，
+  因为「能建能选」这个结论本身没错
+
+这条限制和 601 是同一条根因：能力项的数据源只能是米家自己的库，模块造不出来
+（601 是条目模型太深，501 是工厂类不在）。
