@@ -2841,6 +2841,12 @@ python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.601.apk --workdir /tmp/
 拿到 623 的包之后，一条命令就能知道 v596–v605 那批场景改动和 v606–v626 这条离线线
 在 623 上到底命中了几个 —— 不用再猜。
 
+v629 起脚本开头会先做一次**自检**：把 `LOOSE_POINTS` 里写的期望形状，和
+`hook/ControlCenterStateHook.java` 里现役的 `Shape.looseOf/strictOf(...)` 逐条对一遍。
+对不上就直接打 `✗ 脚本有、代码里没有 —— 这一行已经过期`。加这一节的原因是
+脚本比代码更容易悄悄过期：改了代码忘了同步脚本，脚本会用旧形状给出一个「看起来很确定」的
+错误结论，比不跑更糟。
+
 ### 五、这一版也核清了一件事：融合面板的建卡入口不需要接管
 
 审计脚本把 `(DeviceInfo, IZZ)View` 这个形状全扫出来，发现它有两个类都有：

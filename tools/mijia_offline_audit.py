@@ -28,6 +28,7 @@
 
 输出末尾会给出「这一版体检页大概会显示什么」，方便和真机上看到的那一行对照。
 """
+import io
 import os
 import re
 import subprocess
@@ -224,6 +225,89 @@ def report(hits, calls, tag="", hosts=None, need_call=True):
     return alive
 
 
+# ---------- 脚本的期望形状 vs 仓库里 Hook 代码实际写的形状 ----------
+JVM_SIMPLE = {
+    "V": "void", "Z": "boolean", "I": "int", "J": "long", "F": "float",
+    "D": "double", "B": "byte", "S": "short", "C": "char",
+}
+
+
+def jvm_simple(t):
+    """JVM 描述符 → Java 里的简单类名，够比对就行，不求全。"""
+    if t is None:
+        return None
+    if t in JVM_SIMPLE:
+        return JVM_SIMPLE[t]
+    if t.startswith("L") and t.endswith(";"):
+        t = t[1:-1]
+    return t.rsplit("/", 1)[-1]
+
+
+def code_shapes(hook_file):
+    """从 ControlCenterStateHook 里读出现役 Shape.xxxOf(...) 的 (返回, 参数列表)。"""
+    try:
+        src = io.open(hook_file, encoding="utf-8").read()
+    except Exception:
+        return []
+    out = []
+    for m in re.finditer(r"Shape\.(strictOf|looseOf|of|anyArgs|noArgs)\(([^)]*)\)", src):
+        kind, raw = m.group(1), m.group(2)
+        args = [a.strip() for a in raw.split(",")]
+        if kind in ("anyArgs", "noArgs"):
+            continue
+        vals = [None if a == "null" else a.strip('"') for a in args]
+        if not vals:
+            continue
+        out.append((kind, vals[0], vals[1:]))
+    return out
+
+
+def shape_sync_section():
+    """把脚本的 LOOSE_POINTS 和 Hook 代码逐条对一遍，防止脚本自己说谎。"""
+    section("脚本的期望形状 vs Hook 代码现在的形状")
+    hook = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                        "app", "src", "main", "java", "com", "mijia", "devicesim",
+                        "hook", "ControlCenterStateHook.java")
+    code = code_shapes(hook)
+    if not code:
+        print("  读不到 hook 源码（%s），跳过这项" % os.path.normpath(hook))
+        return None
+    print("  hook 源码里现役的 Shape：")
+    for kind, ret, params in code:
+        if kind not in ("strictOf", "looseOf"):
+            continue
+        print("    %-8s (%s) -> %s" % (kind, ", ".join(p or "任意" for p in params), ret or "任意"))
+    print()
+    bad = 0
+    for label, want_ret, want_params, _hosts, optional in LOOSE_POINTS:
+        want_r = jvm_simple(want_ret)
+        want_p = [jvm_simple(x) for x in want_params]
+        hit = False
+        for kind, ret, params in code:
+            if kind not in ("strictOf", "looseOf"):
+                continue
+            if want_r is not None and ret is not None and ret != want_r:
+                continue
+            if [x for x in params if x is not None] != [x for x in want_p if x is not None]:
+                continue
+            hit = True
+            break
+        if hit:
+            print("  ✓ %-16s 脚本与代码一致" % label)
+        elif optional:
+            print("  - %-16s 脚本里标了可选，代码里没有对应挂点（正常）" % label)
+        else:
+            bad += 1
+            print("  ✗ %-16s 脚本有、代码里没有 —— 这一行已经过期，改脚本" % label)
+    print()
+    if bad == 0:
+        print("  结论：脚本与代码没有漂移。")
+    else:
+        print("  结论：%d 行过期，先修 tools/mijia_offline_audit.py 再用它的结论。" % bad)
+    print()
+    return bad
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -317,6 +401,9 @@ def main(argv):
         extra += sum(1 for m, s in get_by_cls[desc] if n_calls(calls, desc, m, s) > 0) > 0
         extra += sum(1 for m, s in dev_by_cls[desc] if n_calls(calls, desc, m, s) > 0) > 0
     extra = min(extra, 2)
+
+    # ---------- 先确认脚本自己没过期 ----------
+    shape_sync_section()
 
     # ---------- v628 宽松规则：换版本后还认不认 ----------
     section("六处挂点在 v628 宽松规则下还认不认（换到没核对过的版本时看这一段）")
