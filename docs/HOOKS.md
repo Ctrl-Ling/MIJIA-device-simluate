@@ -1744,3 +1744,24 @@ if (d != null && d.enabled && d.online) param.setResult(null);   // 跳过这次
 
 `HookSniper.hook` 默认是宽松兜底（名字在、形状全变也按名挂），挂到返回 `Unit` 的方法上再
 `setResult(null)` 就是一次 NPE。这里用 `Shape.strictOf(null, "DeviceInfo", "Device", "View")`。
+
+### 501 上是另一套挂点（v607）
+
+`OooOOo0` 只对 601 有效。501 上同一个位置叫 **`o0000OOo(DeviceInfo, Device, View)V`** ——
+签名和 601 逐字一致，只是混淆名换了；而 501 的控制中心卡片变体叫 **`o00000oO(DeviceInfo, View)V`**，
+连 `Device` 参数都没有，是另一个形状。两个都接上，才能覆盖 501：
+
+| 类 | 版本 | 副标题入口 | 签名 |
+|---|---|---|---|
+| `fusion/MiJiaControlViewHostService` | 601 | `OooOOo0` | `(DeviceInfo, Device, View)V` |
+| `fusion/MiJiaControlViewHostService` | 501 | `o0000OOo` | `(DeviceInfo, Device, View)V` |
+| `control/card/ControlViewHostService` | 601 | `OooOOo0` | `(DeviceInfo, Device, View)V` |
+| `control/card/ControlViewHostService` | 501 | `o00000oO` | `(DeviceInfo, View)V` |
+
+601 上 `o0000OOo` 只落在 `_m_j/*` 等无关类里，两个 host 上都没有，所以多挂这两个名字不会误伤 601。
+623 没拿到 apk，结构未知，把三个名字都放进去等它自己命中。
+
+副标题的纯函数在两边也是同一份逻辑、不同宿主：601 是独立 Companion `_m_j/s1a.OooO00o`，
+501 是 host 的两个内部类（`MiJiaControlViewHostService$OooO0O0.OooO00o`、
+`ControlViewHostService$OooO00o.OooO00o`），签名都是 `(ZZ String String Object String)` 返回内部结果类。
+它们不带 did，做不了按设备过滤，所以挂点还是只能在 host 的副标题入口。

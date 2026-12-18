@@ -1,5 +1,17 @@
 [
   {
+    "version": "v607",
+    "versionName": "1.26.12181546-v607-release",
+    "date": "2026-12-18",
+    "label": "离线修复覆盖到 501 的两套副标题入口",
+    "items": [
+      "上一版只挂了 601 的 updateSubTitle（混淆名 OooOOo0），在 501 上完全不生效：501 的融合面板入口叫 o0000OOo(DeviceInfo, Device, View)，控制中心卡片入口叫 o00000oO(DeviceInfo, View)，连 Device 参数都没有，是另一个形状。",
+      "现在两个形状都接上：三个候选名 updateSubTitle / OooOOo0 / o0000OOo 配 (DeviceInfo, Device, View)，updateSubTitle / o00000oO 配 (DeviceInfo, View)，仍然强制 strictOf 校验形状。",
+      "顺带查清 501 的副标题纯函数在哪儿：601 是独立 Companion 类 _m_j/s1a.OooO00o，501 则是 host 的两个内部类 MiJiaControlViewHostService$OooO0O0.OooO00o 和 ControlViewHostService$OooO00o.OooO00o，签名同为 (ZZ String String Object String)；它们不带 did，做不了按设备过滤，所以挂点仍在 host 入口。",
+      "601 上 o0000OOo 只出现在 _m_j/* 等无关类里，两个 host 上都没有，多挂这两个名字不会误伤 601；623 没有 apk 无法核对，先把三个名字都放进去等它自己命中。"
+    ]
+  },
+  {
     "version": "v606",
     "versionName": "1.26.12181527-v606-release",
     "date": "2026-12-18",

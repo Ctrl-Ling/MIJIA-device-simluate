@@ -115,7 +115,12 @@ public final class ControlCenterStateHook {
             "com.xiaomi.smarthome.control.card.ControlViewHostService",
     };
     private static final String M_UPDATE_SUBTITLE = "updateSubTitle";
+    /** 601 的混淆名。*/
     private static final String M_UPDATE_SUBTITLE_601 = "OooOOo0";
+    /** 501 融合面板的混淆名 —— 同一个 (DeviceInfo, Device, View) 形状，名字换了。*/
+    private static final String M_UPDATE_SUBTITLE_501 = "o0000OOo";
+    /** 501 控制中心卡片的混淆名 —— 只有 (DeviceInfo, View)，不带 Device。*/
+    private static final String M_UPDATE_SUBTITLE_501_CARD = "o00000oO";
 
     private static final AtomicBoolean sLogged = new AtomicBoolean();
     private static final AtomicBoolean sSubtitleLogged = new AtomicBoolean();
@@ -139,11 +144,16 @@ public final class ControlCenterStateHook {
 
         int subtitle = 0;
         for (String host : CL_SUBTITLE_HOSTS) {
-            // 必须 strictOf：OooOOo0 这个混淆名在别的类上是 (AtomicBoolean,bxa,View)Unit /
-            // (I,View)V 之类的无关方法，宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
+            // 必须 strictOf：OooOOo0 / o0000OOo / o00000oO 都是被反复复用的短混淆名，
+            // 别的类上同名的有 (AtomicBoolean,bxa,View)Unit / (I,View)V / (Throwable)V 之类，
+            // 宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
             subtitle += HookSniper.hook(cl, GROUP, host,
-                    new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601},
+                    new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601, M_UPDATE_SUBTITLE_501},
                     HookSniper.Shape.strictOf(null, "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+            // 501 的控制中心卡片是另一个形状：(DeviceInfo, View)，没有 Device
+            subtitle += HookSniper.hook(cl, GROUP, host,
+                    new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_501_CARD},
+                    HookSniper.Shape.strictOf(null, "DeviceInfo", "View"), SKIP_SUBTITLE);
         }
 
         if (subtitle > 0) {

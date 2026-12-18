@@ -95,7 +95,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 ## 六、路线 C：本地状态机与语音
 
 - 什么都不配时，假设备就是一块**本地面板**：开关、亮度走本地状态机，不联网，重启米家仍在。小爱读状态也走这里。
-- **系统控制中心的「融合设备中心」读的是同一份在线开关**：模块里把某台设备的「在线」关掉，控制中心那张卡也显示离线；打开则显示正常。v587 起展开卡片不会再被云端在线表翻成「设备离线」；v606 又补上另一条同现象的来源 —— 展开卡片的副标题 `updateSubTitle` 靠 `DeviceInfo` 里的云端 `mijiaParams` 短路，模拟设备没有这份数据，会被 `pid != 6` 判成离线，现在对在线模拟设备直接跳过这次副标题刷新。v588 起卡片里的开关、模式键也已接进模块状态机（`SpecCardWriteStub` 接管 `DeviceCardApi$SpecPropertyApi` / `$SpecActionApi`），v589 起读回路加了 601 的 `SpecStateUpdater#updateState` 锚点，点一下会落状态并同步 HA；滑条类控件以实机回显为准。
+- **系统控制中心的「融合设备中心」读的是同一份在线开关**：模块里把某台设备的「在线」关掉，控制中心那张卡也显示离线；打开则显示正常。v587 起展开卡片不会再被云端在线表翻成「设备离线」；v606 又补上另一条同现象的来源 —— 展开卡片的副标题 `updateSubTitle` 靠 `DeviceInfo` 里的云端 `mijiaParams` 短路，模拟设备没有这份数据，会被 `pid != 6` 判成离线，现在对在线模拟设备直接跳过这次副标题刷新；v607 把 501 上换了名字的同一入口（`o0000OOo` / `o00000oO`）也接上。v588 起卡片里的开关、模式键也已接进模块状态机（`SpecCardWriteStub` 接管 `DeviceCardApi$SpecPropertyApi` / `$SpecActionApi`），v589 起读回路加了 601 的 `SpecStateUpdater#updateState` 锚点，点一下会落状态并同步 HA；滑条类控件以实机回显为准。
 - 语音：`更多 → 语音指令表 → 生成语音指令表`，从设备配置自动生成口令（门锁解锁、童锁这类已排除），同页可配别名、试一句自测。前提是 LSPosed 里勾了「小爱同学」，且改完作用域点过「重启作用域」。
 - 语音只负责「听懂」，动作仍落到 A/B/C 三条，所以**语音不动作时先确认对应路线本身是通的**。
 
@@ -136,7 +136,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 诊断包里没有 probes / 场景页记录 | v427 起页面级挂点 1.2 秒后才装、探针 8 秒后才扫 | 打开米家 10 秒后再导出 |
 | 详情页一直「连接中」 | spec 没取到 | 编辑页「在线取 spec」，取不到换型号 |
 | 米家里正常，控制中心「融合设备中心」显示「设备离线」 | 融合面板不看主进程 `DeviceBean.isOnline`，走 `control_state` Provider + 云端批量在线接口 | 升到 v587 及以上（补云端在线表并守住 `Device#toggleOnline`）；仍显示先确认模块里该设备「在线」开关是开着的 |
-| 融合卡片展开后才变离线（列表里正常、点开就写「设备离线」） | 副标题 `updateSubTitle(DeviceInfo, Device, View)` 自己算了一遍，跟 `toggleOnline` 改的在线标记无关。它的短路条件 `hide` 只看 `DeviceInfo.getPrivateData()` 里有没有云端下发的 `mijiaParams`：真机都有，一进方法就返回空副标题；模拟设备的 `DeviceInfo` 是本地按假 did 拼的，没有这份数据，短路失效，于是 `pid != 6` 这条把非蓝牙类模拟设备直接判离线（`PID_BLUETOOTH = 6`，`PID_MIIO = 0`）。另外 `BleDevice.isOnlineAdvance()` 恒返回 true、基类则直接 `return isOnline`，这条链本身也帮不上忙 | 升到 v606 及以上（对「did 属于模块配置 + 已启用 + 在线」的设备提前结束副标题刷新，卡片留空白副标题；把设备设成离线时照常显示）。v587 的 `toggleOnline` guard 保留但它不是这个现象的原因；日志搜「展开卡片副标题已跳过」确认挂上了 |
+| 融合卡片展开后才变离线（列表里正常、点开就写「设备离线」） | 副标题 `updateSubTitle(DeviceInfo, Device, View)` 自己算了一遍，跟 `toggleOnline` 改的在线标记无关。它的短路条件 `hide` 只看 `DeviceInfo.getPrivateData()` 里有没有云端下发的 `mijiaParams`：真机都有，一进方法就返回空副标题；模拟设备的 `DeviceInfo` 是本地按假 did 拼的，没有这份数据，短路失效，于是 `pid != 6` 这条把非蓝牙类模拟设备直接判离线（`PID_BLUETOOTH = 6`，`PID_MIIO = 0`）。另外 `BleDevice.isOnlineAdvance()` 恒返回 true、基类则直接 `return isOnline`，这条链本身也帮不上忙 | 升到 v607 及以上（对「did 属于模块配置 + 已启用 + 在线」的设备提前结束副标题刷新，卡片留空白副标题；把设备设成离线时照常显示）。v607 起同时认 501 的两个混淆名：融合面板是 `o0000OOo(DeviceInfo, Device, View)`、控制中心卡片是 `o00000oO(DeviceInfo, View)`，光有 601 的 `OooOOo0` 在 501 上不会命中。v587 的 `toggleOnline` guard 保留但它不是这个现象的原因；日志搜「展开卡片副标题已跳过」确认挂上了 |
 | 融合卡片点开关没反应、设备不动 | 卡片下发走 `DeviceCardApi$SpecPropertyApi#setDeviceSpecProp`（自己拼 `/miotspec/prop/set`），假 did 在云端不存在 | 升到 v588 及以上（SpecCardWriteStub 接管整批模拟设备的下发）；仍未动先看「调用记录」里有没有 `spec-card-set` |
 | 601 上点了模拟设备进不去（提示插件缺失 / 一直转圈） | 601 把 `StdPluginConfig` 合并进 `standard.OooO0o`、方法名全重排，v590 以前的路由钩子挂空 | 升到 v591 及以上；日志搜「标准插件路由安装」，看 `601=[候选/型号/白名单]` 三个数是否都不为 0 |
 | 601 上房间 tab 看不到模拟设备 | `HomeManager` 合并成 `homeroom.OooOo00`，房间出口变成 `(Room,mq3)->List` | 升到 v591 及以上（扫描放宽到 1–2 参并能识别合并后的宿主）；日志搜「home-room」 |

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 18:30:00 +08:00
+  Last Modified At: 2026-12-18 15:46:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v607 | 2026-12-18 | 离线修复覆盖 501。v606 只挂了 601 的 `OooOOo0`，501 上同一入口叫 `o0000OOo(DeviceInfo, Device, View)`、控制中心卡片叫 `o00000oO(DeviceInfo, View)`，现在三个名字两种形状一起挂；并确认 501 的副标题纯函数在 host 内部类、601 在独立 `_m_j/s1a`，两者签名一致但都不带 did |
 | v606 | 2026-12-18 | 展开卡片误报离线。副标题 `updateSubTitle` 依赖 `DeviceInfo` 里的云端 `mijiaParams` 短路，模拟设备没有这份数据，于是 `pid != 6`（蓝牙）把非蓝牙模拟设备判成离线；改为对在线模拟设备跳过副标题刷新，挂点用形状严格匹配避开 `OooOOo0` 在别处的同名不同义方法 |
 | v605 | 2026-12-18 | 601 兼容收尾，重点是「能碰的接上、碰不了的说清」。补挂三处：仓库三段回落里的 `OooOoo`（`device.module.OooO.OooO0o0` → `OooO.OooO` → `BleManager`）与它的别名 `Ooooo00` 放行，解「选进去了但回看场景卡片显示设备缺失」；能力列表的过期判定挪到 `scene.dao.OooO#OooO`、ViewModel 补型号挪到 `o00oO0o#OooOO0O`（601 把 `SpecSceneConfigRepository`/`LocalDataResource`/`TcaDetailSelectViewModel` 三个类名全改了，原挂点全空）。三条结论写进体检文案：场景执行走 `scene.api` 云端接口、模拟设备云端不存在所以点执行不下发；编辑延时页按 `did` 查 `Tplv2Provider.OooOO0`（唯一写入点是 `EntranceDisplayDataSource$updateData$1` 解析云端 JSON）所以补写必然被筛掉；自己造能力条目得逆出 `_m_j.t14` + 14 参 `wzf` 一整套 UI 数据模型，造错会崩，风险不对等不挂。另核对三件事：501 的选设备出口/仓库三路/VM 字段都在（`M_COLLECT` 写 `OooOOO` 但 501 只有 `OooOOo0`，靠兜底正则命中）、放行表跨版本回归（501 无 `OooOoo`/`Ooooo00`，空转）、`pcf` 四字段顺序用宿主的构造点实证 |
 | v604 | 2026-12-18 | **找到 601 选设备页看不到模拟设备的直接原因**，比 v603 的房间分组挂点更上一层。线索来自 601 的 `Oooo000#getAllData` 字节码里的两条日志串：`findDeviceById null: did=` 与 `batchCheckTCA filtered(no TCA capability): `。顺着 `getAllData` 的取数看，它拿 `ri7` 接口的两种按 did 查询交替使用 —— `getDeviceByDid`（未分配那组）与 `o00Oo0`（按房间那组）；而 `ri7` 的实现类 `com.xiaomi.smarthome.device.impl.OooO0O0`（= `DeviceManagerImpl`）正是模块唯一挂设备仓库的地方。问题出在 `DeviceListHook#isAuxTableLookup` 这条收窄规则：它对 `DeviceManagerImpl` 一直是「只注字面名 `getDeviceByDid`，别的全跳过」（这条规则当初是为了避免把假设备塞进隐藏成员表、被场景页当「组内隐藏成员」丢掉），于是 `o00Oo0` 从未被挂 —— 模拟 did 在这半边查出来是 null，设备在「`Room.getDids()` 里有 did、按 did 解析 Device 失败」这一步被丢掉。这个类的 `(String)->Device` 方法一共有 7 个（`o00Oo0` / `o0ooOoO` / `OooO0o0` / `Ooooo00` / `OoooOo0` / `OooOoo`），全放行风险太大，所以只按证据放 `o00Oo0`：601 dex 全量数了它的 10 个调用点 —— `zef`（扬声器组取名）×2、`specscene.manager.Oooo000` ×2、`specscene.device.EditDurationDeviceList`、`_m_j.hia`、`_m_j.ifg`、配网页 `InitNameBaseActivity` / `InitDeviceMoreSettingActivity` / `InitLightGroupControlActivity`，**没有一处是隐藏成员语义**。判定抽到 `core/DeviceLookupNames`（`Collections.unmodifiableSet`，只读），`DeviceListHook#isAuxTableLookup` 改为调它；注入本身仍是窄口的（`BY_DID` 只在 did 落在保留段时才 `setResult`，真实 did 走原逻辑）。v603 的房间分组补写保留为兜底：源头认识模拟设备后它通常按 did 去重后什么也不做，宿主万一又改了取数形状，第 2 层还能兜住。顺带把这道过滤之前的闸门复核清楚：`OooOOOO#OooO0o0` 就是 `batchCheckTCA` 本体（它自己的日志串 `batchCheckTCA: total=` / `, expired=` / `, mode=` / `TCAFlow` 能对上），返回 Set，调用方在遍历 `Room.getDids()` 时按 `Set.contains` 筛；而模块挂的 `SpecSceneConfigRepository$batchCheckTCA$1#invokeSuspend` 只是它的转发层（字节码两句：`invoke-virtual OooO0o0` + `return-object`），外层类 class_def 在 601 已不存在、内层类名却原样保留，所以闸门照样挂得上。于是三层防线各管一段、顺序也定下来了：① TCA 闸门放行（v589）→ ② 按 did 解析出 Device（v604 补 `o00Oo0`）→ ③ 房间分组补写兜底（v603），排查就按日志 `TCA 过滤放行 N 个模拟 did` / `findDeviceById null: did=` / `选设备名单补 N 台模拟设备（601 房间分组）` 的顺序看。单测 457 → 461 例 |
