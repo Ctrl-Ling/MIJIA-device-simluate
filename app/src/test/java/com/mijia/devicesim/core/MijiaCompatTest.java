@@ -98,6 +98,16 @@ public class MijiaCompatTest {
     }
 
     @Test
+    public void 实验性提示要说清场景执行走云端这件事() {
+        // v605：米家的「执行场景」最终调 scene.api 的服务端接口，模拟设备云端不存在，
+        // 点执行不会下发。不写清楚，用户会以为建好就能用
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("云端"));
+        assertTrue(note.contains("HA"));
+    }
+
+    @Test
     public void 提示文案要给出这一版上的替代做法() {
         // v602：只说「接不上」用户还是不知道怎么办，文案里得点明改走 HA 自动化或语音指令表
         String note = MijiaCompat.sceneEditorNote("11.11.601");
