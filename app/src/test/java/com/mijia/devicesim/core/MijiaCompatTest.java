@@ -125,4 +125,22 @@ public class MijiaCompatTest {
         assertTrue(note.contains("HA"));
         assertTrue(note.contains("语音指令表"));
     }
+
+    @Test
+    public void 六百零一之后的版本不能说成是六百零一那一版() {
+        // 11.11.700 也走 experimental 档，但手上没有它的安装包 —— 文案要是照抄「601 把选设备页
+        // 换成了挂起函数」，700 的用户会以为在说别人的事。两档必须分开写。
+        String n601 = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(n601);
+        assertTrue(n601.startsWith("米家 11.11.601"));
+
+        String n700 = MijiaCompat.sceneEditorNote("11.11.700");
+        assertNotNull(n700);
+        assertFalse("700 的文案不能以 601 开头", n700.startsWith("米家 11.11.601"));
+        assertTrue("要带上用户自己的版本号", n700.contains("11.11.700"));
+        assertTrue("要说清没单独核对", n700.contains("没有单独的安装包可核对"));
+        // 但边界说明还得在，否则用户不知道该绕什么
+        assertTrue(n700.contains("云端"));
+        assertTrue(n700.contains("TCA 配置"));
+    }
 }

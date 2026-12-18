@@ -82,8 +82,18 @@ public final class MijiaCompat {
      */
     public static String sceneEditorNote(String mijiaVersion) {
         if (sceneEditorExperimental(mijiaVersion)) {
-            return "米家 601 把选设备页的取数换成了挂起函数，模块 v603 起改在房间分组拼装处补写模拟设备，"
+            // 601 是唯一拿到安装包、逐字节码核对过的那一版。11.11.700 / 703 这类同属「601 之后」
+            // 的版本走同一个分支，但手上没有包，挂点是不是还在原处没法验证 —— 所以文案要分开，
+            // 别让 700 的用户读到「601 把选设备页换成了挂起函数」还以为在说别人的事。
+            int[] p = parse(mijiaVersion);
+            int patch = p == null ? 601 : p[2];
+            String head = patch == 601
+                    ? "米家 11.11.601 把选设备页的取数换成了挂起函数，模块 v603 起改在房间分组拼装处补写模拟设备，"
                     + "v604/v605 又补上场景卡片回看与「触发/条件/动作」能力列表。"
+                    : "你装的是米家 " + (mijiaVersion == null ? "" : mijiaVersion.trim())
+                    + "，和 11.11.601 属于同一档（同一批 R8 重构），模块按在 601 上核出来的挂点处理，"
+                    + "但这一版没有单独的安装包可核对，下面的边界按 601 的情况写，仅供参考。";
+            return head
                     + "能力列表有一条硬限制：601 把仓库返回值从 gxo 包装换成了裸 ArrayList，"
                     + "模块没法给「米家本地没有该型号 TCA 配置」的型号现造条目 ——"
                     + "这类型号的能力页会是空的，换一个米家里已有配置的常见型号即可。"
