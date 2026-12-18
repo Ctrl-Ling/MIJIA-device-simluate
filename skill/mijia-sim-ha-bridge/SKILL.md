@@ -141,6 +141,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 601 上点了模拟设备进不去（提示插件缺失 / 一直转圈） | 601 把 `StdPluginConfig` 合并进 `standard.OooO0o`、方法名全重排，v590 以前的路由钩子挂空 | 升到 v591 及以上；日志搜「标准插件路由安装」，看 `601=[候选/型号/白名单]` 三个数是否都不为 0 |
 | 601 上房间 tab 看不到模拟设备 | `HomeManager` 合并成 `homeroom.OooOo00`，房间出口变成 `(Room,mq3)->List` | 升到 v591 及以上（扫描放宽到 1–2 参并能识别合并后的宿主）；日志搜「home-room」 |
 | 米家 11.11.6xx（601 等）上详情页数值不跟随、开关回弹 | 601 做了激进 R8 合并，外层 `DeviceCardApi` 的类型描述符都被消掉，v588 的读挂点 `DeviceCardApi.OooOO0o` 挂空 | 升到 v589 及以上（新增 `SpecStateUpdater#updateState` 读路线）；日志里搜「spec 卡片读闸口」看「汇总」个数是否 &gt;0 |
+| 601 上「全屋」tab / 分享页看不到模拟设备 | 601 的频次仓库与 `_m_j.tv6` 都没了，落点换成 `homeroom.o00Ooo#OooO0Oo(String)`（家庭设备缓存） | 升到 v592 及以上；v591 及以前在 601 上会因同名静态方法 `OooO00o(o00Ooo)V` 误挂，等于没生效 |
 
 ## 九、排错入口：三件套 + 一条命令
 

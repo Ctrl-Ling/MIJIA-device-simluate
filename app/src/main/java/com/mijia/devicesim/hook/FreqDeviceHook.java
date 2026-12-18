@@ -75,6 +75,21 @@ public final class FreqDeviceHook {
     /** 兜底候选：11.10.703 的每家庭设备表 {@code o00Ooo#OooO0Oo(String)->List}。*/
     private static final String CL_FREQ_703B = "com.xiaomi.smarthome.homeroom.o00Ooo";
     private static final String M_FREQ_703B = "OooO0Oo";
+    /**
+     * 11.11.601 现状（实测反编译，别再凭类名猜）：
+     * <ul>
+     *   <li>{@code CommonRoomRepository} 主类被合并成 {@code feature.vm.repository.OooO0o}，
+     *       但那个类整身都是 suspend 方法，已经没有 {@code (String)->List} 的同步出口；</li>
+     *   <li>{@code _m_j.tv6} 还在，但变成了一个 lambda（只有 {@code invoke()}），不是仓库；</li>
+     *   <li>{@code homeroom.o00Ooo} 还在，{@code OooO0Oo(String):List} 是它内部
+     *       {@code HashMap<String,List>} 按 homeId 取「家庭设备表」的缓存读，被分享页 /
+     *       消息中心等处调用 —— 不是原频次表，但仍是本模块唯一还能拿到的
+     *       「一整个家庭的设备列表」出口，注入进去至少让这些页面看得到模拟设备。</li>
+     * </ul>
+     * 注意这个类的 {@code OooO00o(o00Ooo)V} 是名字相同、形状不同的静态方法：
+     * 601 上若只按名字选出口会误挂到它身上，所以 {@link #hookStore} 现在做
+     * 「名字 + 形状」双重校验。
+     */
 
     /** 卡片模型工厂（混淆名），只用来做诊断，挂不上不影响注入。*/
     private static final String CL_CARD_FACTORY = "_m_j.aag";
@@ -103,46 +118,56 @@ public final class FreqDeviceHook {
         Class<?> repo = HookUtil.findClassQuiet(CL_REPO, loader);
         if (repo != null) {
             Field f = HookUtil.findField(repo, F_STORE);
-            if (f != null && f.getType() != null && hasMethod(f.getType(), M_FREQ)) {
+            if (f != null && f.getType() != null && hasExport(f.getType(), M_FREQ)) {
                 return f.getType();
             }
         }
         Class<?> c = HookUtil.findClassQuiet(CL_FREQ_703, loader);
-        if (c != null && hasMethod(c, M_FREQ_703)) return c;
+        if (c != null && hasExport(c, M_FREQ_703)) return c;
         c = HookUtil.findClassQuiet(CL_FREQ_703B, loader);
-        if (c != null && hasMethod(c, M_FREQ_703B)) return c;
+        if (c != null && hasExport(c, M_FREQ_703B)) return c;
         c = HookUtil.findClassQuiet(CL_FREQ, loader);
-        if (c != null && hasMethod(c, M_FREQ)) return c;
+        if (c != null && hasExport(c, M_FREQ)) return c;
         return null;
     }
 
     private static void hookStore(Class<?> store) {
         if (store == null) return;
-        // 出口名按版本/交付来源选；正则锁死同名，避免形状兜底误挂同类的另一个 (String)->ArrayList
+        // 出口名按版本/交付来源选；正则锁死同名，避免形状兜底误挂同类的另一个 (String)->ArrayList。
+        // 601 的 homeroom.o00Ooo 上有一个同名但形状不同的静态方法 OooO00o(o00Ooo)V，
+        // 只按名字选会选中它 —— 所以每个候选名都要求「类里真有 (String)->List」才认。
         String method = null;
         for (String m : new String[]{M_FREQ_703, M_FREQ_703B, M_FREQ}) {
-            if (hasMethod(store, m)) {
+            if (hasExport(store, m)) {
                 method = m;
                 break;
             }
         }
-        if (method == null) return;
+        if (method == null) {
+            HookReport.skip(GROUP, "hookStore", store.getSimpleName()
+                    + " 上没有 (String)->List 形状的出口");
+            return;
+        }
         HookSniper.hookOnClass(store, GROUP, new String[]{method},
                 HookSniper.Shape.of(null, "String"), "^" + method + "$", APPEND_FREQ);
     }
 
-    /** 类里（含继承链）有没有这个方法名；用来区分「空壳类」和真正的仓库实现。*/
-    private static boolean hasMethod(Class<?> c, String name) {
+    /** 类里（含继承链）有没有 {@code name(String) -> List/ArrayList} 这个出口。*/
+    private static boolean hasExport(Class<?> c, String name) {
         for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
             try {
                 for (Method m : k.getDeclaredMethods()) {
-                    if (m.getName().equals(name)) return true;
+                    if (!m.getName().equals(name)) continue;
+                    Class<?>[] pts = m.getParameterTypes();
+                    if (pts.length != 1 || pts[0] != String.class) continue;
+                    if (List.class.isAssignableFrom(m.getReturnType())) return true;
                 }
             } catch (Throwable ignored) {
             }
         }
         return false;
     }
+
 
     /**
      * 诊断探针：首页协程给每台设备造 MainPageDeviceModel 时（{@code aag.OooO0o}），

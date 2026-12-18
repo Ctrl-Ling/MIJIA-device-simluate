@@ -1,13 +1,23 @@
 [
   {
+    "version": "1.26.12180923-v592-release",
+    "versionCode": 592,
+    "date": "2026-12-18",
+    "title": "v592 全屋频次列表在 601 上重新接上，修掉同名方法误挂",
+    "changes": [
+      "更正 v591 的判断：601 上全屋设备列表并非无处可挂，homeroom.o00Ooo 的 OooO0Oo(String)->List 还在（按 homeId 取家庭设备缓存），分享页和消息中心都在用",
+      "修一个真会踩中的坑：同一个类里还有个同名的静态方法 OooO00o(o00Ooo)V，只按方法名挑出口会选中它、把假设备塞进一个 void 方法。出口识别改成名字 + 形状双重校验",
+      "顺带把 CommonRoomRepository 的合并后宿主也查到 feature.vm.repository.OooO0o，那个类已全是协程方法、没有同步设备列表出口，不再作为候选"
+    ]
+  },
+  {
     "version": "1.26.12180916-v591-release",
     "versionCode": 591,
     "date": "2026-12-18",
     "title": "v591 适配米家 11.11.601：标准插件路由与房间设备列表补挂点",
     "changes": [
       "标准插件路由：601 把 StdPluginConfig 整个合并进 standard.OooO0o，方法名全部重排。改按形状 + 名字模式挂：候选 (String,String)->ArrayList、型号 (String,String)->String、白名单两个 (String,String)->boolean，老版本的挂法保留",
-      "房间设备列表：601 的 HomeManager 变成 homeroom.OooOo00，房间出口多了一个参数（Room,mq3）->List。扫描放宽到 1–2 个参数、首个参数是 Room，两个宿主类都试",
-      "常用设备（频次列表）在 601 暂时挂不上：原仓库类和三个回退锚点全被 R8 合并掉，找不到可靠出口，先保持跳过，不影响房间视图与融合面板"
+      "房间设备列表：601 的 HomeManager 变成 homeroom.OooOo00，房间出口多了一个参数（Room,mq3）->List。扫描放宽到 1–2 个参数、首个参数是 Room，两个宿主类都试"
     ]
   },
   {

@@ -208,7 +208,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **DeviceListHook** — 设备列表注入（plan Phase 3）。两条路一起走，缺一条首页就不显示：
 - **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入。宿主按版本换：≤11.11.5xx 是 `homeroom.HomeManager`，11.11.601 起合并成 `homeroom.OooOo00`；出口形状从 `(Room)->List` 放宽到 `(Room[,x])->List`（601 的 `o0000O0O(Room, mq3)` 多一个参数），按形状扫、命中即挂
 - **NormalRoomDeviceHook** — 首页房间 tab（feature.vm 这一套）的设备列表注入
-- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点。11.11.601 上挂空：`CommonRoomRepository` 与三个回退锚点（`homeroom.OooO0o` / `_m_j.tv6` / `homeroom.o00Ooo`）都被 R8 合并掉，`OooOo00#o0000O(String)` 经反编译确认只返回房间 id、不是设备列表，暂时没有可信出口，按 skip 上报（不影响房间视图与融合面板）
+- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点。出口按版本换：≤11.10.623 是 `CommonRoomRepository` 字段持有的频次仓库 `homeroom.OooO0o#Oooo00o(String)`；11.10.703 是 `_m_j.tv6#OooO00o(String)`；11.11.601 起两者都没了（前者主类被合并成 `feature.vm.repository.OooO0o` 且全是协程方法，后者退化成 lambda），落点是 `homeroom.o00Ooo#OooO0Oo(String)` —— 按 homeId 取家庭设备缓存，分享页与消息中心在用。出口识别必须「名字 + 形状」双重校验：601 的 `o00Ooo` 上有个同名静态方法 `OooO00o(o00Ooo)V`，只按名字会误挂（v592）
 - **RoomDidsHook** — 房间 / 家庭设备 did 名单补假设备
 - **HomeAutoScanHook** — 自动抓取「账号里所有家庭」的 did 归属（v349）
 - **DeviceRemovalHook** — 米家侧删除/解绑反向同步（官方语义：删除 = 云端解绑，关联自动化失效）
