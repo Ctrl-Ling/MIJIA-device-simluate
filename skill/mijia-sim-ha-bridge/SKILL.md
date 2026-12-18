@@ -150,6 +150,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 601 上把模拟设备选进自动化并保存，回看场景卡片却显示「设备缺失」 | 场景卡片列表（`scene.ui.list.OooO0OO`）、创建自动化页、定时器页走的是 `DeviceManagerImpl#OooOoo(did)`，它三段回落：先查 601 新加的 `device.module.OooO.OooO0o0(did)` 内存索引、再 `OooO.OooO(did)` 兜底、最后 `BleManager.getDeviceByDid` —— 假设备三处都没有；`Ooooo00(did)` 是同一套内存查询的别名（定时器页、编辑延时页在用） | 升到 v605 及以上（放行 `OooOoo` 与 `Ooooo00`）；注意 `OooO0o0` 的参数是 **mac** 不是 did，别一起放行也别拿它当按 did 查的证据 |
 | 601 上给模拟设备建自动化时选不到设备 / 场景卡片显示设备缺失 | 两层原因：① 601 选设备页走接口 `_m_j.ri7`，其实现类 `DeviceManagerImpl` 上除 `getDeviceByDid` 外还有 `o00Oo0` 这一个同签名的按 did 查询，而模块的收窄规则把它一起跳过了 → 模拟 did 查出 null，设备被丢；② 取数出口从同步列表改成挂起函数 + Flow，老挂点不存在 | 升到 v604 及以上（放行 `o00Oo0`，源头就认识模拟设备）；v603 的房间分组补写仍在兜底。体检页显示「场景编辑：实验性接管（未真机验证）」；若仍看不到，看体检页「钩子命中」里 `o00Oo0` 是否 FAIL，并按三层顺序看日志：① `TCA 过滤放行 N 个模拟 did`（能力闸门）→ ② `findDeviceById null: did=`（按 did 解析）→ ③ `选设备名单补 N 台模拟设备（601 房间分组）`（终点兜底）；期间可改在 HA 侧建自动化或走语音指令表 |
 | 体检页说「有 N 个钩子点失败」但功能都正常 | 失败明细里的类在目标版本上确实存在、只是方法名被 R8 挪走，形状兜底又没命中，`HookSniper` 就记成 FAIL 而不是 SKIP | 升到 v598 及以上（清掉三处假失败：`_m_j.x0p`、`specscene.manager.OooOo00`、`PluginHostApiImpl#setCurrentDid`）；仍报错就点「实时调试」看是哪一组，按 `docs/HOOKS.md` 附五对账 |
+| 某功能挂了 hook 但完全不生效、体检页还显示 OK | 挂点方法在目标版本上零调用（编译器内联后留下的孤儿方法），hook 能装上但永远不触发，体检只会说「挂上了」 | 先 `python3 tools/mijia_callgraph.py build <apk> <索引目录>` 建调用表，再 `count <索引目录> <类名> <方法名>` 看次数；0 次时按 `docs/HOOKS.md` 附二十五的判定表定性 —— 框架回调 / RN bridge / 协程续体属于正常，普通业务方法零调用才是死挂 |
 
 ## 九、排错入口：三件套 + 一条命令
 

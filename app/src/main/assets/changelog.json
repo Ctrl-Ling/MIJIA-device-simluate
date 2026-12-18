@@ -1,5 +1,17 @@
 [
   {
+    "version": "v613",
+    "versionName": "1.26.12181732-v613-release",
+    "date": "2026-12-18",
+    "label": "挂点自检：零调用不等于死代码",
+    "items": [
+      "新增 tools/mijia_callgraph.py：dump 全部 dex、抽出所有 invoke 目标并计数，13 秒建出 11.11.601 的 30 万个调用目标，用来判断某个 hook 挂点到底有没有人调。",
+      "把 175 处挂点整体过了一遍：43 处有直接调用；27 处零调用经逐个核查全部是间接调用（Activity 生命周期、定时回调、RN native module 的 JS bridge 反射、接口回调、协程续体），没有一处是死挂。",
+      "顺带复核场景线的 batchCheckTCA 续体：$1 只有 <init> 和 invokeSuspend、没有 create/invoke，是 ContinuationImpl，由 BaseContinuationImpl.resumeWith 动态分派（父类那条有 1 次调用）；$2 才有 create/invoke，是 SuspendLambda。所以 v603 那条挂点是活的。",
+      "文档补了判定表：零调用时按「框架回调 / native method / 协程续体 / 普通业务方法」四类定性，最后一类才可疑。"
+    ]
+  },
+  {
     "version": "v612",
     "versionName": "1.26.12181724-v612-release",
     "date": "2026-12-18",

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 17:24:00 +08:00
+  Last Modified At: 2026-12-18 17:32:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v613 | 2026-12-18 | 挂点自检：新增 `tools/mijia_callgraph.py`（dump 全部 dex 统计 invoke 目标，601 建库 14.8s / 30.7 万条）；175 处挂点中 43 处有直接调用、27 处零调用经核查全为间接调用（Activity 生命周期 / 定时回调 / RN JS bridge / 接口回调 / 协程续体），无死挂；`batchCheckTCA$1` 经父类 `BaseContinuationImpl.resumeWith` 分派，v603 挂点有效 |
 | v612 | 2026-12-18 | 勘误：`v6.Oooo(String)Z` 是 `model.split(".")[1] == "car"`（判车类），不是在线判定；该串判定属蓝牙卡片专用分支，非蓝牙设备第一条件即判离线 |
 | v611 | 2026-12-18 | 补齐调用链证据：601 的 `OooOOo0` 有 4 处调用点（含 `createCardRoot`），确认 hook 会被跑到；501 的 `o0000OOo` 零调用，501 上生效的是卡片侧 `o00000oO` |
 | v610 | 2026-12-18 | 副标题挂载四条统一 optional（缺失记 SKIP 不记 FAIL）；查清 601 卡片 host 的 `computeSubtitleOutcome` 为零调用死代码，该变体本就没有副标题刷新 |

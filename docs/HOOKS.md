@@ -1908,3 +1908,91 @@ v606 之后所有版本都是空转。查 classes11 的结果是 4 个真实调�
 
 **教训**：短混淆名（`o0000OOo` 这种 6 字符）在 84 个 dex 里几乎每个都有同名方法，
 拿方法名字符串去 grep 二进制 dex 会得到 84 个假命中，必须按签名去 dexdump 里找调用点。
+
+## 附二十五 · 挂点自检：怎么判断一个 hook 点是不是死的（v613）
+
+附二十四那条「零调用的方法挂上去永远不会触发」是从一次出错里学来的：v611 之前连着几个版本
+都在挂 `OooOOo0`，却从没确认过它自己被谁调用。顺着这个教训，把 175 处 `HookSniper.hook*`
+调用点整体过了一遍。
+
+### 工具
+
+`tools/mijia_callgraph.py`：dump 每个 dex，抽出所有 `invoke-*` 的目标签名，统计出现次数。
+
+```
+$ python3 tools/mijia_callgraph.py build hookapk/mijia-11.11.601.apk /tmp/cg601
+dex 12 个，调用目标 307547 个 -> /tmp/cg601/calls.tsv      # 14.8 秒 / 123M
+
+$ python3 tools/mijia_callgraph.py count /tmp/cg601 com.xiaomi.smarthome.fusion.MiJiaControlViewHostService OooOOo0
+     4  ...MiJiaControlViewHostService;.OooOOo0:(Lcom/miui/circulate/device/api/DeviceInfo;Lcom/xiaomi/smarthome/device/Device;Landroid/view/View;)V
+```
+
+`build` 默认不保留 dump（否则 1.8G），`--keep` 才留，方便按行号回查。
+
+### 601 上的结果
+
+155 个 hook 调用块，能静态解析出「类名 + 方法名」的 110 个：
+
+| 分类 | 数量 | 含义 |
+|---|---|---|
+| 方法存在且有直接调用 | 43 | 挂点是活的 |
+| 方法存在但零直接调用 | 27 | **需要逐个判断**，见下 |
+| 601 上根本没有该方法 | 146 | 大部分是提取误报（见末尾） |
+
+### 零调用不等于死代码
+
+27 个里**没有一个是真死挂**，全是静态调用图看不到的间接调用：
+
+| 类型 | 例子 | 为什么查不到 |
+|---|---|---|
+| Activity 生命周期 | `ScanChooseBluetoothDeviceV2.onCreate` / `onResume` | 框架调的是基类 `Activity.onCreate`，dex 里没有对子类的 `invoke` |
+| 定时回调 | `RescanWifiV2Activity.onTimeOut` | 由基类/Handler 派发 |
+| RN native module | `MIOTSpecModule.getProperty`、`MIOTBluetoothModuleCore.encryptLockMessage` | JS bridge 按名字反射调用，`@ReactMethod` 不上 invoke 表 |
+| 接口回调 | `PaymentCheckPasswordPresenter$CheckAuthCallback.onSuccess` | 实现类被动态分派，直接调用记在接口类型上 |
+| 协程续体 | `SpecSceneConfigRepository$batchCheckTCA$1.invokeSuspend` | 由 `BaseContinuationImpl.resumeWith` 动态分派 |
+
+最后一条正好落在场景线上，值得单独记一笔 —— 它差点被误判成死挂点。判据是看这个续体有没有
+`create()` / `invoke()`：
+
+```
+$1：<init>(OooOOOO, sm3)             ← 只有这两个
+     invokeSuspend(Object)Object
+$2：<init>(Map, Semaphore, ...)
+     create(Object, sm3)sm3          ← SuspendLambda 的特征
+     invoke(Object, Object)Object
+     invoke(CoroutineScope, sm3)Object
+     invokeSuspend(Object)Object
+```
+
+`$1` 没有 `create`/`invoke`，它是 `ContinuationImpl`（`suspendCancellableCoroutine` 那一类），
+`invokeSuspend` 由父类 `resumeWith` 调；`$2` 有 `create`/`invoke`，是 `SuspendLambda`，
+所以它的 `invokeSuspend` 在调用表里直接记着 1 次。查一下父类就能定性：
+
+```
+$ grep "BaseContinuationImpl;.invokeSuspend" calls.tsv
+      1  Lkotlin/coroutines/jvm/internal/BaseContinuationImpl;.invokeSuspend:(Ljava/lang/Object;)Ljava/lang/Object;
+```
+
+**结论**：`batchCheckTCA$1.invokeSuspend` 是活的，v603 那条挂点没问题。
+
+### 一条通用判据
+
+| 现象 | 判法 |
+|---|---|
+| 有直接调用 | 活的，放心挂 |
+| 零调用，但名字是 `onCreate`/`onResume`/`onTimeOut`/`onReceive`/`onSuccess` 之类 | 框架/回调派发，正常 |
+| 零调用，`@ReactMethod` / JS bridge 侧的 native module | 反射调用，正常 |
+| 零调用，`invokeSuspend` | 看有没有 `create`/`invoke`：有 = 直接调过（查不到说明真没跑）；没有 = 父类 `resumeWith` 派发 |
+| 零调用，普通业务方法，也没在任何注解/反射入口出现 | **可疑**，挂上去大概率空转 |
+
+### 提取端还有噪音
+
+「601 上根本没有该方法」的 146 条里混着正则串（`[oO0]{6,9}`）、GROUP 名（`std-plugin-route`、
+`home-card-probe`）、类型名（`Device`/`Bundle`/`Context`/`JSONArray`/`Home`）。这是脚本按
+「不含点的字符串 = 方法名」抓的副作用，不影响结论，但下次解析前该先过滤掉：类型白名单、
+`std-`/`scene-`/`control-`/`ha-`/`lock-` 前缀、以及含 `[` 的正则。
+
+### 一句话
+
+**调用图能证明「有调用」，证明不了「没调用」。** 零调用必须落到上面那张表里逐个定性，
+否则就会把「框架回调」当死代码砍掉，或者把「真死挂」当良民留着。
