@@ -280,3 +280,37 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **RnBridgeProbe** — 设备详情页是 RN 插件页（`PluginRNActivity`，跑在 `:plugin0`）
 - **RnProviderProbe** — RN 插件的「Provider」层打点：JS 通过 `MIOTBaseJavaModule.getProvider(Class)。
 
+
+## 附二：米家 11.11.601 适配现状（v593 实测汇总）
+
+601 对 501 是**激进 R8 合并 + 架构协程化**：dex 从 84 个/238 MB 压到 12 个/93 MB，大量未混淆类连类型描述符都消失；场景 / 房间这批业务类同时从「同步方法 + 单例」迁到「Flow + suspend」。判断某个 hook 在不在，不能只看类名 —— 下面这张表是反编译 `classes*.dex` 逐个核过的结果。
+
+### 已适配（能用）
+
+| 组件 | 501 落点 | 601 落点 | 处理 |
+|---|---|---|---|
+| 设备管理器 | `device.DeviceManagerImpl` | `device.impl.OooO0O0` | `KNOWN_MANAGERS` 第 4 位即命中，含 `getDeviceByDid` |
+| spec 读汇总入口 | `SpecStateUpdater#updateState` | 同名未混淆 | v589 新增读路线，v590 修 specUrn 与订阅登记 |
+| spec 卡写闸口 | `DeviceCardApi$SpecPropertyApi/ActionApi` | 同签名保留 | v588 已接管 |
+| 标准插件路由 | `framework.plugin.standard.StdPluginConfig` | `standard.OooO0o`（整个类被合并，方法名全重排） | v591 按形状 + 名字模式挂 |
+| 家庭 / 房间 | `homeroom.HomeManager` | `homeroom.OooOo00`；房间出口 `o0000O0O(Room,mq3):List` 多一参 | v591 扫描放宽到 1–2 参 |
+| 全屋设备表 | `CommonRoomRepository` 字段持有的频次仓库 | `homeroom.o00Ooo#OooO0Oo(String)`（按 homeId 取缓存） | v592 重接；出口识别必须「名字 + 形状」双校验 |
+| 场景 TCA 数据层 | `scene.dao.LocalDataResource` / `OooOO0` | 同名保留，`OooO(String,Continuation)`、`OooO00o(ArrayList,Continuation)` 形状完全一致 | 无需改动 |
+
+### 挂空（601 上结构已不存在，需真机日志再定位）
+
+| 组件 | 501 落点 | 601 现状 |
+|---|---|---|
+| 场景选设备解析 | `_m_j.dxe#OooOO0(String):Device` | `_m_j.dxe` 变成一个 RecyclerView ViewHolder，与场景无关 |
+| 场景列表 ViewModel | `scene.ui.list.SceneListViewModel` | 合并成 `scene.ui.list.OooOOO0`，出口 `Oooo0OO` 不存在，整身改成 Flow |
+| 场景设备选择 VM | `specscene.manager.SpecSceneDeviceListViewModel` | 合并成 `Oooo000`，只剩 `OooO0o():String` + 静态 lambda |
+| 场景配置仓库 | `specscene.manager.SpecSceneConfigRepository` | 合并成 `OooOOOO`，缓存/远端方法名全变 |
+| 场景详情选择 VM | `specscene.manager.TcaDetailSelectViewModel` | 合并成 `o00oO0o` |
+| 场景操作单例 | `specscene.SceneOperationManager` | 主类消失，只剩匿名 lambda，静态方法拆散 |
+| 场景配置表 | `specscene.manager.OooOOO#OooOOo0(Map,Map)` | 该类还在，但出口变成 `OooOOO0(Context,boolean,ArrayList×4,Pair,kef,boolean)V` 的模板批量入口 |
+
+### 结论与影响面
+
+- **设备控制主路径（首页卡片 / 详情页 / 融合面板 / 房间视图）在 601 上是完整的**，上面「已适配」那六行覆盖了它。
+- 挂空的都是**场景 / 自动化编辑**相关：给模拟设备建自动化时，设备选择页可能选不到、场景卡片可能显示设备缺失。不影响已有设备的控制与状态回传。
+- 这类点位必须靠真机日志定位（哪个页面、点了什么、日志里 `HookReport` 报了什么），纯静态推断容易挂到同名无关方法上 —— v591 的 `OooO00o(o00Ooo)V` 就是这么踩到的。所以 `HookSniper` 在 v593 加了 `Shape.strictOf`：名字在但形状全变时宁可不挂，也不按名兜底。
