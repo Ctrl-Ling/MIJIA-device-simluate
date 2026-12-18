@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 06:45:00 +08:00
+  Last Modified At: 2026-12-19 07:05:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十一 | `ControlDataUtils.Oooo00O` 会不会把 `d:` 前缀带进 `getDeviceByDid`；623 配置变更重建对模拟设备是否空转 | **不空转**。它就是 `getId().replaceFirst("d:", "")`（`_m_j/ras.o0O0ooO`=`replaceFirst$default` → `ras.o00`，42 code unit，单次 `indexOf`+`replaceRange`）；601 无此类，故该剥前缀只 623 有。顺带钉住陷阱：`replace$default`（`o000oooO`）与它同签名，区别在 `replace` 有 StringBuilder+循环+OOM |
 | 附六十 | 623 那道 `"d:"` 门到底是什么判断；模拟设备会不会被它挡住 | 就是 `info.getId().startsWith("d:")`（`_m_j/ras.oOO00O` = Kotlin `startsWith$default`，`$mask=2` → `ignoreCase=false` → 原生 `String.startsWith`，不是 commons-lang3）。**门判的是 `getId()`（`d:<did>` 复合串）而不是裸 did**：模块自造 did 是 `9` 开头，若把门误读成判裸 did，会得出「模拟设备被挡住、NPE 风险为零」的相反结论；实际 `d:9xxxxxxxxx` 命中门，重建路径可达、附五十九 的风险仍活着。同批把历史「零入边」结论全部回 `calls.tsv` 复核（`getOnline`、`computeSubtitleOutcome` 两版仍 0） |
 | 附五十九 | `renderCardFromJson` 到底几处入边；第三处会不会也踩非空形参；623 是不是同构 | **3 处**（不是 2 处），第三处是渲染类自己的 `updateCardFromJson` 在 `applyOps` 抛错时的整卡重建兜底；但这条自己判空——`commonInfo` 为 null 就新造空 `JSONObject` 顶上去，所以「旧 schema 跑不通」只对首次建卡两条路成立。顺手纠正工具口径：`index.tsv` 第 2 列是 static 标志位，不是入边数 |
 | 附五十八 | 601 到底有没有 `renderCardFromJson`；旧线自己读不读在线态；`commonInfo` 为 null 会怎样 | 有，就在 `MiJiaFusionDeviceRender`（classes11，PUBLIC FINAL，302 code unit，入边 3 处：2 处在 `MiJiaControlViewHostService`、第 3 处在 `updateCardFromJson`，见附五十九）；它整段没有 `isOnline`，只做 `getLayoutData` → `buildLine` → `attachItemSideEffects`（纯埋点 + `item.OooOOoo()` 刷新），所以旧线在线态仍只在 item 层（`BaseControlCardItem.OooOO0O()`），`getOnline(JSONObject)` 依旧零入边；且形参 `commonInfoData` 被 `Intrinsics.checkNotNullParameter` 钉死非空，而两处调用点传的都是可空 `optJSONObject("commonInfo")` → `commonInfo` 缺失时会在第 0 条指令 NPE，**「换旧扁平 schema 渲染」这条路实际跑不通**，`FORCE_JSON_ONLINE` 的 `common == null → continue` 不是缺口、不用补 |
@@ -5187,3 +5188,93 @@ if (!info.getId().startsWith("d:")) return false;
 若它只是把 `getId()` 原样返回（或原样返回 id 而不剥前缀），那条 `getDeviceByDid("d:9xxx")` 必然查不到 →
 `003b if-nez v13 → 003d return 0`，**重建路径对模拟设备静默空转**：不报错、不影响在线态，但「配置变更（旋转/深浅色）后重建融合卡片」
 对模拟设备实际不生效。这是同一条链上唯一还没证伪的一环，比读别的悬案更值。
+
+## 附六十一、601 直通、623 剥前缀：`ControlDataUtils.Oooo00O` = `getId().replaceFirst("d:", "")`，上一轮留的那条悬案闭合
+
+附六十 末尾留下唯一没证伪的一环：623 `MiJiaControlViewHostService.o0ooOOo` 在 `0031` 把 `DeviceInfo` 交给
+`ControlDataUtils.Oooo00O(DeviceInfo)String` 取 did，若它不剥 `d:` 前缀，`getDeviceByDid("d:9xxx")` 必查不到，
+配置变更重建对模拟设备静默空转。本轮把它读穿：**它剥，且只剥一次前缀**。
+
+### 1. 结论（一句话）
+
+- `ControlDataUtils.Oooo00O(DeviceInfo)String` = `info.getId().replaceFirst("d:", "")`（`ignoreCase=false`）。
+- 因此 623 `o0ooOOo` 那条链最后一跳拿到的是**裸 did**（`9xxxxxxxxx`），`getDeviceByDid` 能查到，配置变更重建对模拟设备**不空转**。
+- 601 全库**没有** `com/xiaomi/smarthome/control/ControlDataUtils` 这个类（`index.tsv` 里 `control/` 下只有
+  `CallerValidator`、`cache/*`、`card/*`、`ControlCenter*` 等 25 类），所以这条剥前缀逻辑是 623 独有；
+  601 侧 `OooOo0` 本来就没有 `"d:"` 门（附五十六），两版不冲突。
+
+### 2. 字节码证据（623 classes14.dex，偏移 `0x0cf690`）
+
+`Oooo00O(DeviceInfo)String`：PUBLIC FINAL，`registers=9 / ins=2 / outs=6`，**21 条 code unit**：
+
+```
+0000 const-string v0, "control"                     // string@1bab
+0002 invoke-static {v8,v0}, _m_j/n1e;.OooOOOo       // Intrinsics.checkNotNullParameter(info,"control") 风格
+0005 invoke-virtual {v8}, DeviceInfo;.getId:()String
+0008 move-result-object v1                          // v1 = "d:<did>"
+0009 const/4 v5, #4                                 // $mask = 4
+000b const-string v2, "d:"                          // string@1c25
+000d const-string v3, ""                            // string@0000
+000f const/4 v4, #0                                 // ignoreCase = false
+0010 invoke-static/range {v1,v2,v3,v4,v5,v6}, _m_j/ras;.o0O0ooO:(String,String,String,Z,I,Object)String
+0013 move-result-object v8
+0014 return-object v8
+```
+
+`ras.o0O0ooO`（classes57，偏移 `0x21bab0`，PUBLIC STATIC SYNTHETIC，10 code unit）= `replaceFirst$default`：
+
+```
+0000 and-int/lit8 v4, v4, #4      // $mask bit2 = ignoreCase
+0002 if-eqz v4, 0005
+0004 const/4 v3, #0               // 默认 ignoreCase=false
+0005 invoke-static {v0,v1,v2,v3}, _m_j/ras;.o00:(String,String,String,Z)String
+```
+
+`ras.o00`（偏移 `0x21bb28`，PUBLIC STATIC FINAL，`registers=11 / ins=4 / outs=6`，**42 code unit**）=
+Kotlin `replaceFirst(oldValue,newValue,ignoreCase)`，与 stdlib 实现逐条同形：
+
+```
+0000 " <this> "      → n1e.OooOOOo  (checkNotNull)
+0005 "oldValue"      → n1e.OooOOOo
+000a "newValue"      → n1e.OooOOOo
+000f const/4 v5,#2 ; 0010 const/4 v6,#0
+0015 invoke-static/range {v1,v2,v3,v4,v5,v6}, _m_j/yas;.o00OOO:(CharSequence,String,I,Z,I,Object)I   // indexOf$default
+0018 move-result v10 ; 0019 if-gez v10, 001c ; 001b goto 0029                                        // 找不到 → return this
+001c invoke-virtual {v8}, String;.length:()I ; 0020 add-int/2addr v8, v10
+0021 invoke-static {v7,v10,v8,v9}, _m_j/yas;.o00o0o0o:(CharSequence,I,I,CharSequence)CharSequence     // replaceRange
+0025 invoke-virtual {v7}, Object;.toString:()String ; 0029 return-object
+```
+
+`_m_j/yas` = 混淆后的 `kotlin.text.StringsKt`（`o00OOO` = `indexOf$default`、`o00o0o0o` = `replaceRange`），
+`_m_j/n1e` = 623 的 `kotlin.jvm.internal.Intrinsics`（附五十九 已证）。
+
+### 3. 顺带钉住一个同名同签陷阱：`replace` 与 `replaceFirst` 的 `$default` 桥签名完全相同
+
+`_m_j/ras` 里同时有两个 `(String,String,String,Z,I,Object)String` 的 `$default` 桥：
+
+| 桥 | 送的实方法 | 语义 | 指令特征 |
+|---|---|---|---|
+| `o000oooO`（偏移 `0x21b91c`） | `ras.o000ooo0(String,String,String,Z)`，**93 code unit** | `String.replace` | `new-instance StringBuilder` + 回跳到 `indexOf` 的**循环** + `new-instance OutOfMemoryError` |
+| `o0O0ooO`（偏移 `0x21bab0`） | `ras.o00(String,String,String,Z)`，**42 code unit** | `String.replaceFirst` | 单次 `indexOf` + 一次 `replaceRange`，**无循环、无 StringBuilder** |
+
+两者的 `--json`/`index.tsv` 描述行完全一致（同签名同前缀 `o0…`），**只按签名对号会把「只替换一次」误当成「全部替换」**。
+判别口径：含 `StringBuilder` + 循环 + `OutOfMemoryError` 的是 `replace`；只有 `indexOf` + `replaceRange` 的是 `replaceFirst`。
+本条对结论无影响（`d:` 只出现一次），但记档防后人踩。
+
+### 4. 副作用：`Oooo00O` 是热点方法，不是冷门工具
+
+`calls.tsv` 记 **21 条入边**（`Lcom/xiaomi/smarthome/control/ControlDataUtils;.Oooo00O:(Lcom/miui/circulate/device/api/DeviceInfo;)Ljava/lang/String;`），
+说明「DeviceInfo → 裸 did」在 623 里是被广泛复用的规范化动作，不是某个分支的私有小工具。
+另有两条同族转换器在同一个类里（供对照，不涉及在线态）：
+
+- `OooO00o(Device)String`（5 code unit）只是转发 `OooOoO0(Device)String`；
+- `OooOoO0(Device)String`（21 code unit）走 `_m_j/pqk$OooO00o.OooO00o()` → `_m_j/pqk.OoooOO0(String)PluginDeviceInfo` → `PluginDeviceInfo.OooOOo0()` 取 did。
+
+### 5. 对现行实现的影响
+
+- 无需改 Java：上一轮担心的「623 配置变更重建对模拟设备空转」不成立。
+- 若要真机验证，观察点是**旋转屏幕 / 切深浅色后融合卡片是否重建**（日志 tag `MiJiaControlViewHostService`，
+  `onConfigurationChanged rebuild tiny from cache cardId=`）；这条链现在静态上通了。
+- 「`d:` 前缀 ≠ 裸 did」这条仍然成立（附六十 的陷阱表不动），只是 623 在这一跳自己把前缀剥了，
+  模块侧 `DeviceIds.stripDidPrefix` 面对的是**已剥过**的裸 did —— 两者不冲突，因为模块挂的是 `getDeviceByDid(String)` 本身，
+  拿到什么就按什么查。附带说明：`stripDidPrefix` 对已经是裸 did 的入参是幂等的（不含 `d:` 直接原样返回）。
