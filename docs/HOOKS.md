@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 21:23:00 +08:00
+  Last Modified At: 2026-12-18 23:05:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -32,6 +32,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附十一 | 选进去了、回看提示设备缺失 | `OooOoo(did)` 三段回落 + 别名 `Ooooo00(did)` 两处漏挂；顺带查明 `OooO0o0` 参数是 **mac** 不是 did |
 | 附十二 | 选完设备进能力列表是空的 | 三个类名在 601 全被改名 → 整条链挂空；补过期判定与 VM 补型号两处 |
 | 附十三 | 点「执行」为什么没反应 | `executeScene` 交给 `scene.api` 云端接口，动作由云端拆解 —— 这是模块改不了的一条边界 |
+| 附四十四 | `_m_j.ocf` 到底是什么 | 编辑延时页的行视图模型（did/model/name/图标/时长/选中），由页面已有 Device 拼出来，「显示」不是「查询」，挂钩无意义 |
 | 附十五 | 编辑延时页为什么补不进设备 | 这页按 did 查 `Tplv2Provider.OooOO0`，唯一写入点是云端 JSON 解析；补写必然被筛掉 |
 | 附十六 | 为什么不干脆自己造能力条目 | 601 的条目是 `t14` + 14 参 `wzf`，623 那串名字全被重分配；造错会崩，风险不对等 |
 | 附十八 | 补写 `pcf` 的四个参数顺序对不对 | 用宿主自己的构造点证实：`(did, model, name, icon)`，逐个位置一致 |
@@ -3850,3 +3851,55 @@ v630 附四十留了两条尾巴，这一节都用字节码结掉。
 两个 `(String, Cont)` 仍未认领。这两条都不影响「编辑页认不认模拟设备」的结论
 （附十五已经把那条链定死：按 did 查 `Tplv2Provider.OooOO0`，唯一写入点是云端 JSON 解析），
 属于「将来要动编辑页时的背景资料」，不是待修缺陷。
+
+---
+
+## 附四十四、`_m_j.ocf` 是什么：编辑延时页的行视图模型，不是设备查询入口
+
+附十五把「编辑延时页为什么补不进设备」定死在数据源上（按 did 查 `Tplv2Provider.OooOO0`，
+唯一写入点是云端 JSON 解析）。这里补掉当时留下的一个名词：`_m_j.ocf` 反复出现在
+`EditDurationDeviceList` 里，一直没有确认它是什么。
+
+### 一、形状
+
+`_m_j.ocf` 只有 4 个方法（`<init>` / `equals` / `hashCode` / `toString`），**没有 getter**：
+
+```
+<init>(String, String, String, String, String, int, boolean)
+字段：OooO00o / OooO0O0 / OooO0OO / OooO0Oo / OooO0o（5 个 String）
+      OooO0o0(boolean)  OooO0oO / OooO0oo（另外 2 个 String，构造时由入参算出来）
+```
+
+### 二、谁造它
+
+classes12 里只有三处 `new-instance ocf`：
+
+| 位置 | 场合 |
+|---|---|
+| `EditDurationDeviceList` ×2 | 编辑延时页自己的行数据 |
+| `CarControllableDeviceList` | 车上可控设备列表（同一套行模型） |
+| `specscene.manager.Oooo000` | 场景管理器里的另一处列表 |
+
+`EditDurationDeviceList` 的构造点（偏移 0334 起）逐条是：
+
+```
+iget-object Device.did      → 第 1 个 String
+iget-object Device.model    → 第 2 个 String
+invoke-static zef.Oooo0o0(Device) → 图标串
+iget-object Device.name     → 标题
+invoke-static ni4.o00Oo0(Device, true) → 图片 URL
+… 时长 int、是否选中 boolean
+```
+
+也就是说：**行模型是由「页面手上已经有的 Device 对象」拼出来的**，它自己不查仓库、不查缓存、
+不查云端。消费端是同一批 `_m_j.n95` / `o95` / `p95`（ViewHolder，构造参数是
+`EditDurationDeviceList` 与 position）。
+
+### 三、所以这条线为什么改不动
+
+页面渲染什么设备，取决于它拿到的那个 `Map<Device, 时长>` / `List<Device>` 从哪来 ——
+那是 `Tplv2Provider` 给的云端模板。`ocf` 只是把已有 Device 摆成一行，
+**在它这一层是「显示」不是「查询」**，挂钩不挂钩都一样：
+没有进模板的模拟设备，永远不会走到 `new-instance ocf` 这一步。
+
+这条与附四十三的结论是同一类：先把「这一层是查询还是显示」分清，再决定要不要动它。
