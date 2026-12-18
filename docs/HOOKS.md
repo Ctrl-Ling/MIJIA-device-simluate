@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 16:05:00 +08:00
+  Last Modified At: 2026-12-18 18:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -55,6 +55,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
 | 附七 | `isPlainInstance` 反射挑方法时的两条静默坑 |
 | 附四 | `scene.bridge.OooO00o` 的三条出口 |
+| 附二十四 | 融合设备中心「一点开就离线」：副标题靠 `DeviceInfo.mijiaParams` 短路，模拟设备没有这份数据 |
 
 ### D. 工具与早期记录
 
@@ -1641,3 +1642,105 @@ return v[0] == 11 && v[1] == 11 && v[2] >= 601;
 623 是未混淆锚点那一版，601 这一套（改名的仓库类、裸 ArrayList 返回值）跟它没关系。
 换句话说：**v603–v605 的修复全部服务于 601，对 623 不构成行为变化**，623 上「场景卡片回看
 显示设备缺失」是不是还有别的原因，得等拿到 623 的包才能说。
+
+## 附二十四 · 融合设备中心「一点开就离线」
+
+现象：卡片在列表里正常（不显示离线），**点开展开之后**立刻写「设备离线」，所有模拟设备一致。
+
+v585 当时把它归到 `toggleOnline`：`MiJiaControlViewHostService#onCreateViewByDeviceInfo` 拿到单台设备的
+在线结果后会 `Device#toggleOnline(is_online != 0)`，把本地 DeviceBean 的在线标记改回去。于是挂了一个
+guard，模拟设备一律按模块里的在线开关走。
+
+那个 guard 本身没挂错（`Device#toggleOnline(Z)V` 在 501 / 601 都在），但它**不是这个现象的原因**。把
+601 的副标题链读完之后，真正的位置是这样：
+
+### 副标题是独立算的，不读 DeviceBean
+
+`MiJiaControlViewHostService#OooOOo0(DeviceInfo, Device, View)` 就是 `updateSubTitle`（601 的混淆名），
+方法体里只有一句 `TextView.setText`。它先把参数算出来，再交给一个纯函数拼字符串：
+
+```java
+// _m_j/s1a.OooO00o(ZZ String String Object String) —— Companion 的静态方法，全部逻辑 35 条指令
+static v1a OooO00o(boolean hide, boolean useFirst, String a, String b, Object offline, String suffix) {
+    if (hide) return EMPTY;                              // ← 短路
+    String text = useFirst ? a : b;
+    if (!Objects.equals(offline, Boolean.FALSE)) {       // ← 注意：严格等于 FALSE 才不加后缀
+        text = join(text, " | ", suffix);                // suffix = "offlineSuffix"
+    }
+    return new u1a(text);
+}
+```
+
+`hide` 就是那个短路开关，它在 `updateSubTitle` 里这样算出来：
+
+```
+v7 = DeviceInfo.getPrivateData() → JSONObject.optJSONObject("mijiaParams")
+     → Pair(optString("h"), optLong("o"))
+hide = (v7 != null)
+```
+
+**也就是说：`hide` 只表示「这个设备的 DeviceInfo 带不带云端下发的 `mijiaParams`」。**
+
+真机都有这份数据，所以副标题一进函数就返回空 —— 用户看到的是「没有副标题」，而不是「判断为在线所以不显示」。
+模拟设备的 `DeviceInfo` 是米家本地按假 did 拼的，没有云端 privateData，短路失效，下面那串判定就裸奔出来：
+
+```
+v0 = true（离线）
+if (device == null)                     v0 = null
+else if (!device.isOnlineAdvance())     v0 = true
+else if (device.pid != 6)               v0 = true    ← pid 6 = PID_BLUETOOTH
+else if (spec != null && card.xxx()==0) v0 = true
+else if (v6.Oooo(model) != 0)           v0 = true
+else                                    v0 = false（在线）
+```
+
+再交给 `s1a` 时 `offline = Boolean.valueOf(v0)`，`v0=true` → 不等于 `Boolean.FALSE` → **拼上「 | 离线」**。
+
+### 两个容易走偏的点
+
+**`pid == 6` 是蓝牙，不是「米家设备」的通用值。** `Device` 的静态常量实测：
+
+| 常量 | 值 |
+|---|---|
+| `PID_MIIO` | 0 |
+| `PID_CAMERA` | 1 |
+| `PID_CLOUD` | 2 |
+| `PID_SUBDEVICE` | 3 |
+| `PID_BLUETOOTH` | **6** |
+| `PID_LOCK` | 8 |
+| `PID_NBIOT` | 13 |
+| `PID_THRID_DEVICE` | 14 |
+| `PID_IR_CONTROL` | 15 |
+| `PID_BLE_MESH` | 16 |
+
+所以那整串判定是**蓝牙卡片专用**的副标题逻辑。非蓝牙类模拟设备（`pid=0`）在这里必然落进 `v0=true`，
+跟在线开关一点关系都没有 —— 这就是「为什么改了在线标记也没用」。
+
+**`isOnlineAdvance()` 这条路是断的。** 基类 `Device.isOnlineAdvance()` 只有三条指令：`return this.isOnline`；
+`MiioDeviceV2` 走 `invoke-super` 同基类；而 `BleDevice.isOnlineAdvance()` 是**恒 `return true`**。
+换句话说蓝牙设备永远过第一关，判定完全落在后面的 `pid` / `spec` / `model` 上。
+
+### 修法
+
+不去动那些判定（它们对真机是有意义的，动了会污染真设备），只在 `updateSubTitle` 入口判断：
+
+```java
+did = DeviceInfo.getId()
+d   = 模块配置里按 did 查
+if (d != null && d.enabled && d.online) param.setResult(null);   // 跳过这次副标题刷新
+```
+
+卡片保留空白副标题，照样能点、能控。用户主动把设备设成离线时 `d.online == false` → 放行 → 照常显示离线，
+语义和米家一致。
+
+**挂点必须用 `strictOf`。** `OooOOo0` 是个被反复复用的混淆名，同一个 dex 里就有：
+
+| 类 | `OooOOo0` 的实际签名 | 是不是目标 |
+|---|---|---|
+| `fusion/MiJiaControlViewHostService`（601） | `(DeviceInfo, Device, View)V` | ✅ |
+| `control/card/ControlViewHostService`（601） | `(I, View)V` | ❌ |
+| `fusion/MiJiaControlViewHostService`（501） | `(AtomicBoolean, bxa, View)Unit` | ❌ |
+| `control/card/ControlViewHostService`（501） | `(Throwable)V` | ❌ |
+
+`HookSniper.hook` 默认是宽松兜底（名字在、形状全变也按名挂），挂到返回 `Unit` 的方法上再
+`setResult(null)` 就是一次 NPE。这里用 `Shape.strictOf(null, "DeviceInfo", "Device", "View")`。

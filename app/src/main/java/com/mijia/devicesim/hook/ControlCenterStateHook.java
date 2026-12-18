@@ -91,7 +91,34 @@ public final class ControlCenterStateHook {
     private static final String CL_DEVICE = "com.xiaomi.smarthome.device.Device";
     private static final String M_TOGGLE_ONLINE = "toggleOnline";
 
+    /**
+     * 展开卡片的副标题（v606）：{@code updateSubTitle(DeviceInfo, Device, View)}。
+     *
+     * <p>601 的字节码把这条链读透了，结论和 v585 猜的不一样 —— <b>不是</b> toggleOnline
+     * 把在线标记改了，而是副标题自己算了一遍：
+     * <pre>
+     * p0 = DeviceInfo.getPrivateData() → "mijiaParams" → {h, o} 是否非空
+     * p0 == true  → 直接返回空副标题，什么都不显示
+     * p0 == false → 按 isOnlineAdvance() / pid==6 / spec / model 判，最后拼 " | 离线"
+     * </pre>
+     * {@code p0} 就是「这个设备的 DeviceInfo 带不带云端下发的 mijiaParams」。真机都有，
+     * 所以副标题一进方法就短路返回空 —— 不是判断对了才不显示，是压根没走到判断。
+     * 模拟设备的 DeviceInfo 是米家本地按假 did 拼的，没有云端 privateData，短路失效，
+     * 下面那串判定就裸奔出来：{@code pid != 6}（6 = PID_BLUETOOTH）直接判离线，
+     * 于是<b>非蓝牙类模拟设备一展开就写「设备离线」</b>，与在线开关无关。
+     *
+     * <p>所以不去动那些判定（它们对真机是有意义的），只在模拟设备「模块里是在线」时
+     * 提前结束这次副标题刷新，让卡片保留空白副标题。设备被设成离线时照常显示。
+     */
+    private static final String[] CL_SUBTITLE_HOSTS = {
+            "com.xiaomi.smarthome.fusion.MiJiaControlViewHostService",
+            "com.xiaomi.smarthome.control.card.ControlViewHostService",
+    };
+    private static final String M_UPDATE_SUBTITLE = "updateSubTitle";
+    private static final String M_UPDATE_SUBTITLE_601 = "OooOOo0";
+
     private static final AtomicBoolean sLogged = new AtomicBoolean();
+    private static final AtomicBoolean sSubtitleLogged = new AtomicBoolean();
     /** 已经包过的回调类，防止同一次会话里反复挂 onSuccess。*/
     private static final Set<String> sWrapped = ConcurrentHashMap.newKeySet();
 
@@ -110,6 +137,18 @@ public final class ControlCenterStateHook {
         int probed = HookSniper.hookOptional(cl, GROUP, CL_STATE_REQUEST, new String[]{M_CALL},
                 HookSniper.Shape.of("Bundle", "String", "Bundle"), PROBE);
 
+        int subtitle = 0;
+        for (String host : CL_SUBTITLE_HOSTS) {
+            // 必须 strictOf：OooOOo0 这个混淆名在别的类上是 (AtomicBoolean,bxa,View)Unit /
+            // (I,View)V 之类的无关方法，宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
+            subtitle += HookSniper.hook(cl, GROUP, host,
+                    new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601},
+                    HookSniper.Shape.strictOf(null, "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+        }
+
+        if (subtitle > 0) {
+            HookReport.ok(GROUP, "subtitle", "展开卡片不再给在线模拟设备写「设备离线」（副标题刷新已跳过 " + subtitle + " 处）");
+        }
         if (guard > 0) {
             HookReport.ok(GROUP, "online", "展开卡片不再把模拟设备改成离线（toggleOnline 已守住）");
         } else if (upstream > 0) {
@@ -206,9 +245,35 @@ public final class ControlCenterStateHook {
         }
     };
 
-    /** 守住 DeviceBean 的在线标记：模拟设备一律保持模块里的在线开关。*/
-    private static final XC_MethodHook GUARD_ONLINE = new XC_MethodHook() {
+    /**
+     * 展开卡片副标题：模拟设备在线时把这次刷新整个跳过。
+     *
+     * <p>方法体里只有一句 {@code TextView.setText(...)}，after 改文本要再摸一遍 View 树，
+     * 反而不如 before 里 {@code setResult(null)} 干净 —— 副标题保持空白，卡片照样能点能控。
+     * 只认「did 在模块配置里查得到、设备启用、且在线」这一种；真机、已删掉的模拟设备、
+     * 用户主动设成离线的模拟设备，一律放行让米家自己写。
+     */
+    private static final XC_MethodHook SKIP_SUBTITLE = new XC_MethodHook() {
         @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args.length < 1 || param.args[0] == null) return;
+                Object did = XposedHelpers.callMethod(param.args[0], "getId");
+                if (!(did instanceof String)) return;
+                SimDevice d = findDevice((String) did);
+                if (d == null || !d.enabled || !d.online) return;
+                param.setResult(null);
+                if (sSubtitleLogged.compareAndSet(false, true)) {
+                    Log.d(GROUP + " 展开卡片副标题已跳过（模拟设备在线）：" + did);
+                }
+            } catch (Throwable ignored) {
+                // 读不到 id 就放行，别影响真机
+            }
+        }
+    };
+
+    /** 守住 DeviceBean 的在线标记：模拟设备一律保持模块里的在线开关。*/
+    private static final XC_MethodHook GUARD_ONLINE = new XC_MethodHook() {        @Override
         protected void beforeHookedMethod(MethodHookParam param) {
             try {
                 if (param.thisObject == null || param.args.length < 1) return;
