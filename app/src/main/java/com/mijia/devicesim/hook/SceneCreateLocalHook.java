@@ -14,6 +14,7 @@ import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SubscribeEntryPicker;
 
 import org.json.JSONObject;
 
@@ -325,6 +326,8 @@ public final class SceneCreateLocalHook {
         for (Class<?> c = callback.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
                 if (!"onSuccess".equals(m.getName()) || m.getParameterCount() != 1) continue;
+                // 静态同名重载被反射调用时接收者会被忽略、调用照样成功，宁可跳过也不误调
+                if (!SubscribeEntryPicker.isPlainInstance(m)) continue;
                 if (m.getParameterTypes()[0] == target) {
                     m.setAccessible(true);
                     return m;
@@ -334,6 +337,7 @@ public final class SceneCreateLocalHook {
         for (Class<?> c = callback.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
                 if (!"onSuccess".equals(m.getName()) || m.getParameterCount() != 1) continue;
+                if (!SubscribeEntryPicker.isPlainInstance(m)) continue;
                 Class<?> p = m.getParameterTypes()[0];
                 if (p.isAssignableFrom(target)) {
                     m.setAccessible(true);

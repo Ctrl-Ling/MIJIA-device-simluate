@@ -525,3 +525,41 @@ L_m_j/y18;.OooO0OO(out, ts, dataSource, filter, cb)
 反射挑方法时不排静态就会挑中前两个之一。而 `Method#invoke` 调静态方法时**实例参数被忽略、照样调通**，于是 did→props 登记表写进一个与订阅无关的静态容器：不抛异常、日志干净、面板也不报错，只是状态再也不透传。
 
 结论固化成 `core/SubscribeEntryPicker`：单参数 + 参数是 `Map` + 返回 `void` + **非静态**，参数精确写成 `Map` 的优先于 `HashMap` 之类的子类型（`getDeclaredMethods` 顺序不作保证，不能靠"第一个命中"）。只找到静态候选时单独记一条日志说明「已跳过」，不跟「没找到入口」混在一起。
+
+## 附七：`isPlainInstance` —— 反射挑方法时的两条静默坑（v602）
+
+v600 在为订阅登记挑入口时踩过「反射挑中静态方法」，v602 把这条判定抽成 `SubscribeEntryPicker.isPlainInstance(Method)`
+（非静态 + 非合成）并复用到别处。两条形状的后果一样：**不抛异常、日志干净、只是写到了错的地方**。
+
+```java
+// core/SubscribeEntryPicker.java
+public static boolean isPlainInstance(Method m) {
+    if (m == null) return false;
+    int mod = m.getModifiers();
+    return !Modifier.isStatic(mod) && !m.isSynthetic();
+}
+```
+
+**坑一：静态方法。** `Method#invoke` 调静态方法时**接收者参数被直接忽略**，调用照样成功。
+所以「参数个数与类型都对得上」的静态重载会被当成实例方法调通，写进静态容器而不是实例上。
+
+**坑二：合成桥方法。** 泛型接口实现类里，编译器会额外生成一份参数擦成 `Object` 的桥方法。
+凡是用「参数可赋值」做兜底的地方（`p.isAssignableFrom(target)`），桥方法都算命中，
+而且它往往排在真实方法之前 —— 挑中它等于把参数塞进 `Object` 形参，行为取决于桥方法怎么转发。
+
+**已核对的两个调用点**
+
+| 调用点 | 挑法 | 结论 |
+|---|---|---|
+| `SpecCardReadStub#restoreSubscribe` | 沿继承链收集 → `SubscribeEntryPicker.pick` | 601 的 `_m_j.ir4` 只有 `OooO0O0(Ljava/util/Map;)V`（实例）；501 的 `com.xiaomi.smarthome.devicesubscribe.DevicePropSubscriber` 是 `static OooO0o(Map)` / `static OooO0o0(Map)` / 实例 `OooO0Oo(Map)`，两个静态被排掉 |
+| `SceneCreateLocalHook#findSuccessMethod` | 名字 `onSuccess` + 单参，先精确类型再可赋值 | v602 起加 `isPlainInstance` 过滤；回调类里若带同名静态重载，以前会被调成「静默成功」，现在跳过 |
+
+**仓库内其余「扫方法表」的点都不需要它**：`HomeScope#getDidMethod` 只取零参 `getDid`，
+误挑静态会在 `invoke(d)` 时抛参数不匹配，被 `catch` 成 `null`，属于安全失败；
+`Reflect#hookable` 只是筛出可挂 hook 的方法交给 `XposedBridge`，不涉及挑选；
+其余全部是「按名字 + 形状」挂 hook，命中与否由 `HookSniper` 决定。
+
+**复核用的索引**（`/tmp` 会被清，需要时重建）：601 为 `classes.dex` + `classes2..12.dex` 共 12 个、546,100 行；
+501 为 `hookapk/dex/` 下 84 个、861,892 行。重建脚本要处理两个坑：`string_ids` 的偏移指向
+**uleb128 的 utf16_size**（要先跳过长度的变长前缀），`class_def_item` 是 **8 个 u32**
+（第 7 个才是 `class_data_off`）。

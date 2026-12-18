@@ -140,4 +140,51 @@ public class SubscribeEntryPickerTest {
         SubscribeEntryPicker.Entry e = SubscribeEntryPicker.pick(all);
         assertEquals("only", e.method.getName());
     }
+
+    // ---------- isPlainInstance：回调挑选也用同一条判定 ----------
+
+    @Test
+    public void 实例方法算普通入口() throws Exception {
+        Method m = Like501.class.getDeclaredMethod("real", Map.class);
+        assertEquals(true, SubscribeEntryPicker.isPlainInstance(m));
+    }
+
+    @Test
+    public void 静态方法不算普通入口() throws Exception {
+        Method m = Like501.class.getDeclaredMethod("statA", Map.class);
+        assertEquals(false, SubscribeEntryPicker.isPlainInstance(m));
+    }
+
+    @Test
+    public void null方法不算普通入口() {
+        assertEquals(false, SubscribeEntryPicker.isPlainInstance(null));
+    }
+
+    /** 合成的桥方法（泛型擦除产物）参数是 Object，挑重载时会顶掉真正那个。*/
+    @Test
+    public void 桥方法不算普通入口() {
+        Method bridge = null;
+        Method real = null;
+        for (Method m : BridgeHost.class.getDeclaredMethods()) {
+            if (!m.getName().equals("accept")) continue;
+            if (m.isSynthetic()) bridge = m;
+            else real = m;
+        }
+        // 编译器没生成桥方法时这条跳过，只校验真实方法那条
+        if (bridge != null) {
+            assertEquals(false, SubscribeEntryPicker.isPlainInstance(bridge));
+        }
+        assertEquals(true, SubscribeEntryPicker.isPlainInstance(real));
+    }
+
+    /** 用泛型接口逼编译器生成桥方法：{@code accept} 会多出一份 {@code (Object)} 的合成版本。*/
+    interface Sink<T> {
+        void accept(T t);
+    }
+
+    static class BridgeHost implements Sink<Map<String, Object>> {
+        @Override
+        public void accept(Map<String, Object> m) {
+        }
+    }
 }

@@ -43,6 +43,19 @@ public final class SubscribeEntryPicker {
         }
     }
 
+    /**
+     * 能不能当「普通实例方法」反射调用：非静态、非合成。
+     *
+     * <p>两条都会静默出错：静态方法被反射调用时实例参数直接忽略、调用照样成功，
+     * 于是写进了与实例无关的地方；合成的桥方法参数类型是 {@code Object}，
+     * 挑重载时会被当成「宽松命中」而顶掉真正那个。
+     */
+    public static boolean isPlainInstance(Method m) {
+        if (m == null) return false;
+        int mod = m.getModifiers();
+        return !Modifier.isStatic(mod) && !m.isSynthetic();
+    }
+
     public static Entry pick(List<Method> all) {
         Method exact = null;
         Method loose = null;
@@ -54,8 +67,8 @@ public final class SubscribeEntryPicker {
             Class<?>[] ps = m.getParameterTypes();
             if (ps.length != 1 || !Map.class.isAssignableFrom(ps[0])) continue;
             if (m.getReturnType() != void.class) continue;
-            if (Modifier.isStatic(m.getModifiers())) {
-                staticHits++;
+            if (!isPlainInstance(m)) {
+                if (Modifier.isStatic(m.getModifiers())) staticHits++;
                 continue;
             }
             hits++;

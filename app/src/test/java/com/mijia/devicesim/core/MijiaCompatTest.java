@@ -62,4 +62,13 @@ public class MijiaCompatTest {
         // 必须说清楚设备控制不受影响，否则用户会以为整个模块坏了
         assertTrue(note.contains("设备控制不受影响"));
     }
+
+    @Test
+    public void 提示文案要给出这一版上的替代做法() {
+        // v602：只说「接不上」用户还是不知道怎么办，文案里得点明改走 HA 自动化或语音指令表
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("HA"));
+        assertTrue(note.contains("语音指令表"));
+    }
 }

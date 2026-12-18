@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v601**（`1.26.12181140-v601-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v602**（`1.26.12181253-v602-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v602 | 2026-12-18 | 601 场景编辑的提示补上「怎么办」（改在 HA 建自动化 / 走语音指令表）；场景成功回调的挑选加静态/合成过滤，避免同名静态重载被误调；复核 501 与 601 的订阅登记入口，两版都命中实例方法 `OooO0Oo` / `OooO0O0(Map)`，`mPropSubscriber` 字段两版都在 |
 | v601 | 2026-12-18 | 合并上游 v599（去掉更多页重复标题）/ v600（弹窗掉帧），把「遥控属性订阅补偿」与「订阅登记静态入口修复」叠到新基线（上游占了 v599 / v600 的号，故顺延 v601）；修「关于 → 更新日志」显示空条目 —— 读取端改为兼容 `label/items`、`versionName/changes`、`version/notes` 三套字段 |
 | v600 | 2026-12-18 | 订阅登记不再误挑静态方法：核对 501 的 `SpecStateUpdater#updateState` 确认它与 601 同样会追加遥控属性 key（调用点 `SpecUtils.OooOo00`），但 501 的 `DevicePropSubscriber` 上有两个 `static (Map)V` 与真正的实例入口 `OooO0Oo(Map)`，反射不排静态就会调错（实例参数被忽略、照样走通、日志干净）；挑选逻辑抽成 `core/SubscribeEntryPicker`（单参 + Map + void + 非静态，精确 Map 优先）并补 7 例单测 |
 | v599 | 2026-12-18 | 补上米家会给每台设备追加的那条「遥控属性」订阅：反编译 601 的 `updateState` 发现 `nff.OooO0o(device.specUrn)` 返回的是 `recommended-standard` 服务里 `remote-controllable` 属性的 key（不是 specUrn，异常日志是 `getRemoteControlPropKey specInstance is null`），v589 把它当噪音剔掉的方向相反；新增 `MiotSpec#remoteControlPropKey` 复刻该查找，订阅登记表的 value 改成 HashSet 并补这条 |
 | v598 | 2026-12-18 | 三处会刷红体检的假失败改成可选挂点：`SceneCreateLocalHook` 的 `_m_j.x0p`（501 上是长按监听器）、`SceneTcaDataHook` 的 `specscene.manager.OooOo00`（501 是 lambda、601 是 Flow 收集器）、`BleGatewayStub` 的 `PluginHostApiImpl#setCurrentDid`（两版都没有），都是类在但方法不在、正则精确扫不到导致记 FAIL；同时反编译确认 601 的 `OooO0o` 与 `OooO0oO` 两个都是白名单判定 |
-| v597 | 2026-12-18 | 体检页如实说明版本限制：新增 `core/MijiaCompat` 按米家 versionName 判定场景编辑能否接管（阈值 11.11.600），601 起显示「场景编辑接不上」并写明设备控制不受影响，501 及更早显示绿色；版本串认不出时不提示 |
 
 ## 环境与兼容性
 

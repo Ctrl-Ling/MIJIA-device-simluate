@@ -64,7 +64,8 @@ public final class MijiaCompat {
         String v = mijiaVersion == null ? "" : mijiaVersion.trim();
         return "米家 " + v + " 起，场景/自动化编辑页的取数入口整体改成了挂起函数链，模块没有可靠的注入点，"
                 + "给模拟设备建自动化时可能选不到它。设备控制不受影响 —— 首页卡片、详情页、融合面板、"
-                + "房间视图都正常。";
+                + "房间视图都正常。想在这一版上做「某条件触发某动作」，改在 HA 侧建自动化"
+                + "（模拟设备已经映射成 HA 实体），或走模块里的语音指令表。";
     }
 
     private static int[] parse(String versionName) {
