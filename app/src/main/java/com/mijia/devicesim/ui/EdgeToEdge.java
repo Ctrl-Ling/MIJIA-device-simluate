@@ -1,3 +1,8 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-18 02:34:00 +08:00
+ */
 package com.mijia.devicesim.ui;
 
 import android.app.Activity;
@@ -6,6 +11,7 @@ import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -66,6 +72,7 @@ public final class EdgeToEdge {
     /** 透明系统栏 + 深色图标 + 关掉导航栏对比遮罩。*/
     private static void prepareBars(Window window) {
         if (window == null) return;
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setStatusBarColor(Color.TRANSPARENT);
             window.setNavigationBarColor(Color.TRANSPARENT);
@@ -73,8 +80,20 @@ public final class EdgeToEdge {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
             // 有的 ROM 会无视主题里的 enforceNavigationBarContrast，这里再钉一次
             window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
         }
-        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        // 小米/澎湃OS 的手势提示线（小白条）看的是旧版沉浸标记：只设透明颜色、不挂
+        // LAYOUT_FULLSCREEN / LAYOUT_HIDE_NAVIGATION 时，系统会在虚拟键区域垫一块不透明底色
+        //（小米开发者文档「全面屏手势提示线适配说明」方式2：透明颜色 + 三个 LAYOUT flag）。
+        // Android 11+ 的 setDecorFitsSystemWindows(false) 不写这组旧 flag，所以这里显式补上。
+        final View decor = window.getDecorView();
+        if (decor != null) {
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
         if (controller != null) {
             controller.setAppearanceLightStatusBars(true);
             controller.setAppearanceLightNavigationBars(true);
