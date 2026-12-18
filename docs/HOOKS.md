@@ -1823,3 +1823,40 @@ Object did = XposedHelpers.callMethod(param.args[0], "getId");   // 只有这一
 `Device` 上的 did 是模块全程在用的那个（`findDevice` 就按它查），比 `DeviceInfo.id` 更可信，
 所以排在第一位。两路都取不到时宁可不动作 —— 拿个猜出来的 id 去 `setResult(null)`，
 万一撞上真机就是「真机卡片没副标题」，比不修更糟。
+
+### 601 的卡片 host 为什么一条没挂
+
+601 的 `control/card/ControlViewHostService` 里**有** `computeSubtitleOutcome$control_cards_release`，
+照着这个名字去找入口会以为漏了。实际上它是**死代码**：
+
+```
+$ grep -n "computeSubtitleOutcome\$control_cards_release" d10.txt
+2458074:  name          : 'computeSubtitleOutcome$control_cards_release'      ← 方法表名字
+2458082:  |[4cbea8] com.xiaomi...ControlViewHostService.computeSubtitleOutcome...  ← 定义
+（没有第三行）
+```
+
+整个 classes10 里 `invoke-static` 到它的地方是 0 处。它是编译器把这个 Kotlin 顶层/伴生函数
+内联后留下的孤儿 —— 逻辑已经被抄进调用点了，方法体本身没人用。所以 601 的控制中心卡片
+**根本没有副标题刷新这条路径**，不需要挂。
+
+对照 501：那边同类逻辑在 `ControlViewHostService$OooO00o.OooO00o(ZZ...)` 里，
+`d501_14.txt` 第 522599 与 528668 行各有一个真实 `invoke-virtual` 调用点，是活的，
+所以才需要挂 `o00000oO(DeviceInfo, View)`。
+
+**判断方法**：碰到「有名字没入口」的情况，先 grep 调用点，别急着按名字硬挂。
+零调用的方法挂上去也永远不会触发，只会在体检页多一条 OK 的假象。
+
+### 四条挂载全部 optional（v610）
+
+四个组合本来就是「有的有、有的没有」：
+
+| host | `(DeviceInfo, Device, View)` | `(DeviceInfo, View)` |
+|---|---|---|
+| 601 融合面板 | 有 | 无 |
+| 601 卡片 | 无 | 无（死代码） |
+| 501 融合面板 | 有 | 无 |
+| 501 卡片 | 无 | 有 |
+
+缺一个属于版本差异，不是故障。v608 里前两条用的是 `hook`（找不到就 FAIL），
+会在体检页稳定刷出红条；v610 四条统一成 `hookOptional`，缺失只记 SKIP。

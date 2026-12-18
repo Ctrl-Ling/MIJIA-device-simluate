@@ -144,20 +144,23 @@ public final class ControlCenterStateHook {
 
         int subtitle = 0;
         for (String host : CL_SUBTITLE_HOSTS) {
+            // 全部用 hookOptional：四个组合本来就是「有的有、有的没有」，
+            // 缺一个属于版本差异而不是故障，不该在体检页刷 FAIL：
+            //   601 融合面板有 (DeviceInfo, Device, View)，卡片 host 只有死的 computeSubtitleOutcome（零调用点）
+            //   501 融合面板有 (DeviceInfo, Device, View)，卡片 host 有 (DeviceInfo, View)
             // 必须 strictOf：OooOOo0 / o0000OOo / o00000oO 都是被反复复用的短混淆名，
             // 别的类上同名的有 (AtomicBoolean,bxa,View)Unit / (I,View)V / (Throwable)V 之类，
             // 宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
-            subtitle += HookSniper.hook(cl, GROUP, host,
+            subtitle += HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601, M_UPDATE_SUBTITLE_501},
                     HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
             // 501 的控制中心卡片是另一个形状：(DeviceInfo, View)，没有 Device
-            subtitle += HookSniper.hook(cl, GROUP, host,
+            subtitle += HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_501_CARD},
                     HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
             // 上面按名字挂完，再各补一次「空名字 + 纯形状」兜底：resolve() 在名字一个都不中时
             // 会按形状扫全类。501/601 实测这两个形状在每个 host 上各只有 1 个方法，所以不会误挂；
             // 623 拿到手之后即使又换了一套混淆名，也还能靠形状命中。
-            // 用 hookOptional：601 的卡片 host 上压根没有 (DeviceInfo, View) 这个方法，记 SKIP 而不是 FAIL。
             subtitle += HookSniper.hookOptional(cl, GROUP, host, new String[0],
                     HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
             subtitle += HookSniper.hookOptional(cl, GROUP, host, new String[0],
