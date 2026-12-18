@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 04:48:00 +08:00
+  Last Modified At: 2026-12-19 05:16:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附五十七 | 「`commonInfo` 缺失换渲染路线」是不是只有配置变更一种场景 | 不是。主建卡协程 `createCardDevice$…$onCreate$1.invokeSuspend` 的 `0037 if-nez $commonInfoData, 0056` 就在同一个分流：非空走 `createEmptyViewFromJsom`，为空走 `createCardRootFromJson` + `renderCardFromJson`。旁证：`tinyJsonMode` 两版都有 true 写点（601 `_m_j/p1a.onChanged` 00d5、623 `OoooO0` 007c，日志 `createView From Tiny Json start`），所以附五十六 的分流运行期可达、不是死代码；兜底要放更上游的 JSON 建卡入口，别只改 `OooOo0` |
 | 附五十六 | `FORCE_JSON_ONLINE` 里 `commonInfo` 为 null 时跳过，算不算漏 | `MiJiaControlViewHostService.OooOo0()`（= `rebuildTinyFromCacheOnConfigChanged`）在 `0086` 按 `json.optJSONObject("commonInfo")` 分流：非空走 `OooO0o0`→`OooO0OO`（v631 两处挂点覆盖的那条），为空走 `createCardRootFromJson` + `renderCardFromJson(View,int,Device,topComponent,commonInfoData,titleAndChild,Resources)` 旧扁平 schema，在线态取 `commonInfoData.isOnline`。所以跳过不是漏判；要兜旧 schema 就改顶层 `commonInfoData`，**别造 `commonInfo`**（会让宿主换渲染器） |
 | 附二十四 | 列表里正常、点开就写「设备离线」是为什么 | 副标题自己算了一遍：短路条件看 `DeviceInfo.mijiaParams`，模拟设备没有这份云端数据，短路失效 → `pid != 6` 把非蓝牙设备判成离线 |
 | 附二十五 | 挂上去的钩子到底会不会被调到 | `tools/mijia_callgraph.py` dump 全部 dex 数每个方法的直接调用次数；175 处挂点 43 处有调用，27 处零调用逐个查明是间接调用 |
@@ -4865,3 +4866,68 @@ v631 用户实测「副标题正常」**不能**证明模拟设备卡片 JSON �
 - `OooO0o0(DeviceInfo,JSONObject,Device,IZ)` 2 处调用（`OooOo0` 路径 A + 其 `$default` 合成）；
 - `MiJiaFusionDeviceRender.renderCardFromJson(...)` 全包 **3** 处调用（`OooOo0` 路径 B、
   `createCardDevice$...onCreate$1.invokeSuspend`、另一处协程续体）。
+
+---
+
+## 附五十七、「`commonInfo` 缺失就换渲染路线」不止配置变更一处：主建卡路径同样分流，且 `tinyJsonMode` 两版都有 true 写点
+
+附五十六 是在 `OooOo0()`（配置变更时按缓存重建）里看到 `commonInfo` 分流的。本轮把
+`setLastTinyJson` / `tinyJsonMode` 这条缓存链的**写点全找齐**，结论有两点：分流不止一处；这条链也不是死代码。
+
+### 一、主建卡路径（协程续体）里有一模一样的分流
+
+`com/xiaomi/smarthome/fusion/MiJiaControlViewHostService$createCardDevice$2$2$1$1$1$onCreate$1`
+`.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;`（classes11，173 code unit）：
+
+```
+002e: iget-object v1, v0, ...;.this$0
+0030: iget-object v3, v0, ...;.$result:Lorg/json/JSONObject;
+0032: invoke-static {v1, v3}, MiJiaControlViewHostService;.access$setLastTinyJson$p:(...;Lorg/json/JSONObject;)V
+0035: iget-object v1, v0, ...;.$commonInfoData:Lorg/json/JSONObject;
+0037: if-nez v1, 0056
+```
+
+- **`$commonInfoData` 非空**（0039–0045）：`access$createEmptyViewFromJsom(this, control, result, device, cardId, supportRemoteControlFromJson)`
+  → `checkViewReady` → 回调，即「有 commonInfo 就用空壳 + 后续 updateUi 填」。
+- **`$commonInfoData` 为空**（0056–0085）：`createCardRootFromJson$default(...)`
+  → `renderCardFromJson(view, cardId, device, $topComponent, $commonInfoData, $titleAndChild, res)`。
+
+也就是附五十六 里那条「旧扁平 schema」路线，**在主建卡这一步就已经走过了**，不是只有配置变更重建才走。
+顺带确认：`setLastTinyJson` 存进去的 `$result` 就是建卡入口收到的那份卡片 JSON 本体，不是另拼的。
+
+### 二、`tinyJsonMode` 两版都能置 true（附五十六 的分流在运行期可达）
+
+601 的 `tinyJsonMode` 字段（`MiJiaControlViewHostService.Ooooo00:Z`，field@53e3）在 classes11 全 dex 引用共 8 处：合成 getter/setter 各 1、`OooOo0` 读 1、`onDestroy` 读+写各 1、`_m_j/p1a.onChanged` 写 1，另有两处读在 `_m_j/m0a.run`（0488）与 `_m_j/r1a.invoke`（002b）——都是协程/回调续体里读一下做日志或分支，不写。
+其中**唯一的 true 写点**在 `_m_j/p1a.onChanged(Ljava/lang/Object;)V`（packed-switch 分发，第二个 case 就是
+`MiJiaControlViewHostService` 那条）：
+
+```
+prologue 0002: const/4 v1, #1            // v1 = true，0x45–0xd5 之间没有对 v1 的写
+00d5: iput-boolean v1, v5, MiJiaControlViewHostService;.Ooooo00:Z
+00d7: const-string v1, "createView From Tiny Json start cardId="
+```
+
+623 同形，只是类/方法名换了：`MiJiaControlViewHostService.OoooO0`（classes21）里
+
+```
+007a: const/4 v0, #1
+007c: iput-boolean v0, v1, MiJiaControlViewHostService;.o0Oo0O00:Z
+007e: const-string v0, "createView From Tiny Json start0"
+```
+
+清除点两版一致：`onDestroy`、`onCreateViewByDeviceInfo`、`onRemoteCardHidden` 各置 false（并顺手把 JSON 置 null）。
+→ 附五十六 的 A/B 两路在两版运行期都**可达**，不是死代码；`OooOo0()` 里 `commonInfo` 为空时改走旧 schema 是真实会发生的分支。
+
+### 三、对修复点的意义（重要）
+
+既然「`commonInfo` 缺失 → 旧扁平 schema」在**主建卡**（`onCreate$1`）和**配置变更重建**（`OooOo0`）两处都分流，
+那么补兜底就只能放在**更上游的一次性入口**——也就是 `FORCE_JSON_ONLINE` 所在的那个 JSON 建卡入口；
+只改 `OooOo0` 会漏掉主建卡这一半。反过来说，只要入口处把 JSON 补好，两处分流会同时吃到。
+
+### 四、本轮没读完的（留给下轮）
+
+`commonInfo` 为空时，传给旧渲染器的 `commonInfoData` 形参就是捕获的 `$commonInfoData`（同一个 null）。
+601 的 `MiJiaFusionDeviceRender` 里**没有**叫 `renderCardFromJson` 的方法（该名是 623 的叫法），
+601 对应的混淆名本轮没定位到，所以「旧渲染器内部到底怎么处理 null 的 commonInfoData、在线态是否还有别的兜底」
+仍无字节码结论 —— 下轮从 `MiJiaFusionDeviceRender` 的方法表按「7 个形参、View/int/Device/JSONObject/JSONObject/JSONArray/Resources」
+的形状找入口再读。
