@@ -1855,8 +1855,8 @@ $ grep -n "computeSubtitleOutcome\$control_cards_release" d10.txt
 **根本没有副标题刷新这条路径**，不需要挂。
 
 对照 501：那边同类逻辑在 `ControlViewHostService$OooO00o.OooO00o(ZZ...)` 里，
-`d501_14.txt` 第 522599 与 528668 行各有一个真实 `invoke-virtual` 调用点，是活的，
-所以才需要挂 `o00000oO(DeviceInfo, View)`。
+`o00000oO(DeviceInfo, View)` 有 1 处真实调用（classes14 第 522811 行，在 `createCardRoot` 里），是活的，
+所以才需要挂它。<sub>（行号与处数 v614 更正，原文写作 522599 / 528668 两处，见附二十六。）</sub>
 
 **判断方法**：碰到「有名字没入口」的情况，先 grep 调用点，别急着按名字硬挂。
 零调用的方法挂上去也永远不会触发，只会在体检页多一条 OK 的假象。
@@ -1901,10 +1901,15 @@ v606 之后所有版本都是空转。查 classes11 的结果是 4 个真实调�
 这就解释了用户的原话「原本没检测到离线，只要点击展开卡片后才提示」：列表里那张卡走的是另一条
 数据路径（不带这个副标题），只有 `createCardRoot` 建详情视图时才补副标题，而那一步必然写离线。
 
-**501 对照**：`MiJiaControlViewHostService.o0000OOo` 在 classes20 里**零调用**，
-说明 501 的融合面板不走这条；501 上真正活着的是卡片 host 的 `o00000oO(DeviceInfo, View)`
-（classes14，`d501_14.txt` 522599 / 528668 两个调用点）。所以两个形状都得挂，但各自只在
-对应版本活着 —— 这也是必须用 `hookOptional` 的另一个理由。
+**501 对照**：`MiJiaControlViewHostService.o0000OOo` 在 classes20 里**有 3 处调用**
+（`createCardRoot` × 2、`o000000o` × 1），和 601 完全同构；卡片 host 的 `o00000oO(DeviceInfo, View)`
+有 1 处（classes14 522811，也在 `createCardRoot` 里）。所以 501 的融合面板**确实走这条链**，
+v607 挂的两个入口都会触发。
+
+<sub>（本段 v614 更正：v611 当时只 dump 了单个 dex，那份 classes20 的 dump 被截断成 36MB，
+数出来是「零调用」，据此写了「501 融合面板不走这条」—— 结论反了。详见附二十六。）</sub>
+
+两个形状都得挂，因为两个 host 只各自提供一个形状，这也是必须用 `hookOptional` 的理由。
 
 **教训**：短混淆名（`o0000OOo` 这种 6 字符）在 84 个 dex 里几乎每个都有同名方法，
 拿方法名字符串去 grep 二进制 dex 会得到 84 个假命中，必须按签名去 dexdump 里找调用点。
@@ -1996,3 +2001,49 @@ $ grep "BaseContinuationImpl;.invokeSuspend" calls.tsv
 
 **调用图能证明「有调用」，证明不了「没调用」。** 零调用必须落到上面那张表里逐个定性，
 否则就会把「框架回调」当死代码砍掉，或者把「真死挂」当良民留着。
+
+## 附二十六 · 501 的调用图，以及一次被截断的 dump 骗了什么（v614）
+
+附二十五只算了 601。501 有 84 个 dex，用同一个工具补一遍：
+
+```
+$ python3 tools/mijia_callgraph.py build hookapk/mijia-11.11.501.apk /tmp/cg501
+dex 84 个，调用目标 504740 个 -> /tmp/cg501/calls.tsv      # 30.7 秒 / 285M
+```
+
+### 501 的副标题两个入口都是活的
+
+| 类 | 方法 | 调用次数 | 调用点 |
+|---|---|---|---|
+| `fusion.MiJiaControlViewHostService` | `o0000OOo(DeviceInfo, Device, View)` | 3 | `createCardRoot` × 2（classes20 187520 / 187578）、`o000000o` × 1（189903） |
+| `control.card.ControlViewHostService` | `o00000oO(DeviceInfo, View)` | 1 | `createCardRoot`（classes14 522811） |
+
+**结构和 601 完全同构** —— 601 那边 `OooOOo0` 也是 `createCardRoot` 两处加另外两处，都是
+「点开卡片建视图时补副标题」这一下。所以 501 从 v607 起挂的那两个入口本来就会触发。
+
+### 附二十四里关于 501 的那两段是错的
+
+v611 写过「`MiJiaControlViewHostService.o0000OOo` 在 classes20 里**零调用**，501 的融合面板不走这条」，
+v612 也沿用了「501 上真正活着的是卡片 host 的 `o00000oO`（classes14，522599 / 528668 两个调用点）」。
+
+现在全量扫的结果是：`o0000OOo` 有 3 处、`o00000oO` 只有 1 处、行号是 522811 不是 522599。
+
+原因很具体：当时只 dump 了单个 dex 去看，而那份 `d501_20.txt` 只有 36MB —— **写了一半就断了**。
+拿一份截断的 dump 数调用点，只会得到「零调用」这种看起来很有说服力的错误答案，而且自洽
+（一个文件里确实没有）。14 / 20 两个 dex 的行号也都跟我当时记的对不上，因为 dump 内容本身是残的。
+
+### 教训：先验完整性，再数调用
+
+单 dex 的 `dexdump -d` 输出量级：
+
+| dex | 大概体量 |
+|---|---|
+| 601 classes10 / classes11 | 各 ~4 GB 文本量级（实测 4,020,138 / 4,389,902 行） |
+| 501 classes20 | 应有 600 万行以上；36MB 那份明显不对 |
+
+判断办法：`wc -l` 看行数是否在百万级；或者直接看文件末尾有没有正常收尾（截断时最后一行通常是半行
+指令）。更稳的做法是用 `tools/mijia_callgraph.py` —— 它在同一个进程里 dump 完立刻统计，不会留下
+半截文件给后面的人误读。
+
+**一句话**：调用次数可以用来推翻「有调用」，也可以用来确认「零调用」，但前提是统计的那份 dump
+是完整的。这次不是工具错，是看的人拿错了数据。

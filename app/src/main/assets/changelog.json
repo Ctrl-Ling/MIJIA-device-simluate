@@ -1,5 +1,16 @@
 [
   {
+    "version": "v614",
+    "versionName": "1.26.12181738-v614-release",
+    "date": "2026-12-18",
+    "label": "勘误：501 的融合面板其实走副标题这条链",
+    "items": [
+      "用 v613 的工具给 11.11.501 也建了调用图（84 个 dex、50.5 万条调用目标、30.7 秒），核对副标题两个入口：融合面板 o0000OOo(DeviceInfo,Device,View) 有 3 处调用（createCardRoot 两处 + o000000o 一处），卡片 o00000oO(DeviceInfo,View) 有 1 处（classes14 522811，也在 createCardRoot 里）。",
+      "这推翻了 v611 写的「501 的 o0000OOo 零调用、融合面板不走这条」。原因是当时只 dump 了单个 dex 去看，那份 classes20 的 dump 写了一半就断了（只有 36MB），在残缺数据里数调用点只能数出零。",
+      "结构上 501 和 601 完全同构：都是 createCardRoot 建视图时补副标题。所以 v607 挂的两个入口本来就会触发，501 上的离线修复是生效的，不需要改代码。"
+    ]
+  },
+  {
     "version": "v613",
     "versionName": "1.26.12181732-v613-release",
     "date": "2026-12-18",

@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v613**（`1.26.12181732-v613-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v614**（`1.26.12181738-v614-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v614 | 2026-12-18 | 勘误：501 的融合面板其实走副标题这条链。用 v613 的工具给 11.11.501 也建了调用图（84 dex / 50.5 万条），`o0000OOo(DeviceInfo, Device, View)` 有 3 处调用（`createCardRoot` × 2 + `o000000o` × 1），卡片 `o00000oO` 有 1 处（classes14 522811，也在 `createCardRoot` 里）—— 与 601 完全同构。v611 写的「501 零调用、不走这条」是拿一份被截断的 dump（只有 36MB）数出来的错误结论。代码不用改，v607 挂的两个入口本来就会触发 |
 | v613 | 2026-12-18 | 挂点自检。新增 `tools/mijia_callgraph.py`，dump 全部 dex 抽出所有 invoke 目标并计数，14.8 秒建出 11.11.601 的 30.7 万个调用目标。把 175 处挂点过了一遍：43 处有直接调用，27 处零调用经逐个核查全是间接调用（Activity 生命周期、定时回调、RN native module 的 JS bridge 反射、接口回调、协程续体），**没有一处是死挂**。顺带复核场景线的 `batchCheckTCA$1.invokeSuspend`：`$1` 无 `create`/`invoke`，是 `ContinuationImpl`，由父类 `BaseContinuationImpl.resumeWith` 动态分派，v603 那条挂点是活的 |
 | v612 | 2026-12-18 | 文档勘误。之前把 `updateSubTitle` 里最后一条 `v6.Oooo(model)` 当成「在线判定」，实际字节码是 `model.split(".", limit=6)[1] == "car"`，判的是车类设备，跟 did、在线状态都无关。更正后能看清整串判定是蓝牙卡片专用分支：第一条 `pid != 6` 就把所有非蓝牙设备（模拟设备 pid=0）判成离线，后面几条轮不到 —— 所以「整体跳过副标题」不是偷懒，是那串判定对非蓝牙设备本来就没有「在线」这个出口 |
 | v611 | 2026-12-18 | 补齐调用链证据。前几版一直挂 `OooOOo0` 却没验证它自己会被调用，万一也是死代码就全空转。classes11 里共 4 处调用点，其中两处就在 `createCardRoot(DeviceInfo, int, boolean, boolean)View` —— 点开卡片建视图那一步，链路是 `createCardRoot → OooOOo0 → _m_j.s1a.OooO00o → 拼「 | 设备离线」 → setText`，正好解释「列表正常、点开才离线」。另查实 501 的 `o0000OOo` 在 classes20 零调用，501 上活的是卡片侧 `o00000oO(DeviceInfo, View)` |
 | v610 | 2026-12-18 | 副标题四个挂载点全部改成可选。v608 前两条用的是会报错的写法，某个 host 缺对应形状就记 FAIL，而四个组合本来就是「有的有、有的没有」（601 融合面板有 `(DeviceInfo, Device, View)` 没有 `(DeviceInfo, View)`，501 正好相反），结果每次体检都稳定冒红条。另查清 601 的卡片 host 为什么一条没挂：`computeSubtitleOutcome` 在 classes10 里零调用点，是编译器内联后留下的死代码，601 卡片根本没有副标题刷新这条路径 |
-| v609 | 2026-12-18 | 取设备标识改成两路兜底。原来只认 `DeviceInfo.getId()`，它虽然就是 `return this.id`（云端下发的卡片 Parcelable），但万一某版 `id` 不是 did，修复会静默失效 —— 不报错、只是永远不命中。现在优先从入参的 `Device` 取 did（先读字段、再试 `getDid()`），取不到才退回 `getId()`；两路都没有就放行，不拿猜的 id 去动真机。控制中心卡片的 `(DeviceInfo, View)` 没有 `Device` 参数，行为不变 |
 
 ## 环境与兼容性
 
