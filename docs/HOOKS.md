@@ -2425,7 +2425,7 @@ v620 第一次编译就是在这里报的 `Object cannot be converted to String`
 | classes11:2645409 | `fusion.data.FusionControlDataManager$stateUpdater$2$1` | （无） | `OnStateChangedListener` 推送回调，不触发 |
 | classes11:2645440 | 同上 | （无） | 同上 |
 | classes11:3987562 | `newui.card.OooO0O0.OooO0Oo` | `OooOO0` | ✅ 是 |
-| classes12:2882610 | （方法头未定位到） | （无） | 待定 |
+| classes12:2882610 | `state.StateHolderImpl#notifyPropChangedListener` | （无） | 状态变更通知的日志分支，不读值 |
 | classes12:2999693 | `widget.ControlDeviceRender.renderCard$lambda$6` | （无） | 推送回调，不触发 |
 | classes12:2999880 | `widget.ControlDeviceRender.onStateChanged` | （无） | 同上 |
 
@@ -2445,14 +2445,16 @@ v620 第一次编译就是在这里报的 `Object cannot be converted to String`
 
 | 位置 | 上下文 | 用途 |
 |---|---|---|
-| classes11:391422 | — | 需另查 |
-| classes11:677420 / 6774a8 | 相邻两处 | 需另查 |
-| classes11:1b3576 | — | 需另查 |
-| classes11:41c432 / 41cd00 / 41d392 | — | 需另查 |
+| classes11:391422 | 设备/房间数据组装（附近有 `roomID` / `isNewDevice` / `deviceStat`） | `Map.isEmpty()` 判空 |
+| classes11:677420 / 6774a8（同一方法 `newui.card.o0ooOOo#o000O0o`） | 净水器滤芯 `event.pure_water_record` 解析 | `containsKey` + `get` 取指定 key |
+| classes11:1b3576 | 净水器滤芯记录写入分支 | 取 `event.pure_water_record` 的值 |
+| classes11:41c432 / 41cd00 | 属性列表组装 | `entrySet()` 遍历全部属性 |
+| classes11:41d392 | miot-spec 接口响应解析（附近有 `code` / `message` / `result`） | 取缓存里的响应体 |
 | classes11:68372e | `CardItem.isPropNull` 之前 | 取单个属性值做数值/颜色解析 |
 
-最后一处最典型：`map == null` 直接返回 `false`，否则 `map.get(key)` 拿 `ValueEntry`。
-它取的是**调用方指定的那一个属性**，不是在线判定。其余几处也不是。
+68372e 那处最典型：`map == null` 直接返回 `false`，否则 `map.get(key)` 拿 `ValueEntry`。
+它取的是**调用方指定的那一个属性**，不是在线判定。其余几处也都取的是具体 key 或整表遍历，
+没有一处问「这台设备在线吗」。
 
 往这张表里塞 `prop.online -> TRUE` 会让所有遍历它的 UI 多一行属性，
 收益（无）和风险（属性列表多一项）不成比例，**保持不动**。
