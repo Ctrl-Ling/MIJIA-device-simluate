@@ -1283,3 +1283,45 @@ for (t14 item : list)            // check-cast L_m_j/t14;
 
 这条限制和 601 是同一条根因：能力项的数据源只能是米家自己的库，模块造不出来
 （601 是条目模型太深，501 是工厂类不在）。
+
+---
+
+## 附十八 · `_m_j.pcf` 的四个字段（补写参数顺序的实证）
+
+v603 给 601 的房间分组补写模拟设备，用的是
+`new pcf(did, model, name, icon)` 四参构造。这个顺序一直是从「第一个字段叫
+`OooO00o`、第二个叫 `OooO0O0`」推出来的，没有直接证据。这轮补上了。
+
+### 宿主自己怎么造这个类
+
+`Oooo000`（选设备页 ViewModel）里有两处 `new-instance L_m_j/pcf;`，字节码是：
+
+```
+v5  = zef.Oooo0o0(Device)              // 设备别名；为空则
+      兜底 Device.name
+v3  = Device.did
+v4  = Device.model
+     checkNotNull(v3, "did")
+     checkNotNull(v4, "model")
+v14 = Device.getIcon()
+new pcf(v3, v4, v5, v14)
+```
+
+即 **`(did, model, name, icon)`**，与模块的 `ctor.newInstance(d.did, model, name, iconOf(...))`
+逐个位置一致。`getIcon()` 可能返回 null，所以模块的 `iconOf` 返回 null 也是合法的。
+
+### 顺带把「补写的数据流向哪」串起来了
+
+同一个方法后面还有一段把 `pcf` 转成 `ocf` 的：
+
+```
+new ocf(pcf.OooO00o,   // did
+        pcf.OooO0O0,   // model
+        pcf.OooO0OO,   // name
+        pcf.OooO0Oo,   // icon
+        …, 0, 240)
+```
+
+也就是说：**v603 补进房间分组的模拟设备，确实会被转成 `ocf` 送进「编辑延时」页**，
+然后在附十五那道 `OooOO0`（云端模板缓存）筛选里被丢掉。两节的结论互相印证：
+选设备页补写有效，延时页补写无效，且不是补写的姿势问题，是这一页的数据源只认云端模板。

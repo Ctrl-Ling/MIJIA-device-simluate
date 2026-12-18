@@ -219,7 +219,20 @@ public final class ScenePickerListHook {
      * 把启用中的模拟设备补进 {@code target}，返回补了几条。623 与 601 共用。
      *
      * <p>{@code itemClass} 是宿主的 DeviceInfo（4 个 String：did / model / name / icon）。
-     * 已经是模拟 did 的跳过；列表不可写（{@code Arrays.asList} 之类）时补写会抛，
+     * 这四个字段的语义不是猜的 —— 601 的 {@code Oooo000} 里宿主自己造同一个类的字节码是：
+     * <pre>
+     *   v3  = Device.did
+     *   v4  = Device.model
+     *   v5  = 别名(Device) 兜底 Device.name
+     *   v14 = Device.getIcon()
+     *   new pcf(v3, v4, v5, v14)
+     * </pre>
+     * 而 {@code pcf} 的构造器对第 1、2 个参数各有一条 {@code checkNotNull("did")} /
+     * {@code checkNotNull("model")}，落在字段 {@code OooO00o}/{@code OooO0O0} 上。
+     * 所以下面的 {@code newInstance(did, model, name, icon)} 顺序与宿主完全一致；
+     * icon 允许为 null（宿主自己的 {@code getIcon()} 也可能返回 null）。
+     *
+     * <p>已经是模拟 did 的跳过；列表不可写（{@code Arrays.asList} 之类）时补写会抛，
      * 这里逐条 try，抛了就停，不影响宿主原本的数据。
      */
     private static int injectSimItems(List<Object> target, Class<?> itemClass) {
