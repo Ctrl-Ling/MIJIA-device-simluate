@@ -1,0 +1,58 @@
+package com.mijia.devicesim.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.fail;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * v604：设备仓库「按 did 查设备」的放行表。
+ *
+ * <p>这张表决定往哪几个出口注入假设备。漏一个（{@code o00Oo0}）就是 601 选设备页
+ * 看不到模拟设备；多放一个附属表就是假设备被当「组内隐藏成员」丢掉，而且极难从日志看出来。
+ * 所以两边都要钉住。
+ */
+public class DeviceLookupNamesTest {
+
+    @Test
+    public void 主查询两个入口都放行() {
+        assertTrue(DeviceLookupNames.isMainLookup("getDeviceByDid"));
+        // 601 的选设备页走 ri7.o00Oo0(did)，与 getDeviceByDid 同签名
+        assertTrue(DeviceLookupNames.isMainLookup("o00Oo0"));
+    }
+
+    @Test
+    public void 附属表与集合查询一律不放行() {
+        // 隐藏成员表：注进去会被场景页当「组内隐藏成员」丢掉
+        assertFalse(DeviceLookupNames.isMainLookup("o00Ooo"));
+        assertFalse(DeviceLookupNames.isMainLookup("OooooO0"));
+        assertFalse(DeviceLookupNames.isMainLookup("OoooOoO"));
+        // 同签名但没证据的其它别名：宁可不动
+        assertFalse(DeviceLookupNames.isMainLookup("o0ooOoO"));
+        assertFalse(DeviceLookupNames.isMainLookup("OooO0o0"));
+        assertFalse(DeviceLookupNames.isMainLookup("OoooOo0"));
+        // 集合/其它查询
+        assertFalse(DeviceLookupNames.isMainLookup("getSubDeviceByParentDid"));
+        assertFalse(DeviceLookupNames.isMainLookup("getVirtualGroupStatus"));
+    }
+
+    @Test
+    public void 空名与null都不放行() {
+        assertFalse(DeviceLookupNames.isMainLookup(null));
+        assertFalse(DeviceLookupNames.isMainLookup(""));
+        assertFalse(DeviceLookupNames.isMainLookup("getdevicebydid"));
+    }
+
+    @Test
+    public void 放行表就是两个且不可被外部改() {
+        assertEquals(2, DeviceLookupNames.mainLookups().size());
+        try {
+            DeviceLookupNames.mainLookups().add("o00Ooo");
+            fail("放行表不该被外部改");
+        } catch (UnsupportedOperationException expected) {
+            // 只读，符合预期
+        }
+    }
+}

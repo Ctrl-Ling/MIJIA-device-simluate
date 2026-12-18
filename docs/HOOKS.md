@@ -647,3 +647,86 @@ XposedHelpers.findAndHookConstructor(group,                      // _m_j.fff
 静态证据到这里是闭合的，但**没有真机跑过**：装 v603 后进米家 → 自动化 → 新建 → 选设备，
 看模拟设备在不在列表、选中后能不能保存。若不在，先看体检页「钩子命中」里 `scene-picker` /
 `_m_j.fff` 是 OK 还是 FAIL —— OK 却没有设备，说明宿主在构造之后又做了过滤（那时再往上找一层）。
+
+## 附九：601 选设备页的漏挂入口 `o00Oo0`（v604）
+
+### 线索从哪来
+
+v603 找到房间分组构造点之后，继续读 `specscene.manager.Oooo000#getAllData` 的字节码，日志串里有两句值得盯：
+
+```
+"findDeviceById null: did="
+"batchCheckTCA filtered(no TCA capability): "
+```
+
+前一句说明取数过程中会「按 did 反查 Device，查不到就丢」。顺着看它到底走哪个入口：
+
+```
+50336c: iget-object v5, v5, Lcom/xiaomi/smarthome/device/o00oO0o;.OooO0O0:L_m_j/ri7;
+503370: invoke-interface {v5, v9}, L_m_j/ri7;.getDeviceByDid:(Ljava/lang/String;)Lcom/xiaomi/smarthome/device/Device;
+5034ac: invoke-interface {v5, v4}, L_m_j/ri7;.o00Oo0:(Ljava/lang/String;)Lcom/xiaomi/smarthome/device/Device;
+```
+
+同一个方法里**两种按 did 查询交替用**：`getDeviceByDid`（未分配那组）与 `o00Oo0`（按房间那组）。
+`EditDurationDeviceList` 里也一样（`4e1704` 用 `ri7.getDeviceByDid`，`4e0d56` 走 `icf.OooO00o` 分组）。
+
+### 为什么 `o00Oo0` 没被挂
+
+`L_m_j.ri7` 是接口，实现类查一下就知道：
+
+```
+Class descriptor  : 'Lcom/xiaomi/smarthome/device/impl/OooO0O0;'
+  Superclass      : 'Ljava/lang/Object;'
+  Interfaces      -
+    #0            : 'L_m_j/ri7;'
+    #1            : 'L_m_j/io7;'
+```
+
+也就是模块唯一挂设备仓库的那个 `DeviceManagerImpl`。而 `DeviceListHook#isAuxTableLookup` 一直是：
+
+```java
+return "com.xiaomi.smarthome.device.impl.DeviceManagerImpl".equals(clazz.getName())
+        && !"getDeviceByDid".equals(m.getName());
+```
+
+**这个类里只注字面名 `getDeviceByDid`，其余 7 个 `(String)->Device` 全跳过。** 这条规则是为「隐藏成员表」立的 ——
+往隐藏成员表塞假设备，场景页那层会把它当「组内隐藏成员」直接丢掉（见 `DeviceListHook` 里那段注释）。
+但 `o00Oo0` 不是隐藏成员表，它是主查询的另一半入口，于是模拟 did 在这一半查出来是 null，
+设备在「`Room.getDids()` 里 did 有、按 did 解析 Device 失败」这一步被丢掉。
+
+**这就是 601 上新建自动化选不到模拟设备的直接原因。** 也解释了为什么 v602 之前改挂点、改 TCA 放行都没用 ——
+源头根本没认出模拟 did。
+
+### 放行依据
+
+`DeviceManagerImpl` 上的 `(String)->Device` 方法共 7 个：`getDeviceByDid` / `o00Oo0` / `o0ooOoO` /
+`OooO0o0` / `Ooooo00` / `OoooOo0` / `OooOoo`。全放行风险太大（有几个可能就是隐藏成员表），
+所以只按证据放 `o00Oo0`。601 dex 全量数它的调用点，一共 10 个：
+
+| 调用方 | 个数 | 语义 |
+|---|---|---|
+| `_m_j.zef` | 2 | 扬声器组取名（用 `Device.name`） |
+| `specscene.manager.Oooo000` | 2 | 选设备 ViewModel 的 `getAllData` |
+| `specscene.device.EditDurationDeviceList` | 1 | 选设备页自己 |
+| `_m_j.hia` / `_m_j.ifg` | 各 1 | 普通设备查询 |
+| `smartconfig.initdevice.InitNameBaseActivity` / `InitDeviceMoreSettingActivity` / `InitLightGroupControlActivity` | 各 1 | 配网初始化设备页 |
+
+**没有一处是隐藏成员语义。**
+
+### 改法与兜底关系
+
+- 判定抽到 `core/DeviceLookupNames#isMainLookup`（`Collections.unmodifiableSet`，只读，可单测）；
+- `isAuxTableLookup` 改调它，放行表当前是 `{getDeviceByDid, o00Oo0}`；
+- 注入仍是窄口的：`BY_DID` 只在 `Consts.isSimulatedDid(did)` 为真时 `setResult`，真实 did 一律走原逻辑
+  （`after` 里那套真设备采集也照旧）；
+- **v603 的房间分组补写保留**。两层的关系：源头认识模拟设备后，分组里按 did 去重会直接跳过补写（正常路径）；
+  宿主哪天又改取数形状，第 2 层还能兜住。日志里「选设备名单补 N 台模拟设备（601 房间分组）」出现，
+  就说明走的是兜底那一层。
+
+### 仍待真机确认
+
+v604 与 v603 都只有静态证据。601 上实测时**按这个顺序看**：
+
+1. 进 米家 → 自动化 → 新建 → 选设备，看模拟设备在不在；
+2. 不在就看体检页「钩子命中」里 `device-list` 组的失败项 —— `o00Oo0` 若记 FAIL，说明这个类名/方法名在真机上又变了；
+3. 日志搜 `findDeviceById null: did=`，若模拟 did 仍出现在这里，说明宿主换成了第三个入口（那时再按同样方法数调用点）。

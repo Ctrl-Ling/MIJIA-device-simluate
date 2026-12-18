@@ -1,5 +1,17 @@
 [
   {
+    "version": "v604",
+    "versionName": "1.26.12181338-v604-release",
+    "date": "2026-12-18",
+    "label": "v604",
+    "items": [
+      "补上 601 选设备页的漏挂入口：这页走接口 _m_j.ri7，实现类就是设备仓库 DeviceManagerImpl，它调的另一半按 did 查询是 o00Oo0（与 getDeviceByDid 同签名）",
+      "此前仓库里「只注 getDeviceByDid、别的全跳过」的收窄规则把 o00Oo0 一起跳过了，模拟 did 在这半边查出来是 null，设备在「名单里有 did、解析 Device 失败」这一步被丢掉 —— 这是 601 上选不到模拟设备的直接原因",
+      "放行表的判定抽成 core/DeviceLookupNames（只读），附 601 dex 的调用点清单作为依据；v603 的房间分组补写保留为兜底",
+      "单测 457 → 461 例"
+    ]
+  },
+  {
     "version": "v603",
     "versionName": "1.26.12181331-v603-release",
     "date": "2026-12-18",

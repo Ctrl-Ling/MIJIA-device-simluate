@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v603**（`1.26.12181331-v603-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v604**（`1.26.12181338-v604-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v604 | 2026-12-18 | 补上 601 选设备页的漏挂入口：这页走接口 `_m_j.ri7`，实现类就是设备仓库 `DeviceManagerImpl`，它调的另一半按 did 查询是 `o00Oo0`（与 `getDeviceByDid` 同签名）；仓库里「只注 `getDeviceByDid`、别的全跳过」的收窄规则把它一起跳过了，模拟 did 在这半边查出 null → 设备在「名单里有 did、解析 Device 失败」这一步被丢掉，这才是 601 上选不到的直接原因。放行表抽成 `core/DeviceLookupNames`（只读），v603 的房间分组补写保留为兜底 |
 | v603 | 2026-12-18 | 推翻「601 场景编辑结构性无解」：601 只是把选设备页的数据出口从同步列表换成挂起函数链，每个房间分组仍在原构造点拼出来；新增 601 挂点，在房间分组（`_m_j.fff`）构造前把该房间缺的模拟设备补进它的列表，与 623 共用同一套补写逻辑；补写前校验元素确实是 601 的设备条目（`_m_j.pcf`）才动手，按 did 去重；体检页把 601 从「接不上」改成「实验性接管（未真机验证）」 |
 | v602 | 2026-12-18 | 601 场景编辑的提示补上「怎么办」（改在 HA 建自动化 / 走语音指令表）；场景成功回调的挑选加静态/合成过滤，避免同名静态重载被误调；复核 501 与 601 的订阅登记入口，两版都命中实例方法 `OooO0Oo` / `OooO0O0(Map)`，`mPropSubscriber` 字段两版都在 |
 | v601 | 2026-12-18 | 合并上游 v599（去掉更多页重复标题）/ v600（弹窗掉帧），把「遥控属性订阅补偿」与「订阅登记静态入口修复」叠到新基线（上游占了 v599 / v600 的号，故顺延 v601）；修「关于 → 更新日志」显示空条目 —— 读取端改为兼容 `label/items`、`versionName/changes`、`version/notes` 三套字段 |
 | v600 | 2026-12-18 | 订阅登记不再误挑静态方法：核对 501 的 `SpecStateUpdater#updateState` 确认它与 601 同样会追加遥控属性 key（调用点 `SpecUtils.OooOo00`），但 501 的 `DevicePropSubscriber` 上有两个 `static (Map)V` 与真正的实例入口 `OooO0Oo(Map)`，反射不排静态就会调错（实例参数被忽略、照样走通、日志干净）；挑选逻辑抽成 `core/SubscribeEntryPicker`（单参 + Map + void + 非静态，精确 Map 优先）并补 7 例单测 |
-| v599 | 2026-12-18 | 补上米家会给每台设备追加的那条「遥控属性」订阅：反编译 601 的 `updateState` 发现 `nff.OooO0o(device.specUrn)` 返回的是 `recommended-standard` 服务里 `remote-controllable` 属性的 key（不是 specUrn，异常日志是 `getRemoteControlPropKey specInstance is null`），v589 把它当噪音剔掉的方向相反；新增 `MiotSpec#remoteControlPropKey` 复刻该查找，订阅登记表的 value 改成 HashSet 并补这条 |
 
 ## 环境与兼容性
 
