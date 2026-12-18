@@ -2161,3 +2161,46 @@ v610 / v610 的表写着「601 卡片：无 / 无（死代码）」。现在应�
 - `_m_j.np3.OooO00o` **不**做形状兜底 —— `(ZZ String String Object String)` 这个形状
   在别处太常见，扫全库会误挂；换版本失效就让它记 SKIP，体检页能看见。
 
+
+## 附二十八、形状兜底只在「按名全不中」时才跑（v617）
+
+### 一、问题不是重复挂载，是重复记账
+
+`HookSniper.hookOnce` 的去重键是「声明类名#方法名/参数数@回调.getClass().getName()」，
+所以同一处方法被第二次 `hook` 会直接返回 false —— 不会真的挂两遍，这点一直是对的。
+但 `HookSniper.hookOptional` 在「命中了、但全都被去重挡住」时会记一条
+`skip("命中 N 个但都已经挂过")`。v610 起每张形状表都是「先按名字挂一遍，再无条件补一遍
+空名字纯形状扫描」，于是 601 上的体检页每轮都要多冒 4 条这种 SKIP，看起来像在报问题。
+
+### 二、改法
+
+`ControlCenterStateHook.install()` 里三条形状表都改成：
+
+```java
+int byName = hookOptional(..., 名字数组, 形状, 回调);
+if (byName == 0) {                       // 只有按名一个都没中，才走形状兜底
+    byName = hookOptional(..., new String[0], 形状, 回调);
+}
+```
+
+覆盖的三处：`CL_SUBTITLE_HOSTS` 的 `(DeviceInfo, Device, View)`、
+同 loop 里的 `(DeviceInfo, View)`、以及 601 卡片入口 `OooO0o0` 的
+`(DeviceInfo, int, boolean, boolean)View`。
+
+### 三、为什么这样不漏
+
+`HookSniper.resolve()` 的语义本来就是「名字全不中且 shape 非空」才 `allDeclared(clazz)`
+扫全类。也就是说「名字一个都没中」恰恰是形状扫描唯一能带来新命中的情况；
+名字已经挂上时再扫一遍，命中的必然是同一批方法，只可能被去重挡住。
+所以这次改动是纯降噪，挂载范围一点没缩小 —— 623 换了混淆名照样能靠形状命中。
+
+### 四、改完的效果
+
+| 场景 | v616 | v617 |
+|---|---|---|
+| 601 融合面板 | 1 条 SKIP（补扫撞去重） | 0 条 |
+| 601 卡片 host 的 `(DeviceInfo, Device, View)` + `(DeviceInfo, View)` | 2 条 SKIP | 0 条 |
+| 601 卡片入口形状兜底 | 1 条 SKIP | 0 条 |
+| 501 两张卡 | 各自按名命中，无变化 | 无变化 |
+
+`verifyLogic` 31 条仍全绿，`lintDebug` 无新增。

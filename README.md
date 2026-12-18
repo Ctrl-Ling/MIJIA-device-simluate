@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v616**（`1.26.12181746-v616-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v617**（`1.26.12181752-v617-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v617 | 2026-12-18 | 副标题的两张形状表原来按名字挂完还会无条件再扫一遍形状：`hookOnce` 虽然会去重、不会真挂两次，但每次体检要记一条「命中 N 个但都已经挂过」。改成按名挂上了就不扫，只有名字一个都没中才用纯形状兜底——范围不变，601 融合面板少 1 条 SKIP、601 卡片 host 从 4 条降到 2 条 |
 | v616 | 2026-12-18 | 把 `DeviceInfo.getId()` 的 `d:` 前缀还原抽成 `logic/DeviceIds`，配 7 条用例（verifyLogic 24 → 31 条）；601 卡片的建卡入口 `OooO0o0` 再补一次「空名字 + 纯形状」兜底，方法名换了也还能按 `(DeviceInfo, int, boolean, boolean)View` 命中。拼接纯函数 `_m_j.np3` 仍只按名字挂——那个形状在别的类上太常见，扫全库会误挂 |
 | v615 | 2026-12-18 | 601 卡片还有第二条副标题路径，这次一并接住。`OooO0o0(DeviceInfo, I, Z, Z)View`（`createCardRoot$default` 与 `OooO0o` 各调一次）体内直接调 `_m_j.np3.OooO00o` 拼副标题——就是点开卡片那一步；v610 只确认了 `computeSubtitleOutcome` 是死代码，就把「这条链不存在」当了结论，其实逻辑被内联进了 `OooO0o0`。修法：入口记 ThreadLocal、纯函数里把离线参数按成 `Boolean.FALSE`。顺带修掉一个静默失效：`DeviceInfo.getId()` 是 `d:<did>`，v609 的兜底直接拿它查设备，所有没有 `Device` 入参的入口一直空转 |
 | v614 | 2026-12-18 | 勘误：501 的融合面板其实走副标题这条链。用 v613 的工具给 11.11.501 也建了调用图（84 dex / 50.5 万条），`o0000OOo(DeviceInfo, Device, View)` 有 3 处调用（`createCardRoot` × 2 + `o000000o` × 1），卡片 `o00000oO` 有 1 处（classes14 522811，也在 `createCardRoot` 里）—— 与 601 完全同构。v611 写的「501 零调用、不走这条」是拿一份被截断的 dump（只有 36MB）数出来的错误结论。代码不用改，v607 挂的两个入口本来就会触发 |
 | v613 | 2026-12-18 | 挂点自检。新增 `tools/mijia_callgraph.py`，dump 全部 dex 抽出所有 invoke 目标并计数，14.8 秒建出 11.11.601 的 30.7 万个调用目标。把 175 处挂点过了一遍：43 处有直接调用，27 处零调用经逐个核查全是间接调用（Activity 生命周期、定时回调、RN native module 的 JS bridge 反射、接口回调、协程续体），**没有一处是死挂**。顺带复核场景线的 `batchCheckTCA$1.invokeSuspend`：`$1` 无 `create`/`invoke`，是 `ContinuationImpl`，由父类 `BaseContinuationImpl.resumeWith` 动态分派，v603 那条挂点是活的 |
-| v612 | 2026-12-18 | 文档勘误。之前把 `updateSubTitle` 里最后一条 `v6.Oooo(model)` 当成「在线判定」，实际字节码是 `model.split(".", limit=6)[1] == "car"`，判的是车类设备，跟 did、在线状态都无关。更正后能看清整串判定是蓝牙卡片专用分支：第一条 `pid != 6` 就把所有非蓝牙设备（模拟设备 pid=0）判成离线，后面几条轮不到 —— 所以「整体跳过副标题」不是偷懒，是那串判定对非蓝牙设备本来就没有「在线」这个出口 |
 
 ## 环境与兼容性
 

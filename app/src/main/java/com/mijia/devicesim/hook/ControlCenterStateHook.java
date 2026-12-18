@@ -176,25 +176,33 @@ public final class ControlCenterStateHook {
         for (String host : CL_SUBTITLE_HOSTS) {
             // 全部用 hookOptional：四个组合本来就是「有的有、有的没有」，
             // 缺一个属于版本差异而不是故障，不该在体检页刷 FAIL：
-            //   601 融合面板有 (DeviceInfo, Device, View)，卡片 host 只有死的 computeSubtitleOutcome（零调用点）
+            //   601 融合面板有 (DeviceInfo, Device, View)
+            //   601 卡片两个形状都没有（它走 OooO0o0 那条，见下面 v615 段）
             //   501 融合面板有 (DeviceInfo, Device, View)，卡片 host 有 (DeviceInfo, View)
             // 必须 strictOf：OooOOo0 / o0000OOo / o00000oO 都是被反复复用的短混淆名，
             // 别的类上同名的有 (AtomicBoolean,bxa,View)Unit / (I,View)V / (Throwable)V 之类，
             // 宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
-            subtitle += HookSniper.hookOptional(cl, GROUP, host,
+            int byName = HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601, M_UPDATE_SUBTITLE_501},
                     HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+            // 名字挂上了就不再补形状扫描 —— hookOnce 虽然会去重，但每次仍会记一条
+            // 「命中 N 个但都已经挂过」的 SKIP，体检页上白白多出一行。
+            // 只有按名一个都没中时，才用「空名字 + 纯形状」兜底（resolve() 会扫全类）。
+            if (byName == 0) {
+                byName = HookSniper.hookOptional(cl, GROUP, host, new String[0],
+                        HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+            }
+            subtitle += byName;
+
             // 501 的控制中心卡片是另一个形状：(DeviceInfo, View)，没有 Device
-            subtitle += HookSniper.hookOptional(cl, GROUP, host,
+            int byNameCard = HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_501_CARD},
                     HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
-            // 上面按名字挂完，再各补一次「空名字 + 纯形状」兜底：resolve() 在名字一个都不中时
-            // 会按形状扫全类。501/601 实测这两个形状在每个 host 上各只有 1 个方法，所以不会误挂；
-            // 623 拿到手之后即使又换了一套混淆名，也还能靠形状命中。
-            subtitle += HookSniper.hookOptional(cl, GROUP, host, new String[0],
-                    HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
-            subtitle += HookSniper.hookOptional(cl, GROUP, host, new String[0],
-                    HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
+            if (byNameCard == 0) {
+                byNameCard = HookSniper.hookOptional(cl, GROUP, host, new String[0],
+                        HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
+            }
+            subtitle += byNameCard;
         }
 
         if (subtitle > 0) {
@@ -209,9 +217,11 @@ public final class ControlCenterStateHook {
                 MARK_CARD_BUILDING);
         // 名字换了也还能命中：601 的 card host 上 (DeviceInfo, int, boolean, boolean)View 只此一个，
         // 空名字 = 纯形状扫描（resolve() 在名字一个都不中时才会走这条路）
-        cardMark += HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601, new String[0],
-                HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
-                MARK_CARD_BUILDING);
+        if (cardMark == 0) {
+            cardMark = HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601, new String[0],
+                    HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
+                    MARK_CARD_BUILDING);
+        }
         int cardPure = HookSniper.hookOptional(cl, GROUP, CL_SUBTITLE_PURE_601,
                 new String[]{M_SUBTITLE_PURE},
                 HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
