@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v589**（`1.26.12180852-v589-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v590**（`1.26.12180904-v590-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v590 | 2026-12-18 | 修 v589 两处硬伤：updateState 的 specUrn 让整批放行（新挂点等于没装）、跳过原方法丢了订阅登记；key 解析抽 SpecKey 并加单测 |
 | v589 | 2026-12-18 | 适配米家 11.11.601：R8 把外层 DeviceCardApi 整个合并掉，属性读接管改双路线，新增锚到未混淆的 SpecStateUpdater#updateState |
 | v588 | 2026-12-16 | 融合面板 / 首页 spec 卡的开关与模式键接进本地状态机（接管 DeviceCardApi$SpecPropertyApi / $SpecActionApi），卡片点了设备真的动，并继续同步 HA |
 | v587 | 2026-12-16 | 展开融合设备中心卡片不再把模拟设备置为离线（守住 Device#toggleOnline，云端在线表改成就地纠正） |
 | v586 | 2026-12-16 | 融合设备中心在线态改在云端在线表上游接管（hook DeviceApi#getDeviceOnline 的回调），v585 的下游补表留作兜底 |
-| v585 | 2026-12-16 | 系统控制中心「融合设备中心」不再把模拟设备显示成离线（补米家 control_state 的在线表） |
 
 ## 环境与兼容性
 

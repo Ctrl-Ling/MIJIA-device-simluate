@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v590 | 2026-12-18 | 修 v589 读接管的两处硬伤。① `updateState` 的 value 集合里米家自己会塞一条 specUrn，v589 把它当解析失败整批放行，新挂点实际一次都没生效 —— 改为只认三段式 `prop.<siid>.<piid>`，其余跳过；解析抽成 `core/SpecKey` 并补 5 条单测。② 用 `setResult(null)` 跳过原方法时连带丢了 `mPropSubscriber.OooO0O0(map)`（did→props 登记表，`onStateChanged/onTimeChanged` 靠它过滤），改为按字段名反射补回。 |
 | v589 | 2026-12-18 | 适配米家 **11.11.601**（R8 激进合并）：外层 `DeviceCardApi` 连类型描述符都被消掉（12 个 dex 里字符串出现 0 次），v588 的读接管 `DeviceCardApi.OooOO0o` 在 601 上直接挂空，详情页数值退回云端。新增第二条读路线，锚到未混淆的 `SpecStateUpdater#updateState(Map<did, Collection<"prop.siid.piid">>, long, cb)` —— 601 的读请求最终都由这里汇总发出，类名与方法名跨版本都未混淆。两条路线并存（谁先到谁接），都找不到按 skip 上报；回调按 `ArrayList<SpecParam>` 回填（`createParam` + `DeviceStateStore` + `setValue/setResultCode(0)/setTimestamp`），假 did 的云端请求不再发出；整批校验与「取不到值不编造」口径不变。另确认 601 的设备管理器合并到 `device.impl.OooO0O0`（含 `getDeviceByDid` 与集合 getter），现有 `KNOWN_MANAGERS` 第 4 位即可命中，无需改动 |
 | v588 | 2026-12-16 | 融合面板 / 首页 spec 卡的控制接进本地状态机：新增 `SpecCardWriteStub`，hook `DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` 与 `$SpecActionApi#setDeviceSpecAction`（融合卡自己拼 `/miotspec/prop/set`、`/miotspec/action`，假 did 在云端不存在，所以此前点了不动）。整批都是启用中的模拟设备才接管，逐条落 `DeviceStateStore`（连带 HA 下发与夺舍转发），`setResultCode(0)` 后回 `onSuccess`，原云端请求不再发出；有一条不是模拟设备就整批放行 |
 | v587 | 2026-12-16 | 修「展开卡片就显示设备离线」：`MiJiaControlViewHostService` 拿到单台设备在线结果后直接 `Device#toggleOnline(is_online!=0)`，云端不认假 did 于是被翻成离线 —— 新增 toggleOnline 守卫（模拟设备按模块在线开关保持），并把云端在线表合并改成「就地纠正」已存在的 did 而不是只追加 |

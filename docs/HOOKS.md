@@ -227,7 +227,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **HostApiPanelHook** — 设备详情页的数据层：插件 Host API（`XmPluginHostApi`）这一层
 - **CardPropSyncHook** — 首页卡片快捷按钮 ↔ 详情页面板：双向同步
 - **CardMoreActionHook** — 设备卡片「更多操作」：恢复米家原链路，只做观测（v134）
-- **SpecCardReadStub** — spec 属性读的本地应答层，双路线并存：老的 `DeviceCardApi.OooOO0o(...)`（≤11.11.5xx）+ 新的 `SpecStateUpdater#updateState(...)`（v589 起，11.11.6xx 把外层 DeviceCardApi 合并掉了，`updateState` 是未混淆的订阅汇总入口）。谁先到谁接，整批不是模拟设备就放行
+- **SpecCardReadStub** — spec 属性读的本地应答层，双路线并存：老的 `DeviceCardApi.OooOO0o(...)`（≤11.11.5xx）+ 新的 `SpecStateUpdater#updateState(...)`（v589 起，11.11.6xx 把外层 DeviceCardApi 合并掉了，`updateState` 是未混淆的订阅汇总入口）。谁先到谁接，整批不是模拟设备就放行。`updateState` 的 value 里混着 specUrn，只认三段式 `prop.<siid>.<piid>`（`core/SpecKey`）；接管后反射补回 `mPropSubscriber` 的 did→props 登记，否则状态通知透传不到卡片（v590）
 - **SpecCardWriteStub** — spec 卡片的写闸口（v588）：`DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` / `$SpecActionApi#setDeviceSpecAction`，融合面板与首页卡片的开关、模式键落本地状态机
 - **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
 - **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）

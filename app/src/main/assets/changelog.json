@@ -1,5 +1,18 @@
 [
   {
+    "version": "590",
+    "versionName": "1.26.12180904-v590-release",
+    "date": "2026-12-18",
+    "title": "修 v589 读接管的两处硬伤（specUrn 让整批放行 + 订阅登记被跳过）",
+    "items": [
+      "米家 updateState 的 value 集合里除 prop.siid.piid 还会自己塞一条 specUrn（urn:miot-spec-v2:...，由 nff 从 DeviceBean.specUrn 补），v589 把它当成「解析不出 siid」直接整批放行 —— 于是每次读都带着 specUrn，新挂点实际上一次都没生效",
+      "改为只认三段式 prop.<siid>.<piid>，specUrn / action.* / event.* 跳过；解析逻辑抽成 core/SpecKey（纯字符串、无 Android 依赖），配 5 条 JVM 单测钉死（含 specUrn、段数不对、非数字、越界）",
+      "v589 用 setResult(null) 跳过原方法时，把 updateState 前两步副作用一起带走了：mPropSubscriber.OooO0O0(map) 是 did→props 登记表，onStateChanged/onTimeChanged 就靠它过滤，表空了后续状态通知都透传不到卡片",
+      "现在接管后按字段名 mPropSubscriber 反射补回登记（字段名未混淆；下游是混淆类，按「单 Map 参数、void 返回」在运行时限定对象上找方法，不依赖类名字面量）",
+      "prop 之外的 key 全被过滤时放行原逻辑，一条属性都没有就不再接管；真设备、非模拟 did、spec 取不到的口径与前几版一致"
+    ]
+  },
+  {
     "version": "589",
     "versionName": "1.26.12180852-v589-release",
     "date": "2026-12-18",

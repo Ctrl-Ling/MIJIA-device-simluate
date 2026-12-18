@@ -17,9 +17,11 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecKey;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -245,25 +247,41 @@ public final class SpecCardReadStub {
                 Class<?> paramCls = specParamClass(param.method.getDeclaringClass().getClassLoader());
                 if (paramCls == null) return;
 
+                // updateState 的 value 集合里除 "prop.siid.piid" 之外，米家自己还会塞一条
+                // specUrn（nff.OooO0o(device.specUrn)，形如 urn:miot-spec-v2:...）。那条不是
+                // 属性 key，必须跳过而不是当成解析失败整批放行 —— v589 里这个判断写错过一次，
+                // 结果是每次读都带着 specUrn，整批直接放行、新挂点等于没装。
+                HashMap<String, Collection<String>> cleaned = new HashMap<>();
+                int propKeys = 0;
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    ArrayList<String> keep = new ArrayList<>();
+                    Object boxed = e.getValue();
+                    if (!(boxed instanceof Collection)) return;
+                    for (Object ko : (Collection<?>) boxed) {
+                        if (ko == null) continue;
+                        String key = String.valueOf(ko);
+                        if (!SpecKey.isProp(key)) continue;   // specUrn / action.* / event.* 都不是属性
+                        keep.add(key);
+                    }
+                    propKeys += keep.size();
+                    cleaned.put(String.valueOf(e.getKey()), keep);
+                }
+                if (propKeys == 0) return;   // 一条属性都没有，交给原逻辑
+
                 ArrayList<Object> payload = new ArrayList<>();
                 long now = System.currentTimeMillis();
                 int filled = 0;
                 int missing = 0;
                 String firstDid = null;
-                for (Map.Entry<?, ?> e : map.entrySet()) {
-                    String did = String.valueOf(e.getKey());
+                for (Map.Entry<String, Collection<String>> e : cleaned.entrySet()) {
+                    String did = e.getKey();
                     SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
                     MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
                     if (dev == null || spec == null) return;
-                    Object boxed = e.getValue();
-                    if (!(boxed instanceof Collection)) return;
                     if (firstDid == null) firstDid = did;
-                    for (Object ko : (Collection<?>) boxed) {
-                        if (ko == null) continue;
-                        String key = String.valueOf(ko);   // 形如 prop.3.1
-                        int siid = keyInt(key, 1);
-                        int piid = keyInt(key, 2);
-                        if (siid < 0 || piid < 0) return;
+                    for (String key : e.getValue()) {
+                        int siid = SpecKey.siid(key);
+                        int piid = SpecKey.piid(key);
                         Object p;
                         try {
                             p = XposedHelpers.callStaticMethod(paramCls, "createParam", did, key);
@@ -288,6 +306,13 @@ public final class SpecCardReadStub {
                         filled++;
                     }
                 }
+
+                // 跳过原方法会把它的两个副作用一起带走：
+                //   1) mPropSubscriber.OooO0O0(map) —— 登记 did→props，onStateChanged/onTimeChanged
+                //      就是靠这张表过滤的，表空了后续任何状态通知都透传不到卡片；
+                //   2) u0g.Oooo0oO().Oooo(this) —— 注册到全局状态中心（混淆类名，放弃精确补，
+                //      假设备本来也没有 MQTT 推送，卡片刷新走重读）。
+                restoreSubscribe(param.thisObject, cleaned);
 
                 // 原方法不再发请求（假 did 打云端必然失败）；回调交回调用方
                 param.setResult(null);
@@ -319,6 +344,40 @@ public final class SpecCardReadStub {
         }
     };
 
+    /**
+     * 补回 {@code SpecStateUpdater.updateState} 被跳过的那一步：{@code mPropSubscriber.OooO0O0(map)}。
+     *
+     * <p>字段名 {@code mPropSubscriber} 在 11.11.601 里仍是原文（类 {@code SpecStateUpdater} 未混淆），
+     * 但它指向的 {@code _m_j.ir4} 是混淆类、方法名跨版本会变，所以按「一个 Map 参数」在运行时限定的
+     * 目标对象上找，不做类名字面量依赖。失败只影响状态通知透传，不影响本次读值。
+     */
+    private static void restoreSubscribe(Object self, Map<String, Collection<String>> map) {
+        if (self == null || map.isEmpty()) return;
+        try {
+            Object sub = XposedHelpers.getObjectField(self, "mPropSubscriber");
+            if (sub == null) return;
+            Class<?> c = sub.getClass();
+            while (c != null && c != Object.class) {
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    Class<?>[] ps = m.getParameterTypes();
+                    if (ps.length != 1 || !Map.class.isAssignableFrom(ps[0])) continue;
+                    if (m.getReturnType() != void.class) continue;
+                    try {
+                        m.setAccessible(true);
+                        m.invoke(sub, map);
+                        return;
+                    } catch (Throwable ignored) {
+                        // 继续找下一个同名形状的方法
+                    }
+                }
+                c = c.getSuperclass();
+            }
+            Log.v("spec 订阅登记没找到入口，状态通知可能不透传");
+        } catch (Throwable t) {
+            Log.v("spec 订阅登记失败: " + HookUtil.shortMsg(t));
+        }
+    }
+
     /** 找 {@code com.xiaomi.smarthome.device.api.spec.operation.SpecParam}（可能被合并改名，找不到就返回 null）。*/
     private static Class<?> specParamClass(ClassLoader loader) {
         Class<?> c = sSpecParamClass;
@@ -338,18 +397,6 @@ public final class SpecCardReadStub {
             }
         }
         return null;
-    }
-
-    /** 从 {@code prop.3.1} 里取第 idx 段整数，取不到返回 -1。*/
-    private static int keyInt(String key, int idx) {
-        if (key == null) return -1;
-        String[] parts = key.split("\\.");
-        if (parts.length <= idx) return -1;
-        try {
-            return Integer.parseInt(parts[idx]);
-        } catch (Throwable t) {
-            return -1;
-        }
     }
 
     /* ---------- 小工具 ---------- */
