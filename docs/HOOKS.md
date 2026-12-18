@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 03:13:00 +08:00
+  Last Modified At: 2026-12-19 03:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -54,6 +54,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 结论 |
 |---|---|
+| 附五十四 | 桌面小组件（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）的 `isOnline` 是**写侧**：`OooOoo(did, online)` 把值 `put` 进组件缓存 JSON 再写 MMKV + 发 `action.tiny.generator.device.info.change`，`optBoolean` 只是「值没变就跳过」的短路；唯一入边是合成 lambda `_m_j/q3g.run`，它 `iget-boolean Device;.isOnline:Z` 直接传进来（`blt.`/`miwifi.` 跳过）—— 与附四十七 读侧结论闭环，不是缺口 |
 | 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
@@ -4661,3 +4662,67 @@ isOffline:()Z  同形，字面量 "offline"
   `HomeEnvChartDataManager$Companion`（与 601 同链）。
 
 即：**每一处 CLOUD_ONLY 都有结论了**，没有剩下「不知道是什么」的。
+
+---
+
+## 附五十四、桌面小组件的 `isOnline` 是**写侧**：输入就是 `Device.isOnline` 字段（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）
+
+601 的 `CLOUD_ONLY` 最后一个「已判不动」的类 `com/xiaomi/smarthome/mamlwidget/OooO00o`
+（`classes11.dex`）本轮读透了。它真名是 **`TinyMamlUiDataManagerImpl`**（同一类里有
+`new-instance ... TinyMamlUiDataManagerImpl$3` 且 `$3` 的 `<init>` 收外部实例，Kotlin 内部类自证），
+是桌面 MAML 小组件的数据管理器。结论：它**不读云端在线态，只是在写组件的本地缓存**。
+
+**一、`OooOoo(String did, boolean online)`（PUBLIC STATIC，112 code unit，偏移 0x59a304）**
+
+```
+0002: MMKV.allKeys()                          → null/空 直接 return
+001b: OooOo00(key) : TinyMamlEntity            遍历每个 key 反序列化
+0021: iget-object entity.OooOoOO (String)      // 实体里存的 did
+0023: TextUtils.equals(entityDid, did)         // 只处理 did 匹配的那一条
+0029: entity.OooO00o() : JSONObject
+002d: optJSONObject("deviceStat")              // 没有就跳过
+0035: const-string "isOnline"
+0037: optBoolean("isOnline") → v7              // 只为「和入参比一下」
+003b: if-eq (入参 online, v7) → 相同就跳过       // 幂等短路，不是判在线
+003d: put("isOnline", online)                  // 写进去
+0040: InjectUtils.d("TinyMamlUi", "updateWidgetDeviceOnlineStatus did:"+did+"---newOnlineStatus:"+online)
+005e: json.toString() → iput entity.OooOoO0     // 更新实体里的 JSON 串
+0066: OooOo0o(key, entity)                     // 写回 MMKV（DECLARED_SYNCHRONIZED，did 空则直接 return）
+0069: OooOoO(did)                              // 发广播 action.tiny.generator.device.info.change + extra "did"
+```
+
+也就是说：`optBoolean("isOnline")` 只是「值没变就不写」的短路，`put` 才是主要动作。
+工具按「字面量附近有 `JSONObject.opt*`」把它算成 `CLOUD`，其实它是**写侧**。
+
+**二、入参 `online` 的来源（唯一入边）**
+
+`calls.tsv` 显示 `OooOoo:(Ljava/lang/String;Z)V` 只有 1 条入边，落在 `_m_j/q3g.run()V`
+（R8 合并后的合成 lambda，`packed-switch` 派发几十个 case，`OooOo:I` 是 case 号）：
+
+```
+06a9: 循环 ArrayList<Device>（j8a.OoooOoo(Collection) 取 size）
+06ba: check-cast Device
+06c6: iget-object  v4, Device;.did
+06c8: did.startsWith("blt.")  → 命中则跳过
+06d2: did.startsWith("miwifi.") → 命中则跳过
+06da: iget-object  v4, Device;.did
+06dc: iget-boolean v5, Device;.isOnline:Z        ← 就是这里
+06de: invoke-static {v4, v5}, mamlwidget/OooO00o;.OooOoo:(Ljava/lang/String;Z)V
+```
+
+**入参直接是 `Device.isOnline` 字段**（不是 `isOnline()`、不是云端 JSON），路由器 did（`blt.` / `miwifi.`）跳过。
+我们 `DeviceBeanFactory` 填的就是这个字段，所以这条链**天然被覆盖**，不需要额外兜点。
+
+**三、和附四十七 的关系**
+
+附四十七 是从**读侧**倒推的：`WidgetDeviceEntity.isOnline` ← `MiuiDeviceCacheManager.convertDeviceModel`
+← `isWidgetDeviceOnline(Device)` ← `Device.isOnlineAdvance()` ← 同一个字段。
+本轮补上**写侧**的正向证据：组件缓存里的 `deviceStat.isOnline` 也是从 `Device.isOnline` 灌进去的。
+两头都指向同一个字段，`mamlwidget/OooO00o` 从 `CLOUD_ONLY` 的「待判」变成「已结案：不是来源」。
+
+**四、留给工具的一个口径候选（本轮未改）**
+
+`CLOUD` 判据目前只看「窗口里有 `JSONObject.opt/get/has`」，区分不了「读来显示」和「读来比值再写」。
+可加 `JSON_WRITE`：窗口里同一字面量寄存器还出现在 `JSONObject.put(Ljava/lang/String;Z)` 里 → 写出，不算云端读。
+本轮只记档：改口径会让 601 的 `CLOUD_ONLY` 6→5，但 `mamlwidget` 这条已经有人工结论，
+先不动分类，避免和附五十三 的口径变更叠在同一晚互相干扰。
