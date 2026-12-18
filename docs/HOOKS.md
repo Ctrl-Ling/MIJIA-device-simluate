@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 02:05:00 +08:00
+  Last Modified At: 2026-12-19 02:34:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -54,6 +54,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 结论 |
 |---|---|
+| 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
 | 附七 | `isPlainInstance` 反射挑方法时的两条静默坑 |
@@ -4499,3 +4500,96 @@ else        { nameTv.setAlpha(0.3f); valTv.setAlpha(0.3f); }   # 离线 = 0.3
 顺带记一条工具口径的观察：`SelDevice.getOnline()` 这种「数据类 getter 只有 1 个调用点」的形状，
 比按字段名猜可靠；以后遇到「云端 JSON → 数据类 → UI」的链，先数 getter 调用次数就能判断
 字段到底有没有被消费。
+
+## 附五十二、623 的 `_m_j/pdf` 就是 601 的 `gy8`+`cy8` 合并版（`CentralDeviceManager`），`online` 同样只是「可本地直控」白名单
+
+第 5 轮把 601 的 `_m_j/gy8` + `_m_j/cy8` 结案成「本地中枢直控通道」。623 的 CLOUD_ONLY 里还剩
+`_m_j/pdf` 没对过号，本轮补齐 —— **它就是 `gy8`+`cy8` 合并后的 `CentralDeviceManager`**，
+结论与 601 一致：不是设备在线态来源，不需要兜。
+
+### 类身份：日志 tag 直接写着 `Central-DevM`
+
+```
+static final String OooO0o  = "Central-DevM"    # 日志 tag
+static final int    OooO0oO = 30000             # 30s 节流
+OooO00o:J  上次请求时间    OooO0O0:J  上次刷新时间
+OooO0OO:Z  内部标志        OooO0Oo:Set = CopyOnWriteArraySet   ← 可本地直控的 did 集合
+OooO0o0:ILCCallback
+```
+
+623 把 601 拆在两处的逻辑并成一个类，回调改成内部类：
+
+| 601（classes11.dex） | 623（classes29.dex） | 作用 |
+|---|---|---|
+| `_m_j/gy8.OooO00o(ZZ)V`（30s 短路 `dev last req < 30s`） | `_m_j/pdf.OooO0oO(String,Z)V` 前半段 | 节流 + 清集合 |
+| `_m_j/cy8.onReply(String,Object)V`（遍历 devList） | 同上方法后半段 | 解析 `appMsg/getDevList` |
+| `_m_j/gy8.OooO0O0(JSONObject,Z)V` | `_m_j/pdf.OooO0oo(JSONObject,Z)V` | 解析 `appMsg/getNetworkStatus` |
+| `_m_j/qk2`（门面，`OooO0oO:Z` 网络在线） | `_m_j/tf4`（`OooO0oO:Z` 网络在线） | LocalServiceManager |
+| `localcontrol/common/OooO0OO.OooO()` | `localcontrol/common/LocalControlCore.OoooO0()` | `isNetOnline()` |
+
+注意 623 里也有一个 `L_m_j/qk2;`，但那是 `ColorFilter` 相关（classes12.dex），**与中枢无关**，
+跨版本查类不能只按混淆名对号。
+
+### `OooO0oO(String,Z)V`：274 code unit，assert 一次「specV2Access && online」
+
+```
+monitor-enter  ← synchronized（access flags 0x20001 DECLARED_SYNCHRONIZED）
+OooO0O0 = now；若 OooO00o > 0 → log "GATEWAY_OUTPUT:time = "+(now-上次)，OooO00o = 0
+OooO0Oo.clear()
+devList = new JSONObject(json).optJSONObject("devList")；null 直接 return
+遍历 devList.keys()：
+    v4 = devList.optJSONObject(did)；null → continue
+    if (v4.optBoolean("specV2Access") == false) continue        # 006c
+    if (v4.optBoolean("online")        == false) continue        # 006e，默认 false
+    buffer.append(did + ",")；OooO0Oo.add(did)
+cb 非 null → onSuccess({"type":"did","value":"did1,did2,"})
+若 OooO0Oo.size() > 0：
+    OooO()      → sendBroadcast("com.xiaomi.smarthome.localcontrol.refresh_device_status")
+    OooO0Oo(Z)  → callAPI("appMsg/getNetworkStatus")
+log "解析本地中枢返回的数据：" + size、InjectUtils.d("Central-DevM", …)、
+    "GATEWAY_OUTPUT: allDevices count= N && can be controled count = M && control dids = …"
+```
+
+「allDevices count」与「can be controled count」两个数并列打日志，**`online` 在这里的角色就是
+「这台设备能不能被本地直控」的资格位**，不是用来显示在线/离线的。
+
+### `OooO0oo(JSONObject,Z)V`：只有 `has("online")` 才写，默认 true
+
+```
+if (json == null) return
+if (!json.has("online")) return
+online = json.optBoolean("online", true)          # 默认 true
+tf4.OooOo0o().OoooOO0(online)                     # → iput-boolean tf4.OooO0oO:Z
+cb 非 null → onSuccess({"type":"net","value":online})
+if (online && Z) → sendBroadcast("com.xiaomi.smarthome.localcontrol",
+                                 isNetChanged=Z, online=online)
+```
+
+`tf4.OooO0oO:Z` 与 601 的 `qk2.OooO0o0:Z` 同角色：`<init>` 里 `const/4 v1,#1` 初值 true，
+`sget` 单例 getter `tf4.OooOo0o()` 全包 63 处调用，读口 `tf4.OooOoO0()Z`。
+**623 侧 `isNetOnline` 的唯一落点确认在 `LocalControlCore.OoooO0()Z`**（读 `tf4.OooOoO0()`），
+与 601 的 `localcontrol/common/OooO0OO.OooO` 一字不差地对应。
+
+### 调用面：`pdf` 只被 `tf4` 用，宿主其他类碰不到
+
+二进制扫 29 个 dex，`L_m_j/pdf;` 只在 `classes29.dex` 出现；calls.tsv 里它所有入边
+（`OooO0o()Z` 3 处、`OooO0o0(String)Z` 2 处、`OooO0OO()->Set` 2 处）逐条回溯，全部落在
+`_m_j/tf4` 自己的门面方法里：
+
+```
+tf4.OooOo()Ljava/util/Set;      → getControlableDids()     包 pdf.OooO0OO()
+tf4.Oooo0(String)Z              → 查 did 是否可本地直控       包 pdf.OooO0o0(String)
+tf4.Oooo0O0(String)Z            → 同上，另有额外集合判断
+tf4.OooOO0O()V / Oooo0o()V / Oooo0OO(ILCCallback;)V / Oooo0o0()Z  → 生命周期与查询门面
+```
+
+也就是说模拟设备的 did 永远不在 `OooO0Oo` 里，这整条链对它全程空转。
+
+### 判定与结论
+
+- **不是缺口**。`online` 在 `pdf` 里有两层用法：① devList 里筛「可本地直控」的 did；
+  ② getNetworkStatus 的通道级网络开关。两者都不参与「设备显示在线/离线」。
+- **跨版本一致**：501（无此链）/ 601（gy8+cy8）/ 623（pdf 合并）三版语义相同，只是 R8 的分包粒度变了。
+  之前第 5 轮的 601 结论在 623 上成立，不用另加兜点。
+- **方法学教训**：跨版本按混淆名对号会错（623 的 `qk2` 是 `ColorFilter`），必须靠
+  「字符串 tag / 字段形状 / 调用面」三样交叉认，尤其是同一晚两版只差一个数字的包。
