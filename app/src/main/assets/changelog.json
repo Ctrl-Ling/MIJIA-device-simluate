@@ -1,5 +1,17 @@
 [
   {
+    "version": "v622",
+    "versionName": "1.26.12181831-v622-release",
+    "date": "2026-12-18",
+    "label": "体检页把离线防线合成一条，顺手查清了下拉磁贴为什么不用管",
+    "items": [
+      "从 v606 到现在，离线这条线一共四道防线：跳过副标题刷新、卡片副标题改参、属性读取的两个入口。但它们分散在体检页三条各说各话的文案里，缺一个也不明显。",
+      "现在多一条汇总：「离线防线 4/4 已就位」，或者「3/4，缺：属性读取 (Device,key)」。换米家版本后装上一看就知道这一版到底闭环了没有，不用靠碰运气复现。",
+      "顺便把一直悬着的下拉控制中心磁贴查清了：它的在线态来自 DeviceShadowEntity 的构造，而那个构造点读的是 Device.isOnline 字段，不是 prop.online。所以磁贴这条通道本来就不需要模块接管 —— 模块把 Device.isOnline 维护对，磁贴就跟着对。这也是之前没人报磁贴显示离线的原因。",
+      "DeviceShadowEntity 一共 4 个构造点：两个在 Parcel 反序列化（读 parcel）、一个是 FreqScene 快捷场景磁贴（online 传常量）、只有 classes11 那处是把真 Device 转成影子实体、读 Device.isOnline。"
+    ]
+  },
+  {
     "version": "v621",
     "versionName": "1.26.12181826-v621-release",
     "date": "2026-12-18",

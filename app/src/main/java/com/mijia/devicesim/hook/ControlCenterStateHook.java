@@ -310,6 +310,39 @@ public final class ControlCenterStateHook {
             HookReport.skip(GROUP, "propOnline", "属性仓库里没找到读一条属性的入口，这一层本版不生效");
         }
 
+        // 四道防线合成一条，方便换米家版本后一眼看出「这版到底闭环了没有」。
+        // 用户实际跑的是 623，而这些挂点全部是拿 501 / 601 的字节码定的，
+        // 分散在 subtitle / cardSubtitle / propOnline 三条各说各话的文案里不好判断。
+        StringBuilder missing = new StringBuilder();
+        if (subtitle <= 0) missing.append("副标题跳过");
+        if (!(cardMark > 0 && cardPure > 0)) {
+            if (missing.length() > 0) missing.append("、");
+            missing.append("卡片副标题改参");
+        }
+        if (propOnline <= 0) {
+            if (missing.length() > 0) missing.append("、");
+            missing.append("属性读取 (did,key)");
+        }
+        if (propOnlineDev <= 0) {
+            if (missing.length() > 0) missing.append("、");
+            missing.append("属性读取 (Device,key)");
+        }
+        int offlineGuard = (subtitle > 0 ? 1 : 0)
+                + (cardMark > 0 && cardPure > 0 ? 1 : 0)
+                + (propOnline > 0 ? 1 : 0)
+                + (propOnlineDev > 0 ? 1 : 0);
+        if (offlineGuard == 4) {
+            HookReport.ok(GROUP, "offlineGuard",
+                    "离线防线 4/4 已就位（副标题跳过 · 卡片改参 · 属性读取两个入口）");
+        } else if (offlineGuard > 0) {
+            HookReport.skip(GROUP, "offlineGuard",
+                    "离线防线 " + offlineGuard + "/4，缺：" + missing + "（这几处本版没命中，"
+                            + "对应 UI 可能仍显示「设备离线」）");
+        } else {
+            HookReport.skip(GROUP, "offlineGuard",
+                    "离线防线 0/4，四个挂点一个都没命中 —— 大概率这一版改动了这些方法的形状");
+        }
+
         if (guard > 0) {
             HookReport.ok(GROUP, "online", "展开卡片不再把模拟设备改成离线（toggleOnline 已守住）");
         } else if (upstream > 0) {

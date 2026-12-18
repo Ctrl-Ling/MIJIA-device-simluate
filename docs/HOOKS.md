@@ -2571,3 +2571,84 @@ for (String store : propStoreCandidates(cl)) {          // 有序候选
 **跨版本核对要趁早。** v619 找到总闸的当天就手上有 501 的包，但只核了 601。
 如果 v619 当时顺手在 501 上 `count` 一次，会发现 `_m_j.y4f` 只有 `<init>` 和 `parse`，
 这个坑当场就能避开。
+
+## 附三十三、下拉磁贴的在线态不走属性读取（v622）
+
+### 一、为什么要查这一条
+
+v619–v621 把属性读取（`prop.online`）这条总闸接住了，601 上 23 处消费点全部归到
+`OooOO0` / `OooO` 两个入口。但下拉控制中心的磁贴是**另一套数据模型** ——
+`MiControlsProviderService` 维护自己的 `mCacheMap<String, DeviceShadowEntity>`，
+查询走 `createPublisherFor` / `createPublisherForAllAvailable`，和融合面板的
+`DeviceInfo` 完全是两条路。
+
+悬着的问题是：磁贴上的在线态是不是也要接？如果不接，模拟设备在磁贴上会不会显示离线？
+
+### 二、`DeviceShadowEntity` 的 4 个构造点
+
+`DeviceShadowEntity` 是 Kotlin data class，11 个参数（9 个 String + `I` + `Z`），
+最后一个 `Z` 就是 `online`。全量 `dexdump` 里 `invoke-direct … DeviceShadowEntity;.<init>` 只有 4 处：
+
+| 位置 | 宿主 | online 从哪来 |
+|---|---|---|
+| classes10 `4da896` | `DeviceShadowEntity$Creator.createFromParcel` | `Parcel.readInt()` 非零即 true —— 反序列化，不是源头 |
+| classes10 `4dabc8` | `DeviceShadowEntity.copy` | 形参原样传 —— `copy` 自身 |
+| classes11 `217770` | 通用「Device → 影子实体」构造 | `iget-boolean v11, v3, Lcom/xiaomi/smarthome/device/Device;.isOnline` —— **读字段** |
+| classes12 `1dd7c8` | `FreqScene` 快捷场景磁贴 | 常量 `""`，设备字段全空 —— 场景不是设备 |
+
+classes11 那处的上下文一眼能认出是「把一台 `Device` 铺成影子实体」：附近依次是
+`v6.Oooo0(Device)` 取 did、`OooOo0(Device)` 取 urn、`Device.model` / `Device.name` /
+`Device.specUrn` 字段、`Device.getIsSetPinCode()`，以及
+`iget-boolean v11, v3, Device.isOnline`。
+
+**结论：磁贴的在线态来自 `Device.isOnline` 字段，不经过 `prop.online` 读取。**
+
+### 三、所以这条线不用接
+
+`Device.isOnline` 是模块一直在维护的字段（v585 的 `GUARD_ONLINE` 挂
+`Device#toggleOnline`，就是防它被翻回 false）。属性读取那条 hook 管的是
+`prop.online` 这个**属性 key**，磁贴根本不问这个 key。
+
+这也解释了为什么从头到尾没人报过「磁贴显示设备离线」——
+这条通道本来就是靠 `Device.isOnline`，而模块把这个字段是对的。
+
+反过来也说明：**如果哪天磁贴上真的显示离线了，排查方向是 `Device.isOnline` 本身
+（谁把它改成 false 了），不是去加属性 hook。**
+
+### 四、`updateOnlineState` 是推送侧，不是构造侧
+
+顺带把 `MiControlsProviderService#updateOnlineState(String,String,Object,LinkedList)` 读完
+（103 条指令），它只处理三件事：
+
+```
+if (!"event.dev_online".equals(prop) && !"event.dev_offline".equals(prop)
+    && !"prop.online".equals(prop)) return;          // 其它属性直接返回
+
+if ("prop.online".equals(prop)) online = Boolean.TRUE.equals(value);   // 属性变更
+else                            online = "event.dev_online".equals(prop); // 事件
+
+for (String did : dids) {
+    DeviceShadowEntity e = mCacheMap.get(did);
+    if (e == null) continue;
+    if (e.isOnline() == online) continue;
+    mCacheMap.put(did, DeviceShadowEntity.copyOnline(e, online));
+    log("updateOnlineState: … prop:" + prop + " online:" + online);
+}
+```
+
+它是**收到推送后改缓存**，不构造实体；而且模拟 did 在云端不存在，永远不会收到
+`event.dev_offline` / `prop.online` 的推送。唯一的入口是 v585 已经守住的
+`toggleOnline`（本地调用），所以这条线也是闭环的。
+
+### 五、体检页汇总（v622）
+
+四道防线分散在三条文案里不好判断，v622 合成一条：
+
+| 显示 | 含义 |
+|---|---|
+| `离线防线 4/4 已就位` | 副标题跳过 + 卡片改参 + 属性读取两个入口全中，这一版闭环 |
+| `离线防线 N/4，缺：…` | 缺的那几处本版没命中，对应 UI 可能仍显示「设备离线」 |
+| `离线防线 0/4` | 四条全不中 —— 这一版把这几个方法的形状都改了，需要重新定锚 |
+
+用户实际跑的是 623，而这四道挂点全是拿 501 / 601 的字节码定的，
+这条汇总就是给「623 上到底命中没有」这个问题准备的答案。
