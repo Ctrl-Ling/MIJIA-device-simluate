@@ -1507,3 +1507,55 @@ grep -c "device/impl/DeviceManagerImpl" index.tsv   → 7
 v605 放的 `OooOoo` / `Ooooo00` 本来就在放行表里，与这次收窄不冲突 —— 收窄后它们**照样挂**，
 只是把多出来的三个关掉。换句话说：v605 那两项以前在 601 上是「顺带被挂上的」
 （因为根本没跳过任何东西），现在才是「被明确放行后挂上的」。行为上少了三个未确认的注入点。
+
+---
+
+## 附二十二 · 601 里哪些「未混淆类名」已经不存在了
+
+附二十一那个问题（`isAuxTableLookup` 字面比类名，在 601 上恒 false）让人怀疑：
+还有多少地方也是拿未混淆类名做判断、在 601 上悄悄失效？全量扫了一遍。
+
+做法：把 `app/src/main/java` 里所有 `com.xiaomi.smarthome.*` 字面量抠出来（108 个），
+逐个转成描述符去 `/tmp/t601/index.tsv` 里找主类。去掉包名前缀、广播 action、方法引用、
+内部类之后，**真正缺失的类名 16 个**：
+
+| 类名 | 在模块里的用途 | 601 上的表现 |
+|---|---|---|
+| `device.impl.DeviceManagerImpl` | 设备仓库类名判定 | **静默失效**，已修（附二十一） |
+| `device.SmartHomeDeviceManager` | 首页房间列表解析 did 的主链 | 类不存在 → 锚点跳过；601 改走 `_m_j.ri7`（实现类 `impl.OooO0O0`），靠放行表已通 |
+| `homeroom.HomeManager` | 房间 `getDids()` 逐台解析的出口兜底 | 同上，兜底不挂；主链已通，不影响 |
+| `scene.dao.LocalDataResource` | 601 换 `scene.dao.OooO` | 已由 `SceneTcaSeedHook.install601` 处理 |
+| `specscene.manager.SpecSceneConfigRepository` | 601 换 `specscene.manager.OooOOOO` | 同上 |
+| `specscene.manager.SpecSceneDeviceListViewModel` | 601 选设备页换新出口 | 已由 `ScenePickerListHook.install601` 的房间分组补写处理 |
+| `specscene.manager.TcaDetailSelectViewModel` | 601 换 `specscene.manager.o00oO0o` | 同上 |
+| `scene.ui.list.SceneListViewModel` | 场景详情守卫 | `HookReport.skip` 有报告，不是静默 |
+| `specscene.SceneOperationManager` | 场景保存回调 | 类不存在 → 走侦察兵，有 skip |
+| `framework.plugin.standard.StdPluginConfig` | 11.11.601 已被 R8 合进 `standard.OooO0o` | 注释里早写过，代码走的是合并后的目标 |
+| `newui.card.DeviceCardApi` | 601 起外层被合并 | 注释里早写过，有路线二 |
+| `feature.vm.repository.CommonRoomRepository` | 频次设备仓库 | 603 起已换目标（`homeroom.OooO0o` 那条） |
+| `framework.plugin.rn.RNRuntime` | RN 属性入口 | 走 `findClass`，找不到记 skip |
+| `device.DeviceFactory` | 扫码页工厂 | 同上 |
+| `control.ControlDataUtils` | 控制中心状态 | 同上 |
+| `account.AccountManager` | 取当前登录 miId | `Class.forName` 在 try/catch 里，失败返回 null，有兜底 |
+
+### 结论
+
+**真正静默失效的只有一处**，就是附二十一那个。其余要么是「类没了但目标另有」，
+要么走 `findClass` + `HookReport.skip`（能在体检页看到），要么有 `try/catch` 兜底。
+
+顺带确认两处类名 `equals` 在 601 是活的：
+
+```
+wificonfig.ScanChooseBluetoothDeviceV2   40 行
+state.StateHolderImpl                    22 行
+```
+
+`BleScanPageHook` 与 `CardPropSyncHook` 都靠在 before 里比 `param.thisObject.getClass().getName()`，
+比错了就什么也不做 —— 这两处没比错。
+
+### 以后加挂点时的规矩
+
+601 这种激进 R8 的包里，**「类名相等」不能当成稳定判据**。要判「这个类是不是设备仓库」这类
+身份问题，就去 `core` 里建一张名单（像 `DeviceLookupNames.isDeviceManagerClass`），
+把混淆名一起写进去，并配单测钉住；只用来 `findClass` 的常量不必改 —— 找不到会有 skip 报告，
+比静默失效容易发现得多。
