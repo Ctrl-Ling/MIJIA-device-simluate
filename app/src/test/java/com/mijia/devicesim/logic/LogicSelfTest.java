@@ -207,6 +207,57 @@ public final class LogicSelfTest {
         eq("16f 两条都不通文案",
                 OfflineGuardLevel.cardRoute(0, 0, 0), "两条都不通");
 
+        // 17. 宽松形状兜底（v628）：方法名在、签名漂移时还能不能挂上
+        //     目标版本 623 没有包可核对，这一组盯的是「别整条掉线」
+        String[] wantSubtitle = {"DeviceInfo", "Device", "View"};
+        // 17a 严格形状原样命中 —— 601/501 的现状
+        check("17a 形状完全一致 → 宽松也认",
+                ShapeLoose.matches("void", wantSubtitle, "void", wantSubtitle));
+        // 17b 中间插一个参数（米家最常见的一种漂移）
+        check("17b 插入一个参数 → 认",
+                ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "int", "Device", "View"}));
+        // 17c 末尾多一个参数
+        check("17c 末尾多一个参数 → 认",
+                ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "Device", "View", "boolean"}));
+        // 17d 返回类型变了 —— 这是另一个方法，必须不认
+        check("17d 返回 Unit → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "Unit",
+                        new String[]{"DeviceInfo", "Device", "View"}));
+        // 17e 参数被换掉（不是插入）
+        check("17e View 换了类型 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "Device", "String"}));
+        // 17f 顺序反了
+        check("17f 参数顺序反了 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"Device", "DeviceInfo", "View"}));
+        // 17g 多出太多参数（超过 2 个）→ 已经不是插参数，是换了方法
+        check("17g 多出 3 个参数 → 不认",
+                !ShapeLoose.matches("void", new String[]{"DeviceInfo", "View"}, "void",
+                        new String[]{"DeviceInfo", "int", "int", "View", "boolean"}));
+        // 17h 完全对不上
+        check("17h 毫不相干 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void", new String[]{"String"}));
+        // 17i 无参期望：只能多 2 个
+        check("17i 无参期望 + 实参 2 个 → 认",
+                ShapeLoose.matches("void", new String[0], "void", new String[]{"int", "int"}));
+        check("17i 无参期望 + 实参 3 个 → 不认",
+                !ShapeLoose.matches("void", new String[0], "void", new String[]{"int", "int", "int"}));
+        // 17j null 期望参数 = 任意（和 Shape.of 的语义一致）
+        check("17j null 期望参数 → 任意",
+                ShapeLoose.matches("void", new String[]{"DeviceInfo", null}, "void",
+                        new String[]{"DeviceInfo", "Whatever"}));
+        // 17k Object 返回 = 不看返回类型
+        check("17k wantRet=Object → 不看返回",
+                ShapeLoose.retMatches("Object", "int"));
+        check("17k wantRet=null → 不看返回",
+                ShapeLoose.retMatches(null, "int"));
+        // 17l 描述串（体检页/日志里出现的那句）
+        eq("17l 描述串", ShapeLoose.describe("void", new String[]{"View", "JSONObject"}),
+                "(View,JSONObject)void ±2");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

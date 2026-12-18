@@ -205,6 +205,9 @@ public final class ControlCenterStateHook {
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         ClassLoader cl = lpparam.classLoader;
+        // 本版离线防线有几个点靠「宽松形状」活下来的（v628）——
+        // 换版本时这一行是唯一能看出「签名漂移了但还挂着」的地方
+        int looseBefore = HookSniper.looseHits();
 
         int patched = HookSniper.hook(cl, GROUP, CL_DATA_UTILS, new String[]{M_UPDATE_DEVICE},
                 HookSniper.Shape.of(null, "Context", "List", "Map", "Map"), PATCH);
@@ -231,23 +234,23 @@ public final class ControlCenterStateHook {
             // 宽松兜底会按名硬挂上去，然后对 Unit 返回值 setResult(null)
             int byName = HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_601, M_UPDATE_SUBTITLE_501},
-                    HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+                    HookSniper.Shape.looseOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
             // 名字挂上了就不再补形状扫描 —— hookOnce 虽然会去重，但每次仍会记一条
             // 「命中 N 个但都已经挂过」的 SKIP，体检页上白白多出一行。
             // 只有按名一个都没中时，才用「空名字 + 纯形状」兜底（resolve() 会扫全类）。
             if (byName == 0) {
                 byName = HookSniper.hookOptional(cl, GROUP, host, new String[0],
-                        HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+                        HookSniper.Shape.looseOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
             }
             subtitleDev += byName;
 
             // 501 的控制中心卡片是另一个形状：(DeviceInfo, View)，没有 Device
             int byNameCard = HookSniper.hookOptional(cl, GROUP, host,
                     new String[]{M_UPDATE_SUBTITLE, M_UPDATE_SUBTITLE_501_CARD},
-                    HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
+                    HookSniper.Shape.looseOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
             if (byNameCard == 0) {
                 byNameCard = HookSniper.hookOptional(cl, GROUP, host, new String[0],
-                        HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
+                        HookSniper.Shape.looseOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
             }
             subtitleCard += byNameCard;
         }
@@ -262,13 +265,13 @@ public final class ControlCenterStateHook {
         // 只挂到一个就是半套，宁可记 SKIP 也不要在体检页报 OK 骗人。
         int cardMark = HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601,
                 new String[]{M_CARD_ROOT_601},
-                HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
+                HookSniper.Shape.looseOf("View", "DeviceInfo", "int", "boolean", "boolean"),
                 MARK_CARD_BUILDING);
         // 名字换了也还能命中：601 的 card host 上 (DeviceInfo, int, boolean, boolean)View 只此一个，
         // 空名字 = 纯形状扫描（resolve() 在名字一个都不中时才会走这条路）
         if (cardMark == 0) {
             cardMark = HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601, new String[0],
-                    HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
+                    HookSniper.Shape.looseOf("View", "DeviceInfo", "int", "boolean", "boolean"),
                     MARK_CARD_BUILDING);
         }
         //
@@ -283,11 +286,11 @@ public final class ControlCenterStateHook {
             Class<?> pureCls = HookUtil.findClassQuiet(pure, cl);
             if (pureCls == null) continue;
             int hit = HookSniper.hookOnClassOptional(pureCls, GROUP, new String[]{M_SUBTITLE_PURE},
-                    HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
+                    HookSniper.Shape.looseOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
                     FORCE_CARD_ONLINE);
             if (hit == 0) {
                 hit = HookSniper.hookOnClassOptional(pureCls, GROUP, new String[0],
-                        HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
+                        HookSniper.Shape.looseOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
                         FORCE_CARD_ONLINE);
             }
             cardPure += hit;
@@ -305,20 +308,20 @@ public final class ControlCenterStateHook {
         // 副标题那层没有 did 参数，只能靠外层建卡入口在栈上打标记，两层配对才有意义。
         int cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
                 new String[]{M_CARD_ROOT_JSON_601},
-                HookSniper.Shape.strictOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
                 MARK_CARD_BUILDING);
         if (cardJson == 0) {
             cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601, new String[0],
-                    HookSniper.Shape.strictOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                    HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
                     MARK_CARD_BUILDING);
         }
         int jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
                 new String[]{M_FUSION_SUBTITLE_JSON},
-                HookSniper.Shape.strictOf("void", "View", "JSONObject"),
+                HookSniper.Shape.looseOf("void", "View", "JSONObject"),
                 FORCE_JSON_ONLINE);
         if (jsonOnline == 0) {
             jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601, new String[0],
-                    HookSniper.Shape.strictOf("void", "View", "JSONObject"),
+                    HookSniper.Shape.looseOf("void", "View", "JSONObject"),
                     FORCE_JSON_ONLINE);
         }
         if (cardJson > 0 && jsonOnline > 0) {
@@ -402,13 +405,17 @@ public final class ControlCenterStateHook {
         //    要么走「建卡标记 + 纯函数改参」这条兜底（601 卡片 host 两个形状都没有）。
         //    v623 只认后者，导致 501 上明明挡住了却报「核心 1/2」（v626 修）。
         // 判定口径抽到 logic/OfflineGuardLevel，第 16 组单测盯着它。
+        int looseUsed = HookSniper.looseHits() - looseBefore;
+        String looseNote = looseUsed > 0
+                ? "；其中 " + looseUsed + " 处靠宽松形状兜底（方法名在、签名与 601 不一致，已按插参数规则挂上）"
+                : "";
         int core = OfflineGuardLevel.core(subtitleDev > 0, subtitleCard, cardMark, cardPure);
         Log.d("离线防线卡片侧：" + OfflineGuardLevel.cardRoute(subtitleCard, cardMark, cardPure)
                 + "（入口 " + subtitleCard + " / 建卡 " + cardMark + " / 改参 " + cardPure + "）");
         int extra = (propOnline > 0 ? 1 : 0) + (propOnlineDev > 0 ? 1 : 0);
         if (core == 2 && extra == 2) {
             HookReport.ok(GROUP, "offlineGuard",
-                    "离线防线已完整就位（核心 2/2 · 加强 2/2）");
+                    "离线防线已完整就位（核心 2/2 · 加强 2/2）" + looseNote);
         } else if (core == 2) {
             StringBuilder miss = new StringBuilder();
             if (propOnline <= 0) miss.append("属性读取 (did,key)");

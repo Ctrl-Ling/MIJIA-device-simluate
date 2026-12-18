@@ -6,6 +6,7 @@
 package com.mijia.devicesim.hook;
 
 import com.mijia.devicesim.core.HookReport;
+import com.mijia.devicesim.logic.ShapeLoose;
 import com.mijia.devicesim.core.Log;
 
 import java.lang.reflect.Method;
@@ -54,15 +55,22 @@ public final class HookSniper {
          *  <p>默认的宽松兜底是为了「米家给方法加了个参数也还能挂上」，但遇到同名的
          *  静态方法（形状完全无关）时会挂错地方 —— 这类点位用 {@link #strictOf}。*/
         private final boolean strict;
+        /** 宽松模式（v628）：名字在、形状不符时，允许「插了几个参数」也挂上。*/
+        private final boolean loose;
 
         private Shape(String ret, String[] params) {
-            this(ret, params, false);
+            this(ret, params, false, false);
         }
 
         private Shape(String ret, String[] params, boolean strict) {
+            this(ret, params, strict, false);
+        }
+
+        private Shape(String ret, String[] params, boolean strict, boolean loose) {
             this.ret = ret;
             this.params = params;
             this.strict = strict;
+            this.loose = loose;
         }
 
         /**
@@ -76,6 +84,18 @@ public final class HookSniper {
         /** 同 {@link #of}，但形状不符时宁可不挂，也不按名字兜底。*/
         public static Shape strictOf(String ret, String... params) {
             return new Shape(ret, params == null ? new String[0] : params, true);
+        }
+
+        /**
+         * 严格优先、宽松兜底（v628）：先按 {@link #strictOf} 的规则找；名字在但形状不符时，
+         * 再按 {@link ShapeLoose} 的规则找一遍（返回类型必须一致，允许插入参数）。
+         *
+         * <p>给「命中不了就等于功能坏掉」的挂点用 —— 离线防线就是这类：
+         * 目标版本（623）没有包可核对，只能让它在签名漂移时也别整条掉线。
+         * 命中方式会写进报告（{@code 名字+形状 / 名字+宽松形状}），体检页也单独计数。
+         */
+        public static Shape looseOf(String ret, String... params) {
+            return new Shape(ret, params == null ? new String[0] : params, true, true);
         }
 
         /** 只看返回类型/任意参数。*/
@@ -109,6 +129,20 @@ public final class HookSniper {
                 if (!ret.equals(got) && !"Object".equals(ret)) return false;
             }
             return true;
+        }
+
+        /** 实参方法的参数简单名，协程参数归一成 {@code Continuation}。*/
+        private static String paramName(Class<?> c) {
+            return isContinuation(c) ? "Continuation" : c.getSimpleName();
+        }
+
+        /** 宽松匹配（只有在 {@link #looseOf} 造出来的 Shape 上才会被调用）。*/
+        boolean matchesLoose(Method m) {
+            if (!loose) return false;
+            Class<?>[] p = m.getParameterTypes();
+            String[] actual = new String[p.length];
+            for (int i = 0; i < p.length; i++) actual[i] = paramName(p[i]);
+            return ShapeLoose.matches(ret, params, m.getReturnType().getSimpleName(), actual);
         }
 
         /**
@@ -317,6 +351,8 @@ public final class HookSniper {
                 for (Method m : byName) if (shape.matches(m)) r.hits.add(m);
                 if (!r.hits.isEmpty()) {
                     r.how = r.hits.size() == byName.size() ? "名字+形状" : "名字+形状（部分重载）";
+                } else if (shape.loose && looseHits(byName, shape, r.hits)) {
+                    r.how = "名字+宽松形状（实际 " + describe(byName) + "）";
                 } else if (shape.strict) {
                     // 严格模式：名字在、形状全变，说明这个类里现在是另一个方法（常见于 R8 把
                     // 同名静态方法塞进同一个类），挂上去只会污染调用链 —— 直接报出来不挂
@@ -347,6 +383,20 @@ public final class HookSniper {
         return r;
     }
 
+    /** 宽松兜底命中的方法数（体检页据此提示「这一版是靠宽松形状活下来的」）。*/
+    private static final java.util.concurrent.atomic.AtomicInteger sLooseHits =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** 自进程启动以来靠宽松形状命中的方法总数。*/
+    public static int looseHits() {
+        return sLooseHits.get();
+    }
+
+    private static boolean looseHits(List<Method> byName, Shape shape, List<Method> out) {
+        for (Method m : byName) if (shape.matchesLoose(m)) out.add(m);
+        return !out.isEmpty();
+    }
+
     private static int mount(String group, Class<?> clazz, String[] names, Shape shape,
                              String nameRegex, XC_MethodHook callback) {
         Resolution r;
@@ -361,6 +411,7 @@ public final class HookSniper {
             return 0;
         }
         int n = hookHits(r.hits, callback);
+        countLoose(r, n);
         if (n > 0) {
             HookReport.ok(group, clazz.getName(), n + " 个方法（" + r.how + "）");
             Log.d("狙击手命中 " + clazz.getName() + " → " + n + " 个（" + r.how + "）");
@@ -370,6 +421,12 @@ public final class HookSniper {
             HookReport.fail(group, clazz.getName(), "没有方法符合形状；本类方法形状: " + describe(clazz));
         }
         return n;
+    }
+
+    private static void countLoose(Resolution r, int hooked) {
+        if (hooked > 0 && r.how != null && r.how.startsWith("名字+宽松形状")) {
+            sLooseHits.addAndGet(hooked);
+        }
     }
 
     /** 可选挂点：没命中只记 SKIP，不刷 FAIL。*/
@@ -387,6 +444,7 @@ public final class HookSniper {
             return 0;
         }
         int n = hookHits(r.hits, callback);
+        countLoose(r, n);
         if (n > 0) {
             HookReport.ok(group, clazz.getName(), n + " 个方法（" + r.how + "）");
             Log.d("可选挂点命中 " + clazz.getName() + " → " + n + " 个（" + r.how + "）");

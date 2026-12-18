@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v628 | 2026-12-18 | 离线防线抗签名漂移：六个挂点从 `strictOf` 改 `looseOf`（返回类型必须一致、允许插参数最多 2 个），抽 `logic/ShapeLoose` + 第 17 组 14 条单测；体检页标出「其中 N 处靠宽松形状兜底」；同时勘误 v627 —— 融合面板 JSON 建卡是 `d:` 前缀设备的常规路径（`createView` 分流），不是「配置变化才走」 |
 | v627 | 2026-12-18 | 补上第三条副标题路径：融合面板 JSON 渲染（`createCardRootFromJson → OooO0OO → OooOOo(View,JSONObject)`），判离线看 JSON 的 `commonInfo.isOnline`，不经 `updateSubTitle` 也不经纯函数；JSON 建卡入口记栈标记 + 副标题刷写按成 true；审计脚本加第三项核对 |
 | v626 | 2026-12-18 | 离线防线判定修正：核心② 从「只认建卡+改参」改成「入口直挡 或 建卡+改参」，501 不再误报核心 1/2；副标题纯函数加 501 两个内部类候选；新增 `tools/mijia_offline_audit.py` 离线审计脚本 |
 | v625 | 2026-12-18 | 勘误 v618：`OooO0o0` 并不嵌套调自己（`createCardRoot$default` 只调它、不调 `OooO0o`），单值标记不会丢；栈式保留等价更稳；核实核心防线四个方法调用次数全 > 0 |
