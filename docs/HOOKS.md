@@ -2204,3 +2204,63 @@ if (byName == 0) {                       // 只有按名一个都没中，才走
 | 501 两张卡 | 各自按名命中，无变化 | 无变化 |
 
 `verifyLogic` 31 条仍全绿，`lintDebug` 无新增。
+
+## 附二十九、建卡标记必须是栈（v618）
+
+### 一、v615 的单值标记怎么漏的
+
+v615 接 601 卡片第二条副标题路径时，用一个 `ThreadLocal<Boolean>` 记「当前这次建卡
+是不是在线模拟设备」：入口 `OooO0o0` 的 before `set(TRUE)`，after 无条件 `remove()`；
+纯函数 `_m_j.np3.OooO00o` 看到 TRUE 就把 `args[4]` 按成 `Boolean.FALSE`，拼出来就没有
+「设备离线」后缀。
+
+问题在**入口会嵌套调自己**。601 上 `OooO0o0(DeviceInfo,IZZ)View` 的两个调用点分别是
+`createCardRoot$default` 和 `OooO0o`，两者在建一张卡的过程中都可能再走一次这个入口
+
+- 外层建在线模拟设备的卡 → 标记 TRUE
+- 内层（同一线程）建别的卡 → before 先清、再按内层判定（可能是 FALSE）
+- 内层 after `remove()` → **把外层的 TRUE 一起清掉了**
+- 回到外层，纯函数那层看到的是空 → 不改参 → 副标题照样写「设备离线」
+
+表现就是「大部分时候好了，偶尔还会闪一下离线」，而且日志里「卡片副标题已接管」
+只打一次（`sCardSubtitleLogged` 是 CAS 单次），查起来很容易误判成挂点没生效。
+
+### 二、改法：每层自己一份
+
+```java
+// before：本层判定一律入栈（不是模拟设备也入 FALSE），保证 push/pop 不错位
+st.push(sim);
+// after：只弹本层，栈空才 remove 整个 ThreadLocal
+st.pop();
+if (st.isEmpty()) sCardBuildStack.remove();
+// 纯函数：只看栈顶
+if (st == null || !st.topIsSimDevice()) return;
+```
+
+要点：
+
+1. **不是模拟设备也要 push(FALSE)**。否则 after 的 pop 会弹掉外层那一层，栈直接错位。
+2. **栈空才 `remove()`**。线程池会复用线程，留下空栈对象本身无害，但留着就多一份
+   「这线程建过卡」的状态，清干净更省心。
+3. 纯函数那层改成读栈顶，而不是读「有没有 TRUE」。原来只要 set 过就是 TRUE，
+   嵌套时完全分不清是哪一层。
+
+### 三、抽成纯函数后能测什么
+
+`logic/BuildMarkStack` 是纯 Java（只依赖 `java.util.ArrayList`），单测直接在 JVM 跑：
+
+| 用例 | 验的是 |
+|---|---|
+| 13a 空栈不当成模拟设备 | 没建卡时纯函数不动手 |
+| 13b 空栈出栈不抛且仍为空 | 挂点漏 push 时不能炸 |
+| 13c 入栈后栈顶生效 | 正常单层 |
+| 13d 内层别的设备 → 栈顶不再生效 | 内层要盖住外层 |
+| 13e 内层出栈后恢复外层标记 | **本条就是 v615 的 bug** |
+| 13f 出到栈空且不再残留 | 不把状态带给下一台设备 |
+
+`verifyLogic` 从 31 条涨到 37 条。
+
+### 四、教训
+
+>`ThreadLocal` 当「进入某段逻辑」的标记用，只要那段逻辑可能递归或间接重入，
+>就一定是栈，不能是单值。`after` 里无条件 `remove()` 是最容易写、也最容易漏的那一行。

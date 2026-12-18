@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-18 17:42:48 +08:00
+ * Last Modified At: 2026-12-18 17:55:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -12,6 +12,7 @@ import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.logic.BuildMarkStack;
 import com.mijia.devicesim.logic.DeviceIds;
 
 import org.json.JSONArray;
@@ -155,7 +156,20 @@ public final class ControlCenterStateHook {
      * 「当前这次建卡是不是模拟设备」。建卡入口有 {@code DeviceInfo}、纯函数没有 did，
      * 两者同线程同步调用，所以用 ThreadLocal 把判定递进去。
      */
-    private static final ThreadLocal<Boolean> sSimCardBuilding = new ThreadLocal<>();
+    /**
+     * 601 卡片建卡入口的标记栈（v618）。
+     *
+     * <p>v615 起这里是个单值 ThreadLocal：before 里 set(TRUE)、after 里无条件 remove。
+     * 问题在嵌套 —— 外层正在建一台在线模拟设备的卡（TRUE），过程中又调一次同一个入口
+     * 去建别的卡，内层的 after 会把外层的 TRUE 一起清掉，回到外层后
+     * {@link #FORCE_CARD_ONLINE} 就不再把离线参数按成 FALSE，副标题照样写「设备离线」。
+     * 601 上 {@code createCardRoot$default} 与 {@code OooO0o} 各调一次 {@code OooO0o0}，
+     * 嵌套不是假想。
+     *
+     * <p>换成栈：每层入栈本层判定，出栈只恢复上一层；栈空就把整个 ThreadLocal remove，
+     * 不把值留给线程池里的下一次调用。
+     */
+    private static final ThreadLocal<BuildMarkStack> sCardBuildStack = new ThreadLocal<>();
 
     private ControlCenterStateHook() {
     }
@@ -364,25 +378,34 @@ public final class ControlCenterStateHook {
     private static final XC_MethodHook MARK_CARD_BUILDING = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
-            // 上一次若因异常没走到 after，先清干净，避免把标记带给别的设备
-            sSimCardBuilding.remove();
+            // 本层判定一定入栈（不是模拟设备也入 FALSE），出栈才不会被错位
+            boolean sim = false;
             try {
                 String did = didOfInfo(param.args.length > 0 ? param.args[0] : null);
-                if (did == null) return;
-                SimDevice d = findDevice(did);
-                if (d == null || !d.enabled || !d.online) return;
-                sSimCardBuilding.set(Boolean.TRUE);
-                if (sCardSubtitleLogged.compareAndSet(false, true)) {
-                    Log.d(GROUP + " 卡片副标题已接管（模拟设备在线）：" + did);
+                if (did != null) {
+                    SimDevice d = findDevice(did);
+                    sim = d != null && d.enabled && d.online;
+                    if (sim && sCardSubtitleLogged.compareAndSet(false, true)) {
+                        Log.d(GROUP + " 卡片副标题已接管（模拟设备在线）：" + did);
+                    }
                 }
             } catch (Throwable ignored) {
                 // 读不到 id 就当不是模拟设备
             }
+            BuildMarkStack st = sCardBuildStack.get();
+            if (st == null) {
+                st = new BuildMarkStack();
+                sCardBuildStack.set(st);
+            }
+            st.push(sim);
         }
 
         @Override
         protected void afterHookedMethod(MethodHookParam param) {
-            sSimCardBuilding.remove();
+            BuildMarkStack st = sCardBuildStack.get();
+            if (st == null) return;
+            st.pop();
+            if (st.isEmpty()) sCardBuildStack.remove();
         }
     };
 
@@ -395,7 +418,8 @@ public final class ControlCenterStateHook {
     private static final XC_MethodHook FORCE_CARD_ONLINE = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
-            if (!Boolean.TRUE.equals(sSimCardBuilding.get())) return;
+            BuildMarkStack st = sCardBuildStack.get();
+            if (st == null || !st.topIsSimDevice()) return;
             if (param.args.length > 4) param.args[4] = Boolean.FALSE;
         }
     };

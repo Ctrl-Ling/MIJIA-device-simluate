@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 17:52:00 +08:00
+  Last Modified At: 2026-12-18 17:55:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v618 | 2026-12-18 | 601 卡片的建卡标记改栈式，修嵌套时内层出栈吃掉外层标记、副标题又写「设备离线」；抽 `logic/BuildMarkStack` + 6 条单测（37 条） |
 | v617 | 2026-12-18 | 形状兜底改成「按名挂到就不扫」，消掉体检页的「命中 N 个但都已经挂过」SKIP；行为不变 |
 | v616 | 2026-12-18 | 抽 `logic/DeviceIds.stripDidPrefix` 并补 7 条用例（24→31）；601 卡片入口 `OooO0o0` 补空名字形状兜底；`_m_j.np3` 保持按名挂 |
 | v615 | 2026-12-18 | 601 卡片第二条副标题路径 `OooO0o0(DeviceInfo,IZZ)View` 接住（入口 ThreadLocal + `_m_j.np3.OooO00o` 改 `args[4]`）；修 `DeviceInfo.getId()` 的 `d:` 前缀，v609 兜底此前对无 `Device` 入参的入口一直空转 |

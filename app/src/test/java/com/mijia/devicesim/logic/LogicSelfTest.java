@@ -111,6 +111,25 @@ public final class LogicSelfTest {
         eq("12f 非 did 前缀不动", DeviceIds.stripDidPrefix("c:env"), "c:env");
         eq("12g 只剥开头一处", DeviceIds.stripDidPrefix("d:d:9"), "d:9");
 
+        // 13. 建卡标记栈（v618）
+        //   v615 用单值 ThreadLocal 记「这次建卡是不是在线模拟设备」，after 里无条件清掉。
+        //   601 的卡片入口会嵌套调自己，内层出栈顺手清掉外层的标记，回到外层后
+        //   纯函数那层就不再把离线参数按成 FALSE —— 副标题又写「设备离线」。
+        BuildMarkStack st = new BuildMarkStack();
+        check("13a 空栈不当成模拟设备", !st.topIsSimDevice());
+        st.pop();
+        check("13b 空栈出栈不抛且仍为空", st.isEmpty());
+        st.push(true);
+        check("13c 入栈后栈顶生效", st.topIsSimDevice() && st.depth() == 1);
+        st.push(false);
+        check("13d 内层是别的设备 → 栈顶不再生效", !st.topIsSimDevice());
+        st.pop();
+        check("13e 内层出栈后恢复外层标记", st.topIsSimDevice() && st.depth() == 1);
+        st.push(true);
+        st.pop();
+        st.pop();
+        check("13f 出到栈空且不再残留", st.isEmpty() && !st.topIsSimDevice());
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
