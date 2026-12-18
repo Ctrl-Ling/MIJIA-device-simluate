@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-16 13:58:12 +08:00
+ * Last Modified At: 2026-12-18 17:42:48 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -122,10 +122,39 @@ public final class ControlCenterStateHook {
     /** 501 控制中心卡片的混淆名 —— 只有 (DeviceInfo, View)，不带 Device。*/
     private static final String M_UPDATE_SUBTITLE_501_CARD = "o00000oO";
 
+    /**
+     * 601 控制中心卡片<b>另一条</b>副标题路径（v615）：{@code createCardRoot} 系列的
+     * {@code OooO0o0(DeviceInfo, int, boolean, boolean)View}。
+     *
+     * <p>v610 曾判定「601 的卡片 host 没有副标题刷新路径」，依据是
+     * {@code computeSubtitleOutcome$control_cards_release} 零调用点。那个方法确实是死代码，
+     * 但教训是<b>只查了一个名字</b>：编译器把它的逻辑内联进了 {@code OooO0o0}，
+     * 方法体里直接 {@code invoke-static _m_j.np3.OooO00o(...)} 拼副标题。
+     * {@code OooO0o0} 在 classes10 有 2 处调用，是活的，所以 601 的卡片照样会写「设备离线」。
+     *
+     * <p>它返回 View（卡片根视图），不能 {@code setResult(null)}。所以分两步：
+     * 入口 hook 记下「这次是不是模拟设备」，拼接纯函数那一层把离线参数按下去。
+     */
+    private static final String CL_CARD_HOST_601 = "com.xiaomi.smarthome.control.card.ControlViewHostService";
+    private static final String M_CARD_ROOT_601 = "OooO0o0";
+    /**
+     * 601 的副标题拼接纯函数（host 的 Companion）：{@code (boolean hide, boolean useFirst,
+     * String a, String b, Object offline, String suffix) -> qp3}。字节码与 {@code _m_j.s1a.OooO00o}
+     * 逐条同构：{@code areEqual(offline, Boolean.FALSE)} 才不拼 {@code " " + suffix}。
+     */
+    private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
+    private static final String M_SUBTITLE_PURE = "OooO00o";
+
     private static final AtomicBoolean sLogged = new AtomicBoolean();
     private static final AtomicBoolean sSubtitleLogged = new AtomicBoolean();
+    private static final AtomicBoolean sCardSubtitleLogged = new AtomicBoolean();
     /** 已经包过的回调类，防止同一次会话里反复挂 onSuccess。*/
     private static final Set<String> sWrapped = ConcurrentHashMap.newKeySet();
+    /**
+     * 「当前这次建卡是不是模拟设备」。建卡入口有 {@code DeviceInfo}、纯函数没有 did，
+     * 两者同线程同步调用，所以用 ThreadLocal 把判定递进去。
+     */
+    private static final ThreadLocal<Boolean> sSimCardBuilding = new ThreadLocal<>();
 
     private ControlCenterStateHook() {
     }
@@ -169,6 +198,23 @@ public final class ControlCenterStateHook {
 
         if (subtitle > 0) {
             HookReport.ok(GROUP, "subtitle", "展开卡片不再给在线模拟设备写「设备离线」（副标题刷新已跳过 " + subtitle + " 处）");
+        }
+
+        // 601 卡片的第二条路径（v615）：入口标记 + 纯函数改参数，两个都挂上才有意义。
+        // 只挂到一个就是半套，宁可记 SKIP 也不要在体检页报 OK 骗人。
+        int cardMark = HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601,
+                new String[]{M_CARD_ROOT_601},
+                HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
+                MARK_CARD_BUILDING);
+        int cardPure = HookSniper.hookOptional(cl, GROUP, CL_SUBTITLE_PURE_601,
+                new String[]{M_SUBTITLE_PURE},
+                HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
+                FORCE_CARD_ONLINE);
+        if (cardMark > 0 && cardPure > 0) {
+            HookReport.ok(GROUP, "cardSubtitle", "控制中心卡片副标题已接管（在线模拟设备不再拼「设备离线」）");
+        } else if (cardMark > 0 || cardPure > 0) {
+            HookReport.skip(GROUP, "cardSubtitle",
+                    "卡片副标题只挂到一半（建卡入口 " + cardMark + " 处 / 拼接函数 " + cardPure + " 处），本版不生效");
         }
         if (guard > 0) {
             HookReport.ok(GROUP, "online", "展开卡片不再把模拟设备改成离线（toggleOnline 已守住）");
@@ -294,6 +340,51 @@ public final class ControlCenterStateHook {
     };
 
     /**
+     * 601 卡片的建卡入口：只做「这次是不是模拟设备」的标记，不拦执行。
+     *
+     * <p>区分不了就用 {@link #didOfInfo} 取 did 去配置里查；查不到（真机、已删掉的、
+     * 用户关掉在线的）就不标记，纯函数那层自然不改，保持米家原样。
+     */
+    private static final XC_MethodHook MARK_CARD_BUILDING = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            // 上一次若因异常没走到 after，先清干净，避免把标记带给别的设备
+            sSimCardBuilding.remove();
+            try {
+                String did = didOfInfo(param.args.length > 0 ? param.args[0] : null);
+                if (did == null) return;
+                SimDevice d = findDevice(did);
+                if (d == null || !d.enabled || !d.online) return;
+                sSimCardBuilding.set(Boolean.TRUE);
+                if (sCardSubtitleLogged.compareAndSet(false, true)) {
+                    Log.d(GROUP + " 卡片副标题已接管（模拟设备在线）：" + did);
+                }
+            } catch (Throwable ignored) {
+                // 读不到 id 就当不是模拟设备
+            }
+        }
+
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            sSimCardBuilding.remove();
+        }
+    };
+
+    /**
+     * 601 的副标题拼接纯函数：模拟设备建卡时把离线参数按成 {@link Boolean#FALSE}。
+     *
+     * <p>纯函数只认「第 5 个参数严格等于 FALSE 才不加后缀」，所以这一下等于让它拼出
+     * 不带「设备离线」的文本，而不必去改卡片 View 树。非模拟设备原样放行。
+     */
+    private static final XC_MethodHook FORCE_CARD_ONLINE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            if (!Boolean.TRUE.equals(sSimCardBuilding.get())) return;
+            if (param.args.length > 4) param.args[4] = Boolean.FALSE;
+        }
+    };
+
+    /**
      * 从副标题入口的入参里取 did，两路兜底。
      *
      * <p>融合面板的签名是 {@code (DeviceInfo, Device, View)}（601 与 501 都是），
@@ -313,13 +404,30 @@ public final class ControlCenterStateHook {
             Object d = readDid(a);
             if (d instanceof String && !((String) d).isEmpty()) return (String) d;
         }
+        return didOfInfo(args[0]);
+    }
+
+    /**
+     * 取 {@code DeviceInfo} 的 did。
+     *
+     * <p>{@code getId()} 返回的是 {@code d:<did>}，601 的建卡字节码自己也要
+     * {@code removePrefix("d:")} 才拿去 {@code getDeviceByDid}。v609 直接把它当 did 用，
+     * 结果是「查不到 → 放行」——不报错、不崩溃，但修复整体失效（所有没有 {@code Device}
+     * 入参的入口都走这条）。这里补上剥前缀。
+     *
+     * <p>剥完还是查不到（真机、{@code c:env} 这类非 did 值）就返回 null，调用方放行。
+     */
+    private static String didOfInfo(Object info) {
+        if (info == null) return null;
         try {
-            Object id = XposedHelpers.callMethod(args[0], "getId");
-            if (id instanceof String && !((String) id).isEmpty()) return (String) id;
+            Object id = XposedHelpers.callMethod(info, "getId");
+            if (!(id instanceof String)) return null;
+            String s = (String) id;
+            if (s.isEmpty()) return null;
+            return s.startsWith("d:") ? s.substring(2) : s;
         } catch (Throwable ignored) {
-            // 没有 getId 就走空
+            return null;
         }
-        return null;
     }
 
     /** 守住 DeviceBean 的在线标记：模拟设备一律保持模块里的在线开关。*/

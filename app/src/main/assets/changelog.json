@@ -1,5 +1,16 @@
 [
   {
+    "version": "v615",
+    "versionName": "1.26.12181743-v615-release",
+    "date": "2026-12-18",
+    "label": "601 卡片还有一条副标题路径，这次一并接住",
+    "items": [
+      "查出 601 控制中心卡片还有第二条写「设备离线」的路径：OooO0o0(DeviceInfo, I, Z, Z)View（createCardRoot$default 与 OooO0o 各调一次）里直接调 m_j.np3.OooO00o 拼副标题，就是点开卡片那一步。v610 当时只确认了 computeSubtitleOutcome 是死代码，就当成「这条链不存在」，其实逻辑被内联进了 OooO0o0。",
+      "修法：OooO0o0 入口记下「这次建卡是不是在线模拟设备」，np3.OooO00o 的 before 把离线参数按成 Boolean.FALSE —— 这个纯函数只有参数严格等于 FALSE 才不拼「 | 设备离线」，所以等于让它自己拼出干净文本，不用去改卡片 View 树。两个挂点必须同时挂上，只挂一半体检页记 SKIP。",
+      "顺带修掉一个静默失效：DeviceInfo.getId() 其实是 d:<did>，601 的建卡字节码自己也要 removePrefix(\"d:\") 才拿去查设备。v609 的兜底直接把它当 did 用，于是所有没有 Device 入参的入口（501 卡片、601 卡片）永远查不到设备、永远放行。这次抽了 didOfInfo 统一剥前缀。"
+    ]
+  },
+  {
     "version": "v614",
     "versionName": "1.26.12181738-v614-release",
     "date": "2026-12-18",

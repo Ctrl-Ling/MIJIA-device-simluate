@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 17:38:00 +08:00
+  Last Modified At: 2026-12-18 17:43:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v615 | 2026-12-18 | 601 卡片第二条副标题路径 `OooO0o0(DeviceInfo,IZZ)View` 接住（入口 ThreadLocal + `_m_j.np3.OooO00o` 改 `args[4]`）；修 `DeviceInfo.getId()` 的 `d:` 前缀，v609 兜底此前对无 `Device` 入参的入口一直空转 |
 | v614 | 2026-12-18 | 勘误：501 融合面板 `o0000OOo` 实有 3 处调用（`createCardRoot` × 2 + `o000000o` × 1），与 601 同构，v607 挂点本就生效；v611 的「501 零调用」源于单 dex dump 被截断（36MB），非代码问题 |
 | v613 | 2026-12-18 | 挂点自检：新增 `tools/mijia_callgraph.py`（dump 全部 dex 统计 invoke 目标，601 建库 14.8s / 30.7 万条）；175 处挂点中 43 处有直接调用、27 处零调用经核查全为间接调用（Activity 生命周期 / 定时回调 / RN JS bridge / 接口回调 / 协程续体），无死挂；`batchCheckTCA$1` 经父类 `BaseContinuationImpl.resumeWith` 分派，v603 挂点有效 |
 | v612 | 2026-12-18 | 勘误：`v6.Oooo(String)Z` 是 `model.split(".")[1] == "car"`（判车类），不是在线判定；该串判定属蓝牙卡片专用分支，非蓝牙设备第一条件即判离线 |

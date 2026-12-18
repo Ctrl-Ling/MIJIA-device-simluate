@@ -2047,3 +2047,106 @@ v612 也沿用了「501 上真正活着的是卡片 host 的 `o00000oO`（classe
 
 **一句话**：调用次数可以用来推翻「有调用」，也可以用来确认「零调用」，但前提是统计的那份 dump
 是完整的。这次不是工具错，是看的人拿错了数据。
+
+## 附二十七 · 601 卡片其实有第二条副标题路径，以及 `d:` 前缀（v615）
+
+附二十五那套工具用在 501 上，牵出了两条更早的错误结论（v614 修了 501 那条）。继续往下查
+「601 上到底有几个地方能写出「设备离线」」，又翻出两处：
+
+### 一、`offlineSuffix` 在 601 上只有两份，不是一份
+
+`offlineSuffix` 这个字符串常量在每个 dex 里只有一条记录，所以数它的 `const-string` 引用
+就等于数「拼出设备离线的地方」：
+
+| dex | 宿主 | 签名 | 调用次数 |
+|---|---|---|---|
+| classes11 | `_m_j.s1a` | `OooO00o(ZZ String String Object String)` | — （被 `OooOOo0` 调，v606 已覆盖） |
+| classes10 | `_m_j.np3` | `OooO00o(ZZ String String Object String)` | 2 |
+
+`_m_j.np3` 是 `ControlViewHostService` 的 Companion，和 classes11 那个逐条同构：
+
+```
+0005: if-eqz v1, 000a            ← hide
+0007:   return op3.OooO00o       ← 直接给空
+000e: sget-object v1, Boolean.FALSE
+0010: v48.OooO(v5, FALSE)        ← areEqual(offline, Boolean.FALSE)
+0014: if-nez v1, 0017            ← 不等就拼
+0017: j52.OooO0oo(' ', text, suffix)
+```
+
+### 二、v610 说「601 卡片没有副标题路径」是只查了一个名字
+
+当时的依据是 `computeSubtitleOutcome$control_cards_release` 零调用点 —— **那是真的**，
+这个方法是编译器内联后的孤儿。错在于它把「这一个名字是死的」推广成了「这条链不存在」。
+
+`np3.OooO00o` 的 2 处调用点都在 classes10：
+
+| 行 | 方法 | 说明 |
+|---|---|---|
+| 2458085 | `computeSubtitleOutcome$control_cards_release` | 死代码，不执行 |
+| 2459049 | **`OooO0o0(DeviceInfo, I, Z, Z)View`** | 活代码，`createCardRoot$default` 与 `OooO0o` 各调一次 |
+
+**逻辑被内联进了 `OooO0o0`**，它自己就是那个「点开卡片建视图」的方法。完整链条：
+
+```
+点开卡片
+  → ControlViewHostService.createCardRoot$default(DeviceInfo, I, Z, Z)
+  → OooO0o0(DeviceInfo, I, Z, Z)View
+      · did  = DeviceInfo.getId().removePrefix("d:")   ← 就是这里告诉我们前缀的事
+      · online = y4f.OooOO0(did, "prop.online")        ← 模拟 did 查不到 → null
+      · device = getDeviceByDid(did)                   ← 拿到是本版靠 SceneDeviceStateHook 造的 Device
+      · np3.OooO00o(hide, useFirst, roomName, subtitle, online, getString(offlineSuffix))
+  → TextView.setText(...)
+  → 日志 "subtitle visible|hidden did=… hasDevice=… controlSubtitle=…"
+```
+
+`online` 是 `prop.online` 的 Provider 值，模拟 did 不在 Provider 里 → `null`
+→ `!areEqual(null, Boolean.FALSE)` → 拼后缀。**和 fusion 侧是同一个病**，只是入口换了一个。
+
+### 三、`DeviceInfo.getId()` 是 `d:<did>`，v609 那条兜底一直是空转
+
+`OooO0o0` 的字节码里，拿到的 id 先过一次 `_m_j.urf.o000O(id, "d:", "")` 才交给
+`getDeviceByDid`。查 `urf.o000O` 是 `takes(CharSequence, String, int, boolean, int)` 走
+`indexOf` 再拼接，就是 Kotlin 的 `removePrefix` / `replace` 那一类。旁边还有一处
+`urf.o000OO00(id, "c:env")`，实现是 `this.startsWith(prefix)`。
+
+**所以 `getId()` 返回形如 `d:<did>`**，不是裸 did。
+
+v609 写的兜底是「先读 `Device` 的 did，取不到就 `DeviceInfo.getId()`」。前半段没问题
+（`Device.did` 就是模块一直在用的那个），**后半段把 `d:xxx` 直接丢给 `findDevice`，
+永远查不到 → 永远放行**。后果：
+
+- 融合面板 `(DeviceInfo, Device, View)`：走前半段，正常；
+- 卡片 `(DeviceInfo, View)`（501）与 `OooO0o0`（601）：只有后半段，**修复整体没生效**，
+  而且不报错、日志里也不会有人注意到 —— 正是 v609 自己写「静默失效最难查」的那种情况。
+
+### 四、v615 的修法
+
+两处都改了：
+
+| 问题 | 改法 |
+|---|---|
+| `getId()` 带前缀 | 抽 `didOfInfo(DeviceInfo)`：`getId()` 后剥 `d:`，两处入口共用 |
+| 601 卡片第二条路径 | `OooO0o0` 入口记 ThreadLocal（这次建卡是不是在线模拟设备），`np3.OooO00o` 的 before 把 `args[4]` 按成 `Boolean.FALSE` |
+
+为什么不直接 hook `OooO0o0` 跳过：它返回 View，`setResult(null)` 会把卡片建崩。也不去改
+View 树找副标题 TextView —— 纯函数只认「第 5 个参数严格等于 FALSE 才不加后缀」，把这个参数
+按下去就等于让它自己拼出干净文本。
+
+ThreadLocal 只在同线程同步调用链上有效，`OooO0o0 → np3.OooO00o` 是直接 `invoke-static`，
+满足条件。两个挂点**必须同时挂上**，只挂一个等于半套：体检页因此对「只挂到一半」记 SKIP
+而不是 OK，免得又出现「报告说修了、实际没修」。
+
+### 五、顺带纠正一句 v610 的话
+
+v610 / v610 的表写着「601 卡片：无 / 无（死代码）」。现在应当是：
+
+| host | `(DeviceInfo, Device, View)` | `(DeviceInfo, View)` | `(DeviceInfo, I, Z, Z)View` |
+|---|---|---|---|
+| 601 融合面板 | 有 | 无 | 无 |
+| 601 卡片 | 无 | 无 | **有**（v615 才挂上） |
+| 501 融合面板 | 有 | 无 | 无 |
+| 501 卡片 | 无 | 有 | 无 |
+
+「有名字没入口」的判断从此要加一步：**查完一个名字是死的，还要确认逻辑有没有被内联到别处**。
+办法就是数 `const-string "offlineSuffix"` 这类「只有一个」的常量引用，比按方法名猜靠谱。
