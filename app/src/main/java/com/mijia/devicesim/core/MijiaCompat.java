@@ -75,9 +75,13 @@ public final class MijiaCompat {
     public static String sceneEditorNote(String mijiaVersion) {
         if (sceneEditorExperimental(mijiaVersion)) {
             return "米家 601 把选设备页的取数换成了挂起函数，模块 v603 起改在房间分组拼装处补写模拟设备，"
-                    + "正常情况下新建自动化时能选到它。这一档还没在真机上跑通全流程 ——"
-                    + "如果列表里仍然看不到模拟设备，去体检页把「钩子命中」那几条发给作者；"
-                    + "期间可以先在 HA 侧建自动化（模拟设备已经映射成 HA 实体），或走模块里的语音指令表。";
+                    + "v604/v605 又补上场景卡片回看与「触发/条件/动作」能力列表。"
+                    + "能力列表有一条硬限制：601 把仓库返回值从 gxo 包装换成了裸 ArrayList，"
+                    + "模块没法给「米家本地没有该型号 TCA 配置」的型号现造条目 ——"
+                    + "这类型号的能力页会是空的，换一个米家里已有配置的常见型号即可。"
+                    + "这一档还没在真机上跑通全流程，如果列表里仍然看不到模拟设备，"
+                    + "把体检页「钩子命中」那几条发给作者；期间可以先在 HA 侧建自动化"
+                    + "（模拟设备已经映射成 HA 实体），或走模块里的语音指令表。";
         }
         if (sceneEditorSupported(mijiaVersion)) return null;
         String v = mijiaVersion == null ? "" : mijiaVersion.trim();

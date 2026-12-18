@@ -926,11 +926,42 @@ scene.dao.OooO#OooO(String, Continuation)  里 new-instance 了 LocalDataResourc
 | VM 补型号 | `o00oO0o#OooOO0O()` 之前 | 型号字段 `OooOooo`（初值空串）补成设备自己的型号 | 只是写一个 String 字段 |
 | 三路缓存/远端 | `OooOOOO` 上表的 5 个 | **不挂** | 见下 |
 
-**不挂三路的原因**：`SceneTcaDataHook.synthesize` 造出来的结果必须包成宿主认的
-`gxo$OooOO0O`（`und`）。601 上这两个类是否还在、构造签名是否还一样都没核对；
-`setResult` 塞错类型会在宿主的 `check-cast` 上抛 `ClassCastException`，直接把米家带崩。
-风险不对称 —— 而只要上面两处到位，缓存版内部走的是**已放行的 `getDeviceByDid`** 取型号、
-再按型号查 `device_config_v3_tca_simple`，本地有这个型号的配置就能正常出列表，压根不需要现造。
+**不挂三路的原因（已核实，不是「怕不定」）**：601 把仓库方法的返回载体整个换掉了 ——
+
+```
+501/623：返回 gxo$OooOO0O（und 包装）    ← SceneTcaDataHook.wrapResult 就是造这个
+601    ：check-cast ArrayList / List     ← 裸列表，gxo 与 und 都不需要了
+```
+
+`_m_j.gxo` 及其所有内层类在 601 的 12 个 dex 里**一个都不存在**；`_m_j.und` 虽然还在，
+但构造签名从 `(Object)V` 变成了 `(JI[B)V`，已经不是那个包装类。
+
+所以「造数据」这一侧挡人的不再是包装层（601 反而不需要包装），而是**条目本身的类型**：
+`synthesize` 产出的 trigger/condition/action 项依赖 `TCTplItem`、`aps`、`x38`、`oOO00000`、
+`a94` 这一串类，601 上它们还在不在、字段还叫什么都没核对。塞错类型会在宿主的
+`check-cast` 上抛 `ClassCastException`，直接把米家带崩 —— 这才是这次不挂的真实理由。
+
+### 为什么「只补两处」就够
+
+601 的能力缓存查询，字节码里就这几句（`OooOOOO#OooOO0` 方法体内）：
+
+```
+4fdda4: iget-object v4, v4, Lcom/xiaomi/smarthome/device/o00oO0o;.OooO0O0:L_m_j/ri7;
+4fdda8: invoke-interface {v4, v1}, L_m_j/ri7;.getDeviceByDid:(Ljava/lang/String;)Lcom/xiaomi/smarthome/device/Device;
+4fddb4: iget-object v4, v4, Lcom/xiaomi/smarthome/device/Device;.model:Ljava/lang/String;
+```
+
+**`getDeviceByDid(did).model` → 按 model 查 `device_config_v3_tca_simple`**。这正好落在
+v604 已放行的 `getDeviceByDid` 上（模拟 did 返回模拟设备、model 是它自己的型号），
+表名在 601 也没变（`classes12.dex` 里出现 6 次）。所以：
+
+| 条件 | 601 上的结果 |
+|---|---|
+| 设备已启用 + 过期判定已改 + VM 型号已补 | 型号在本地 simple 表里有配置 → **能力列表正常** |
+| 同上，但本地没有该型号的配置 | **能力列表是空的**（造不出来，见上） |
+
+第二条是这个版本唯一的硬限制，已经写进 `MijiaCompat.sceneEditorNote` 的 601 文案里
+（"换一个米家里已有配置的常见型号即可"）。
 
 ### 601 ViewModel 的字段
 

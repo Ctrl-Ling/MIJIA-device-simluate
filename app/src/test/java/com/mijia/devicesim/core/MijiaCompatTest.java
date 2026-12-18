@@ -88,6 +88,16 @@ public class MijiaCompatTest {
     }
 
     @Test
+    public void 实验性提示要交代能力列表的型号限制() {
+        // v605：601 的仓库返回值从 gxo 包装变成裸 ArrayList，模块没法给「本地没 TCA 配置」
+        // 的型号现造条目 —— 这条限制用户会直接撞上，文案里必须说清并给出可行的绕法
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("TCA 配置"));
+        assertTrue(note.contains("型号"));
+    }
+
+    @Test
     public void 提示文案要给出这一版上的替代做法() {
         // v602：只说「接不上」用户还是不知道怎么办，文案里得点明改走 HA 自动化或语音指令表
         String note = MijiaCompat.sceneEditorNote("11.11.601");
