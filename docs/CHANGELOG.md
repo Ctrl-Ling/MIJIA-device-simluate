@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 18:08:00 +08:00
+  Last Modified At: 2026-12-18 18:28:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v621 | 2026-12-18 | 属性仓库类名跨版本不稳定（501 `SmartHomePropManager` / 601 `_m_j.y4f`），改成候选逐个试 + 从保留的内部类构造参数动态推；抽 `logic/PropStoreLocator` + 6 条单测（50 条） |
 | v620 | 2026-12-18 | 补挂 `_m_j.y4f#OooO(Device,key)`（与 `OooOO0` 同构，4 处调用），在线属性的两个读取入口都接管 |
 | v619 | 2026-12-18 | 在属性读取总闸 `_m_j.y4f#OooOO0` 对「启用且在线的模拟设备 + `prop.online`」直接回答 `TRUE`，从根上断掉离线副标题；抽 `logic/PropOnlineFill` + 7 条单测（44 条） |
 | v618 | 2026-12-18 | 601 卡片的建卡标记改栈式，修嵌套时内层出栈吃掉外层标记、副标题又写「设备离线」；抽 `logic/BuildMarkStack` + 6 条单测（37 条） |

@@ -1,5 +1,18 @@
 [
   {
+    "version": "v621",
+    "versionName": "1.26.12181826-v621-release",
+    "date": "2026-12-18",
+    "label": "属性仓库的类名每个版本都不一样，改成自己找",
+    "items": [
+      "上一版把在线属性的挂点硬编码在了 _m_j.y4f 上。核对 501 时发现：这个类名在 501 是个 JSON 解析器（只有 <init> 和 parse），真正的属性仓库在 501 叫 com.xiaomi.smarthome.state.SmartHomePropManager，方法名也从 OooOO0 变成了 Oooo00O。同一个类、同样的方法序列，两个版本名字完全不同。",
+      "也就是说硬编码任何一个名字都只在那一版生效。601 叫 _m_j.y4f、501 叫 SmartHomePropManager，623 叫什么没人知道。",
+      "找到一条跨版本线索：这个类被改名了，但它的内部类名字被保留 —— 601 上能看到 SmartHomePropManager$onChanged$1 和 $1$1，而它们的构造函数第一个参数就是改名后的外部类 —— 501 上是 SmartHomePropManager 自己，601 上是 L_m_j/y4f;，两版都逐一核实过，方法序列（onStateChanged / onTimeChanged + 两个合成静态转发）完全同构，只在参数类型上一个真名一个混淆名。",
+      "所以现在按三个候选逐个试、类存在才挂：601 的混淆名、501 的真名、以及从内部类构造参数动态推出来的名字。两条形状（读一条属性 / 按 Device 读）都要求精确匹配，挂不上就不算命中，不会误挂到同名但无关的类上。判定抽成 logic/PropStoreLocator，补 6 条单测，verifyLogic 涨到 50 条。",
+      "体检页现在会把命中的类名写出来，换版本时一眼能看出挂到了哪个类。"
+    ]
+  },
+  {
     "version": "v620",
     "versionName": "1.26.12181814-v620-release",
     "date": "2026-12-18",

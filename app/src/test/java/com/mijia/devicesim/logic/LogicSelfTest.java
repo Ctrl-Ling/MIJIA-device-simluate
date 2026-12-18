@@ -145,6 +145,37 @@ public final class LogicSelfTest {
         check("14f 非字符串键不接管", !PropOnlineFill.shouldClaim(true, Integer.valueOf(1)));
         eq("14g 键常量与 601 字节码一致", PropOnlineFill.KEY_ONLINE, "prop.online");
 
+        // 15. 属性仓库类名定位（v621）
+        //   同一个类：501 叫 com.xiaomi.smarthome.state.SmartHomePropManager，
+        //   601 被 R8 改名成 _m_j.y4f，方法名也整套重分配。硬编码任一名字都只在那一版生效。
+        //   保留下来的内部类（SmartHomePropManager$onChanged$1 / $1$1）构造函数第一个参数
+        //   就是改名后的属性仓库类，所以「取第一个非基本类型的引用参数」可以跨版本推出来。
+        eq("15a 601 的混淆类可从构造参数推出",
+                PropStoreLocator.pickFromCtorParams(new String[]{
+                        "_m_j.y4f", "java.lang.String", "java.lang.String",
+                        "java.lang.Object", "long", "byte"}),
+                "_m_j.y4f");
+        eq("15b 501 的真名同样推得出",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"com.xiaomi.smarthome.state.SmartHomePropManager"}),
+                "com.xiaomi.smarthome.state.SmartHomePropManager");
+        eq("15c 全是值类型时挑不出",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"java.lang.String", "java.lang.Object", "int"}),
+                null);
+        eq("15d null 数组 / 空数组挑不出",
+                PropStoreLocator.pickFromCtorParams(null) == null
+                        && PropStoreLocator.pickFromCtorParams(new String[0]) == null ? null : "x",
+                null);
+        eq("15e 跳过 null 与空串",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{null, "", "_m_j.Abc", "java.lang.String"}),
+                "_m_j.Abc");
+        eq("15f 基本类型在前也不误取",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"boolean", "long", "_m_j.Abc"}),
+                "_m_j.Abc");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

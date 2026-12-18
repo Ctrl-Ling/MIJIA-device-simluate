@@ -2458,3 +2458,116 @@ v620 第一次编译就是在这里报的 `Object cannot be converted to String`
 
 往这张表里塞 `prop.online -> TRUE` 会让所有遍历它的 UI 多一行属性，
 收益（无）和风险（属性列表多一项）不成比例，**保持不动**。
+
+## 附三十二、属性仓库的类名跨版本不可移植（v621）
+
+### 一、v619/v620 埋下的隐患
+
+v619 找到了真正的总闸 —— 属性读取 —— 然后把挂点写成了：
+
+```java
+HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, ...)   // CL_PROP_STORE_601 = "_m_j.y4f"
+```
+
+v620 补第二个重载时沿用了同一个常量。两版都只在 601 上核对过，**从没回头看 501**。
+
+### 二、回头看 501 发现的事实
+
+501 上也有 `_m_j.y4f` 这个类，但它是个 **JSON 解析器**：
+
+| 类 | dex | 方法 |
+|---|---|---|
+| `_m_j.y4f`（501） | classes27 | 只有 `<init>()V` 和 `parse(String)Object` |
+
+501 上真正的属性仓库是**真名没混淆**的
+`com.xiaomi.smarthome.state.SmartHomePropManager`（classes19）。方法序列与 601 的 `_m_j.y4f` 一一对应：
+
+| 语义 | 501 | 601 |
+|---|---|---|
+| 读一条属性 | `Oooo00O(String,String)Object`（**106 处调用**） | `OooOO0(String,String)Object`（97 处） |
+| 按 Device 读 | `OooOooo(Device,String)Object` | `OooO(Device,String)Object` |
+| 取 ValueEntry | `OooOoOO(String,String)ValueEntry` | `OooO0o` |
+| 整张表 | `Oooo0(String)Map` | `OooOO0o` |
+| 写入 | `OooOo0O` / `OooOo0o(String,String,Object,J,B)V` | `Oooo0OO` / `Oooo00o` |
+| 变更序列号 | `OooOoo` / `OooOooO(...,String)J` | `OooO0oO` |
+
+**同一个类、同样的方法序列，两个版本两套完全不同的名字。** 601 被 R8 改名、方法名整套重分配；
+501 上那个同样的混淆名反而是个无关的解析器。这正是「硬编码混淆名必死」的教科书案例：
+v619/v620 的修复**只在 601 生效，在 501 上是空转**（而且不报错，因为 `hookOptional` 对「类存在、
+方法名不在」只记 SKIP，形状兜底又恰好扫到了 `parse` 之外没有 `(String,String)Object`）。
+
+### 三、找到了跨版本的线索：内部类名字没被改
+
+601 上外部类 `com.xiaomi.smarthome.state.SmartHomePropManager` **不存在**（被改名了），
+但它的**内部类名字保留了下来**，都在 classes12.dex：
+
+| 内部类 | 构造函数签名 | 方法 |
+|---|---|---|
+| `SmartHomePropManager$onChanged$1` | `<init>(L_m_j/y4f;)V` | `OooO00o` / `OooO0O0(L_m_j/y4f;String;String;Object;JB)V`、`onStateChanged` |
+| `SmartHomePropManager$1$1` | `<init>(L_m_j/y4f;)V` | `onPause` |
+
+**内部类构造函数的第一个参数类型，就是改名后的外部类。** 这给了一条不依赖外部类名的推断路径。
+
+两个版本都静态核实过，而且逐条同构：
+
+| | 501（真名没混淆） | 601（R8 改名） |
+|---|---|---|
+| `$onChanged$1.<init>` | `(Lcom/xiaomi/smarthome/state/SmartHomePropManager;)V` | `(L_m_j/y4f;)V` |
+| `$1$1.<init>` | `(Lcom/xiaomi/smarthome/state/SmartHomePropManager;)V` | `(L_m_j/y4f;)V` |
+| 实例方法 | `onStateChanged` / `onTimeChanged`（同签名） | 同 |
+| 合成静态 | `OooO00o` / `OooO0O0` + 两个 `$lambda$`（同签名） | 同 |
+
+方法序列（`<init>` → `onStateChanged` / `onTimeChanged`，各带一个合成静态转发 + 一个 lambda）
+在 501 和 601 上一模一样，只在**参数类型**上一个是真名、一个是混淆名 ——
+也就是说这条线索不是「601 观察到、501 推测」，两版都是核实过的事实。
+
+### 四、改法：候选逐个试、类存在才挂
+
+```java
+for (String store : propStoreCandidates(cl)) {          // 有序候选
+    Class<?> storeCls = HookUtil.findClassQuiet(store, cl);
+    if (storeCls == null) continue;                      // 不存在就别挂，免得刷一条 SKIP 噪音
+    // 读一条属性：先按名 OooOO0，不中再纯形状 (String,String)Object
+    // 按 Device 读：先按名 OooO，    不中再纯形状 (Device,String)Object
+}
+```
+
+候选来源三路：
+
+1. `_m_j.y4f`（601 已知混淆名）
+2. `com.xiaomi.smarthome.state.SmartHomePropManager`（501 已知真名）
+3. 读 `SmartHomePropManager$onChanged$1` / `$1$1` 的构造函数参数，用
+   `PropStoreLocator.pickFromCtorParams` 取「第一个既不是基本类型、也不是值/字符串类型的引用类型」，
+   得到 601 上的 `_m_j.y4f`、501 上的 `SmartHomePropManager`，以及 623 及以后的新名字。
+
+用的是 `hookOnClassOptional(Class, ...)` 而不是 `hookOptional(ClassLoader, className, ...)`——
+后者在类不存在时会走 `HookScout.await` 延迟挂并记一条 `skip("类尚未加载…")`，
+在「候选逐个试」的循环里会白刷两条噪音。这里已经自己判过存在性，直接挂。
+
+**误挂风险**：候选里可能挑到「类存在但没有读属性方法」的（501 的 `_m_j.y4f` 就是）。
+两条形状都要求精确的 `(String,String)Object` / `(Device,String)Object`，
+那种类上一条都命中不了，`hit == 0` 不计入命中、也不写进体检页的类名列表。
+
+### 五、`PropStoreLocator` 单测（第 15 组，6 条）
+
+| 用例 | 输入 | 期望 |
+|---|---|---|
+| 15a | `[_m_j.y4f, String, String, Object, long, byte]` | `_m_j.y4f` |
+| 15b | `[com.xiaomi.smarthome.state.SmartHomePropManager]` | 自身 |
+| 15c | `[String, Object, int]` | `null` |
+| 15d | `null` / `[]` | `null` |
+| 15e | `[null, "", _m_j.Abc, String]` | `_m_j.Abc` |
+| 15f | `[boolean, long, _m_j.Abc]` | `_m_j.Abc` |
+
+`verifyLogic` 44 → **50 条**。
+
+### 六、教训
+
+**「在某一版上验证通过」不等于「这个锚点是对的」。** v619 的正确性论证（真机在同一位置拿到的
+就是 `Boolean.TRUE`）是可靠的、逻辑没问题；错的是「怎么找到那个位置」—— 用了混淆名。
+判断一个挂点是否可移植，要问的不是「这一版挂上了吗」，而是「下一版它还叫这个名字吗」。
+内部类、注解、字符串常量、方法**形状+序列**，这些通常比外部类名活得久。
+
+**跨版本核对要趁早。** v619 找到总闸的当天就手上有 501 的包，但只核了 601。
+如果 v619 当时顺手在 501 上 `count` 一次，会发现 `_m_j.y4f` 只有 `<init>` 和 `parse`，
+这个坑当场就能避开。

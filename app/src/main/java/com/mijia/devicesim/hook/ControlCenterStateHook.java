@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-18 18:08:00 +08:00
+ * Last Modified At: 2026-12-18 18:24:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -15,6 +15,7 @@ import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.logic.BuildMarkStack;
 import com.mijia.devicesim.logic.DeviceIds;
 import com.mijia.devicesim.logic.PropOnlineFill;
+import com.mijia.devicesim.logic.PropStoreLocator;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -147,7 +148,10 @@ public final class ControlCenterStateHook {
      */
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
     /** 设备属性仓库：{@code OooOO0(did, key)} 就是「读一条属性」。 */
+    /** 601 上属性仓库被 R8 改成的名字。 */
     private static final String CL_PROP_STORE_601 = "_m_j.y4f";
+    /** 501 上同一个类的真名（没混淆）。 */
+    private static final String CL_PROP_STORE_501 = "com.xiaomi.smarthome.state.SmartHomePropManager";
     private static final String M_PROP_GET = "OooOO0";
     /** 同上的「按 Device 读一条属性」重载：{@code OooO(Device, key)}，实现与 OooOO0 同构。 */
     private static final String M_PROP_GET_DEVICE = "OooO";
@@ -261,29 +265,49 @@ public final class ControlCenterStateHook {
         // 最根本的一层（v619）：模拟设备的 prop.online 直接由模块回答「在线」。
         // 上面那两条（副标题刷新跳过 / 卡片纯函数改参）都是按入口逐个堵，改名就失效；
         // 这里是所有属性读取的总闸，23 处 const-string "prop.online" 全走它。
-        int propOnline = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601,
-                new String[]{M_PROP_GET},
-                HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
-        if (propOnline == 0) {
-            // _m_j.y4f 上 (String, String)Object 只此一个，名字换了也还能命中
-            propOnline = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, new String[0],
+        //
+        // 但这个总闸的类名每个版本都不一样（v621 才发现）：
+        //   501 → com.xiaomi.smarthome.state.SmartHomePropManager#Oooo00O(did,key)，106 处调用
+        //   601 → 同一个类被 R8 改名成 _m_j.y4f#OooOO0(did,key)，97 处调用
+        // 硬编码任何一个名字都只能在那一版生效，所以这里改成「按候选类名逐个试、存在才挂」。
+        int propOnline = 0;
+        int propOnlineDev = 0;
+        StringBuilder propWhere = new StringBuilder();
+        for (String store : propStoreCandidates(cl)) {
+            Class<?> storeCls = HookUtil.findClassQuiet(store, cl);
+            // 类不存在就别挂 —— hookOptional 会记一条「类尚未加载」的 SKIP，纯属噪音
+            if (storeCls == null) continue;
+            int hit = HookSniper.hookOnClassOptional(storeCls, GROUP,
+                    new String[]{M_PROP_GET},
                     HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
-        }
-        // 同一个入口还有一个「按 Device 读」的重载 OooO(Device, key)，实现与 OooOO0 逐条同构
-        // （先 v6.Oooo0(device) 取 did，再查同一张表），卡片属性解析和 spec 属性读取都走它，
-        // 只补 OooOO0 会漏掉这一半。
-        int propOnlineDev = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601,
-                new String[]{M_PROP_GET_DEVICE},
-                HookSniper.Shape.strictOf("Object", "Device", "String"), FILL_PROP_ONLINE_DEVICE);
-        if (propOnlineDev == 0) {
-            propOnlineDev = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, new String[0],
+            if (hit == 0) {
+                // 名字换了也还能命中：这个类上 (String,String)Object 只有「读一条属性」这一个
+                hit = HookSniper.hookOnClassOptional(storeCls, GROUP, new String[0],
+                        HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
+            }
+            // 同一个入口还有「按 Device 读」的重载（501 是 OooOooo、601 是 OooO），
+            // 卡片属性解析与 spec 属性读取都走它，只补前面那个会漏掉一半
+            int hitDev = HookSniper.hookOnClassOptional(storeCls, GROUP,
+                    new String[]{M_PROP_GET_DEVICE},
                     HookSniper.Shape.strictOf("Object", "Device", "String"), FILL_PROP_ONLINE_DEVICE);
+            if (hitDev == 0) {
+                hitDev = HookSniper.hookOnClassOptional(storeCls, GROUP, new String[0],
+                        HookSniper.Shape.strictOf("Object", "Device", "String"), FILL_PROP_ONLINE_DEVICE);
+            }
+            if (hit > 0 || hitDev > 0) {
+                propOnline += hit;
+                propOnlineDev += hitDev;
+                if (propWhere.length() > 0) propWhere.append("、");
+                propWhere.append(store);
+            }
         }
         if (propOnline > 0 && propOnlineDev > 0) {
-            HookReport.ok(GROUP, "propOnline", "模拟设备的在线属性由模块直接回答（两个读取入口都已接管）");
+            HookReport.ok(GROUP, "propOnline", "模拟设备的在线属性由模块直接回答（两个读取入口都已接管：" + propWhere + "）");
         } else if (propOnline > 0 || propOnlineDev > 0) {
             HookReport.ok(GROUP, "propOnline", "在线属性已接管 "
-                    + (propOnline + propOnlineDev) + " 个读取入口（另一个形状本版没找到）");
+                    + (propOnline + propOnlineDev) + " 个读取入口（另一个形状本版没找到：" + propWhere + "）");
+        } else {
+            HookReport.skip(GROUP, "propOnline", "属性仓库里没找到读一条属性的入口，这一层本版不生效");
         }
 
         if (guard > 0) {
@@ -420,6 +444,43 @@ public final class ControlCenterStateHook {
      * <p>did 从 {@link #readDid} 取（先读 {@code did} 字段，再退回 {@code getDid()}），
      * 和这个重载里 {@code v6.Oooo0} 拿到的是同一个值。
      */
+    /**
+     * 属性仓库的候选类名，按「确定性从高到低」排，逐个试。
+     *
+     * <ol>
+     *   <li>601 的混淆名 {@code _m_j.y4f} 与 501 的真名 {@code SmartHomePropManager} —— 已知的两版</li>
+     *   <li>从保留下来的内部类构造参数推 —— {@code SmartHomePropManager$onChanged$1} 和 {@code $1$1}
+     *       这两个内部类名在 601 上都没被改，而它们的构造函数第一个参数就是改名后的属性仓库类。
+     *       这一条是给 623 及以后留的：不管外部类被改成什么，只要内部类名还在就能推出来。</li>
+     * </ol>
+     * 注意候选里可能有「类存在但没有读属性方法」的（501 上 {@code _m_j.y4f} 其实是个 JSON 解析器），
+     * 那种挂不上就不算命中，不会误挂 —— 两条形状都要求精确的 {@code (String,String)Object}
+     * 或 {@code (Device,String)Object}。
+     */
+    private static java.util.List<String> propStoreCandidates(ClassLoader cl) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        out.add(CL_PROP_STORE_601);
+        out.add(CL_PROP_STORE_501);
+        for (String inner : new String[]{
+                CL_PROP_STORE_501 + "$onChanged$1",
+                CL_PROP_STORE_501 + "$1$1"}) {
+            Class<?> c = HookUtil.findClassQuiet(inner, cl);
+            if (c == null) continue;
+            try {
+                for (java.lang.reflect.Constructor<?> ctor : c.getDeclaredConstructors()) {
+                    Class<?>[] ps = ctor.getParameterTypes();
+                    String[] names = new String[ps.length];
+                    for (int i = 0; i < ps.length; i++) names[i] = ps[i].getName();
+                    String picked = PropStoreLocator.pickFromCtorParams(names);
+                    if (picked != null) out.add(picked);
+                }
+            } catch (Throwable ignored) {
+                // 反射拿不到就跳过，还有前面两个硬编码候选顶着
+            }
+        }
+        return new java.util.ArrayList<>(out);
+    }
+
     private static final XC_MethodHook FILL_PROP_ONLINE_DEVICE = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {
