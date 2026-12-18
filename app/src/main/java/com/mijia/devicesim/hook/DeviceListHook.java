@@ -392,7 +392,7 @@ public final class DeviceListHook {
      * 选不到模拟设备的直接原因。
      */
     private static boolean isAuxTableLookup(Class<?> clazz, Method m) {
-        return "com.xiaomi.smarthome.device.impl.DeviceManagerImpl".equals(clazz.getName())
+        return DeviceLookupNames.isDeviceManagerClass(clazz.getName())
                 && !DeviceLookupNames.isMainLookup(m.getName());
     }
 

@@ -70,4 +70,37 @@ public class DeviceLookupNamesTest {
             // 只读，符合预期
         }
     }
+
+    @Test
+    public void 混淆仓库类名也要被认成设备仓库() {
+        org.junit.Assert.assertTrue(DeviceLookupNames.isDeviceManagerClass(
+                "com.xiaomi.smarthome.device.impl.DeviceManagerImpl"));
+        org.junit.Assert.assertTrue(DeviceLookupNames.isDeviceManagerClass(
+                "com.xiaomi.smarthome.device.impl.OooO0O0"));
+        org.junit.Assert.assertEquals(2, DeviceLookupNames.deviceManagers().size());
+    }
+
+    @Test
+    public void 别的包里的同名混淆类不能被当成设备仓库() {
+        // 601 全量里 _m_j.xxx 那种混淆名遍地都是，只有 impl 包下这一个算仓库
+        org.junit.Assert.assertFalse(DeviceLookupNames.isDeviceManagerClass(
+                "_m_j.OooO0O0"));
+        org.junit.Assert.assertFalse(DeviceLookupNames.isDeviceManagerClass(
+                "com.xiaomi.smarthome.scene.bridge.OooO00o"));
+        org.junit.Assert.assertFalse(DeviceLookupNames.isDeviceManagerClass(null));
+        org.junit.Assert.assertFalse(DeviceLookupNames.isDeviceManagerClass(""));
+    }
+
+    @Test
+    public void 仓库上的七个按String查设备里只有四个算主查询() {
+        // 601 impl.OooO0O0 上 (String)->Device 实测 7 个。收窄生效时必须只放 4 个，
+        // 否则按 mac 的 OooO0o0 和语义未确认的 OoooOo0 / o0ooOoO 也会被注入。
+        String[] onMgr = {"getDeviceByDid", "o00Oo0", "OooOoo", "Ooooo00",
+                "OooO0o0", "OoooOo0", "o0ooOoO"};
+        int main = 0;
+        for (String n : onMgr) {
+            if (DeviceLookupNames.isMainLookup(n)) main++;
+        }
+        org.junit.Assert.assertEquals(4, main);
+    }
 }

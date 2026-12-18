@@ -82,6 +82,39 @@ public final class DeviceLookupNames {
     private DeviceLookupNames() {
     }
 
+    /**
+     * 要被当成「设备仓库」对待的类名。
+     *
+     * <p>未混淆的 {@code impl.DeviceManagerImpl} 是 501/623 的名字。601 做了激进 R8，
+     * **外层类整个被改名成 {@code impl.OooO0O0}**，只有内部类保留了原名 ——
+     * dex 里能搜到 {@code DeviceManagerImpl$requestDelDeviceRemote$1}、
+     * {@code DeviceManagerImpl$addHouseNewDevice$1$deviceList$1} 这些，
+     * 但主类描述符 {@code Lcom/xiaomi/smarthome/device/impl/DeviceManagerImpl;} 一行都没有。
+     *
+     * <p>{@code DeviceListHook.isAuxTableLookup} 原来只认未混淆的那个名字，于是 601 上恒为
+     * false。后果不是「少跳过一个」，而是<b>一个都不跳</b>：{@code OooO0O0} 上 7 个
+     * {@code (String) -> Device} 全部被当主查询注入，包括按 mac 查的 {@code OooO0o0}、
+     * 以及语义未确认的 {@code OoooOo0} / {@code o0ooOoO}。
+     *
+     * <p>把混淆名一起收进来是安全的：唯一调用方 {@code hookDeviceManager} 是逐个方法判形状
+     * 之后才决定挂不挂，无关类进不来；即便某版本把 {@code impl.OooO0O0} 分给了别的类，
+     * 这里判真也只会让它「少挂」，不会错挂。
+     */
+    private static final Set<String> DEVICE_MANAGERS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "com.xiaomi.smarthome.device.impl.DeviceManagerImpl",
+            "com.xiaomi.smarthome.device.impl.OooO0O0"
+    )));
+
+    /** 这个类是不是设备仓库（含 601 的混淆名）。*/
+    public static boolean isDeviceManagerClass(String className) {
+        return className != null && DEVICE_MANAGERS.contains(className);
+    }
+
+    /** 设备仓库类名表，日志里打出来用。*/
+    public static Set<String> deviceManagers() {
+        return DEVICE_MANAGERS;
+    }
+
     /** 这个名字是不是「按 did 查一台设备」的主入口（可以注假设备，而不是附属表）。*/
     public static boolean isMainLookup(String methodName) {
         return methodName != null && MAIN.contains(methodName);

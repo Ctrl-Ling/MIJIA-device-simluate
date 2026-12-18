@@ -1434,3 +1434,76 @@ TcaDetailSelectViewModel$loadTriggerDelayData$1
 
 另外 `| head` 不再抛 `BrokenPipeError`：以前每回都得 `| head -3 || true`，
 现在捕获后把 stdout 接到 `/dev/null` 并退 0。
+
+---
+
+## 附二十一 · 601 上「设备仓库」的类名判断一直是失效的
+
+601 做了激进 R8，`device.impl.DeviceManagerImpl` **外层类整个被改名**：
+
+```
+grep -c "device/impl/DeviceManagerImpl" index.tsv   → 7
+   DeviceManagerImpl$addHouseNewDevice$1$deviceList$1
+   DeviceManagerImpl$delHuamiDevice$1
+   DeviceManagerImpl$getUpdateStateFlow$$inlined$map$1$2$1
+   DeviceManagerImpl$requestDelDeviceRemote$1
+```
+
+全是内部类（`$xxx$1` 保留了原名），**主类描述符
+`Lcom/xiaomi/smarthome/device/impl/DeviceManagerImpl;` 一行都没有**。真实的仓库类叫
+`com.xiaomi.smarthome.device.impl.OooO0O0`（`getDeviceByDid` / `o00Oo0` / `OooOoo` /
+`Ooooo00` 的定义全落在这个类上）。
+
+而 `DeviceListHook.isAuxTableLookup` 的判定是**字面比较**这个类名：
+
+```java
+"com.xiaomi.smarthome.device.impl.DeviceManagerImpl".equals(clazz.getName())
+```
+
+`HookRegistry.KNOWN_MANAGERS` 里两个名字都列了，所以 601 上 `hookDeviceManager(OooO0O0)`
+**确实会被调用** —— 但 `isAuxTableLookup` 恒为 false，于是「附属表全跳过」这条收窄
+在 601 上一次都没生效过。
+
+### 后果有多大
+
+先把一件事说清：真正被警告的「隐藏成员表」`o00Ooo(String) -> List` **返回 List**，
+`isDeviceLookup` 要求返回 Device，本来就不在挂载分支里，所以它没有被污染。
+`OoooOoo` / `o000000o` / `getSubDeviceByParentDid` 同理。
+
+差别在 `(String) -> Device` 这一组。601 的 `OooO0O0` 上实测 7 个：
+
+| 方法 | 放行 | 说明 |
+|---|---|---|
+| `getDeviceByDid` | ✔ | 主入口 |
+| `o00Oo0` | ✔ | v604，选设备页另一半边 |
+| `OooOoo` | ✔ | v605，场景卡片 / 定时器 |
+| `Ooooo00` | ✔ | v605，`OooO.OooO` 别名 |
+| `OooO0o0` | ✘ | 遍历 values 比 `Device.mac`，**参数是 mac** |
+| `OoooOo0` | ✘ | 语义未确认 |
+| `o0ooOoO` | ✘ | 语义未确认（`OooO.OooO0O0[...]` 与 `sd3.OooO00o` 的 map.get） |
+
+收窄失效时**七个全挂**，多出三个。`OooO0o0` 因为 `BY_DID` 只在 did 落在保留段时才
+`setResult`，而宿主传进来的是 mac，不会命中，属于白挂；真正不确定的是后两个 ——
+它们被注入假设备后，宿主那边拿到的到底是「一台设备」还是「某个组的成员」没法从
+签名上看出来。三个里有两个语义未确认，这个口子不该开着。
+
+### 改法
+
+把类名判定抽到 `core.DeviceLookupNames.isDeviceManagerClass`，名单收两个：
+
+```java
+"com.xiaomi.smarthome.device.impl.DeviceManagerImpl"   // 501 / 623 未混淆
+"com.xiaomi.smarthome.device.impl.OooO0O0"             // 601 混淆名
+```
+
+安全性：唯一调用方 `hookDeviceManager` 是逐个方法判形状之后才决定挂不挂，无关类进不来；
+即便某版本把 `impl.OooO0O0` 分给了别的类，这里判真也只会让它**少挂**，不会错挂。
+
+补了三例单测：两个名字都认、别的包同名混淆类不认（`_m_j.OooO0O0`、
+`scene.bridge.OooO00o`）、七个方法里恰好只有四个算主查询。
+
+### 这条对 v605 的意义
+
+v605 放的 `OooOoo` / `Ooooo00` 本来就在放行表里，与这次收窄不冲突 —— 收窄后它们**照样挂**，
+只是把多出来的三个关掉。换句话说：v605 那两项以前在 601 上是「顺带被挂上的」
+（因为根本没跳过任何东西），现在才是「被明确放行后挂上的」。行为上少了三个未确认的注入点。
