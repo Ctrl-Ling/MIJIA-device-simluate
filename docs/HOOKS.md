@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 02:34:00 +08:00
+  Last Modified At: 2026-12-19 03:13:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -54,6 +54,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 结论 |
 |---|---|
+| 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
@@ -90,6 +91,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 内容 |
 |---|---|
 | 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
+| 附五十三（工具口径半节） | `STRING_CMP` 之前一律升 `CLOUD`，把「本类字符串枚举字段比等值」也算成云端读；补 `ENUM_STRING`（要求字段属本类，跨类比较仍留 CLOUD），两版只有 `Admin$Mico` 换桶 |
 | 附四十九 | `BaseControlCardItem.OooOO0O()Z` 读 `controlCardData.commonInfo.isOnline`，fallback 到 `commonInfoData.isOnline`；13 条入边全在 `fusion/carditem/widget/*CardItem.OooOOoo()` 的离线置灰/隐藏逻辑里 —— 与副标题是同一个键，v631 已覆盖；唯一没兜的是 fallback 分支（`commonInfo` 缺失时副标题正常、按钮变灰），留两个备选兜底点 |
 | 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
 | 附四十八 | `RE_CODE` 把 dexdump 的十六进制偏移当十进制，含 a–f 的指令行全被丢 —— 之前所有在线态统计少算约四成（601 类 274→361、FIELD 系 150→214；623 279→365、153→217）；`--calls` 交叉调用图后 `MiJiaFusionDeviceRender.getOnline` 全包零入边结案；字面量补 `INTENT_EXTRA` 身份 |
@@ -4593,3 +4595,69 @@ tf4.OooOO0O()V / Oooo0o()V / Oooo0OO(ILCCallback;)V / Oooo0o0()Z  → 生命周�
   之前第 5 轮的 601 结论在 623 上成立，不用另加兜点。
 - **方法学教训**：跨版本按混淆名对号会错（623 的 `qk2` 是 `ColorFilter`），必须靠
   「字符串 tag / 字段形状 / 调用面」三样交叉认，尤其是同一晚两版只差一个数字的包。
+
+---
+
+## 附五十三、`Admin$Mico.isOnline` 不是云端读：`presence` 是本类字符串枚举字段（工具口径补 ENUM_STRING）
+
+第 7 轮收尾时，两版 `CLOUD_ONLY` 共同只剩 `Admin$Mico.isOnline`（601 23 处引用）与
+601 的 `mamlwidget/OooO00o`（3 处，已判不动）。本轮把前者读透，结论是**工具误判，不是缺口**。
+
+**类本身（601 `classes8.dex`，偏移 0x493b58）**
+
+```
+isOnline:()Z   9 code unit
+  0000: const-string v0, "online"
+  0002: iget-object v1, v2, Lcom/xiaomi/mico/api/model/Admin$Mico;.presence:Ljava/lang/String;
+  0004: invoke-virtual {v0, v1}, Ljava/lang/String;.equalsIgnoreCase:(Ljava/lang/String;)Z
+  0007: move-result v0
+  0008: return v0
+isOffline:()Z  同形，字面量 "offline"
+```
+
+- `presence` 是全包**唯一**被写一次、读两处的字段：写点在 `expectOnlineAfterBind:()V`
+  （9 code unit）：`iget-boolean v0, v1, Admin$Mico;.current:Z` → `if-eqz v0, 0008`（current 为真就什么都不干）
+  → 只有 `current == false` 时 `const-string v0, "online"` + `iput-object ... presence`。
+  也就是「刚绑定完、还没拿到真实状态」时的乐观置位。
+- `Admin$Mico.<init>:()V` 全包只有一个调用点，在 `com/xiaomi/mico/application/MicoManager.<clinit>`，
+  即 Mico 侧的默认/原型实例，不来自设备列表。
+- 读到 `presence` 的地方只有三处：上面两个 getter + `MicoBridge.getCurrentMicoDeviceInfo` 直接 `iget-object`。
+
+**谁在调（修正后的偏移正则扫全包，30 个调用点）**
+
+| dex | 调用点数 | 宿主 |
+|---|---|---|
+| classes8 | 22 | `mico/main/MicoItemViewHolder.bindView`、`mico/main/MicoHeaderViewHolder.bindView`、`MicoManager.{updateQueryDeviceId,getMicoOnlineList,autoSelectMico}`、`ApiHelper.{assignStereoDeviceData,assignPairedGroupData,assignMultiDeviceData,assignLanGroupData}`、`ApiHelper$82.lambda$onSuccess$0`、`ThirdPartyResponse$UpdateData.{needForceUpgrade,hasUpgrade}`、`UpdatePresenter.startCheck`、`UpdatePresenter$UpdateInfo.getOnlineStatus`、`UpdateAssistantActivity.checkConflict`、`StereoChannelSettingActivity$2.onSuccess`、`PlayerActivityV2.handlePlayStatus`、`MicoBridge.getCurrentMicoDeviceInfo` |
+| classes12 | 8 | `MicoMainFragment.{setDeviceOnlineStatus,updateCurrentMicoInfo,checkOffline}` |
+| classes7 / classes11 | 0 | — |
+
+**全部落在 `com/xiaomi/mico/**`（小爱音箱的嵌入式页），没有一处是 `com/xiaomi/smarthome/**` 主壳**。
+模拟设备是 `Device`/`DeviceBeanFactory` 造出来的 smarthome 设备，不会被 Mico 的 `Admin$Mico`
+表达，因此这条链碰不到模拟设备，**不需要兜**。
+
+**口径问题（本轮修的）**：`STRING_CMP`（`"online"` + `String.equalsIgnoreCase`）原来一律升 `CLOUD`。
+但这条分支的语义是「读一个字符串形态的在线态」，这里面有两种东西被混在一起：
+本类声明的字符串枚举字段（模型内部状态），和真从云端对象里取出来的字段。本轮加 `ENUM_STRING`：
+窗口里有 `String.equals*`，且另一边是 `iget-object` 读**本类自己声明**的 `Ljava/lang/String;` 字段
+→ 记 `ENUM_STRING`；跨类比较（`"online".equals(info.presence)` 这种）仍留在 `CLOUD`，防误伤。
+
+**改后数字（两版同跑，除下列项外全部不动）**
+
+| 指标 | 601 | 623 |
+|---|---|---|
+| CLOUD | 10 → **9** | 9 → **8** |
+| CLOUD_ONLY | 7 → **6** | 5 → **4** |
+| ENUM_STRING（新） | — → **1**（`Admin$Mico`） | — → **1**（同一个类） |
+| 有在线态读法的类 | 361 | 365 |
+| FIELD 系 / PROP / ENTITY / KEY_ONLY / INTENT | 214 / 115 / 42 / 31 / 5 | 217 / 120 / 42 / 29 / 4 |
+
+只有 `Admin$Mico` 一个类换桶，再无连带变化 —— 说明新增限制条件足够紧。
+
+**两版 `CLOUD_ONLY` 现状**
+
+- 601（6）：`_m_j/cy8`（结案）、`_m_j/gy8`（结案）、`MiJiaFusionDeviceRender`（零入边，结案）、
+  `BaseControlCardItem`（结案）、`mainpage/env/OooO00o`（结案）、`mamlwidget/OooO00o`（已判不动）。
+- 623（4）：`_m_j/pdf`（结案）、`MiJiaFusionDeviceRender`（零入边）、`BaseControlCardItem`（结案）、
+  `HomeEnvChartDataManager$Companion`（与 601 同链）。
+
+即：**每一处 CLOUD_ONLY 都有结论了**，没有剩下「不知道是什么」的。

@@ -57,6 +57,16 @@
   6. 新增 `INTENT_EXTRA`：字面量附近是 `Intent.get*Extra/put*Extra` 的，
      是跨界面传参（桌面小组件跳设备页），不是读设备在线态。
 
+2026-12-19 口径修正（夜间自查第 8 轮，字节码证据见 docs/HOOKS.md 附五十三）：
+
+  7. 新增 `ENUM_STRING`：字面量窗口里有 `String.equals/equalsIgnoreCase`，且另一边是
+     `iget-object` 读**本类自己声明的 `Ljava/lang/String;` 字段**（`Admin$Mico.isOnline`
+     的 `"online".equalsIgnoreCase(this.presence)`），归 ENUM_STRING 而不是 CLOUD ——
+     这是模型内部的字符串枚举状态，既不是 DeviceInfo 字段也不是 JSON 键。
+     「字段属本类」这条限制是防误伤：跨类比较（如 `"online".equals(info.presence)`）
+     仍留在 CLOUD。影响：601 CLOUD 10→9 / CLOUD_ONLY 7→6，623 CLOUD 9→8 / CLOUD_ONLY 5→4；
+     其余身份与 FIELD 系 214/217、PROP 115/120 一个没动（无连带误伤）。
+
 用法：
     python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk
     python3 tools/mijia_online_readers.py <apk> --top 40 --json out.json
@@ -100,6 +110,10 @@ JSON_READ = re.compile(r"Lorg/json/JSONObject;\.(?:opt|get|has)\w*:")
 # 字面量拿来和某个字符串做等值判断，就是「读一个字符串形态的在线态」（如 Mico 的
 # Admin$Mico.isOnline：const-string "online" + String.equalsIgnoreCase）。
 STRING_CMP = re.compile(r"Ljava/lang/String;\.(?:equals|equalsIgnoreCase|contentEquals):")
+# 同一个类里声明的字符串字段（`iget-object vX, vY, Lself;.presence:Ljava/lang/String;`）。
+# 拿来和字面量比等值 = 读「模型内部的字符串枚举状态」（Admin$Mico.presence = "online"/"offline"），
+# 既不是 DeviceInfo 也不是 JSON —— 单独归 ENUM_STRING，别混进云端读。
+SELF_STRING_FIELD = re.compile(r"iget-object v\d+, v\d+, (L[^;\s]+;)\.([A-Za-z0-9_$]+):Ljava/lang/String;")
 # Intent 参数名：`Intent.getBooleanExtra("isOnline", ...)` / `putExtra("isOnline", ...)`
 # 是跨界面传参（桌面小组件跳设备页就是这么传的），不是读设备在线态。
 INTENT_EXTRA = re.compile(r"Landroid/content/Intent;\.(?:get|put)\w*Extra:")
@@ -229,9 +243,16 @@ def main():
                 # 全方法级会互相污染（DeviceLauncher2.OooOOo0 就是这么被误判的）。
                 win = [lines[j] for j in range(max(0, i - 3), min(len(lines), i + 4))
                        if meths[j] == meths[i]]
-                if any(JSON_READ.search(w) for w in win) or \
-                        any(STRING_CMP.search(w) for w in win):
+                if any(JSON_READ.search(w) for w in win):
                     mark(cls, "CLOUD", meths[i])
+                elif any(STRING_CMP.search(w) for w in win):
+                    # 比的是本类自己声明的字符串字段（如 Admin$Mico.isOnline 的
+                    # `"online".equalsIgnoreCase(this.presence)`）→ 模型内部枚举状态，
+                    # 不是云端下发对象本身，归 ENUM_STRING 单独列。
+                    self_str = any(
+                        (m := SELF_STRING_FIELD.search(w)) and m.group(1) == cls
+                        for w in win)
+                    mark(cls, "ENUM_STRING" if self_str else "CLOUD", meths[i])
                 elif any(INTENT_EXTRA.search(w) for w in win):
                     mark(cls, "INTENT_EXTRA", meths[i])
                 else:
@@ -267,7 +288,8 @@ def main():
 
         groups = {"FIELD": [], "FIELD_GETTER": [], "PROP": [], "PROP_ANCHOR": [], "PROP_STORE": [],
                   "CLOUD": [], "CLOUD_ONLY": [], "FIELD_AND_CLOUD": [],
-                  "ENTITY_FIELD": [], "KEY_ONLY": [], "INTENT_EXTRA": []}
+                  "ENTITY_FIELD": [], "KEY_ONLY": [], "INTENT_EXTRA": [],
+                  "ENUM_STRING": []}
         field_union = set()
         for cls, slot in readers.items():
             tags = set(slot)
@@ -331,6 +353,8 @@ def main():
              "（附近无 JSON 读/字符串比较/Intent 传参 = 列名/序列化名/写出/日志）")
         dump("Intent 参数里带 online/isOnline", "INTENT_EXTRA",
              "（跨界面传参，不是读设备在线态）")
+        dump("与本类字符串字段比等值", "ENUM_STRING",
+             "（模型内部枚举状态，如 Admin$Mico.presence；不是云端下发对象）")
 
         if args.json:
             out = {cls: {t: sorted(v) for t, v in slot.items()} for cls, slot in readers.items()}
@@ -338,6 +362,7 @@ def main():
                        "cloud_only": [c for c, _ in groups["CLOUD_ONLY"]],
                        "entity_field": [c for c, _ in groups["ENTITY_FIELD"]],
                        "key_only": [c for c, _ in groups["KEY_ONLY"]],
+                       "enum_string": [c for c, _ in groups["ENUM_STRING"]],
                        "field_union": sorted(field_union)}
             if args.calls:
                 edges = load_calls(args.calls)
@@ -357,6 +382,7 @@ def main():
               "\n2026-12-19 起：'online'/'isOnline' 字面量要看**前后 3 条指令**的实际用法 ——"
               "附近有 JSONObject.opt/get/has 或 String.equals 才是云端读；"
               "附近是 Intent.get/putExtra 归 INTENT_EXTRA（跨界面传参）；"
+              "附近是与本类字符串字段比等值归 ENUM_STRING（模型内部枚举状态）；"
               "都不是归 KEY_ONLY（列名/序列化名/写出/日志）。"
               "\n同批修正：指令行正则改 [0-9a-f]{4,6}（原 \\d{4} 会丢掉所有含 a-f 的偏移，"
               "导致统计少算约四成，旧数字作废）。"
