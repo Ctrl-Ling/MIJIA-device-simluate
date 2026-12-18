@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 00:58:00 +08:00
+  Last Modified At: 2026-12-19 01:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -87,6 +87,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附四十九 | `BaseControlCardItem.OooOO0O()Z` 读 `controlCardData.commonInfo.isOnline`，fallback 到 `commonInfoData.isOnline`；13 条入边全在 `fusion/carditem/widget/*CardItem.OooOOoo()` 的离线置灰/隐藏逻辑里 —— 与副标题是同一个键，v631 已覆盖；唯一没兜的是 fallback 分支（`commonInfo` 缺失时副标题正常、按钮变灰），留两个备选兜底点 |
 | 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
 | 附四十八 | `RE_CODE` 把 dexdump 的十六进制偏移当十进制，含 a–f 的指令行全被丢 —— 之前所有在线态统计少算约四成（601 类 274→361、FIELD 系 150→214；623 279→365、153→217）；`--calls` 交叉调用图后 `MiJiaFusionDeviceRender.getOnline` 全包零入边结案；字面量补 `INTENT_EXTRA` 身份 |
 | 附四十六 | `mijia_online_readers.py`：按「谁在读在线态」分类 | 三条路 `FIELD` / `PROP` / `CLOUD`；601 111·96·20、623 115·102·19；623 属性仓库是真名；CLOUD 独占的是小组件/RN/MIOT 模型 |
@@ -4233,3 +4234,100 @@ invoke-virtual {v1, v3, v2}, Landroid/content/Intent;.getBooleanExtra:(Ljava/lan
 只做本地 commit，不推送、不动 PR #28、不出包。下一轮建议：先把
 `BaseControlCardItem.OooOO0O()Z`（601 classes11）的读取路径读到底 —— 它是新口径下唯一
 既活跃、又直接长在融合卡片上的云端读点。
+
+## 附四十九、`BaseControlCardItem.OooOO0O()Z` 读的是 `controlCardData.commonInfo.isOnline` —— 13 个调用点全是「离线置灰」，v631 已覆盖
+
+上轮留下的唯一活跃云端读点，本轮读到底。结论：**不是缺口**，它的键正是 `FORCE_JSON_ONLINE`
+在改的那一个。
+
+### 方法体（601 classes11 / 623 classes21，两版同构）
+
+```
+invoke-virtual {v2}, BaseControlCardItem;.OooO0Oo()Lorg/json/JSONObject;   # controlCardData
+const-string v1, "commonInfo"
+invoke-virtual {v0, v1}, JSONObject;.optJSONObject(Ljava/lang/String;)      # v0
+const-string v1, "isOnline"
+if-eqz v0, 0013
+  invoke-virtual {v0, v1}, JSONObject;.optBoolean(Ljava/lang/String;)Z      # 主路径
+  goto 0018
+0013: invoke-virtual {v2}, BaseControlCardItem;.OooO0OO()Lorg/json/JSONObject;  # commonInfoData
+0017: goto 000e                                                             # 回到 optBoolean
+0018: return v0
+```
+
+即：先读 `controlCardData.commonInfo.isOnline`；`commonInfo` 不存在时退回
+`commonInfoData.isOnline`（顶层键）。整个方法 14 条指令，就是这两个开关。
+
+### 两个 getter 的身份：异常消息自证
+
+两个取值方法都是「字段为空就抛异常，异常消息写字段名」的写法，等于把字段身份写在了字节码里：
+
+| 方法 | 读的字段 | 为空时抛的消息 | 623 对应 |
+|---|---|---|---|
+| 601 `OooO0Oo()` | `OooOoo0` | `"controlCardData"` | `OooO:()` → `o0OOo0oO` |
+| 601 `OooO0OO()` | `OooOoOO` | `"commonInfoData"` | `OooO0oO()` → `o0OOo0o` |
+
+所以这不是猜的字段归属，是宿主自己标的名字。
+
+### 13 个调用点：全在「离线就把控件置灰/藏起来」
+
+`calls.tsv` 记 13 条入边，逐条回溯，**全部落在 `fusion/carditem/widget/*CardItem.OooOOoo()V`**
+（卡片绑定方法），一处例外是 `FusionMultiButtonCardItem.OooOo00(Z)Z`：
+
+| 类 | 位置 | 用途 |
+|---|---|---|
+| `FusionGradientOneSlideCardItem` | `OooOOoo` ×2 | 滑块配色与拖动可用性 |
+| `FusionLightSlideCardItem` | `OooOOoo` ×2 | 同上（灯光亮度） |
+| `FusionMultiButtonCardItem` | `OooOOoo` ×1、`OooOo00(Z)Z` ×1 | 按钮组整体使能 |
+| `FusionPlusMinusCardItem` | `OooOOoo` ×2、`OooOoO()V` ×1 | 离线时数值文案退成 `"--"` |
+| `FusionShiftChooserCardItem` | `OooOOoo` ×3 | 档位条锚点/分割线 |
+| `FusionToggleCardItem` | `OooOOoo` ×1 | `setVisibility(8)` 藏掉开关 |
+
+典型片段（`FusionToggleCardItem.OooOOoo`）：
+
+```
+invoke-virtual {v15}, BaseControlCardItem;.OooOO0O()Z
+move-result v2
+if-nez v2, 0361                      # 不是在线 → 跳过
+  OooOO0o().setVisibility(8)         # 在线时反而把某个 View 藏掉
+```
+
+### 与 v631 的关系：同一份 JSON、同一个键
+
+`FORCE_JSON_ONLINE`（`ControlCenterStateHook` 795–821 行）干的正是
+`commonInfo.put("isOnline", true)`，作用对象就是建卡时传进来的那份 JSON。也就是说：
+
+- 副标题刷新读 `commonInfo.isOnline` → 已置 true → 不拼「设备离线」；
+- 卡片控件置灰读 `controlCardData.commonInfo.isOnline` → **同一个键被置 true** → 控件不再置灰。
+
+v631 实测「展开卡片不再掉离线」之所以两个表现一起好，原因就在这：它俩读的是同一个开关，
+不是两条独立路径。
+
+### 唯一没兜的是 fallback 分支
+
+`commonInfo` 不存在时退回 `commonInfoData.isOnline`，而 `FORCE_JSON_ONLINE` 在
+`common == null` 时是 `continue`（注释给的理由是副标题那边 `!Objects.equals(online,FALSE)`
+不把 null 当离线）。两边口径其实不一致：
+
+- 副标题：null → 不显示离线（**正常**）
+- 控件置灰：`optBoolean` 默认 false → **判离线，控件变灰**
+
+也就是「文字正常、按钮灰」这种组合，只可能出现在「卡片 JSON 没有 `commonInfo`」的型号上。
+模拟设备的 JSON 是有 `commonInfo` 的（v631 修的就是它），所以当前走不到。
+
+若真机出现「卡片文字正常但按钮发灰/点不动」，两个备选兜底点，按代价排序：
+
+1. 不动 Java：在 `FORCE_JSON_ONLINE` 的 `common == null` 分支里补一句顶层
+   `put("isOnline", true)` —— 三行，只影响模拟设备建卡栈内的 JSON。
+2. 若要更硬：直接 hook `OooOO0O()Z` 对模拟设备返回 `true` —— 一处顶 13 个子类调用点，
+   比逐个改控件省事；但 `BaseControlCardItem` 是父类，要判 did，得先拿到卡片项的设备身份。
+
+### 顺带把手上的悬案补齐
+
+上轮说 `MiJiaFusionDeviceRender.getOnline(JSONObject)` 零入边、是兜底取值 —— 现在能说清了：
+它读的是 `commonInfoData` + `optBoolean("isOnline")`，正好是 `OooOO0O()` 的 fallback 那一份
+数据。两处读同一份兜底 JSON，语义一致，更确认它不是缺口。
+
+本轮没有改任何 Java 代码，也没碰脚本口径：三项自检数字与上一轮逐项一致
+（601 类 361 / FIELD 系 214 / PROP 115 / CLOUD_ONLY 7；623 365 / 217 / 120 / 5，
+`cloud_only` 名单逐个比对未变）。
