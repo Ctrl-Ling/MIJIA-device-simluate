@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.26.12180916-v591-release",
+    "versionCode": 591,
+    "date": "2026-12-18",
+    "title": "v591 适配米家 11.11.601：标准插件路由与房间设备列表补挂点",
+    "changes": [
+      "标准插件路由：601 把 StdPluginConfig 整个合并进 standard.OooO0o，方法名全部重排。改按形状 + 名字模式挂：候选 (String,String)->ArrayList、型号 (String,String)->String、白名单两个 (String,String)->boolean，老版本的挂法保留",
+      "房间设备列表：601 的 HomeManager 变成 homeroom.OooOo00，房间出口多了一个参数（Room,mq3）->List。扫描放宽到 1–2 个参数、首个参数是 Room，两个宿主类都试",
+      "常用设备（频次列表）在 601 暂时挂不上：原仓库类和三个回退锚点全被 R8 合并掉，找不到可靠出口，先保持跳过，不影响房间视图与融合面板"
+    ]
+  },
+  {
     "version": "590",
     "versionName": "1.26.12180904-v590-release",
     "date": "2026-12-18",

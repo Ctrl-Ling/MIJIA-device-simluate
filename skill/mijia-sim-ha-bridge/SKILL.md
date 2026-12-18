@@ -138,6 +138,8 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 米家里正常，控制中心「融合设备中心」显示「设备离线」 | 融合面板不看主进程 `DeviceBean.isOnline`，走 `control_state` Provider + 云端批量在线接口 | 升到 v587 及以上（补云端在线表并守住 `Device#toggleOnline`）；仍显示先确认模块里该设备「在线」开关是开着的 |
 | 融合卡片展开后才变离线 | 展开时 `MiJiaControlViewHostService` 拿单机在线结果调 `Device#toggleOnline(false)` | v587 已守卫，低版本叠加此现象需升级 |
 | 融合卡片点开关没反应、设备不动 | 卡片下发走 `DeviceCardApi$SpecPropertyApi#setDeviceSpecProp`（自己拼 `/miotspec/prop/set`），假 did 在云端不存在 | 升到 v588 及以上（SpecCardWriteStub 接管整批模拟设备的下发）；仍未动先看「调用记录」里有没有 `spec-card-set` |
+| 601 上点了模拟设备进不去（提示插件缺失 / 一直转圈） | 601 把 `StdPluginConfig` 合并进 `standard.OooO0o`、方法名全重排，v590 以前的路由钩子挂空 | 升到 v591 及以上；日志搜「标准插件路由安装」，看 `601=[候选/型号/白名单]` 三个数是否都不为 0 |
+| 601 上房间 tab 看不到模拟设备 | `HomeManager` 合并成 `homeroom.OooOo00`，房间出口变成 `(Room,mq3)->List` | 升到 v591 及以上（扫描放宽到 1–2 参并能识别合并后的宿主）；日志搜「home-room」 |
 | 米家 11.11.6xx（601 等）上详情页数值不跟随、开关回弹 | 601 做了激进 R8 合并，外层 `DeviceCardApi` 的类型描述符都被消掉，v588 的读挂点 `DeviceCardApi.OooOO0o` 挂空 | 升到 v589 及以上（新增 `SpecStateUpdater#updateState` 读路线）；日志里搜「spec 卡片读闸口」看「汇总」个数是否 &gt;0 |
 
 ## 九、排错入口：三件套 + 一条命令

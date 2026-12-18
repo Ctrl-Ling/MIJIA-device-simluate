@@ -206,9 +206,9 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 ### 设备列表与家/房间（8）
 
 - **DeviceListHook** — 设备列表注入（plan Phase 3）。两条路一起走，缺一条首页就不显示：
-- **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入
+- **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入。宿主按版本换：≤11.11.5xx 是 `homeroom.HomeManager`，11.11.601 起合并成 `homeroom.OooOo00`；出口形状从 `(Room)->List` 放宽到 `(Room[,x])->List`（601 的 `o0000O0O(Room, mq3)` 多一个参数），按形状扫、命中即挂
 - **NormalRoomDeviceHook** — 首页房间 tab（feature.vm 这一套）的设备列表注入
-- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点
+- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点。11.11.601 上挂空：`CommonRoomRepository` 与三个回退锚点（`homeroom.OooO0o` / `_m_j.tv6` / `homeroom.o00Ooo`）都被 R8 合并掉，`OooOo00#o0000O(String)` 经反编译确认只返回房间 id、不是设备列表，暂时没有可信出口，按 skip 上报（不影响房间视图与融合面板）
 - **RoomDidsHook** — 房间 / 家庭设备 did 名单补假设备
 - **HomeAutoScanHook** — 自动抓取「账号里所有家庭」的 did 归属（v349）
 - **DeviceRemovalHook** — 米家侧删除/解绑反向同步（官方语义：删除 = 云端解绑，关联自动化失效）
@@ -231,7 +231,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **SpecCardWriteStub** — spec 卡片的写闸口（v588）：`DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` / `$SpecActionApi#setDeviceSpecAction`，融合面板与首页卡片的开关、模式键落本地状态机
 - **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
 - **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）
-- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上
+- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上。11.11.601 把 `StdPluginConfig` 整个类合并进 `standard.OooO0o`、方法名全部重排，所以 601 这条按形状 + 名字模式挂：候选 `(String,String)->ArrayList`、型号 `(String,String)->String`、白名单两个 `(String,String)->boolean`；老版本的三处挂法保留
 - **RnPropInfoHook** — RN 详情页初始状态：用状态机的值重写 `Device.doGetConstants` 里的 `propInfo`
 - **RnSpecHook** — RN 插件页（`PluginRNActivity`）的数据闸口：`MIOTSpec` 这个 NativeModule
 

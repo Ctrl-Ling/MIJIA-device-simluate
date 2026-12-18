@@ -53,6 +53,14 @@ public final class HomeRoomDeviceHook {
 
     private static final String GROUP = "home-room";
     private static final String CL_HOME_MANAGER = "com.xiaomi.smarthome.homeroom.HomeManager";
+    /**
+     * 11.11.601：{@code HomeManager} 被 R8 合并进 {@code homeroom.OooOo00}（同类里还有
+     * {@code OooO0O0(String):Home}、{@code OooO0Oo():Home}、{@code o0000oo()} 单例，
+     * 与原 HomeManager 的 API 一一对应）。房间设备列表出口变成
+     * {@code o0000O0O(Room, mq3):List} —— 比旧版多一个参数，所以下面按形状扫的时候
+     * 放宽到「1–2 个参数、第 0 个是 Room」。
+     */
+    private static final String CL_HOME_MANAGER_601 = "com.xiaomi.smarthome.homeroom.OooOo00";
     private static final String CL_ROOM = "com.xiaomi.smarthome.homeroom.model.Room";
 
     private HomeRoomDeviceHook() {
@@ -60,11 +68,14 @@ public final class HomeRoomDeviceHook {
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         ClassLoader loader = lpparam.classLoader;
-        Class<?> manager = HookUtil.findClassQuiet(CL_HOME_MANAGER, loader);
         Class<?> room = HookUtil.findClassQuiet(CL_ROOM, loader);
+        Class<?> manager = HookUtil.findClassQuiet(CL_HOME_MANAGER, loader);
+        if (manager == null) manager = HookUtil.findClassQuiet(CL_HOME_MANAGER_601, loader);
         if (manager == null) {
             // 首页管理器还没进内存：交给侦察兵，类到了再按形状扫出口
             HookScout.await(CL_HOME_MANAGER,
+                    c -> hookRoomLists(c, HookUtil.findClassQuiet(CL_ROOM, loader)));
+            HookScout.await(CL_HOME_MANAGER_601,
                     c -> hookRoomLists(c, HookUtil.findClassQuiet(CL_ROOM, loader)));
             HookReport.skip(GROUP, "install", "HomeManager 尚未加载，已交侦察兵");
             return;
@@ -76,16 +87,18 @@ public final class HomeRoomDeviceHook {
         hookRoomLists(manager, room);
     }
 
-    /** 按 (Room)->List 形状扫 HomeManager 的出口，命中后统一走狙击手挂载。*/
+    /** 按 (Room[,x])->List 形状扫管理器出口，命中后统一走狙击手挂载。*/
     private static void hookRoomLists(Class<?> manager, Class<?> room) {
         if (manager == null || room == null) return;
         int hooked = 0;
         for (Method m : manager.getDeclaredMethods()) {
             if (Modifier.isStatic(m.getModifiers())) continue;
             Class<?>[] pts = m.getParameterTypes();
-            if (pts.length != 1 || !pts[0].isAssignableFrom(room)) continue;
+            // 11.11.601 的出口多一个参数（Room, mq3）—— 放宽到 1–2 个，但仍要求第 0 个是 Room
+            if (pts.length < 1 || pts.length > 2 || !pts[0].isAssignableFrom(room)) continue;
             if (!List.class.isAssignableFrom(m.getReturnType())) continue;
-            String sig = manager.getSimpleName() + "#" + m.getName() + "(Room)->List";
+            String sig = manager.getSimpleName() + "#" + m.getName() + "(Room"
+                    + (pts.length == 2 ? ",…" : "") + ")->List";
             // 形状已经由这里判定，挂载交给狙击手去重
             if (HookSniper.hookResolved(m, APPEND_ROOM_DEVICES)) {
                 HookReport.ok(GROUP, sig, "房间设备列表追加已挂上（形状命中）");
@@ -93,7 +106,8 @@ public final class HomeRoomDeviceHook {
             }
         }
         if (hooked == 0) {
-            HookReport.fail(GROUP, "install", "HomeManager 上没有 (Room)->List 形状的方法");
+            HookReport.fail(GROUP, "install", manager.getSimpleName()
+                    + " 上没有 (Room[,x])->List 形状的方法");
         }
     }
 
