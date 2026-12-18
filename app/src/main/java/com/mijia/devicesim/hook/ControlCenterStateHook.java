@@ -178,6 +178,22 @@ public final class ControlCenterStateHook {
      */
     private static final String M_CARD_ROOT_JSON_501 = "OoooOoO";
     private static final String M_FUSION_SUBTITLE_JSON_501 = "o0000Oo0";
+    /**
+     * 623 的同一对方法（v631 补，拿到 11.10.623 的包之后核的）：建卡入口
+     * {@code OoooOOo(DeviceInfo, JSONObject, int, boolean, boolean)View}，副标题刷写
+     * {@code o0000OO0(JSONObject, View)} —— <b>参数顺序跟 501 一样，名字全换了</b>。
+     *
+     * <p>为什么单独列名字：这一版名字既不是 601 的 {@code OooO0OO / OooOOo}，也不是 501 的
+     * {@code OoooOoO / o0000Oo0}，按名一个都不中，只能落到空名形状兜底；而兜底会把
+     * {@code o0000OO}（标题，读 {@code title.value}）一起挂上。挂标题无害（只改
+     * {@code commonInfo.isOnline}，且栈判空），但按名先挂上更准，也不用整类扫一遍。
+     *
+     * <p>取证：{@code tools/mijia_string_refs.py hookapk/mijia-11.10.623.apk 0x7f0c051d} 只报两处
+     * —— {@code o0000O(DeviceInfo, Device, View)}（融合面板副标题）与 {@code o0000OO0}（JSON 副标题），
+     * 标题那支不写这句文案。
+     */
+    private static final String M_CARD_ROOT_JSON_623 = "OoooOOo";
+    private static final String M_FUSION_SUBTITLE_JSON_623 = "o0000OO0";
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
     /** 副标题纯函数的所有已知落点，按版本从新到旧。 */
     private static final String[] CL_SUBTITLE_PURE_CANDIDATES = {
@@ -356,6 +372,13 @@ public final class ControlCenterStateHook {
                     HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
                     MARK_CARD_BUILDING);
         }
+        // 623：入口叫 OoooOOo，与 601/501 都不同（v631）
+        if (cardJson == 0) {
+            cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                    new String[]{M_CARD_ROOT_JSON_623},
+                    HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                    MARK_CARD_BUILDING);
+        }
         int jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
                 new String[]{M_FUSION_SUBTITLE_JSON},
                 HookSniper.Shape.looseOf("void", "View", "JSONObject"),
@@ -370,6 +393,13 @@ public final class ControlCenterStateHook {
         if (jsonOnline == 0) {
             jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
                     new String[]{M_FUSION_SUBTITLE_JSON_501},
+                    HookSniper.Shape.looseOf("void", "JSONObject", "View"),
+                    FORCE_JSON_ONLINE);
+        }
+        // 623：副标题叫 o0000OO0（501 是 o0000Oo0，差一个大小写），按名先挂，避免兜底连标题一起扫
+        if (jsonOnline == 0) {
+            jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                    new String[]{M_FUSION_SUBTITLE_JSON_623},
                     HookSniper.Shape.looseOf("void", "JSONObject", "View"),
                     FORCE_JSON_ONLINE);
         }

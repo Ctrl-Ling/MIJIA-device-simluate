@@ -78,7 +78,10 @@ LOOSE_POINTS = [
       "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService$OooO0O0;"}, False),
     ("JSON 建卡入口", VIEW, [DEVICE_INFO, "Lorg/json/JSONObject;", "I", "Z", "Z"],
      {"Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"}, False),
-    ("JSON 副标题刷新", "V", [VIEW, "Lorg/json/JSONObject;"],
+    # 参数顺序每个版本都可能翻：601 是 (View, JSONObject)，501 与 623 是 (JSONObject, View)。
+    # 这里放「多套可接受形状」，任一命中即算，别把某一版的顺序当成唯一真理。
+    ("JSON 副标题刷新", "V",
+     [[VIEW, "Lorg/json/JSONObject;"], ["Lorg/json/JSONObject;", VIEW]],
      {"Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"}, False),
 ]
 
@@ -123,6 +126,13 @@ def strict_match(want_ret, want_params, sig):
     if want_ret is not None and ret != want_ret:
         return False
     return actual == list(want_params)
+
+
+def shape_variants(want_params):
+    """want_params 可能是单套形状，也可能是多套可接受形状（第一层是 list 就是多套）。"""
+    if want_params and isinstance(want_params[0], list):
+        return want_params
+    return [want_params]
 
 
 # 已知的 host（只用来标注「命中在预期位置」，不作为判定条件）
@@ -310,17 +320,20 @@ def shape_sync_section():
     bad = 0
     for label, want_ret, want_params, _hosts, optional in LOOSE_POINTS:
         want_r = jvm_simple(want_ret)
-        want_p = [jvm_simple(x) for x in want_params]
         hit = False
-        for kind, ret, params in code:
-            if kind not in ("strictOf", "looseOf"):
-                continue
-            if want_r is not None and ret is not None and ret != want_r:
-                continue
-            if [x for x in params if x is not None] != [x for x in want_p if x is not None]:
-                continue
-            hit = True
-            break
+        for variant in shape_variants(want_params):
+            want_p = [jvm_simple(x) for x in variant]
+            for kind, ret, params in code:
+                if kind not in ("strictOf", "looseOf"):
+                    continue
+                if want_r is not None and ret is not None and ret != want_r:
+                    continue
+                if [x for x in params if x is not None] != [x for x in want_p if x is not None]:
+                    continue
+                hit = True
+                break
+            if hit:
+                break
         if hit:
             print("  ✓ %-16s 脚本与代码一致" % label)
         elif optional:
@@ -530,12 +543,13 @@ def main(argv):
         strict_in, loose_in, strict_other = [], [], []
         for desc, ms in index.items():
             for method, sig, _acc in ms:
-                if strict_match(want_ret, want_params, sig):
+                variants = shape_variants(want_params)
+                if any(strict_match(want_ret, v, sig) for v in variants):
                     if desc in hosts:
                         strict_in.append((desc, method, sig))
                     else:
                         strict_other.append((desc, method, sig))
-                elif desc in hosts and loose_match(want_ret, want_params, sig):
+                elif desc in hosts and any(loose_match(want_ret, v, sig) for v in variants):
                     loose_in.append((desc, method, sig))
         if strict_in:
             print("  ✓ %-16s 严格命中 %d 处" % (label, len(strict_in)))

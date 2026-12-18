@@ -1,5 +1,20 @@
 [
   {
+    "version": 631,
+    "versionName": "1.26.12182123-v631-release",
+    "date": "2026-12-18",
+    "label": "11.10.623 的包拿到了：六个挂点形状全在，名字一个都对不上",
+    "items": [
+      "取包：豌豆荚历史版本页的「普通下载」跳转链里带着 downloadUrl，URL-decode 出来就是 apk 直链，页面同时给 md5/size/crc32；下完 md5sum 与页面值逐字相同（22862b4203cab1b11f470cefb57ef3f1），aapt2 核出 versionName=11.10.623 / versionCode=111016231",
+      "623 上的形状：融合面板副标题 o0000O(DeviceInfo,Device,View)、卡片侧 o00000OO(DeviceInfo,View)、建卡 createCardRoot（未混淆）、纯函数两个内部类、JSON 建卡入口 OoooOOo、JSON 副标题 o0000OO0(JSONObject,View) —— 核心 2/2 · 加强 2/2，静态层面防线完整",
+      "名字全换了：JSON 建卡入口 601 是 OooO0OO、501 是 OoooOoO、623 是 OoooOOo；JSON 副标题 601 是 (View,JSONObject)、501 是 o0000Oo0、623 是 o0000OO0（差一个大小写）。补上 623 这两个常量，按名先挂，避免空名兜底把标题 o0000OO 一起扫",
+      "审计脚本先说了句错话：六处挂点那一节只认 (View,JSONObject) 一种顺序，623 上直接报「严格、宽松都没有」。改成「一个挂点可写多套可接受形状，任一命中即算」，六处判定与脚本自检都走它",
+      "详情页悬案结案：SingleDeviceFragment 那段是 online = 属性仓库(prop.online) 若是 Boolean 就用它、否则用 Device.isOnline；两条我们都已守住（仓库回答 TRUE / bean 写 cfg.online），所以详情页状态文字对模拟设备永远在线，不需要第七个挂点",
+      "两个 (String)Device 悬案结案：_m_j.ri7.OoooOo0 是第 7 号缓存按 did 取（OooOoO0 → xd3.get），o0ooOoO 是第 5 号缓存取（OooOo0O）；调用者只有 BleOTAUpgradeActivity / _m_j.rsg / newui.widget.OooOO0O / support.OooOo，没有一个在 specscene 下，不在场景链上，不用钩",
+      "顺带纠一条容易踩的坑：_m_j.tn4 上这两个方法是空实现（return null / return new Device()），是桩不是仓库，照它判语义会得出「这两个方法返回空设备」的错结论"
+    ]
+  },
+  {
     "version": 630,
     "versionName": "1.26.12182007-v630-release",
     "date": "2026-12-18",

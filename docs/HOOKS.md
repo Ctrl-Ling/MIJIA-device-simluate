@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 20:40:00 +08:00
+  Last Modified At: 2026-12-18 21:23:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -78,6 +78,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附三十七 | JSON 建卡里两个同形状方法谁写离线 | `OooOOo` 才是副标题（读 `commonInfo.isOnline`），`OooOOoo` 是标题；两者由同一入口相邻调用 |
 | 附三十八 | 体检页那条「类尚未加载」是怎么回事 | 601 把 `ControlDataUtils` 整个改名，这一层从没挂上、一直靠 `DeviceApi.getDeviceOnline` 兜；改成显式 SKIP 且不登记侦察兵（v629） |
 | 附三十九 | 501 的 JSON 建卡为什么一直没被覆盖 | 参数顺序和 601 相反（`o0000Oo0(JSONObject,View)`），形状一条都不命中，且这一支不走入口直挡（v630） |
+| 附四十二 | 11.10.623 的包到手后，六个挂点还认不认 | 形状全在、**名字一个都对不上**；顺带修掉脚本只认一种参数顺序的毛病（v631） |
 | 附四十 | 「设备离线」到底有几处会写 | 501 走 R 类静态字段、601 走内联字面量，两套机制都要扫；501 的 UI 写入只有融合 host 两处，均已挂钩（v630 附） |
 
 ### D. 工具与早期记录
@@ -85,6 +86,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 内容 |
 |---|---|
 | 附二十 | `mijia_dex_index.py` 的 `--class 'X*'` 与 `--contains`，以及 BrokenPipeError 修复 |
+| 附四十三 | 详情页状态文字要不要接管 / 两个 `(String)Device` 到底查什么 | 详情页读 `prop.online` 与 `Device.isOnline`，两者都已守住；`OoooOo0`/`o0ooOoO` 是 5/7 号缓存取，调用者不在场景链上 |
 | 附一 | 模块侧 hook 类索引（v471） |
 | 附二 / 附三 | 601 适配现状实测汇总（v593）、`_m_j` 锚点静态排查（v595） |
 
@@ -3710,3 +3712,141 @@ python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.623.apk --workdir /tmp/
 4. 再 commit。
 
 第 2、3 步加起来不到一分钟，能挡掉「包内版本不对」和「挂点形状漂移」这两类最贵的错。
+
+---
+
+## 附四十二、11.10.623 的包拿到了：六个挂点全在，但名字一个都对不上
+
+### 一、包是怎么来的（附三十七第七节那三条取包办法，第三条成了）
+
+豌豆荚的历史版本页直接给了 apk 直链，并且**页面上带 md5**，下完能自证清白：
+
+```bash
+curl -sSL -o /tmp/pp623.apk "https://android-apps.pp.cn/fs08/2026/11/23/10/106_2716e5359182e58430b1990f5fa66306.apk?..."
+md5sum /tmp/pp623.apk   # 22862b4203cab1b11f470cefb57ef3f1 —— 与页面上的 md5= 完全一致
+aapt2 dump badging /tmp/pp623.apk | head -1
+# package: name='com.xiaomi.smarthome' versionCode='111016231' versionName='11.10.623'
+```
+
+存成 `hookapk/mijia-11.10.623.apk`（280,619,657 B）。**这条取包路值得记住**：
+历史版本页的「普通下载」按钮跳转链里就藏着 `downloadUrl=`，把参数 URL-decode 出来即可，
+而且页面同时给出 md5 / size / crc32，比第三方聚合站可靠得多。
+
+### 二、审计脚本先说了一句错话（先修工具，再看结论）
+
+v630 之后脚本的「六处挂点」一节只认 `(View, JSONObject)` 这一种 JSON 副标题形状，
+于是 623 上直接报「严格、宽松都没有」，看起来像功能丢了。实际 623 是 **501 那种顺序**
+（`(JSONObject, View)`），形状在、只是脚本没试。
+
+修法：`LOOSE_POINTS` 允许一个挂点写**多套可接受形状**（第一层是 list 就是多套），
+`shape_variants()` 展开后「任一命中即算」，六处挂点判定与「脚本 vs 代码」自检都用它。
+这类错和 v626 那次是同一种：**把某一版的形状当成唯一真理**。
+
+### 三、623 的实测形状（全部有调用点，不是只存在）
+
+| 挂点 | 623 上的真身 | 与 601/501 的关系 |
+|---|---|---|
+| 融合面板副标题刷新 | `MiJiaControlViewHostService.o0000O(DeviceInfo, Device, View)V` | 名字又换了一个，形状不变 |
+| 卡片侧副标题刷新 | `ControlViewHostService.o00000OO(DeviceInfo, View)V` | 与 501 同为 `(DeviceInfo,View)` |
+| 卡片建卡入口 | `ControlViewHostService.createCardRoot(DeviceInfo, I, Z, Z)View` | **未混淆** |
+| 卡片副标题纯函数 | 两个内部类 `ControlViewHostService$OooO00o` / `MiJiaControlViewHostService$OooO0O0` | 与 501 同构，同形状 2 个 |
+| JSON 建卡入口 | `MiJiaControlViewHostService.OoooOOo(DeviceInfo, JSONObject, I, Z, Z)View` | 601 是 `OooO0OO`、501 是 `OoooOoO` |
+| JSON 副标题刷新 | `MiJiaControlViewHostService.o0000OO0(JSONObject, View)V` | 501 是 `o0000Oo0`（差一个大小写） |
+
+所以 623 上的真实情况是：**核心 2/2 · 加强 2/2，JSON 两条也在**，静态层面防线完整。
+
+### 四、`0x7f0c051d` 的两处，和 601 数是同一件事
+
+623 的「设备离线」是 `0x7f0c051d`（string/a6s，601 是 `0x7f0c052d`，id 往前挪了 16 个）：
+
+```
+python3 tools/mijia_string_refs.py hookapk/mijia-11.10.623.apk 0x7f0c051d
+classes21.dex  0x7f0c051d 静态字段  MiJiaControlViewHostService o0000O  (DeviceInfo, Device, View)V
+classes21.dex  0x7f0c051d 静态字段  MiJiaControlViewHostService o0000OO0 (JSONObject, View)V
+合计 2 处（字面量 0 / 静态字段 2）。
+```
+
+只有这两处往 UI 写这句文案 —— 就是上面表里的第 1 行和第 6 行，两个挂点都覆盖了。
+（`o0000OO` 是标题那一支，不写这句；所以按名挂 `o0000OO0` 比形状兜底连标题一起扫更准。）
+
+### 五、v631 的改动：给 623 补两个名字
+
+名字一个都不中的后果不算严重（会落到空名形状兜底，照样挂上），但兜底会把
+`o0000OO`（标题）一起挂，而且每次启动都要把整个融合 host 扫一遍。所以按 501 的先例补两个常量：
+
+```java
+private static final String M_CARD_ROOT_JSON_623 = "OoooOOo";
+private static final String M_FUSION_SUBTITLE_JSON_623 = "o0000OO0";
+```
+
+挂点顺序：601 名 → 空名形状 → 501 名 → **623 名** → 空名形状。前面任何一个命中就不再往下走。
+
+### 六、还没核的
+
+- 真机体检页仍是唯一真相：静态只能证明「形状在」，不能证明「挂上了」。
+- 623 上 `ControlDataUtils` 是否存在没单独查（`ControlCenterStateHook` 已经改成探空就 SKIP，
+  所以不管在不在，体检页都不会再挂一条假 FAIL）。
+- 623 与 601 的其它挂点（属性仓库类名、纯函数落点）没有逐个重跑；要重跑就用
+  `tools/mijia_offline_audit.py hookapk/mijia-11.10.623.apk --workdir /tmp/aud623`。
+
+---
+
+## 附四十三、两个悬案的结案：详情页不用接管，两个 `(String)Device` 不在场景链上
+
+v630 附四十留了两条尾巴，这一节都用字节码结掉。
+
+### 一、`SingleDeviceFragment` 的详情页状态文字：不用挂钩
+
+`SingleDeviceFragment$openDevice$1$1$1$2$1.invokeSuspend`（classes10）里那段，逐条读下来是：
+
+```
+0090: if-eqz v6, 0212                         // getDeviceByDid 返回 null 就整段跳过
+00d1: sget  L_m_j/y4f;.Oooo0o0
+00d1: invoke L_m_j/y4f;.OooOO0(did, "prop.online") -> Object
+00d5: instance-of Boolean?
+00dc:   booleanValue()                        // 分支 A：属性仓库有这个键
+00e1:   iget-boolean Device.isOnline          // 分支 B：没有就走 bean 字段（日志串 "fallback="）
+0115: if-eqz v14, 0137                        // false 才走下面这段
+0137: getString(0x7f0c052d)  → "设备离线"
+0154: setText(...)  + setTextColor(红)
+```
+
+也就是 `online = 属性仓库(prop.online) 若是 Boolean 就用它，否则用 Device.isOnline`。
+这两条我们都已经接管了：属性仓库 `(String,String)Object` 在 v619/v620 直接回答 TRUE；
+`Device.isOnline` 由 `DeviceBeanFactory.fillCommonFields` 写成 `cfg.online`（`SimDevice.online` 默认 true）。
+
+**结论：这段文字对模拟设备永远是「在线」，不需要第七个挂点。** 这也解释了为什么用户
+从头到尾报的都是融合卡片 —— 详情页本来就没出过问题。
+
+### 二、`_m_j.ri7.OoooOo0` / `o0ooOoO`：都是缓存取，不是仓库查
+
+两个方法和 `getDeviceByDid` / `o00Oo0` / `OooOoo` / `Ooooo00` 挂在同一个接口 `_m_j.ri7` 上，
+一直被当成「还有两条未知的查设备路」。读 `device.impl.OooO0O0` 的实现后语义确定：
+
+| 方法 | 实现（字节码） | 语义 |
+|---|---|---|
+| `OoooOo0(String)` | `if (did == null) return null;` 然后 `OooO.OooO0O0[7]` → provider `OooOoO0` → `xd3.get(did)` → cast Device | **第 7 号缓存按 did 取**，不查仓库、不联网、不造对象 |
+| `o0ooOoO(String)` | 同上，但取 `OooO0O0[5]` → provider `OooOo0O` → `get(did)`；`did == null` 时返回 null | **第 5 号缓存按 did 取** |
+
+注意别被 `_m_j.tn4` 骗了：它那两行是 `return null` / `return new Device()`，是空实现（桩），
+不是真仓库 —— 谁照着 `tn4` 判语义就会得出「这个方法返回空设备」的错结论。
+
+调用点（classes11/12 全扫）：
+
+| 方法 | 调用者 |
+|---|---|
+| `OoooOo0` | 只有 `BleOTAUpgradeActivity`（蓝牙 OTA 升级页） |
+| `o0ooOoO` | `_m_j.rsg` 一处、`newui.widget.OooOO0O` 三处、`support.OooOo` 一处 |
+
+**没有一个落在 `specscene`（场景/自动化）下**，所以：
+
+- 它们不是「场景编辑页丢设备」的原因，不需要挂钩；
+- 也不用担心模拟设备不在 5/7 号缓存里 —— 走到这些地方的是 OTA 升级、首页 widget、客服支持页，
+  不是我们改的那条线。
+
+### 三、场景编辑线还剩什么
+
+`_m_j.ocf`（7 参值类）在 `EditDurationDeviceList` 里的消费语义、`OooO0oo` / `OooOoo0`
+两个 `(String, Cont)` 仍未认领。这两条都不影响「编辑页认不认模拟设备」的结论
+（附十五已经把那条链定死：按 did 查 `Tplv2Provider.OooOO0`，唯一写入点是云端 JSON 解析），
+属于「将来要动编辑页时的背景资料」，不是待修缺陷。
