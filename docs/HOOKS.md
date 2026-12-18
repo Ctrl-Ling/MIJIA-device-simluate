@@ -3658,3 +3658,55 @@ invoke-virtual {v3, v9}, TextView;.setTextColor:(I)V
   `R.styleable` 数组、或从 `Resources.getIdentifier` 动态取，查不到。
 - `getString(id)` 只是「取到文案」，不代表一定显示（可能拼进上报串）。要不要管，得看它后面
   接的是 `setText` 还是 `put`，这一点得逐个读字节码确认。
+
+---
+
+## 附四十一、发布前两步自检：版本一致性 + 离线防线
+
+### 一、为什么需要「版本一致性」这一步
+
+一版要手工改六处：`app/version.properties`、`app/src/main/assets/changelog.json` 首条（五字段）、
+`README.md` 顶部版本行与「最近 5 版」表、`docs/CHANGELOG.md` 表首行与文件头时间戳、
+`docs/HOOKS.md` 文件头时间戳、`.qoder/repowiki/zh/content/项目总览.md` 的当前版本行。
+
+二十多版下来漏过几次，症状都很像：包内 `versionCode` 对了、README 还写着上一版；
+或者 changelog 改了却忘了 `--rerun-tasks`，装上去「关于 → 更新日志」看不到这一版。
+这种错不会被编译器和单测发现，只能靠脚本盯。
+
+```
+python3 tools/check_version_consistency.py
+python3 tools/check_version_consistency.py --apk app/build/outputs/apk/debug/app-debug.apk
+```
+
+它核七件事：
+
+1. `versionName` 里的 `-vN-` 与 `versionCode` 相等；
+2. `changelog.json` 首条五个字段齐全、`version`/`versionName` 与 `version.properties` 一致、整体倒序；
+3. `README.md` 含当前 `versionName`、表格首行是当前版、表格是倒序；
+4. `docs/CHANGELOG.md` 表首行是当前版；
+5. 两个 docs 的 `Last Modified At` 不早于本版日期；
+6. repowiki 项目总览含当前 `versionName`；
+7. 带 `--apk` 时再读包内 `assets/changelog.json` —— 这一条专治「忘记重新打包」。
+
+退出码 0 全绿、1 有硬性不一致、2 只有提示级（比如表格不是 5 行、首条 items 太少）。
+故意把 `versionCode` 拨到 631 试过：六处会一起报出来，一处不漏。
+
+### 二、离线防线那一步
+
+```
+python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.601.apk --workdir /tmp/aud601
+python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.623.apk --workdir /tmp/aud623   # 拿到 623 就跑这个
+```
+
+输出末尾「对照：这一版装上去，体检页大概会显示」那段，口径已经和产品对齐
+（核心 2/2 · 加强 2/2，JSON 建卡路径单列）。换版本时先跑它，再上真机看体检页，
+两边对不上就说明产品的报告逻辑或脚本的期望过时了 —— 两边都得改。
+
+### 三、两步的顺序
+
+1. 改代码 → `testDebugUnitTest verifyLogic` → `lintDebug` → `assembleDebug --rerun-tasks`（**一个个跑**）；
+2. `check_version_consistency.py --apk …` 全绿；
+3. `mijia_offline_audit.py` 的预测与预期一致；
+4. 再 commit。
+
+第 2、3 步加起来不到一分钟，能挡掉「包内版本不对」和「挂点形状漂移」这两类最贵的错。
