@@ -559,7 +559,15 @@ public static boolean isPlainInstance(Method m) {
 `Reflect#hookable` 只是筛出可挂 hook 的方法交给 `XposedBridge`，不涉及挑选；
 其余全部是「按名字 + 形状」挂 hook，命中与否由 `HookSniper` 决定。
 
-**复核用的索引**（`/tmp` 会被清，需要时重建）：601 为 `classes.dex` + `classes2..12.dex` 共 12 个、546,100 行；
-501 为 `hookapk/dex/` 下 84 个、861,892 行。重建脚本要处理两个坑：`string_ids` 的偏移指向
-**uleb128 的 utf16_size**（要先跳过长度的变长前缀），`class_def_item` 是 **8 个 u32**
-（第 7 个才是 `class_data_off`）。
+**跨版本核对用 `tools/mijia_dex_index.py`**，不用再手写 dex 解析：
+
+```bash
+python3 tools/mijia_dex_index.py build hookapk/mijia-11.11.601.apk /tmp/idx601   # 601：12 dex / 546,100 行，约 5 秒
+python3 tools/mijia_dex_index.py build hookapk/mijia-11.11.501.apk /tmp/idx501   # 501：84 dex / 861,892 行，约 12 秒
+python3 tools/mijia_dex_index.py find  /tmp/idx601/index.tsv _m_j.ir4            # 列某个类的全部方法（静态/实例分列）
+python3 tools/mijia_dex_index.py grep  /tmp/idx601/index.tsv --name OooO0O0 --sig '(Ljava/util/Map;)V'
+```
+
+类名三种写法都认：`_m_j.ir4`、`_m_j/ir4`、`L_m_j/ir4;`。索引 tsv 五列：类描述符、static(1/0)、方法名、
+描述符、所在 dex。脚本里注明了三个解析坑（string_ids 的偏移指向 uleb128 长度前缀、class_def_item 是 8 个 u32
+且 `class_data_off` 在第 7 个、dex 文件名要特判 `classes.dex` 与数字排序），改脚本前先看那几行注释。
