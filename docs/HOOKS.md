@@ -945,7 +945,24 @@ scene.dao.OooO#OooO(String, Continuation)  里 new-instance 了 LocalDataResourc
 | `OooOOOO` | getConditionListRemote | `(String, String, Cont)` |
 | `OooOoo` | getTriggerListRemote | `(String, String, Cont)` |
 
-`getTriggerListCacheBy` 没定位到 —— `OooOOOO` 上 `(String, Cont)` 形状只数出两个。
+`getTriggerListCacheBy` 当时没定位到，理由是「`OooOOOO` 上 `(String, Cont)` 只数出两个」—— **这句是数错了**。
+按形状重数，这个仓库上一共有**四个** `(String, Cont)Continuation`：
+
+```
+OooO0oo   inst  OooO0oo(String, Cont)Object   [classes12.dex]
+OooOO0    inst  OooOO0(String, Cont)Object    = getActionListCacheBy
+OooOOO    inst  OooOOO(String, Cont)Object    = getConditionListCacheBy
+OooOoo0   inst  OooOoo0(String, Cont)Object   [classes12.dex]
+```
+
+`OooO0oo` 与 `OooOoo0` 仍未认领（哪个是 trigger 缓存、另一个是什么，没继续挖）。
+**对功能没有影响**：601 这条链上模块只挂「过期判定」和「VM 补型号」两个点，三路缓存/远端一律不挂
+（造数据那套依赖的是未混淆的 `SpecSceneConfigRepository`，601 上类名被改，本来就不命中），
+所以四个名字里认领了几个都不改变行为。记在这里只是免得下次又按「只有两个」去推。
+
+顺带一条工具侧的事实：这四行是用 `grep --sig ... --class ...` 一条命令数出来的，
+以前 `--class` 只做精确匹配，连内部类都拿不到，才需要手动 `grep -F`（见附二十）。
+
 （注意 `OooOoo` 与 `DeviceManagerImpl` 上那个按 did 查设备的方法**同名不同类**，见附九。）
 
 ### 这一版只补两处，第三处故意不挂
@@ -1376,3 +1393,44 @@ ri7.getDeviceByDid(did) → iget Device.model → 按 model 查 device_config_v3
 
 两处 `SEED_VM*` 里「型号为空 → 补成自身型号」的分支，补完立刻打一条
 `本地配置=true/false`。以前只打「补了」，用户看不到补完能不能用。
+
+---
+
+## 附二十 · `mijia_dex_index.py` 补两种查法
+
+核对挂点时真正会问的两类问题，原来的 `grep --class` 一个都答不了：
+
+| 想问的 | 原来的结果 | 现在 |
+|---|---|---|
+| 这个类连同内部类一起列出来 | 只有主类 | `--class 'com.x.OooOOOO*'`（结尾 `*` = 前缀） |
+| 谁把这个类当参数 / 返回值用了 | 查不到（只看第一列） | `--contains 'OooOOOO;'`（整行子串） |
+
+`--class` 的精确匹配是 `row_cls != cls` 直接跳过，所以 `L...OooOOOO$1;` 这种永远出不来。
+前缀模式把规范化时补上的结尾分号去掉再 `startswith`，才同时命中主类和内部类：
+`L.../OooOOOO$1;` 确实以 `L.../OooOOOO` 开头。
+
+实测（601 索引）：
+
+```
+--class 'com.xiaomi.smarthome.specscene.manager.TcaDetailSelectViewModel'    → 1 行
+--class 'com.xiaomi.smarthome.specscene.manager.TcaDetailSelectViewModel*'   → 15 行
+```
+
+多出来的 14 行是六个内层类，名字全是原样保留的：
+
+```
+TcaDetailSelectViewModel$loadActionData$1
+TcaDetailSelectViewModel$loadConditionData$1
+TcaDetailSelectViewModel$loadConditionDelayData$1
+TcaDetailSelectViewModel$loadData$1
+TcaDetailSelectViewModel$loadTriggerData$1
+TcaDetailSelectViewModel$loadTriggerDelayData$1
+```
+
+这条链路正是附十二定位宿主混淆名用的「内层类名反推法」，以前每回都得手写 grep，
+现在一条命令就能拿到全部六个入口。顺带也说明**延时页确实有独立的加载入口**
+（`loadConditionDelayData` / `loadTriggerDelayData`），与附十五「延时页只认云端模板」并不矛盾 ——
+入口在，但数据源那张 `Tplv2Provider.OooOO0` 表里没有模拟设备。
+
+另外 `| head` 不再抛 `BrokenPipeError`：以前每回都得 `| head -3 || true`，
+现在捕获后把 stdout 接到 `/dev/null` 并退 0。

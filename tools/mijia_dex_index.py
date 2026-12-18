@@ -24,6 +24,15 @@
     # 5) 某个方法被哪些类声明（同名不同类，判断有没有挑错对象）
     python3 tools/mijia_dex_index.py grep /tmp/idx601/index.tsv --name OooO0O0 --sig '(Ljava/util/Map;)V'
 
+    # 6) 连内部类一起查（--class 结尾加 *）：R8 常把外壳类改掉、留下 $xxx$1
+    python3 tools/mijia_dex_index.py grep /tmp/idx601/index.tsv --class 'com.xiaomi.smarthome.specscene.manager.OooOOOO*'
+
+    # 7) 谁在签名里引用了某个类（精确 --class 查不到，得按整行子串）
+    python3 tools/mijia_dex_index.py grep /tmp/idx601/index.tsv --contains 'OooOOOO;'
+
+`--class` 是**精确**匹配类描述符，所以拿不到内部类，也拿不到「别人把这个类当参数」的行；
+这两种分别用 `--class 'X*'` 和 `--contains X`。管道接 `head` 不会再抛 BrokenPipeError。
+
 tsv 列：类描述符、static(1/0)、方法名、描述符、dex 文件名。
 
 三个必须踩过的坑（写进解析器里了，改的时候别踩回去）：
@@ -190,7 +199,8 @@ def _normalize_class(raw):
     return "L" + text + ";"
 
 
-def _load_rows(index_path, cls=None, name=None, sig=None):
+def _load_rows(index_path, cls=None, cls_prefix=None, name=None, sig=None,
+               contains=None):
     with open(index_path, encoding="utf-8") as fh:
         for line in fh:
             parts = line.rstrip("\n").split("\t")
@@ -199,9 +209,13 @@ def _load_rows(index_path, cls=None, name=None, sig=None):
             row_cls, static, row_name, row_sig, dex = parts
             if cls is not None and row_cls != cls:
                 continue
+            if cls_prefix is not None and not row_cls.startswith(cls_prefix):
+                continue
             if name is not None and row_name != name:
                 continue
             if sig is not None and row_sig != sig:
+                continue
+            if contains is not None and contains not in line:
                 continue
             yield row_cls, static, row_name, row_sig, dex
 
@@ -237,8 +251,8 @@ def main(argv):
 
     if cmd == "grep":
         if len(argv) < 3:
-            sys.exit("用法: grep <index.tsv> [--name N] [--sig S] [--class C]")
-        name = sig = cls = None
+            sys.exit("用法: grep <index.tsv> [--name N] [--sig S] [--class C[*]] [--contains T]")
+        name = sig = cls = cls_prefix = contains = None
         i = 3
         while i < len(argv):
             flag = argv[i]
@@ -247,11 +261,22 @@ def main(argv):
             elif flag == "--sig" and i + 1 < len(argv):
                 sig = argv[i + 1]
             elif flag == "--class" and i + 1 < len(argv):
-                cls = _normalize_class(argv[i + 1])
+                raw = argv[i + 1]
+                if raw.endswith("*"):
+                    # 前缀匹配，用来把内部类 $xxx$1 / $1 一起捞出来：
+                    # L.../OooOOOO$1; 是 startswith("L.../OooOOOO") 的，
+                    # 所以这里必须去掉规范化时补上的结尾分号。
+                    cls_prefix = _normalize_class(raw[:-1]).rstrip(";")
+                else:
+                    cls = _normalize_class(raw)
+            elif flag == "--contains" and i + 1 < len(argv):
+                # 整行子串：查「谁在签名里引用了这个类/方法名」，精确 --class 查不到。
+                contains = argv[i + 1]
             else:
                 sys.exit("未知参数: " + flag)
             i += 2
-        _print_rows(_load_rows(argv[2], cls=cls, name=name, sig=sig))
+        _print_rows(_load_rows(argv[2], cls=cls, cls_prefix=cls_prefix,
+                               name=name, sig=sig, contains=contains))
         return 0
 
     print(__doc__.strip())
@@ -259,4 +284,16 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    # 接了 `head` 的时候下游会提前关管道，print 抛 BrokenPipeError 并以非 0 退出；
+    # 以前每回都得手动拼 `| head -3 || true`。这里把 stdout 换成 /dev/null 再退 0。
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except Exception:
+            pass
+        os._exit(0)
+    except KeyboardInterrupt:
+        os._exit(130)
