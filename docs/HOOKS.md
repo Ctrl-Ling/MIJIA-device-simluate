@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 01:35:00 +08:00
+  Last Modified At: 2026-12-19 02:05:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -54,6 +54,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 结论 |
 |---|---|
+| 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
 | 附七 | `isPlainInstance` 反射挑方法时的两条静默坑 |
 | 附四 | `scene.bridge.OooO00o` 的三条出口 |
@@ -4421,3 +4422,80 @@ sendBroadcast(...)
 认出来也只能记一条「无需兜」，收益低于它带来的假缺口风险。**结论落在文档，不进脚本口径。**
 
 本轮同样没改 Java、没改脚本，三项自检数字与上一轮逐项一致。
+
+## 附五十一、首页环境测量设备列表：`online` 来自云端接口，只用来把文字调成 0.3 透明度
+
+601 的 CLOUD_ONLY 里最后一个「活跃但没看过」的点是
+`com.xiaomi.smarthome.mainpage.env.OooO00o`，它其实是 **`HomeEnvChartDataManager` 被 R8 改了名**
+（`HomeEnvChartDataManager$Companion$getCategoryInfo$1.<init>` 的第一个参数就是这个类型，
+Kotlin 内部类持有外部引用，类名被抹掉、内部类名保留，可自证）。
+
+### 唯一的 online 读取：`OooO(JSONObject) -> SelDevice`
+
+public static，`insns size 65`，就是「云端返回的一台环境测量设备 JSON → 展示模型」的纯转换：
+
+```
+new SelDevice
+  did         = json.optString("did")
+  device_name = vu3.OooOOOo(optString("device_name"), …, "device_name", …)   # 空则回落
+  room_id     = json.optLong("room_id")
+  room_name   = json.optString("room_name")
+  model       = vu3.OooOOOo(optString("model"), …, "model", …)
+  isSelected  = Boolean.valueOf(json.optBoolean("selected"))
+  value       = json.optString("value")
+  online      = Boolean.valueOf(json.optBoolean("online"))    # ← 0034，就这一处
+  <init>(did, device_name, room_id, room_name, model, isSelected, value, online)
+```
+
+`SelDevice` 是 `@Serializable` 数据类，字段名 `did` / `device_name` / `room_id` / `room_name` /
+`model` / `isSelected` / `value` / `online` **全部没混淆**（序列化字段名要保留），所以这套结构
+在 623 上同样认得出。
+
+### 数据从哪来：云端接口，不是本地设备表
+
+- `getEnvDeviceData`（`OooO0Oo`）= `new _m_j.sf5(home, type)` → `_m_j.j8a.OooO0OO(NetRequest)` →
+  `_m_j.ss3.OooO0O0(NetRequest, Crypto, jb8, cont)`，失败打 `"Failed to get environment device data: "`；
+- `setEnvDevice`（`OooO0oo`）= 把 `Map<String,String>` 逐条 `put` 进 JSONObject，再
+  `new _m_j.bc2(ownerUid, homeId, …, JSONObject, 1)` → 同一个 `ss3.OooO0O0(..., Crypto.RC4, ...)` 上传；
+- `setEnvCurveAlterRooms`（`OooO0oO`）同形。
+
+也就是说：环境测量设备**先是用户选、再传云端、云端存 did、之后 getEnvDeviceData 原样带回
+（`online` 由云端算）**。解析函数 `OooO0o(String, JSONObject)`（日志 tag `HomeEnvChartDataManager`，
+`"parseDeviceList failed for device at index "`）只是把这份云端 JSON 拆成 `List<SelDevice>`。
+
+### 全包唯一的 `getOnline()` 消费点：列表项置灰
+
+`calls.tsv` 里 `SelDevice.getOnline()` 全包只被调 **1 次**，在
+`_m_j/ljd.onBindViewHolder(ViewHolder, I)`（环境测量设备选择列表的 Adapter，ViewHolder 是 `_m_j/kjd`）：
+
+```
+dev = list.get(pos)                                    # SelDevice
+Device d = DeviceManager.getDeviceByDid(dev.getDid())  # ← 图标走本地 Device
+ni4.o0000Ooo(d, holder.OooOo)                          # 加载图标
+boolean online = Objects.equals(dev.getOnline(), TRUE) # ← 置灰走云端 online
+if (online) { nameTv.setAlpha(1f);   valTv.setAlpha(1f); }
+else        { nameTv.setAlpha(0.3f); valTv.setAlpha(0.3f); }   # 离线 = 0.3
+```
+
+同一行里**图标查本地 `Device`、灰度看云端 `online`**，两个数据源混用。
+
+### 判定：是数据问题，不是查询问题；模拟设备会「图标正常、文字发灰」
+
+- 模拟设备的 did 只要被用户选进「环境测量设备」并上传过，就会出现在
+  `getEnvDeviceData` 的返回里；
+- 云端不认识这台设备，`online` 只能是 `false` → 该行文字 alpha 0.3；
+- 它不经过 `Device.isOnline`、不经过 `prop.online`、也不经过融合卡片 JSON，我们现有的三条线
+  一个都不管它 —— 这是**第四条设备级来源：云端接口自己带的 online 字段**。
+
+因为是网络返回的 JSON，改数据要重造网络响应；性价比最高的是 hook 这一个纯函数
+`env/OooO00o.OooO(JSONObject) -> SelDevice`（public static、全包唯一调用点、返回数据类），
+入参 JSON 里有 `did`，可与模拟设备集合比对后把 `online` 置 true。623 侧对应
+`HomeEnvChartDataManager$Companion.OoooOoo`（1 处）。
+
+没动手的原因：① 用户报过的是融合卡片，首页环境卡这条没报过；② 这条一旦挂上就属于
+「改宿主展示数据」，需要真机验证才敢动（当前无真机）。**先记档，等真出现「环境卡里模拟设备发灰」
+再挂。**
+
+顺带记一条工具口径的观察：`SelDevice.getOnline()` 这种「数据类 getter 只有 1 个调用点」的形状，
+比按字段名猜可靠；以后遇到「云端 JSON → 数据类 → UI」的链，先数 getter 调用次数就能判断
+字段到底有没有被消费。
