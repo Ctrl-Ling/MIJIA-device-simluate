@@ -54,6 +54,74 @@ FUSION_HOST = "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"
 SHAPE_JSON_CARD_ROOT = "(%s%sIZZ)%s" % (DEVICE_INFO, "Lorg/json/JSONObject;", VIEW)
 SHAPE_JSON_SUBTITLE = "(%s%s)V" % (VIEW, "Lorg/json/JSONObject;")
 
+# ---- v628 的宽松规则（与 app 里 logic/ShapeLoose 对齐）----
+#   返回类型必须一致；期望参数按顺序在实参里都能找到；实参最多比期望多 2 个
+MAX_EXTRA_PARAMS = 2
+
+# 六处副标题挂点：体检页那六项一一对应
+#   label, 期望返回（None = 不看）, 期望参数, 预期的宿主类
+LOOSE_POINTS = [
+    ("融合面板副标题刷新", "V", [DEVICE_INFO, DEVICE, VIEW],
+     {"Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"}, False),
+    # 601 上本来就没有这个形状（它走建卡 + 纯函数兜底），缺失不算漂移；
+    # 只看卡片 host —— 融合 host 上那个 (DeviceInfo,Device,View) 是上面第 1 行，别算进来
+    ("卡片侧副标题刷新", "V", [DEVICE_INFO, VIEW],
+     {"Lcom/xiaomi/smarthome/control/card/ControlViewHostService;"}, True),
+    ("卡片建卡入口", VIEW, [DEVICE_INFO, "I", "Z", "Z"],
+     {"Lcom/xiaomi/smarthome/control/card/ControlViewHostService;"}, False),
+    ("卡片副标题纯函数", None, ["Z", "Z", STRING, STRING, OBJECT, STRING],
+     {"L_m_j/np3;",
+      "Lcom/xiaomi/smarthome/control/card/ControlViewHostService$OooO00o;",
+      "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService$OooO0O0;"}, False),
+    ("JSON 建卡入口", VIEW, [DEVICE_INFO, "Lorg/json/JSONObject;", "I", "Z", "Z"],
+     {"Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"}, False),
+    ("JSON 副标题刷新", "V", [VIEW, "Lorg/json/JSONObject;"],
+     {"Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"}, False),
+]
+
+
+def parse_sig(sig):
+    """'(Lcom/a;B)V' -> (['Lcom/a;', 'B'], 'V')"""
+    if not sig.startswith("(") or ")" not in sig:
+        return None, None
+    i = sig.index(")")
+    body, ret = sig[1:i], sig[i + 1:]
+    params, cur = [], ""
+    for ch in body:
+        cur += ch
+        if ch == ";" or (len(cur) == 1 and ch in "ZIJFDBCS"):
+            params.append(cur)
+            cur = ""
+    if cur:
+        params.append(cur)
+    return params, ret
+
+
+def loose_match(want_ret, want_params, sig):
+    """app 里 Shape.looseOf 的 Python 版：返回类型严格比，期望参数按顺序包含于实参。"""
+    actual, ret = parse_sig(sig)
+    if actual is None:
+        return False
+    if want_ret is not None and ret != want_ret:
+        return False
+    if len(actual) > len(want_params) + MAX_EXTRA_PARAMS:
+        return False
+    wi = 0
+    for a in actual:
+        if wi < len(want_params) and a == want_params[wi]:
+            wi += 1
+    return wi == len(want_params)
+
+
+def strict_match(want_ret, want_params, sig):
+    actual, ret = parse_sig(sig)
+    if actual is None:
+        return False
+    if want_ret is not None and ret != want_ret:
+        return False
+    return actual == list(want_params)
+
+
 # 已知的 host（只用来标注「命中在预期位置」，不作为判定条件）
 KNOWN_FUSION_HOSTS = {
     "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;",
@@ -250,6 +318,46 @@ def main(argv):
         extra += sum(1 for m, s in dev_by_cls[desc] if n_calls(calls, desc, m, s) > 0) > 0
     extra = min(extra, 2)
 
+    # ---------- v628 宽松规则：换版本后还认不认 ----------
+    section("六处挂点在 v628 宽松规则下还认不认（换到没核对过的版本时看这一段）")
+    print("  规则：返回类型必须一致；期望参数按顺序在实参里都能找到；实参最多多 2 个。")
+    print("  严格命中 = 与 601 完全一致；只有宽松命中 = 签名漂移了，靠 v628 的兜底才挂得上。")
+    print()
+    loose_only = 0
+    loose_missing = []
+    for point in LOOSE_POINTS:
+        label, want_ret, want_params, hosts, optional = point
+        strict_in, loose_in, strict_other = [], [], []
+        for desc, ms in index.items():
+            for method, sig, _acc in ms:
+                if strict_match(want_ret, want_params, sig):
+                    if desc in hosts:
+                        strict_in.append((desc, method, sig))
+                    else:
+                        strict_other.append((desc, method, sig))
+                elif desc in hosts and loose_match(want_ret, want_params, sig):
+                    loose_in.append((desc, method, sig))
+        if strict_in:
+            print("  ✓ %-16s 严格命中 %d 处" % (label, len(strict_in)))
+            for desc, method, sig in sorted(strict_in)[:3]:
+                print("      %s.%s%s" % (pretty(desc), method, sig))
+            if len(strict_in) > 1:
+                print("      ⚠ 同形状 %d 个 —— 按名挂只挂认知的那个，纯形状兜底会全挂（附三十五有记录）"
+                      % len(strict_in))
+        elif loose_in:
+            loose_only += 1
+            print("  ~ %-16s 只有宽松命中 %d 处（签名与 601 不一致，v628 起能挂上）" % (label, len(loose_in)))
+            for desc, method, sig in sorted(loose_in)[:3]:
+                print("      %s.%s%s" % (pretty(desc), method, sig))
+        elif optional:
+            print("  - %-16s 预期宿主里没有这个形状（601/类似版本靠另一条路覆盖，不算漂移）" % label)
+        else:
+            loose_missing.append(label)
+            print("  ✗ %-16s 严格、宽松都没有" % label)
+        if strict_other and not strict_in:
+            print("      （另有 %d 处同形状在别的类，运行时按名/按宿主扫不会误挂：%s）"
+                  % (len(strict_other), pretty(strict_other[0][0])))
+
     # ---------- 体检页预测 ----------
     section("对照：这一版装上去，体检页的「离线防线」大概会显示")
     core = (1 if core1 else 0) + (1 if core2 else 0) + (1 if core3 else 0)
@@ -266,6 +374,9 @@ def main(argv):
             miss.append("融合面板副标题刷新")
         if not core2:
             miss.append("卡片副标题")
+        if not core3:
+            miss.append("JSON 建卡路径副标题" + ("" if alive_e else "（建卡入口没认到）")
+                        + ("" if alive_f else "（副标题刷新没认到）"))
         print("  核心防线 %d/3（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
     print()
     print("  ⚠ 这是静态推断：形状在 ≠ 运行时一定挂得上（类加载时机、ClassLoader、")
