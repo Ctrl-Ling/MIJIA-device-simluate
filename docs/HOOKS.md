@@ -1325,3 +1325,54 @@ new ocf(pcf.OooO00o,   // did
 也就是说：**v603 补进房间分组的模拟设备，确实会被转成 `ocf` 送进「编辑延时」页**，
 然后在附十五那道 `OooOO0`（云端模板缓存）筛选里被丢掉。两节的结论互相印证：
 选设备页补写有效，延时页补写无效，且不是补写的姿势问题，是这一页的数据源只认云端模板。
+
+---
+
+## 附十九 · 501 的 ViewModel 把 did 当**入参**，不是字段
+
+501 的 `TcaDetailSelectViewModel` 无参方法只有这四个：
+
+```
+<clinit>()V
+OoooOOo()V
+Oooo0o0()Ljava/lang/String;      // getter
+Oooo0oO()Lkotlinx/coroutines/flow/StateFlow;   // getter
+OooooOo()V
+```
+
+**没有 `OoooOO0()`** —— 而模块给 623 写的 `M_VM_LOAD` 正是这个名字。
+首选名在 501 不存在，就落到「无参 + 不限返回类型」的形状兜底，于是挂到了那两个
+getter 上。它们的 did / 型号从来不存在于字段里：
+
+```
+<init>(String did, SpecSceneConfigRepository, OooO0OO)
+Oooo(String did, int, String model, Object)   // 两样都是入参
+```
+
+所以 501 上这个钩子每次触发都是「读 `o0OOo0OO` 字段 → null → return」，一次也没补过。
+功能上无害（501 的 `getDeviceByDid` 已放行，型号本来就不是空串），但体检页会报
+「ViewModel 补型号 3~4 个」，看着像生效了。
+
+改法：挂之前先 `XposedHelpers.findFieldIfExists(vm, F_VM_DID)`，没有这个字段就整条不挂，
+并在日志里写明是哪一版的哪种形态。兜底正则同时从 `null` 改成 `[Oo0]{6,9}`，
+`getViewModel` 这类正常名不再进候选。
+
+### 顺带确认的一件事：能力列表为空不是「必须现造数据」
+
+`OooOOOO#OooOO0(String, Cont)`（getActionListCacheBy）只收一个 String，但方法体内部是
+
+```
+ri7.getDeviceByDid(did) → iget Device.model → 按 model 查 device_config_v3_tca_simple
+```
+
+**入参是 did，查表用的是 model**。所以只要用户本地有同型号真机的 TCA 配置
+（在米家里打开过那台真机的自动化编辑页，云端配置就会落到这张表），
+模拟设备走同一条路就能拿到同样的动作 / 条件列表，不需要模块现造条目。
+
+能力页仍然为空的话，`本地配置=` 那条日志会直接给出归因：它是 `false`，
+就说明这张表里没有该型号的行，跟模块挂点无关。
+
+### 补型号那条分支现在也会报本地配置
+
+两处 `SEED_VM*` 里「型号为空 → 补成自身型号」的分支，补完立刻打一条
+`本地配置=true/false`。以前只打「补了」，用户看不到补完能不能用。

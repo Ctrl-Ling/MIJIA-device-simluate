@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
@@ -171,14 +172,47 @@ public final class SceneTcaSeedHook {
                 SHAPE_REMOTE, RE_OBFUSCATED, SEED);
         int nExp = HookSniper.hook(lpparam.classLoader, GROUP, CL_LDR,
                 new String[]{M_LDR_EXPIRE}, SHAPE_CACHE, null, EXPIRED);
-        int nVm = HookSniper.hook(lpparam.classLoader, GROUP, CL_VM,
-                new String[]{M_VM_LOAD}, SHAPE_NOARG, null, SEED_VM);
+        int nVm = hookVmIfFieldBacked(lpparam.classLoader);
         int n601 = install601(lpparam.classLoader);
         HookReport.ok(GROUP, "install", "TCA 三路缓存/远端共挂 " + n + " 个方法，过期判定 " + nExp
                 + "，ViewModel 补型号 " + nVm + "，601 补 " + n601 + " 个"
                 + "（侦察待挂 " + HookScout.pendingCount() + "）");
         Log.d("TCA 补数据安装: 进程=" + lpparam.processName + " 仓库挂点=" + n
                 + " 过期判定=" + nExp + " VM 挂点=" + nVm);
+    }
+
+    /**
+     * 只给「did / 型号是<b>字段</b>」的实现挂 ViewModel 补型号。
+     *
+     * <p>501 的 {@code TcaDetailSelectViewModel} 是把 did 和型号当<b>入参</b>传的
+     * （{@code <init>(String, SpecSceneConfigRepository, OooO0OO)}、
+     * {@code Oooo(String, int, String, Object)}），类上既没有 {@code OoooOO0()}
+     * 也没有这两个字段。早先按「无参 + 不限返回类型」去找 {@code M_VM_LOAD}，
+     * 首选名不存在就落到形状兜底，于是挂到了 {@code Oooo0o0()} / {@code Oooo0oO()}
+     * 这几个 getter（甚至 {@code getViewModel}）上 —— 每次调用都进 before、读不到
+     * 字段直接 return。功能上无害，但体检页会报「ViewModel 补型号 4 个」，
+     * 看着像生效了，其实这个版本上一次也没补过。
+     *
+     * <p>所以先看字段在不在：不在就不挂，报告里的数字才是真的。
+     * 501 本来也不需要这一步 —— 它的 {@code getDeviceByDid} 已放行，型号不会是空串。
+     *
+     * @return 实际挂上的个数（0 表示这个版本把 did 当入参、或者类还没加载）
+     */
+    private static int hookVmIfFieldBacked(ClassLoader cl) {
+        Class<?> vm = HookUtil.findClassQuiet(CL_VM, cl);
+        if (vm == null) return 0;
+        try {
+            if (XposedHelpers.findFieldIfExists(vm, F_VM_DID) == null) {
+                Log.d("TCA VM 补型号: " + CL_VM + " 上没有 " + F_VM_DID
+                        + " 字段（这类版本把 did / 型号当入参），不挂");
+                return 0;
+            }
+        } catch (Throwable t) {
+            Log.v("TCA VM 字段探测失败: " + HookUtil.shortMsg(t));
+            return 0;
+        }
+        return HookSniper.hook(cl, GROUP, CL_VM, new String[]{M_VM_LOAD},
+                SHAPE_NOARG, RE_OBFUSCATED, SEED_VM);
     }
 
     private static final XC_MethodHook SEED = new XC_MethodHook() {
@@ -337,7 +371,12 @@ public final class SceneTcaSeedHook {
                     // 601 的 OooOooo 初值是空串；空串会让 loadData 第一句直接发空状态，
                     // 三路查询一次都不会被调用。
                     if (HookUtil.setFieldQuiet(vm, F_VM_MODEL_601, dev.model)) {
-                        Log.d("TCA VM 型号为空，补成自身型号(601) did=" + did + " model=" + dev.model);
+                        // 补完立刻报一次「这个型号本地有没有能力配置」：缓存版内部是
+                        // getDeviceByDid(did) 取型号再按型号查 simple 表，所以本地没有
+                        // 这个型号的配置时，补型号这一步照做，能力页仍然是空的。
+                        // 这条日志就是让「空的」有个明确的归因。
+                        Log.d("TCA VM 型号为空，补成自身型号(601) did=" + did + " model=" + dev.model
+                                + " 本地配置=" + hasLocalConfig(dev.model));
                     }
                     return;
                 }
@@ -376,7 +415,8 @@ public final class SceneTcaSeedHook {
                     // loadData 第一句就发空状态 —— 后面三路查询一次都不会被调用。
                     // v154：先把它补成配置里这台设备自己的型号（就是用户添加时的那个型号）。
                     if (HookUtil.setFieldQuiet(vm, F_VM_MODEL, dev.model)) {
-                        Log.d("TCA VM 型号为空，补成自身型号 did=" + did + " model=" + dev.model);
+                        Log.d("TCA VM 型号为空，补成自身型号 did=" + did + " model=" + dev.model
+                                + " 本地配置=" + hasLocalConfig(dev.model));
                     }
                     return;
                 }
