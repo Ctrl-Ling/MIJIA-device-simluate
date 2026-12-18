@@ -314,3 +314,39 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **设备控制主路径（首页卡片 / 详情页 / 融合面板 / 房间视图）在 601 上是完整的**，上面「已适配」那六行覆盖了它。
 - 挂空的都是**场景 / 自动化编辑**相关：给模拟设备建自动化时，设备选择页可能选不到、场景卡片可能显示设备缺失。不影响已有设备的控制与状态回传。
 - 这类点位必须靠真机日志定位（哪个页面、点了什么、日志里 `HookReport` 报了什么），纯静态推断容易挂到同名无关方法上 —— v591 的 `OooO00o(o00Ooo)V` 就是这么踩到的。所以 `HookSniper` 在 v593 加了 `Shape.strictOf`：名字在但形状全变时宁可不挂，也不按名兜底。
+
+## 附三：`_m_j` 锚点与场景仓库的静态排查结论（v595）
+
+附二只覆盖了 `com.xiaomi.*` 稳定类的锚点。剩下 17 个挂在 `_m_j.*` 上的点位当时没查，这里补齐 —— 因为混淆名跨版本会被**复用到完全无关的类**上，一旦「类名命中 + 方法名也恰好命中」就会挂到别人身上。
+
+### `_m_j` 系锚点在 601 的实测状态
+
+17 个挂点里 13 个的类在 601 直接不存在（`findClassQuiet` 返回 null，走 skip/await，无风险）。剩下 4 个「类名还在」的全部是 R8 重名巧合，**没有一个能挂上**：
+
+| 锚点 | 501 语义 | 601 同名的实际是什么 | 是否误挂 |
+| --- | --- | --- | --- |
+| `_m_j.dxe` | 场景选设备解析 `OooOO0(String):Device` | 只剩 `<init>(View)V` | 否，无 `(String)` 方法 |
+| `_m_j.awe` | 保存结果 lambda（`invoke`） | Jackson 的 `BeanPropertyDefinition` 一族 | 否，无 `invoke`，`OooOOo(PropertyName)Z` 参数类型也对不上 |
+| `_m_j.aag` | 首页造卡 `OooO0o(Device,boolean,int,Object)` | 只剩 `invoke(Object)Object` + 一个 `<init>` | 否，参数个数与名字模式都不匹配 |
+| `_m_j.osf` | 详情构建 `Oooooo(String,String,JSONObject)` | 只剩 `<clinit>()V` | 否，无方法可挂 |
+
+结论：`_m_j` 系在 601 上**全部静默失效但不误挂**。这个「不误挂」是靠 601 恰好没长出同形状方法，不是设计保证 —— 所以这四个点位的 `hookOptional`/`hookDeferred` 语义要保留（挂不上只记 SKIP），不能改成 `hook`（会刷红体检）。
+
+### 场景仓库 `specscene.manager.OooOOOO`（原 `SpecSceneConfigRepository`）
+
+整身方法表扫完：**没有任何同步的「取配置列表」出口**，全是 `(…,ContinuationImpl)` 的 suspend 方法，返回 `Object`/`Serializable`。唯一的同步静态方法 `OooOo0o(Home, Set): ArrayList` 反编译后确认是**把 did 集合按类型分类计数**（`_m_j.v6.Oooo`/`o000oOoO`/`OoooOOO` 三个判定 + `split(".")` 取 `insight`），不是设备列表出口。
+
+同理 `specscene.manager.o00oO0o`（原 `TcaDetailSelectViewModel`）里那个同步的 `OooOO0o(List, je6): ArrayList` 是**把 `List<t14>` 按 `wzf.OooO0o` 分组、用 `je6.invoke(key, name, wrapper)` 转成选项**的纯映射函数：
+
+```text
+for (t14 item : list) {
+    wzf w = item.OooO0O0;
+    if (w.OooO0o <= 0) { out.add(item); continue; }   // 无分组 key 直接塞
+    group[w.OooO0o].add(item);                         // 按 key 归组
+    out.add(je6.invoke(w.OooO0o, w.OooO0oO, w));       // 转成选择项
+}
+```
+
+它只处理「已经在那份 List 里」的设备。上游拿不到模拟设备时，挂在这里也补不出条目 —— 要补就得自己造 `t14` 与 `wzf` 实例并写混淆字段，成本高且没有真机可验证。
+
+**所以 601 的场景/自动化编辑在静态层面确实没有可靠注入点**，不是没找到，而是这一版把入口全挪进了挂起函数链。这条结论写在这里，避免下次再重复挖一遍。

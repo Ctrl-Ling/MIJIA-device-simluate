@@ -1,5 +1,16 @@
 [
   {
+    "version": "v595",
+    "versionName": "1.26.12180953-v595-release",
+    "date": "2026-12-18",
+    "changes": [
+      "订阅登记入口改为「参数类型精确是 Map 优先」，多个候选时把数量与选中名记进日志，避免向无关容器写 did→props 登记表",
+      "静态排查补齐 17 个 _m_j.* 锚点：13 个类在 601 已不存在，4 个重名巧合全部形状不匹配，均静默失效但不误挂",
+      "确认 601 场景系无同步注入点（仓库与 VM 的取数出口全部改成 suspend），结论写进 docs/HOOKS.md 附三",
+      "修正一处文档遗漏：SceneTcaSeedHook 的 OooOoo0 在 601 的 scene.dao.OooO 上不存在"
+    ]
+  },
+  {
     "version": "v594",
     "versionName": "1.26.12180946-v594-release",
     "date": "2026-12-18",

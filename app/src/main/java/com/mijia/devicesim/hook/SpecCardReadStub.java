@@ -350,29 +350,42 @@ public final class SpecCardReadStub {
      * <p>字段名 {@code mPropSubscriber} 在 11.11.601 里仍是原文（类 {@code SpecStateUpdater} 未混淆），
      * 但它指向的 {@code _m_j.ir4} 是混淆类、方法名跨版本会变，所以按「一个 Map 参数」在运行时限定的
      * 目标对象上找，不做类名字面量依赖。失败只影响状态通知透传，不影响本次读值。
+     *
+     * <p>入口选择：可能同时存在不止一个「单 Map 参数、返回 void」的方法（父类里再声明一个、
+     * 或同一类里参数分别写成 {@code Map} 与 {@code HashMap}）。乱挑一个的后果是把 did→props
+     * 登记表写进无关的容器，状态彻底不透传且很难查。所以先按「参数类型精确是 {@code Map}」
+     * 收窄，收窄后仍不唯一就按声明顺序取第一个并把候选数量记进日志，方便对照真机日志改。
      */
     private static void restoreSubscribe(Object self, Map<String, Collection<String>> map) {
         if (self == null || map.isEmpty()) return;
         try {
             Object sub = XposedHelpers.getObjectField(self, "mPropSubscriber");
             if (sub == null) return;
-            Class<?> c = sub.getClass();
-            while (c != null && c != Object.class) {
+            java.lang.reflect.Method exact = null;
+            java.lang.reflect.Method loose = null;
+            int hits = 0;
+            for (Class<?> c = sub.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
                 for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
                     Class<?>[] ps = m.getParameterTypes();
                     if (ps.length != 1 || !Map.class.isAssignableFrom(ps[0])) continue;
                     if (m.getReturnType() != void.class) continue;
-                    try {
-                        m.setAccessible(true);
-                        m.invoke(sub, map);
-                        return;
-                    } catch (Throwable ignored) {
-                        // 继续找下一个同名形状的方法
-                    }
+                    hits++;
+                    if (loose == null) loose = m;
+                    if (exact == null && ps[0] == Map.class) exact = m;
                 }
-                c = c.getSuperclass();
             }
-            Log.v("spec 订阅登记没找到入口，状态通知可能不透传");
+            if (loose == null) {
+                Log.v("spec 订阅登记没找到入口，状态通知可能不透传");
+                return;
+            }
+            java.lang.reflect.Method pick = exact != null ? exact : loose;
+            if (hits > 1) {
+                Log.w("spec 订阅登记入口不唯一(" + hits + " 个)，取 "
+                        + pick.getName() + "（参数=" + pick.getParameterTypes()[0].getSimpleName()
+                        + (exact != null ? "，精确 Map" : "，无精确 Map 候选") + "）");
+            }
+            pick.setAccessible(true);
+            pick.invoke(sub, map);
         } catch (Throwable t) {
             Log.v("spec 订阅登记失败: " + HookUtil.shortMsg(t));
         }
