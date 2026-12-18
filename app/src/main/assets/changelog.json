@@ -1,5 +1,17 @@
 [
   {
+    "version": "v611",
+    "versionName": "1.26.12181715-v611-release",
+    "date": "2026-12-18",
+    "label": "补齐调用链证据：确认 hook 点真的会被跑到",
+    "items": [
+      "前几版一直在挂 OooOOo0，但从没验证过它自己有没有被调用。如果它也是死代码，v606 之后全是空转。这版把 601 的调用点查了出来：classes11 里共 4 处，其中两处在 createCardRoot(DeviceInfo, int, boolean, boolean)View —— 正是「点开卡片、把卡片视图建出来」那一步。",
+      "完整链条：点开卡片 → createCardRoot → OooOOo0 → _m_j.s1a.OooO00o 拼接 → 拼上 「| 设备离线」 → setText。这解释了为什么列表里的卡正常、点开才出离线：副标题只在这一步补。",
+      "对照 501：MiJiaControlViewHostService.o0000OOo 在 classes20 里零调用，说明 501 融合面板不走这条；501 上活着的是卡片 host 的 o00000oO(DeviceInfo, View)（classes14 有两个调用点）。两个形状都得挂，各自只在对应版本生效。",
+      "记一条教训：o0000OOo 这种 6 字符混淆名在 501 的 84 个 dex 里几乎每个都有同名方法，拿方法名字符串去搜二进制 dex 会得到 84 个假命中，只能按签名去 dexdump 里找调用点。"
+    ]
+  },
+  {
     "version": "v610",
     "versionName": "1.26.12181707-v610-release",
     "date": "2026-12-18",

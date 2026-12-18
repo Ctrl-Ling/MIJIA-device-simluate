@@ -1860,3 +1860,37 @@ $ grep -n "computeSubtitleOutcome\$control_cards_release" d10.txt
 
 缺一个属于版本差异，不是故障。v608 里前两条用的是 `hook`（找不到就 FAIL），
 会在体检页稳定刷出红条；v610 四条统一成 `hookOptional`，缺失只记 SKIP。
+
+### 601 的完整调用链（v611 补齐）
+
+前面几节一直在说「挂 `OooOOo0`」，但从没验证过它自己有没有被调用 —— 如果它也是死代码，
+v606 之后所有版本都是空转。查 classes11 的结果是 4 个真实调用点：
+
+| 行号 | 地址 | 所在方法 |
+|---|---|---|
+| 773520 | `2f1c4a` | `_m_j.m0a.run()V`（某个刷新 Runnable） |
+| 2574167 | `4b72b2` | `MiJiaControlViewHostService.access$refreshSubTitle(host)V` |
+| 2579639 | `4b604c` | `MiJiaControlViewHostService.createCardRoot(DeviceInfo, I, Z, Z)View` |
+| 2579724 | `4b61a4` | 同上 |
+
+**`createCardRoot` 就是「点开卡片、把卡片视图建出来」那一步。** 完整链条：
+
+```
+用户点开卡片
+  → MiJiaControlViewHostService.createCardRoot(DeviceInfo, ...)View
+  → OooOOo0(DeviceInfo, Device, View)            ← v606 起的 hook 点
+  → _m_j.s1a.OooO00o(ZZ String String Object String)   ← 拼接纯函数
+  → const-string "offlineSuffix" → 「xx | 设备离线」
+  → TextView.setText(...)
+```
+
+这就解释了用户的原话「原本没检测到离线，只要点击展开卡片后才提示」：列表里那张卡走的是另一条
+数据路径（不带这个副标题），只有 `createCardRoot` 建详情视图时才补副标题，而那一步必然写离线。
+
+**501 对照**：`MiJiaControlViewHostService.o0000OOo` 在 classes20 里**零调用**，
+说明 501 的融合面板不走这条；501 上真正活着的是卡片 host 的 `o00000oO(DeviceInfo, View)`
+（classes14，`d501_14.txt` 522599 / 528668 两个调用点）。所以两个形状都得挂，但各自只在
+对应版本活着 —— 这也是必须用 `hookOptional` 的另一个理由。
+
+**教训**：短混淆名（`o0000OOo` 这种 6 字符）在 84 个 dex 里几乎每个都有同名方法，
+拿方法名字符串去 grep 二进制 dex 会得到 84 个假命中，必须按签名去 dexdump 里找调用点。
