@@ -402,6 +402,32 @@ def main(argv):
         extra += sum(1 for m, s in dev_by_cls[desc] if n_calls(calls, desc, m, s) > 0) > 0
     extra = min(extra, 2)
 
+    # ---------- ⑤ toggleOnline 守卫点 ----------
+    section("⑤ toggleOnline 守卫点（「点开卡片就变离线」这条症状的直接修复点）")
+    print("  用户最初报的「原本没检测到离线，一点开卡片就提示离线」，直接修复点在这里：")
+    print("  云端在线结果回来后会对 Device 调 toggleOnline，展开卡片正是触发它的一次时机。")
+    print("  模块在 Device#toggleOnline(Z)V 上直接拦住（非 optional 挂点），所以换版本若要报错，")
+    print("  会在体检页的「钩子命中」里红着出现，不会静默。")
+    print()
+    toggle_alive = 0
+    dev_desc = "Lcom/xiaomi/smarthome/device/Device;"
+    toggles = [(m, sig) for (m, sig, _acc) in index.get(dev_desc, []) if m == "toggleOnline"]
+    if not toggles:
+        print("  ✗ %s 里没有 toggleOnline —— 名字被改或方法挪走了，这个守卫点会挂不上" % pretty(dev_desc))
+    else:
+        for m, sig in toggles:
+            n = n_calls(calls, dev_desc, m, sig)
+            if n > 0:
+                toggle_alive += 1
+            print("  %s %s%s  %s  ← (Z)V，名字未混淆、调用点在调用方"
+                  % ("✓" if n else "○", m, sig, ("%d 次调用" % n) if n else "0 次调用"))
+        print()
+        if toggle_alive:
+            print("  守卫点还在，体检页应显示「展开卡片不再把模拟设备改成离线（toggleOnline 已守住）」")
+        else:
+            print("  ⚠ 方法在、但一次调用都没数到 —— 调用方可能在别处或已内联，"
+                  "挂钩子本身仍然有效（挂的是方法定义），这条只影响「会不会被调用」的判断")
+
     # ---------- 先确认脚本自己没过期 ----------
     shape_sync_section()
 
@@ -465,6 +491,9 @@ def main(argv):
             miss.append("JSON 建卡路径副标题" + ("" if alive_e else "（建卡入口没认到）")
                         + ("" if alive_f else "（副标题刷新没认到）"))
         print("  核心防线 %d/3（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
+    print()
+    print("  在线态挂点：toggleOnline %s" % ("✓（应显示「toggleOnline 已守住」）" if toggle_alive
+                                              else "✗（这一版会显示「没找到在线态挂点」）"))
     print()
     print("  ⚠ 这是静态推断：形状在 ≠ 运行时一定挂得上（类加载时机、ClassLoader、")
     print("    strictOf 名字冲突都可能让 hookOptional 记 SKIP）。真机仍以体检页为准。")
