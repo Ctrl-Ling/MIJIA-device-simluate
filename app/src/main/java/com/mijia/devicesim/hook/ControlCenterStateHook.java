@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-18 18:01:00 +08:00
+ * Last Modified At: 2026-12-18 18:08:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -149,6 +149,8 @@ public final class ControlCenterStateHook {
     /** 设备属性仓库：{@code OooOO0(did, key)} 就是「读一条属性」。 */
     private static final String CL_PROP_STORE_601 = "_m_j.y4f";
     private static final String M_PROP_GET = "OooOO0";
+    /** 同上的「按 Device 读一条属性」重载：{@code OooO(Device, key)}，实现与 OooOO0 同构。 */
+    private static final String M_PROP_GET_DEVICE = "OooO";
     private static final String M_SUBTITLE_PURE = "OooO00o";
 
     private static final AtomicBoolean sLogged = new AtomicBoolean();
@@ -176,6 +178,9 @@ public final class ControlCenterStateHook {
     private static final ThreadLocal<BuildMarkStack> sCardBuildStack = new ThreadLocal<>();
     /** 「prop.online 已接管」只打一次，避免每台设备每次读属性都刷一行。 */
     private static final java.util.concurrent.atomic.AtomicBoolean sPropOnlineLogged =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** 同上，Device 重载那一侧单独记一次。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean sPropOnlineDevLogged =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private ControlCenterStateHook() {
@@ -264,8 +269,21 @@ public final class ControlCenterStateHook {
             propOnline = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, new String[0],
                     HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
         }
-        if (propOnline > 0) {
-            HookReport.ok(GROUP, "propOnline", "模拟设备的在线属性由模块直接回答（离线副标题的根上已断）");
+        // 同一个入口还有一个「按 Device 读」的重载 OooO(Device, key)，实现与 OooOO0 逐条同构
+        // （先 v6.Oooo0(device) 取 did，再查同一张表），卡片属性解析和 spec 属性读取都走它，
+        // 只补 OooOO0 会漏掉这一半。
+        int propOnlineDev = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601,
+                new String[]{M_PROP_GET_DEVICE},
+                HookSniper.Shape.strictOf("Object", "Device", "String"), FILL_PROP_ONLINE_DEVICE);
+        if (propOnlineDev == 0) {
+            propOnlineDev = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, new String[0],
+                    HookSniper.Shape.strictOf("Object", "Device", "String"), FILL_PROP_ONLINE_DEVICE);
+        }
+        if (propOnline > 0 && propOnlineDev > 0) {
+            HookReport.ok(GROUP, "propOnline", "模拟设备的在线属性由模块直接回答（两个读取入口都已接管）");
+        } else if (propOnline > 0 || propOnlineDev > 0) {
+            HookReport.ok(GROUP, "propOnline", "在线属性已接管 "
+                    + (propOnline + propOnlineDev) + " 个读取入口（另一个形状本版没找到）");
         }
 
         if (guard > 0) {
@@ -387,6 +405,39 @@ public final class ControlCenterStateHook {
                 }
             } catch (Throwable ignored) {
                 // 读不到 id 就放行，别影响真机
+            }
+        }
+    };
+
+    /**
+     * 同上的「按 Device 读一条属性」重载：{@code _m_j.y4f#OooO(Device, key)}。
+     *
+     * <p>方法体和 {@code OooOO0} 逐条同构，只是入参从 did 换成 {@code Device}：
+     * {@code did = v6.Oooo0(device)} → 查同一张表 → 查到返回条目的值 / 查不到返回 null。
+     * 601 上 4 处调用全是「按设备 + 属性键读当前值」的通用读取（卡片属性解析、
+     * spec 属性读取），key 由调用方决定，完全可能就是 {@code prop.online}。
+     *
+     * <p>did 从 {@link #readDid} 取（先读 {@code did} 字段，再退回 {@code getDid()}），
+     * 和这个重载里 {@code v6.Oooo0} 拿到的是同一个值。
+     */
+    private static final XC_MethodHook FILL_PROP_ONLINE_DEVICE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args.length < 2) return;
+                Object key = param.args[1];
+                if (!PropOnlineFill.KEY_ONLINE.equals(key)) return;
+                Object didObj = readDid(param.args[0]);
+                if (!(didObj instanceof String)) return;
+                String did = (String) didObj;
+                SimDevice d = findDevice(did);
+                if (!PropOnlineFill.shouldClaim(d != null && d.enabled && d.online, key)) return;
+                param.setResult(Boolean.TRUE);
+                if (sPropOnlineDevLogged.compareAndSet(false, true)) {
+                    Log.d(GROUP + " 属性 prop.online 已接管（Device 重载，模拟设备按在线回答）：" + did);
+                }
+            } catch (Throwable ignored) {
+                // 任何异常都放行
             }
         }
     };

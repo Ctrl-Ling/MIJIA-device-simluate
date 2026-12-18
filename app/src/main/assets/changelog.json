@@ -1,5 +1,17 @@
 [
   {
+    "version": "v620",
+    "versionName": "1.26.12181814-v620-release",
+    "date": "2026-12-18",
+    "label": "补上在线属性的另一个读取入口",
+    "items": [
+      "上一版只接了 _m_j.y4f.OooOO0(did, key)，同一个类里还有个 OooO(Device, key) —— 方法体逐条同构（先取 device 的 did，再查同一张表，查到返回条目的值、查不到返回 null），只是入参从 did 换成 Device。",
+      "601 上它有 4 处调用，全是「按设备 + 属性键读当前值」的通用读取：卡片属性解析（parsePropValue）、spec 属性读取等。key 由调用方决定，完全可能就是在线属性，所以只补一半会漏。",
+      "这一版把 OooO(Device, key) 也挂上：从 Device 取 did → 同样只对「启用且在线的模拟设备 + 严格等于在线键」回答 TRUE，其余原样放行。did 走既有的 readDid（先读 did 字段、再退回 getDid）。",
+      "两个入口都挂上才在体检页报「两个读取入口都已接管」，只挂到一个会如实写「已接管 1 个（另一个形状本版没找到）」。"
+    ]
+  },
+  {
     "version": "v619",
     "versionName": "1.26.12181801-v619-release",
     "date": "2026-12-18",

@@ -2329,3 +2329,70 @@ null 自然被当成「不是 FALSE」，于是照拼「设备离线」。**这�
 3. **继续往上追一格**：判定用的那个值是哪个方法返回的？那个方法是不是一个通用读取入口？
 4. 通用入口通常名字最稳定、调用点最多，也最适合下手。
 5. 在通用入口改的时候，**只补空值、不动已有值**，并且要求「填进去的值必须是该位置的真实合法值」。
+
+## 附三十一、在线属性有两个读取入口（v620）
+
+### 一、`OooOO0` 不是唯一的
+
+附三十说「`_m_j.y4f#OooOO0(did, key)` 是总闸」。这句话只对了一半 ——
+同一个类上还有一个重载，方法体**逐条同构**：
+
+```
+33498c: invoke-static {v1}, L_m_j/v6;.Oooo0:(Lcom/xiaomi/smarthome/device/Device;)Ljava/lang/String;
+3349a2: move-result-object v1              // did = v6.Oooo0(device)
+3349a4: invoke-virtual {v0, v1, v2}, L_m_j/y4f;.OooO0o:(String,String)Lcom/xiaomi/smarthome/state/ValueEntry;
+3349aa: move-result-object v1
+3349ac: if-eqz v1, 000d
+3349b0: iget-object v1, v1, Lcom/xiaomi/smarthome/state/ValueEntry;.OooOo:Object
+3349b4: goto 000e
+3349b6: (000d) const/4 v1, #int 0
+3349b8: (000e) return-object v1
+```
+
+差别只有一处：入参是 `Device` 而不是 did 字符串，方法自己先 `v6.Oooo0(device)` 取 did。
+**两条路查的是同一张表，所以模拟设备在两条路上都是 null。**
+
+### 二、4 个调用点全是通用读取
+
+| dex 位置 | 上下文 | key 来源 |
+|---|---|---|
+| classes11 `28cadc` | `PropertyDefinition.getIdKey()` 之后 | spec 属性 id |
+| classes11 `683846` | `CardItem.isPropNull(...)` 之前，`parsePropValue:` 日志 | 卡片参数 |
+| classes11 `683f74` | `ProfileCardType.sendRequest operation:` 日志附近 | 卡片参数 |
+
+key 都是**调用方传进来的属性键**，不是写死的常量 —— 也就是说完全可能等于 `prop.online`。
+只补 `OooOO0` 就等于只堵了「按 did 读」这一半。
+
+### 三、改法与判定复用
+
+`FILL_PROP_ONLINE_DEVICE` 和 `FILL_PROP_ONLINE` 共用同一个判定
+`PropOnlineFill.shouldClaim(...)`，区别只在取 did：
+
+```java
+// 一条路入参就是 did
+if (!(didArg instanceof String)) return;
+// 另一条路入参是 Device，走既有的 readDid（先读 did 字段、再退回 getDid()）
+Object didObj = readDid(param.args[0]);
+if (!(didObj instanceof String)) return;
+```
+
+注意 `readDid` 返回的是 `Object`（字段类型不保证是 String），必须先 `instanceof` 再强转 ——
+v620 第一次编译就是在这里报的 `Object cannot be converted to String`。
+
+### 四、体检页的口径
+
+```
+两个都挂上  → ok   「两个读取入口都已接管」
+只挂到一个  → ok   「已接管 N 个读取入口（另一个形状本版没找到）」
+一个都没中  → 不报 propOnline 这一项
+```
+
+中间那档故意写「已接管 N 个」而不是 SKIP：它确实生效了一部分，但不是一个干净的 OK。
+换成 623 之后如果只命中一个，这行字就是最早能看到的线索。
+
+### 五、还没接的那个
+
+`OooOO0o(String did)Map`（8 处调用）返回一台设备的**整张属性表**。
+如果某个消费方拿这张表判在线，模拟设备拿到空 Map 同样会判离线。
+但往里塞一条 `prop.online -> TRUE` 会污染所有遍历这张表的 UI（属性列表可能多出一行），
+收益与风险不成比例，**本版不动**，先记在这里。
