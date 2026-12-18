@@ -21,6 +21,7 @@ import com.mijia.devicesim.core.SimDevice;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -55,6 +56,7 @@ public final class SpecCardReadStub {
 
     private static final String GROUP = "specread";
     private static final String CL_CARD_API = "com.xiaomi.smarthome.newui.card.DeviceCardApi";
+    private static final String CL_UPDATER = "com.xiaomi.smarthome.device.SpecStateUpdater";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -66,13 +68,25 @@ public final class SpecCardReadStub {
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         if (sInstalled) return;
         sInstalled = true;
+        // 路线一（11.11.5xx 及更早）：spec 卡聚合器 DeviceCardApi.OooOO0o(Context, Collection, int, filter, cb)。
         // 方法名是混淆名（各版本可能不同），先按名字+形状；名字在但签名变了会自动退回按名全挂
         int n = HookSniper.hook(lpparam.classLoader, GROUP, CL_CARD_API,
                 new String[]{"OooOO0o"},
                 HookSniper.Shape.of(null, "Context", "Collection", "int", "SpecParamFilter", "c61"),
                 "OooOO0o", READ);
-        HookReport.ok(GROUP, CL_CARD_API, "属性读本地应答 " + n + " 个挂点");
-        Log.d("spec 卡片读闸口: " + n + " 个挂点");
+        // 路线二（11.11.6xx 起）：外层 DeviceCardApi 被 R8 合并掉了，读请求汇总到未混淆的
+        // SpecStateUpdater.updateState(Map<did, Collection<"prop.siid.piid">>, long, cb)，
+        // 由历史门面的静态工具类自己拼 /miotspec/prop/get。类名/方法名都未混淆，跨版本最稳。
+        int u = HookSniper.hook(lpparam.classLoader, GROUP, CL_UPDATER,
+                new String[]{"updateState"},
+                HookSniper.Shape.anyArgs(null),
+                "updateState", UPDATE);
+        if (n > 0 || u > 0) {
+            HookReport.ok(GROUP, "spec-read", "属性读本地应答：卡片聚合 " + n + " / 订阅汇总 " + u);
+        } else {
+            HookReport.skip(GROUP, "spec-read", "两个读入口都没找到，详情页数值仍走云端");
+        }
+        Log.d("spec 卡片读闸口: 聚合=" + n + " 汇总=" + u);
     }
 
     /* ---------- 读属性：本地状态机直接应答 ---------- */
@@ -190,6 +204,153 @@ public final class SpecCardReadStub {
             }
         }
     };
+
+    /* ---------- 路线二：订阅汇总入口 SpecStateUpdater#updateState ---------- */
+
+    /** 缓存 {@code SpecParam} 类，省掉每次反射查找。*/
+    private static volatile Class<?> sSpecParamClass;
+
+    private static final XC_MethodHook UPDATE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null) return;
+                Map<?, ?> map = null;
+                Object callback = null;
+                for (Object a : param.args) {
+                    if (a instanceof Map) {
+                        map = (Map<?, ?>) a;
+                    } else if (a != null && hasMethod(a.getClass(), "onSuccess", 1)) {
+                        callback = a;
+                    }
+                }
+                if (map == null || map.isEmpty() || callback == null) return;
+
+                Context ctx = DeviceListHook.context();
+                if (ctx == null) return;
+
+                // 整批校验：每个 did 都得是启用中的模拟设备、spec 拿得到；有一条不是就整批放行
+                for (Object k : map.keySet()) {
+                    String did = k == null ? null : String.valueOf(k);
+                    if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                    SimDevice dev;
+                    try {
+                        dev = ConfigRepository.current().findEnabledByDid(did);
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    if (dev == null || DeviceListHook.specOf(dev) == null) return;
+                }
+
+                Class<?> paramCls = specParamClass(param.method.getDeclaringClass().getClassLoader());
+                if (paramCls == null) return;
+
+                ArrayList<Object> payload = new ArrayList<>();
+                long now = System.currentTimeMillis();
+                int filled = 0;
+                int missing = 0;
+                String firstDid = null;
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    String did = String.valueOf(e.getKey());
+                    SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                    MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+                    if (dev == null || spec == null) return;
+                    Object boxed = e.getValue();
+                    if (!(boxed instanceof Collection)) return;
+                    if (firstDid == null) firstDid = did;
+                    for (Object ko : (Collection<?>) boxed) {
+                        if (ko == null) continue;
+                        String key = String.valueOf(ko);   // 形如 prop.3.1
+                        int siid = keyInt(key, 1);
+                        int piid = keyInt(key, 2);
+                        if (siid < 0 || piid < 0) return;
+                        Object p;
+                        try {
+                            p = XposedHelpers.callStaticMethod(paramCls, "createParam", did, key);
+                        } catch (Throwable t) {
+                            return;
+                        }
+                        if (p == null) return;
+                        Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
+                        if (value == null) {
+                            // 状态机里没这个属性：不给值，页面按未取到处理，绝不编造
+                            missing++;
+                            continue;
+                        }
+                        call(p, "setValue", value);
+                        call(p, "setResultCode", 0);
+                        try {
+                            call(p, "setTimestamp", now);
+                        } catch (Throwable ignored) {
+                            // 老版本没有这个 setter 也无所谓
+                        }
+                        payload.add(p);
+                        filled++;
+                    }
+                }
+
+                // 原方法不再发请求（假 did 打云端必然失败）；回调交回调用方
+                param.setResult(null);
+                final Object cb = callback;
+                final ArrayList<Object> out = payload;
+                MAIN.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            XposedHelpers.callMethod(cb, "onSuccess", out);
+                        } catch (Throwable t) {
+                            Log.w("spec 订阅读回调失败: " + HookUtil.shortMsg(t));
+                        }
+                    }
+                });
+                Log.d("详情页读属性(订阅汇总): did=" + firstDid + " 回填 " + filled
+                        + "/" + (filled + missing) + " 项");
+                if (filled > 0 && firstDid != null) {
+                    SimDevice d0 = ConfigRepository.current().findEnabledByDid(firstDid);
+                    com.mijia.devicesim.core.CallLog.record(ctx,
+                            com.mijia.devicesim.core.CallLog.OP_GET, firstDid,
+                            d0 == null ? null : d0.model,
+                            "spec-subscribe-get", filled, filled + missing, 0,
+                            "SpecStateUpdater#updateState");
+                }
+            } catch (Throwable t) {
+                Log.v("spec 订阅读放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /** 找 {@code com.xiaomi.smarthome.device.api.spec.operation.SpecParam}（可能被合并改名，找不到就返回 null）。*/
+    private static Class<?> specParamClass(ClassLoader loader) {
+        Class<?> c = sSpecParamClass;
+        if (c != null) return c;
+        String[] names = {
+                "com.xiaomi.smarthome.device.api.spec.operation.SpecParam",
+                "com.miot.spec.operation.SpecParam",
+        };
+        for (String n : names) {
+            try {
+                c = XposedHelpers.findClass(n, loader);
+                if (c != null) {
+                    sSpecParamClass = c;
+                    return c;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 从 {@code prop.3.1} 里取第 idx 段整数，取不到返回 -1。*/
+    private static int keyInt(String key, int idx) {
+        if (key == null) return -1;
+        String[] parts = key.split("\\.");
+        if (parts.length <= idx) return -1;
+        try {
+            return Integer.parseInt(parts[idx]);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
 
     /* ---------- 小工具 ---------- */
 

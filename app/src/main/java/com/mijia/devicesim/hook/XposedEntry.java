@@ -162,6 +162,11 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 在线与否只认云端那张 is_online 表。这里把假 did 补进去，虚拟设备才不显示离线
             // （见 ControlCenterStateHook 注释）
             ControlCenterStateHook.install(lpparam);
+            // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
+            // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
+            // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。
+            // 这里把「整批都是模拟设备」的下发接进本地状态机（见 SpecCardWriteStub 注释）
+            SpecCardWriteStub.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             if (ConfigRepository.current().probesEnabled) {
