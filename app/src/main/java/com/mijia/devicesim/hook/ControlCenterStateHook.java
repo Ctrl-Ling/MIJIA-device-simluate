@@ -310,37 +310,48 @@ public final class ControlCenterStateHook {
             HookReport.skip(GROUP, "propOnline", "属性仓库里没找到读一条属性的入口，这一层本版不生效");
         }
 
-        // 四道防线合成一条，方便换米家版本后一眼看出「这版到底闭环了没有」。
-        // 用户实际跑的是 623，而这些挂点全部是拿 501 / 601 的字节码定的，
-        // 分散在 subtitle / cardSubtitle / propOnline 三条各说各话的文案里不好判断。
-        StringBuilder missing = new StringBuilder();
-        if (subtitle <= 0) missing.append("副标题跳过");
-        if (!(cardMark > 0 && cardPure > 0)) {
-            if (missing.length() > 0) missing.append("、");
-            missing.append("卡片副标题改参");
-        }
-        if (propOnline <= 0) {
-            if (missing.length() > 0) missing.append("、");
-            missing.append("属性读取 (did,key)");
-        }
-        if (propOnlineDev <= 0) {
-            if (missing.length() > 0) missing.append("、");
-            missing.append("属性读取 (Device,key)");
-        }
-        int offlineGuard = (subtitle > 0 ? 1 : 0)
-                + (cardMark > 0 && cardPure > 0 ? 1 : 0)
-                + (propOnline > 0 ? 1 : 0)
-                + (propOnlineDev > 0 ? 1 : 0);
-        if (offlineGuard == 4) {
+        // 四道防线分两层看，别把「加强层没中」当成「没修好」：
+        //
+        //   核心层 —— 直接决定用户看到的「设备离线」会不会消失
+        //     ① 副标题刷新跳过（SKIP_SUBTITLE）：融合面板 / 卡片 host 的 updateSubTitle 整个不跑
+        //     ② 卡片纯函数改参（MARK_CARD_BUILDING + FORCE_CARD_ONLINE）：601 卡片的第二条路径，
+        //        在 _m_j.np3.OooO00o 里把离线参数按成 Boolean.FALSE
+        //   这两条都在 UI 入口处，**不经过属性仓库**，所以就算 v619–v621 那层完全没挂上，
+        //   只要 ①② 在，卡片也不会写「设备离线」。
+        //
+        //   加强层 —— 覆盖其它读 prop.online 的地方（详情页状态、首页卡片在线点等）
+        //     ③ 属性读取 (did, key)
+        //     ④ 属性读取 (Device, key)
+        //   这层依赖属性仓库的类名，换版本最容易失效；失效的后果是「别处不同步」，
+        //   不是「卡片显示离线」。
+        boolean coreSubtitle = subtitle > 0;
+        boolean coreCard = cardMark > 0 && cardPure > 0;
+        int core = (coreSubtitle ? 1 : 0) + (coreCard ? 1 : 0);
+        int extra = (propOnline > 0 ? 1 : 0) + (propOnlineDev > 0 ? 1 : 0);
+        if (core == 2 && extra == 2) {
             HookReport.ok(GROUP, "offlineGuard",
-                    "离线防线 4/4 已就位（副标题跳过 · 卡片改参 · 属性读取两个入口）");
-        } else if (offlineGuard > 0) {
-            HookReport.skip(GROUP, "offlineGuard",
-                    "离线防线 " + offlineGuard + "/4，缺：" + missing + "（这几处本版没命中，"
-                            + "对应 UI 可能仍显示「设备离线」）");
+                    "离线防线已完整就位（核心 2/2 · 加强 2/2）");
+        } else if (core == 2) {
+            StringBuilder miss = new StringBuilder();
+            if (propOnline <= 0) miss.append("属性读取 (did,key)");
+            if (propOnlineDev <= 0) {
+                if (miss.length() > 0) miss.append("、");
+                miss.append("属性读取 (Device,key)");
+            }
+            // 核心两条都在 —— 用户报的「点开卡片写设备离线」已经修好，加强层缺了只影响别处
+            HookReport.ok(GROUP, "offlineGuard",
+                    "卡片副标题防线已就位（核心 2/2）；加强层 " + extra + "/2 未命中（缺 " + miss
+                            + "），详情页等处的在线状态可能不同步");
         } else {
+            StringBuilder miss = new StringBuilder();
+            if (!coreSubtitle) miss.append("副标题刷新跳过");
+            if (!coreCard) {
+                if (miss.length() > 0) miss.append("、");
+                miss.append("卡片副标题改参");
+            }
             HookReport.skip(GROUP, "offlineGuard",
-                    "离线防线 0/4，四个挂点一个都没命中 —— 大概率这一版改动了这些方法的形状");
+                    "核心防线 " + core + "/2（缺 " + miss + "）—— 卡片仍可能写「设备离线」，"
+                            + "说明这一版把这几处方法的形状改了");
         }
 
         if (guard > 0) {
