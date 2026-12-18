@@ -17,10 +17,14 @@ import org.junit.Test;
 public class DeviceLookupNamesTest {
 
     @Test
-    public void 主查询两个入口都放行() {
+    public void 主查询四个入口都放行() {
         assertTrue(DeviceLookupNames.isMainLookup("getDeviceByDid"));
         // 601 的选设备页走 ri7.o00Oo0(did)，与 getDeviceByDid 同签名
         assertTrue(DeviceLookupNames.isMainLookup("o00Oo0"));
+        // v605：三段落回的那个 —— 先查 device.module 的内存索引，再查 BleManager
+        assertTrue(DeviceLookupNames.isMainLookup("OooOoo"));
+        // 同一套内存查询的别名（定时器页、编辑延时页在用）
+        assertTrue(DeviceLookupNames.isMainLookup("Ooooo00"));
     }
 
     @Test
@@ -31,6 +35,7 @@ public class DeviceLookupNamesTest {
         assertFalse(DeviceLookupNames.isMainLookup("OoooOoO"));
         // 同签名但没证据的其它别名：宁可不动
         assertFalse(DeviceLookupNames.isMainLookup("o0ooOoO"));
+        // OooO0o0 的参数是 mac（遍历 values 比对 Device.mac），不是 did
         assertFalse(DeviceLookupNames.isMainLookup("OooO0o0"));
         assertFalse(DeviceLookupNames.isMainLookup("OoooOo0"));
         // 集合/其它查询
@@ -47,7 +52,7 @@ public class DeviceLookupNamesTest {
 
     @Test
     public void 放行表就是两个且不可被外部改() {
-        assertEquals(2, DeviceLookupNames.mainLookups().size());
+        assertEquals(4, DeviceLookupNames.mainLookups().size());
         try {
             DeviceLookupNames.mainLookups().add("o00Ooo");
             fail("放行表不该被外部改");

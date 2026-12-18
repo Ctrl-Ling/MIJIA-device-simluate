@@ -31,8 +31,31 @@ import java.util.Set;
  * {@code InitDeviceMoreSettingActivity} / {@code InitLightGroupControlActivity} ——
  * 全部是普通「按 did 取一台设备」，没有一处是隐藏成员语义。
  *
+ * <p>v605 又补两个，依据是「场景卡片 / 定时器页显示设备缺失」这条路：
+ *
+ * <ul>
+ *   <li>{@code OooOoo(String) -> Device}：三段回落 —— 先查
+ *       {@code com.xiaomi.smarthome.device.module.OooO.OooO0o0(did)}（一个内存索引
+ *       {@code Map.get(did)}），再查 {@code OooO.OooO(did)}（另两个 ConcurrentHashMap 兜底），
+ *       最后才 {@code DeviceRouterFactory.getBleManager().getDeviceByDid(did)}。假设备不在这些
+ *       内存索引里，BleManager 也没有，于是整条返回 null。601 上有 45 处调用它，包含
+ *       {@code scene.ui.list.OooO0OO}（场景卡片列表）、{@code scene.activity.SmarthomeCreateAutoSceneActivity}
+ *       （创建自动化）、{@code specscene.OooOO0O} —— 这正是「场景卡片显示设备缺失」的来源。</li>
+ *   <li>{@code Ooooo00(String) -> Device}：字节码里只有一句
+ *       {@code OooO.OooO(did)} 然后 return，是同一套内存查询的别名；25 处调用里有
+ *       {@code scene.timer.*}（定时器列表/编辑）、{@code scene.activity.*}、
+ *       {@code EditDurationDeviceList}。</li>
+ * </ul>
+ *
+ * <p>没放行的两个同签名方法，理由记在这里免得以后重复挖：
+ * {@code OooO0o0(String)} 遍历 {@code OooO.OooO0oO()} 的 values 比对 {@code Device.mac}，
+ * **参数是 mac 不是 did**，放行也不会命中保留段（{@code isSimulatedDid} 为 false），属于
+ * 无意义；{@code o0ooOoO(String)} 从 {@code OooO.OooO0O0[...]} 与 {@code sd3.OooO00o}
+ * 拿到的 map 里 {@code get(key)}，key 的语义没确认，调用点只有 5 个，暂不动。
+ *
  * <p>注入本身也是窄口的：{@code BY_DID} 只在 did 落在模块保留段（{@link Consts#isSimulatedDid}）
- * 时才 {@code setResult}，真实 did 一律走原逻辑。
+ * 时才 {@code setResult}，真实 did 一律走原逻辑。所以放行一个「参数其实是 mac」的方法也只是
+ * 白挂一次 hook，不会改变任何真实行为。
  */
 public final class DeviceLookupNames {
 
@@ -42,7 +65,9 @@ public final class DeviceLookupNames {
      */
     private static final Set<String> MAIN = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "getDeviceByDid",
-            "o00Oo0"
+            "o00Oo0",
+            "OooOoo",
+            "Ooooo00"
     )));
 
     private DeviceLookupNames() {

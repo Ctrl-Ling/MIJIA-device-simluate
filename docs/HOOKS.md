@@ -799,3 +799,56 @@ Lcom/xiaomi/smarthome/specscene/manager/SpecSceneConfigRepository$batchCheckTCA$
 再看有没有 `findDeviceById null: did=<模拟did>`（②没兜住），最后看有没有
 `选设备名单补 N 台模拟设备（601 房间分组）`（走到③了）。三条都没有 → 说明宿主换了取数形状，
 回到附八那条方法论重新反推类名。
+
+## 附十一：场景卡片 / 定时器页的第三处漏挂（v605）
+
+附九、附十解决的是「选设备页能不能看到」。还有一个独立的问题：**设备选进场景、保存、再回看时
+场景卡片显示「设备缺失」**，以及定时器页列不出模拟设备。这两处踩的是同签名方法里的另外两个，
+v605 补进放行表。
+
+### `DeviceManagerImpl` 上 7 个 `(String) -> Device` 的真实语义
+
+放行表的依据从「名字像」升级成「字节码里参数到底是不是 did」。逐个看下来是这样：
+
+| 方法 | 参数语义 | 实现 | 是否放行 |
+|---|---|---|---|
+| `getDeviceByDid` | did | 主索引 | ✓ 一直放行 |
+| `o00Oo0` | did | 按房间组的索引 | ✓ v604 |
+| `OooOoo` | **did** | 三段回落，见下 | ✓ v605 |
+| `Ooooo00` | **did** | 只有一句 `OooO.OooO(did)` 然后 return，是同一套内存查询的别名 | ✓ v605 |
+| `OooO0o0` | **mac**（遍历 `OooO.OooO0oO()` 的 values 比对 `Device.mac`） | —— | ✗ 放行也无意义 |
+| `o0ooOoO` | 未确认（`OooO.OooO0O0[...]` 与 `sd3.OooO00o` 拿到 map 后 `get(key)`） | 调用点仅 5 个 | ✗ 暂不动 |
+| `OoooOo0` | 未确认 | —— | ✗ 暂不动 |
+
+`OooO0o0` 那一行是个陷阱：`device.module.OooO.OooO0o0(String)` 是**按 did** 的 `Map.get`，
+而 `DeviceManagerImpl.OooO0o0(String)` 是**按 mac** 的遍历。同名不同义，别混。正因为参数是 mac，
+`Consts.isSimulatedDid(mac)` 恒为 false，所以放行它只是白挂一次 hook —— 无害但也无用。
+
+### `OooOoo` 的三段回落
+
+```
+v0 = com.xiaomi.smarthome.device.module.OooO.OooO0o0(did)   // 内存索引 Map.get(did)
+if (v0 == null) v0 = OooO.OooO(did)                        // 另两个 ConcurrentHashMap 兜底
+if (v0 == null) v0 = DeviceRouterFactory.getBleManager().getDeviceByDid(did)  // BLE
+return v0
+```
+
+`device.module.OooO` 是 601 新加的一层**设备内存索引**（静态 `Map<String, Device>`，外加两个
+`ConcurrentHashMap` provider）。模块注入的假设备从来不在这个索引里，`BleManager`（`_m_j/ng7`，
+模块没挂）也没有，于是三段全空 → 返回 null。**绕开它的唯一办法就是在 `DeviceManagerImpl#OooOoo`
+入口直接把假设备交回去**（`BY_DID` 的 before `setResult`），不再进这三段。
+
+### 调用点证据
+
+601 dex 全量统计（`_m_j/ri7;.<method>:` 的 invoke 配对到宿主类）：
+
+| 方法 | 次数 | 其中场景/自动化相关 |
+|---|---|---|
+| `getDeviceByDid` | 810 | 主力，已放行 |
+| `OooOoo` | 45 | `scene.ui.list.OooO0OO`（场景卡片列表，5）、`scene.activity.SmarthomeCreateAutoSceneActivity`（6）、`specscene.OooOO0O`（6）、`scene.activity.DeviceSceneActivityNew` 等 |
+| `Ooooo00` | 25 | `scene.timer.CommonTimerListActivity` / `CommonTimerListActivityV2` / `SetTimerCommonActivity` / `BaseSetTimerActivity`、`specscene.device.EditDurationDeviceList`、`scene.activity.o000OO00` 等 |
+| `OooO0o0` | 17 | `scene.ui.rec.initdevice.InitDeviceRecSpecSceneActivity`（参数是 mac） |
+| `o00Oo0` | 29 | 选设备页，v604 已放行 |
+
+`OooOoo` 里没有一个调用点是「隐藏成员表」语义，全是从 did 拿设备对象做展示或后续动作，
+所以放行不会引入附九里担心的那个副作用。
