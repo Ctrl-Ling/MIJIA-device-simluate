@@ -104,6 +104,8 @@ public final class ScenePickerListHook {
 
     private static final AtomicInteger sCollectHits = new AtomicInteger();
     private static final AtomicInteger sTcaHits = new AtomicInteger();
+    /** 601：房间分组元素不是选设备页的 DeviceInfo 时跳过的次数（v605，排查用）。*/
+    private static final AtomicInteger sSkip601 = new AtomicInteger();
 
     private static ClassLoader sLoader;
 
@@ -149,7 +151,20 @@ public final class ScenePickerListHook {
                 if (args == null || args.length < 4 || !(args[2] instanceof List)) return;
                 List src = (List) args[2];
                 Class<?> itemClass = itemClassOf(src, CL_ITEM_601);
-                if (itemClass == null || !CL_ITEM_601.equals(itemClass.getName())) return;
+                if (itemClass == null) return;
+                if (!CL_ITEM_601.equals(itemClass.getName())) {
+                    // v605：同一个房间分组类被两个页面共用 —— 新建自动化选设备页装的是
+                    // DeviceInfo（_m_j.pcf），「编辑延时」页装的是 7 参的 _m_j.ocf。
+                    // 后者语义没扒清，不能硬塞，所以只跳过；它靠 v604 放行的 o00Oo0
+                    // 就能看到模拟设备（宿主会按 did 反查一次，返回非 null 就保留）。
+                    // 这里留一条日志，真机上「有分组但没补写」时能立刻分清是哪一种。
+                    int s = sSkip601.incrementAndGet();
+                    if (s <= 3) {
+                        Log.d("601 房间分组元素是 " + itemClass.getSimpleName()
+                                + "（不是选设备页的 DeviceInfo），跳过补写");
+                    }
+                    return;
+                }
 
                 ArrayList<Object> out = new ArrayList<>(src);
                 int added = injectSimItems(out, itemClass);
@@ -184,7 +199,7 @@ public final class ScenePickerListHook {
                 param.setResult(out);
                 int n = sCollectHits.incrementAndGet();
                 if (n <= 5) {
-                    Log.d("选设备名单补 " + added + " 台模拟设备");
+                    Log.d("选设备名单补 " + added + " 台模拟设备（623 返回值）");
                 }
             } catch (Throwable t) {
                 Log.v("选设备名单补写异常: " + HookUtil.shortMsg(t));
