@@ -2150,3 +2150,14 @@ v610 / v610 的表写着「601 卡片：无 / 无（死代码）」。现在应�
 
 「有名字没入口」的判断从此要加一步：**查完一个名字是死的，还要确认逻辑有没有被内联到别处**。
 办法就是数 `const-string "offlineSuffix"` 这类「只有一个」的常量引用，比按方法名猜靠谱。
+
+### 六、v616 收口
+
+- 前缀还原抽成 `logic/DeviceIds.stripDidPrefix`（纯 Java，无 Android 依赖），
+  配 7 条用例：`d:123`→`123`、无前缀原样、`d:`→null、空串→null、null→null、
+  `c:env` 不动、`d:d:9`→`d:9`。`verifyLogic` 因此从 24 条变 31 条。
+- `OooO0o0` 再补一次「空名字 + 纯形状」兜底：601 的 card host 上
+  `(DeviceInfo, int, boolean, boolean)View` 只此一个，方法名换了也还能命中。
+- `_m_j.np3.OooO00o` **不**做形状兜底 —— `(ZZ String String Object String)` 这个形状
+  在别处太常见，扫全库会误挂；换版本失效就让它记 SKIP，体检页能看见。
+

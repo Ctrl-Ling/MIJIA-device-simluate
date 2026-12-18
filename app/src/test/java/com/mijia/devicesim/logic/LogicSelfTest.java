@@ -100,6 +100,17 @@ public final class LogicSelfTest {
         check("11e hash 极小值不越界",
                 TcaSeq.of(TcaSeq.CONDITION_BASE, "polygenelubricants") >= TcaSeq.CONDITION_BASE);
 
+        // 12. DeviceInfo.getId() 的前缀还原（v616）
+        //     601 建卡字节码里 id 先 removePrefix("d:") 才交给 getDeviceByDid，
+        //     v609 漏了这一步，所有无 Device 入参的入口都查不到设备、静默放行。
+        eq("12a 去掉 d: 前缀", DeviceIds.stripDidPrefix("d:123456"), "123456");
+        eq("12b 没前缀原样返回", DeviceIds.stripDidPrefix("123456"), "123456");
+        eq("12c 只有前缀算无效", DeviceIds.stripDidPrefix("d:"), null);
+        eq("12d 空串算无效", DeviceIds.stripDidPrefix(""), null);
+        eq("12e null 算无效", DeviceIds.stripDidPrefix(null), null);
+        eq("12f 非 did 前缀不动", DeviceIds.stripDidPrefix("c:env"), "c:env");
+        eq("12g 只剥开头一处", DeviceIds.stripDidPrefix("d:d:9"), "d:9");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

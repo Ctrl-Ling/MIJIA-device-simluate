@@ -1,5 +1,16 @@
 [
   {
+    "version": "v616",
+    "versionName": "1.26.12181746-v616-release",
+    "date": "2026-12-18",
+    "label": "前缀还原抽成纯函数，卡片入口补形状兜底",
+    "items": [
+      "把 DeviceInfo.getId() 的 d: 前缀还原抽成 logic/DeviceIds.stripDidPrefix，配 7 条用例（去前缀、无前缀、只有前缀、空串、null、c:env 这类非 did 前缀、只剥开头一处），verifyLogic 从 24 条涨到 31 条。",
+      "601 卡片的建卡入口 OooO0o0 再补一次「空名字 + 纯形状」兜底：方法名换了也还能按 (DeviceInfo, int, boolean, boolean)View 命中，和 v608 给副标题两个形状加兜底是一个思路。",
+      "拼接纯函数 _m_j.np3 仍然只按名字挂 —— 这个形状 (ZZ String String Object String) 在别的类上太常见，扫全库会误挂，换版本失效就让它记 SKIP。"
+    ]
+  },
+  {
     "version": "v615",
     "versionName": "1.26.12181743-v615-release",
     "date": "2026-12-18",

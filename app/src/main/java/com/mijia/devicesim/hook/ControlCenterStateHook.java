@@ -12,6 +12,7 @@ import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.logic.DeviceIds;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -204,6 +205,11 @@ public final class ControlCenterStateHook {
         // 只挂到一个就是半套，宁可记 SKIP 也不要在体检页报 OK 骗人。
         int cardMark = HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601,
                 new String[]{M_CARD_ROOT_601},
+                HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
+                MARK_CARD_BUILDING);
+        // 名字换了也还能命中：601 的 card host 上 (DeviceInfo, int, boolean, boolean)View 只此一个，
+        // 空名字 = 纯形状扫描（resolve() 在名字一个都不中时才会走这条路）
+        cardMark += HookSniper.hookOptional(cl, GROUP, CL_CARD_HOST_601, new String[0],
                 HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
                 MARK_CARD_BUILDING);
         int cardPure = HookSniper.hookOptional(cl, GROUP, CL_SUBTITLE_PURE_601,
@@ -422,9 +428,7 @@ public final class ControlCenterStateHook {
         try {
             Object id = XposedHelpers.callMethod(info, "getId");
             if (!(id instanceof String)) return null;
-            String s = (String) id;
-            if (s.isEmpty()) return null;
-            return s.startsWith("d:") ? s.substring(2) : s;
+            return DeviceIds.stripDidPrefix((String) id);
         } catch (Throwable ignored) {
             return null;
         }
