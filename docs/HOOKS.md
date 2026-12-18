@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 23:05:00 +08:00
+  Last Modified At: 2026-12-18 23:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -32,6 +32,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附十一 | 选进去了、回看提示设备缺失 | `OooOoo(did)` 三段回落 + 别名 `Ooooo00(did)` 两处漏挂；顺带查明 `OooO0o0` 参数是 **mac** 不是 did |
 | 附十二 | 选完设备进能力列表是空的 | 三个类名在 601 全被改名 → 整条链挂空；补过期判定与 VM 补型号两处 |
 | 附十三 | 点「执行」为什么没反应 | `executeScene` 交给 `scene.api` 云端接口，动作由云端拆解 —— 这是模块改不了的一条边界 |
+| 附四十五 | `OooOOOO.OooO0oo` / `OooOoo0` 是什么 | 场景 TCA 配置的读与同步（DAO + JSON），需要设备时走 `getDeviceByDid`（已挂钩）；卡的是配置数据不是查询 |
 | 附四十四 | `_m_j.ocf` 到底是什么 | 编辑延时页的行视图模型（did/model/name/图标/时长/选中），由页面已有 Device 拼出来，「显示」不是「查询」，挂钩无意义 |
 | 附十五 | 编辑延时页为什么补不进设备 | 这页按 did 查 `Tplv2Provider.OooOO0`，唯一写入点是云端 JSON 解析；补写必然被筛掉 |
 | 附十六 | 为什么不干脆自己造能力条目 | 601 的条目是 `t14` + 14 参 `wzf`，623 那串名字全被重分配；造错会崩，风险不对等 |
@@ -3903,3 +3904,53 @@ invoke-static ni4.o00Oo0(Device, true) → 图片 URL
 没有进模板的模拟设备，永远不会走到 `new-instance ocf` 这一步。
 
 这条与附四十三的结论是同一类：先把「这一层是查询还是显示」分清，再决定要不要动它。
+
+---
+
+## 附四十五、`OooOOOO.OooO0oo` / `OooOoo0`：场景 TCA 配置的读与同步，不是设备查询
+
+场景线最后两个没认领的方法。它们都在 `com.xiaomi.smarthome.specscene.manager.OooOOOO` 上，
+签名一模一样：`(String did, ContinuationImpl) Object`（suspend）。方向一度猜成「两条查设备的旁路」，
+读完字节码是否定的 —— **设备那一半它们查的是 `ri7.getDeviceByDid`，也就是我们已经挂钩的那个入口**。
+
+### 一、`OooO0oo(did)` —— 读这台设备的场景 TCA 配置
+
+```
+OooOo0()                      → com.xiaomi.smarthome.scene.dao.OooO（DB 访问器）
+  .OooO0Oo()                  → scene.dao.OooO0O0
+  .OooO0OO(did, …)            → 取该 did 的 TCA 配置字符串
+new JSONObject(str)
+c9a.Oooo0oO(did, json)        → _m_j.oOO000（配置模型）
+```
+
+一句话：**按 did 去本地「场景 TCA 配置」表读一行，解析成模型**。
+
+### 二、`OooOoo0(did)` —— 同一条配置的同步 / 落库
+
+```
+OooOo0().OooO(did, cont)      → Boolean（这条配置在不在）
+uxh.OooO(…) / i2a.OooOO0(…)   → 埋点与日志
+ri7.getDeviceByDid(did)       → ★ 设备仓库（我们已挂钩）
+OooOOo0()                     → DeviceTcaConfigDatabase
+  .OooOo00() → scene.dao.OooOO0.OooO00o(ArrayList, …)   → DAO 查
+new JSONArray(…).opt(i) → ArrayList
+OooOOOO.OooOOoo(ArrayList, cont)   → 交给自己另一条批量处理
+```
+
+一句话：**判断有没有配置，然后走 DAO 查明细 + 批量处理**；顺带查一次设备对象，但那一步我们能兜住。
+
+### 三、结论
+
+- 这两个方法**不是丢设备的环节**：需要 Device 的地方走 `getDeviceByDid`，
+  而它在 `core/DeviceLookupNames` 的放行表里（v4xx 起就是靠这个名字注入模拟设备的）。
+- 真正缺的是数据：模拟设备在**场景 TCA 配置表**里没有行，云端模板也不会有它。
+  表现就是「设备能查到、配置是空的、页面据此不显示或显示为不可用」。
+- 所以这条线跟附十五、附四十四是同一个结论的三次复现：**卡在数据，不在查询**。
+  往宿主 DB 里插伪造行属于另一类改动（要跟着它的表结构、字段语义、版本迁移走），
+  风险与收益不对等，按现有决定不做。
+
+### 四、顺带记一笔类结构
+
+`OooOOOO` 是场景侧的静态门面（一堆 `OooOOOo()` 之类的 getter + 十几个 suspend 方法），
+`OooO0oo` / `OooOoo0` 之外还有 `OooOO0` / `OooOOO` 等同形状方法，分别对应配置、模板、设备集合
+这些不同数据源。以后要再看这页，先按「读哪个 DAO / 哪个数据库」分类，比按方法名猜快得多。
