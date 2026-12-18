@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 01:12:00 +08:00
+  Last Modified At: 2026-12-19 01:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -87,6 +87,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
 | 附四十九 | `BaseControlCardItem.OooOO0O()Z` 读 `controlCardData.commonInfo.isOnline`，fallback 到 `commonInfoData.isOnline`；13 条入边全在 `fusion/carditem/widget/*CardItem.OooOOoo()` 的离线置灰/隐藏逻辑里 —— 与副标题是同一个键，v631 已覆盖；唯一没兜的是 fallback 分支（`commonInfo` 缺失时副标题正常、按钮变灰），留两个备选兜底点 |
 | 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
 | 附四十八 | `RE_CODE` 把 dexdump 的十六进制偏移当十进制，含 a–f 的指令行全被丢 —— 之前所有在线态统计少算约四成（601 类 274→361、FIELD 系 150→214；623 279→365、153→217）；`--calls` 交叉调用图后 `MiJiaFusionDeviceRender.getOnline` 全包零入边结案；字面量补 `INTENT_EXTRA` 身份 |
@@ -4331,3 +4332,92 @@ v631 实测「展开卡片不再掉离线」之所以两个表现一起好，原
 本轮没有改任何 Java 代码，也没碰脚本口径：三项自检数字与上一轮逐项一致
 （601 类 361 / FIELD 系 214 / PROP 115 / CLOUD_ONLY 7；623 365 / 217 / 120 / 5，
 `cloud_only` 名单逐个比对未变）。
+
+## 附五十、`_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道 —— 读的 `online` 是「中枢网络在线」，不是设备在线态，第四类来源结案
+
+上轮点名的 `_m_j/gy8.OooO0O0`（601 上 CLOUD_ONLY 里唯一还没看过的活跃点）读完了，
+它是 `_m_j/gy8` 类里的一个**回报解析器**，整条链跟设备在线态无关。
+
+### `_m_j/cy8.onReply(String, Object)`：`appMsg/getDevList` 的返回怎么用
+
+方法是 `CentralClient$CallAPICallbacks` 实现（`<init>(gy8, Z)`，由 `gy8.OooO00o`
+`invoke-direct` 构造，所以 `calls.tsv` 上入边记 0 —— 接口回调是动态调用）。344 code unit，主干：
+
+```
+clear gy8.OooO0Oo                       # CopyOnWriteArraySet<String> 可控 did 集
+new JSONObject(v11)                     # v11 = onReply 的 String 参数
+optJSONObject("devList")                # v0；null 直接 monitor-exit 返回
+while (keys.hasNext()) {
+    did = (String) next()
+    obj = devList.optJSONObject(did)
+    if (obj == null) continue
+    specV2Access = obj.optBoolean("specV2Access")      # 0082
+    online       = obj.optBoolean("online")            # 0088，默认 false
+    if (!specV2Access || !online) continue             # 008c/008e 两道 if-eqz
+    dids.append(did + ",")
+    gy8.OooO0Oo.add(did)                               # 只收「新协议 + 在线」的
+}
+if (gy8.OooO0o0 != null)               # ILCCallback 在
+    onSuccess({"type":"did","value":dids})
+if (可控集非空) {
+    sendBroadcast("com.xiaomi.smarthome.localcontrol.refresh_device_status")
+    CentralClientPhone.callAPI("appMsg/getNetworkStatus", "{}", new dy8(gy8,Z), null, 5000)
+}
+```
+
+判定：`online` 在这里的用途是**筛「能不能走局域网直控」**，既不参与任何 View 绑定，
+也不写进 `Device`。而且它 default false —— 中枢没报的设备一律不进集合，方向是「宁缺勿滥」，
+不会造成「模拟设备被判离线」。
+
+### `_m_j/gy8.OooO0O0(JSONObject, Z)`：把中枢网络状态写进全局标志
+
+`appMsg/getNetworkStatus` 回调走这条（调用点唯一，在 `gy8.OooO00o` 内 2bc994）。86 code unit：
+
+```
+const-string "online"
+if (!json.has("online")) return                  # 0006 没这个键直接返回
+b = json.optBoolean("online", true)              # 000a 注意默认值 TRUE
+qk2.OooO0oO().OooO0o0 = b                        # 0012 写全局
+if (ILCCallback != null) onSuccess({"type":"net","value":b})
+new Intent("com.xiaomi.smarthome.localcontrol")
+    .putExtra("isNetChanged", <ins2 参数>)
+    .putExtra("online", b)
+sendBroadcast(...)
+```
+
+`_m_j/qk2` 是 ApplicationLike 那类全局单例（`qk2.OooO00o:Context` 就是它持有的 Context）。
+`OooO0o0:Z` 在 `qk2.<init>` 里被 `const/4 v1,#1` 初始化为 **true**。全包 6 处访问：
+
+| 位置 | 动作 | 语义 |
+|---|---|---|
+| `qk2.<init>` | 写 `true` | 默认认为中枢在线 |
+| `gy8.OooO0O0` | 写中枢回报值 | 唯一的真实更新点 |
+| `gy8.OooO00o` | 读 | 请求前短路：`if (netChanged && qk2.OooO0o0 && 距上次 <30s) return` |
+| `LocalServiceManager.setIDeviceCallback` | 读 | 塞进回给设备侧的 JSON `{"type":"net","value":…}` |
+| `localcontrol/common/OooO0OO.OooO` | 读 + `return v0` | 就是 `isNetOnline()` 的实现 |
+| `localcontrol/common/OooO0OO.OooO` | 读 | 日志里打印中枢在线状态 |
+
+所以它是一条**通道级开关**：整个「本地中枢直控」以为自己在线还是离线，和某一台设备在线
+不是一回事。模拟设备从来不在中枢上报的 `devList` 里，`cy8.onReply` 的可控集不含它，
+`gy8.OooO00o` 也就不会为它发请求 —— 这条链对模拟设备整体不执行。
+
+### 结论：在线态来源一共四条，前三条是设备级、第四条是通道级
+
+1. `Device.isOnline:Z` 字段（+ `isOnline()` / `isOnlineAdvance()`）—— 已兜（模块自己填字段）；
+2. `prop.online` 属性仓库（501 真名 / 601 `_m_j.y4f` / 623 真名）—— 已兜（总闸回答 TRUE）；
+3. 云端下发对象（`DeviceInfo.*online`、卡片 JSON `commonInfo.isOnline`）—— 融合卡片线已兜（v631）；
+4. **本地中枢通道 `qk2.OooO0o0`（`_m_j.gy8` 写入）—— 通道级、与具体设备无关，不需要兜。**
+
+顺带把第 2 轮留下的一个尾巴收掉：`LocalControlBroadCastReceiver.onReceive` 里那几个
+`"online"` / `"isNetChanged"` extra，发源地就是这里的 `gy8.OooO0O0` 和 `cy8.onReply`
+（`com.xiaomi.smarthome.localcontrol` / `...localcontrol.refresh_device_status` 两支广播）。
+它们接收的是「中枢网络状态变了」，不是「某台设备在线了」，之前归 `INTENT_EXTRA` 是对的。
+
+### 为什么没给脚本加「全局在线标志」这一身份
+
+考虑过给 `mijia_online_readers.py` 加 `GLOBAL_FLAG`（读某个单例的布尔字段当在线态），
+没做，两个理由：字段名 `OooO0o0` 每版都被 R8 重排、跨版本认不出（只能靠「写点来自
+`optBoolean("online")`」反推，等于给每个版本写死一条链）；而且这类字段是通道级状态，
+认出来也只能记一条「无需兜」，收益低于它带来的假缺口风险。**结论落在文档，不进脚本口径。**
+
+本轮同样没改 Java、没改脚本，三项自检数字与上一轮逐项一致。
