@@ -730,3 +730,72 @@ v604 与 v603 都只有静态证据。601 上实测时**按这个顺序看**：
 1. 进 米家 → 自动化 → 新建 → 选设备，看模拟设备在不在；
 2. 不在就看体检页「钩子命中」里 `device-list` 组的失败项 —— `o00Oo0` 若记 FAIL，说明这个类名/方法名在真机上又变了；
 3. 日志搜 `findDeviceById null: did=`，若模拟 did 仍出现在这里，说明宿主换成了第三个入口（那时再按同样方法数调用点）。
+
+## 附十：601 选设备页的完整过滤链（v604 复核）
+
+附八、附九分别讲了「分组构造点」和「漏挂的 by-did 入口」。把 `Oooo000#getAllData` 的字节码整段读完之后，
+中间还有一道过滤必须交代清楚，否则前面两层为什么能生效会看不懂。
+
+### 调用顺序（`getAllData` 里）
+
+```
+0306: iget-boolean v6, Oooo000.OooOoO:Z            // mode 之类
+0308: iget-object v7, Oooo000.OooOo:OooOOOO        // 配置仓库
+030a: iget-object v8, Oooo000.OooOoO0:String
+030c: invoke-virtual {v7, v4, v8, v6, v2}, OooOOOO.OooO0o0:(ArrayList;String;Z;ContinuationImpl;)Object
+031a: check-cast v1, Ljava/util/Set;               // ← 返回值是 Set
+...
+0337: check-cast v9, L_m_j/pcf;                    // 第一次遍历：把 pcf.did 收集成 ArrayList
+0355: invoke-interface {v1, v10}, Ljava/util/Set;.contains:(Object;)Z
+0378: invoke-virtual {v4}, Home;.getRoomList:()Ljava/util/List;   // 之后才按房间拼分组
+```
+
+也就是：**先算出「具备 TCA 能力」的 did 集合，遍历 `Room.getDids()` / `Home.getDids()` 时按 `Set.contains`
+筛一遍，筛过的才变成 `pcf`，再拼成 `_m_j.fff` 房间分组，最后 emit 进 `Oooo000.OooOoOO`（`MutableStateFlow`，
+页面侧用只读字段 `OooOoo0` 收）。**
+
+`OooO0o0` 就是 `batchCheckTCA` 本体 —— 它自己的日志串能对上：`"batchCheckTCA: total="`、
+`", expired="`、`", mode="`、`"TCAFlow"`、`"batchCheckTCA expired by model: "`；调用方那句
+`"batchCheckTCA filtered(no TCA capability): "` 只是把被滤掉的 did 打出来，**不影响后续流程**
+（`035f` 判 `isEmpty` 后两条分支都落到 `0378`）。
+
+### 为什么模块的 TCA 闸门在 601 上仍然有效
+
+`OooOOOO#OooO0o0` 是状态机本体，模块挂的 `SpecSceneConfigRepository$batchCheckTCA$1#invokeSuspend` 是它的
+**转发层**，字节码只有两句：
+
+```
+4f9362: invoke-virtual {v3, v0, v0, v1, v2}, OooOOOO.OooO0o0:(ArrayList;String;Z;ContinuationImpl;)Object
+4f936a: return-object v3
+```
+
+这里有个容易误判的点：**外层类 `SpecSceneConfigRepository` 的 class_def 在 601 已经不存在**（被改名成
+`OooOOOO`），但它的内层类名作为独立 class_def 原样留着 ——
+
+```
+Lcom/xiaomi/smarthome/specscene/manager/SpecSceneConfigRepository$batchCheckTCA$1;
+Lcom/xiaomi/smarthome/specscene/manager/SpecSceneConfigRepository$batchCheckTCA$2;
+Lcom/xiaomi/smarthome/specscene/manager/SpecSceneConfigRepository$batchCheckTCA$2$1$1$1;
+```
+
+所以 `findClass("…SpecSceneConfigRepository$batchCheckTCA$1")` **能成功**，闸门挂得上；而按外层类名去找
+（`SpecSceneConfigRepository`）必然失败。**这就是「内层类名保留、外层被混淆」的又一个例子**，也是
+附八开头那条方法论的来源。
+
+挂得住的另一个前提是恢复路径：`OooO0o0` 挂起时 `invokeSuspend` 返回 `COROUTINE_SUSPENDED`
+（`0312: if-ne v4, v6, 0317`），Kotlin 恢复时走 `BaseContinuationImpl.resumeWith` → 再次进
+`invokeSuspend` → 那时才 `return-object` 真正的 Set，`AFTER_TCA_RESUME` 正好在这次拿到。它内部
+`if (!(result instanceof Set)) return;` 也保证了挂起那次（`COROUTINE_SUSPENDED`）不会被误改。
+
+### 三层防线，各管一段
+
+| 层 | 挂点 | 管什么 | 版本 |
+|---|---|---|---|
+| ① TCA 闸门放行 | `SpecSceneConfigRepository$batchCheckTCA$1#invokeSuspend` | 把模拟 did 并进「具备 TCA 能力」集合，别在 `Set.contains` 那步被筛掉 | v589 起 |
+| ② 按 did 解析设备 | `DeviceManagerImpl#getDeviceByDid` + `#o00Oo0` | did 过了筛之后要能解析出 `Device`，否则 `findDeviceById null: did=` 丢在这里 | v604（`o00Oo0` 是这次补的） |
+| ③ 房间分组补写 | `_m_j.fff` 四参构造 | 前两层都没兜住时，在分组拼装那一刻直接把 `pcf` 追加进去 | v603 |
+
+**排查顺序就按这三层来**：日志里先看有没有 `TCA 过滤放行 N 个模拟 did`（①在动），
+再看有没有 `findDeviceById null: did=<模拟did>`（②没兜住），最后看有没有
+`选设备名单补 N 台模拟设备（601 房间分组）`（走到③了）。三条都没有 → 说明宿主换了取数形状，
+回到附八那条方法论重新反推类名。
