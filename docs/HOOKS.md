@@ -1934,6 +1934,22 @@ $ python3 tools/mijia_callgraph.py count /tmp/cg601 com.xiaomi.smarthome.fusion.
 
 `build` 默认不保留 dump（否则 1.8G），`--keep` 才留，方便按行号回查。
 
+**`count` 返回 0 次时会自己给方向**（v624）。混淆名太容易记错一位 ——
+`OooO0o` / `OooO0O0` / `OooOO0o` 是三个不同方法，而且漏写包名时 `count` 会把
+`y4f` 拼成 `Ly4f;`，看起来就是「0 次调用」。v621 就栽在这上面：查 `y4f` 得到 0，
+一度判成「没人调」，实际是 `_m_j.y4f`，正确调用 97 次。
+
+现在三种情况都有提示：
+
+| 输入 | 输出 |
+|---|---|
+| `count /tmp/cg601 y4f OooOO0` | `0 次` + 「类名里没有包名，可能需要全限定名」+ **同名候选 `_m_j.y4f` 97 次** |
+| `count /tmp/cg601 _m_j.y4f OooOO9` | `0 次` + 列出该类上**真实有调用的 17 个方法**（按次数排） |
+| `count /tmp/cg601 com.example.Nope` | `0 次` + 「apk 里没有与之同名的类，检查包名是否拼错」 |
+
+第二条在混淆代码里尤其省事：与其对着 `OooO0o` / `OooO0O0` / `OooOO0o` 反复试，
+不如让它把名单直接列出来。
+
 ### 601 上的结果
 
 155 个 hook 调用块，能静态解析出「类名 + 方法名」的 110 个：
@@ -2475,9 +2491,17 @@ v620 补第二个重载时沿用了同一个常量。两版都只在 601 上核�
 
 501 上也有 `_m_j.y4f` 这个类，但它是个 **JSON 解析器**：
 
-| 类 | dex | 方法 |
-|---|---|---|
-| `_m_j.y4f`（501） | classes27 | 只有 `<init>()V` 和 `parse(String)Object` |
+| 类 | dex | 方法 | 调用情况 |
+|---|---|---|---|
+| `_m_j.y4f`（501） | classes27 | 只有 `<init>()V` 和 `parse(String)Object` | `<init>` **1 次**、`parse` **0 次** |
+
+也就是说 501 上这个同名类不是「名字被别的类占了」那么简单 ——
+它连自己那个 `parse` 都没人调，整个类是死的。`count` 直接给出来：
+
+```
+$ python3 tools/mijia_callgraph.py count /tmp/cg501 _m_j.y4f
+     1  L_m_j/y4f;.<init>:()V
+```
 
 501 上真正的属性仓库是**真名没混淆**的
 `com.xiaomi.smarthome.state.SmartHomePropManager`（classes19）。方法序列与 601 的 `_m_j.y4f` 一一对应：

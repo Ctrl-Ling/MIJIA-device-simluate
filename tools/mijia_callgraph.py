@@ -90,15 +90,73 @@ def desc(cls):
     return "L" + cls.replace(".", "/") + ";"
 
 
+def class_heads(outdir):
+    """calls.tsv 里出现过的全部类 descriptor，如 L_m_j/y4f;"""
+    seen = set()
+    for _n, s in load(outdir):
+        i = s.find(";.")
+        if i > 0:
+            seen.add(s[: i + 1])
+    return seen
+
+
+def suggest(outdir, cls, method):
+    """0 次调用时给个方向，别让人对着「0」自己猜。
+
+    v621 就栽在这上面：查 `y4f` 得到 0 次，误判成「没人调」，其实是漏了包名，
+    工具把它拼成了 `Ly4f;`，真实类名是 `L_m_j/y4f;`，正确调用是 97 次。
+    """
+    heads = class_heads(outdir)
+    if desc(cls) not in heads:
+        # ① 类根本不存在 —— 最常见的错因是少写了包名
+        tail = "/" + cls.replace(".", "/") + ";"
+        cand = sorted(h for h in heads if h.endswith(tail) or h.endswith("$" + cls + ";"))
+        if "." not in cls:
+            print("  提示：类名里没有包名，可能要找的是全限定名（count 需要 `_m_j.y4f` 这种写法）")
+        if cand:
+            print("  同名候选（apk 里确实有这些类）：")
+            for h in cand[:8]:
+                n = sum(x for x, sg in load(outdir)
+                        if sg.startswith(h + ".") and (method is None or sg.startswith(h + "." + method + ":")))
+                print("    %-60s %s" % (h[1:-1].replace("/", "."), ("%d 次" % n) if n else "0 次"))
+            if len(cand) > 8:
+                print("    …还有 %d 个" % (len(cand) - 8))
+        else:
+            print("  apk 里没有与之同名的类，检查包名是否拼错")
+        return
+
+    # ② 类在，但这个方法名一次都没被调用过 —— 把这个类上真实被调用的方法列出来。
+    #    混淆名很容易记错一位（OooO0o / OooO0O0 / OooOO0o 都是不同方法），
+    #    与其让人反复试，不如直接把名单给出来。
+    d = desc(cls)
+    if method:
+        same = sorted({sg.split(":", 1)[1] for _x, sg in load(outdir)
+                       if sg.startswith(d + "." + method + ":")})
+        if same:
+            print("  有同名方法但签名不同：" + ", ".join(same[:8]))
+        rows = sorted(((n, sg) for n, sg in load(outdir) if sg.startswith(d + ".")), reverse=True)
+        if rows:
+            print("  这个方法没有被调用过。%s 上真实有调用的方法（%d 个）：" % (cls, len(rows)))
+            for n, sg in rows[:14]:
+                print("  %6d  %s" % (n, sg.split(".", 1)[1] if sg.startswith(d + ".") else sg))
+            if len(rows) > 14:
+                print("  …还有 %d 个" % (len(rows) - 14))
+        else:
+            print("  这个类整体没有任何方法被直接调用（可能是纯数据类或只被反射使用）")
+
+
 def count(outdir, cls, method=None):
     d = desc(cls)
     pref = d + "." + method + ":" if method else d + "."
     hit = [(n, s) for n, s in load(outdir) if s.startswith(pref)]
     if not hit:
         print("0 次调用：%s%s" % (cls, ("." + method) if method else ""))
+        suggest(outdir, cls, method)
         return 0
     for n, s in hit:
         print("%6d  %s" % (n, s))
+    if len(hit) > 1:
+        print("  合计 %d 次" % sum(n for n, _ in hit))
     return sum(n for n, _ in hit)
 
 
