@@ -45,7 +45,7 @@ public final class MijiaCompat {
      *
      * @param mijiaVersion 米家 {@code versionName}，允许带后缀（如 {@code 11.11.601}、
      *                     {@code 11.11.501(111115011)}）
-     * @return {@code false} 表示当前版本属于已知限制；版本串认不出时返回 {@code true}
+     * @return {@code false} 表示当前版本不属于「已验证可用」；版本串认不出时返回 {@code true}
      *         —— 未知就按可用处理，不拿一个猜出来的结论去吓用户
      */
     public static boolean sceneEditorSupported(String mijiaVersion) {
@@ -57,9 +57,28 @@ public final class MijiaCompat {
     }
 
     /**
+     * 601 及以后是否属于「挂点已找到、但还没真机验证」的一档（v603）。
+     *
+     * <p>v597–v602 一直把 601 记成「结构性无解」，v603 静态复查推翻了它：601 只是把选设备页的
+     * 数据出口从同步列表换成了挂起函数链，**每个房间分组还在原来那个构造点拼出来**，
+     * 模块改在那里补写模拟设备即可。因此 601 不该再显示「接不上」，但也不能声称实测通过。
+     */
+    public static boolean sceneEditorExperimental(String mijiaVersion) {
+        int[] v = parse(mijiaVersion);
+        if (v == null) return false;
+        return v[0] == SCENE_BREAK_MAJOR && v[1] == SCENE_BREAK_MINOR && v[2] >= 601;
+    }
+
+    /**
      * 给体检页用的一句话结论；{@code null} 表示不用提示（版本可用或认不出）。
      */
     public static String sceneEditorNote(String mijiaVersion) {
+        if (sceneEditorExperimental(mijiaVersion)) {
+            return "米家 601 把选设备页的取数换成了挂起函数，模块 v603 起改在房间分组拼装处补写模拟设备，"
+                    + "正常情况下新建自动化时能选到它。这一档还没在真机上跑通全流程 ——"
+                    + "如果列表里仍然看不到模拟设备，去体检页把「钩子命中」那几条发给作者；"
+                    + "期间可以先在 HA 侧建自动化（模拟设备已经映射成 HA 实体），或走模块里的语音指令表。";
+        }
         if (sceneEditorSupported(mijiaVersion)) return null;
         String v = mijiaVersion == null ? "" : mijiaVersion.trim();
         return "米家 " + v + " 起，场景/自动化编辑页的取数入口整体改成了挂起函数链，模块没有可靠的注入点，"

@@ -283,6 +283,10 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 
 ## 附二：米家 11.11.601 适配现状（v593 实测汇总）
 
+> **v603 更正**：本附二以及附三、附四里关于「601 场景/自动化编辑结构性无解」的结论**作废**。
+> 那批排查是用混淆名去查类（`specscene.manager.OooOOOO` 之类）查不到就推成「被 R8 合并掉了」，
+> 方法上走了反路。601 的真实情况与挂点见 **附八**。
+
 601 对 501 是**激进 R8 合并 + 架构协程化**：dex 从 84 个/238 MB 压到 12 个/93 MB，大量未混淆类连类型描述符都消失；场景 / 房间这批业务类同时从「同步方法 + 单例」迁到「Flow + suspend」。判断某个 hook 在不在，不能只看类名 —— 下面这张表是反编译 `classes*.dex` 逐个核过的结果。
 
 ### 已适配（能用）
@@ -571,3 +575,75 @@ python3 tools/mijia_dex_index.py grep  /tmp/idx601/index.tsv --name OooO0O0 --si
 类名三种写法都认：`_m_j.ir4`、`_m_j/ir4`、`L_m_j/ir4;`。索引 tsv 五列：类描述符、static(1/0)、方法名、
 描述符、所在 dex。脚本里注明了三个解析坑（string_ids 的偏移指向 uleb128 长度前缀、class_def_item 是 8 个 u32
 且 `class_data_off` 在第 7 个、dex 文件名要特判 `classes.dex` 与数字排序），改脚本前先看那几行注释。
+
+## 附八：601 场景选设备页的真实挂点（v603）
+
+### 先纠正方法论
+
+v597–v602 一路把 601 判成「场景编辑结构性无解」，根子在于**拿混淆名当类名去查**：
+`SpecSceneDeviceListViewModel` / `SpecSceneConfigRepository` 这两个名字在 601 里根本不存在，
+查不到就推成「被 R8 合并掉了」。实际上 601 的 `com/xiaomi/smarthome/specscene` 包还有 **3,706 行方法**，
+`com/xiaomi/smarthome/scene` 有 3,255 行 —— 包在、类在，只是外层类名被混淆了。
+
+正确姿势：**内层类 `$xxx$1` 在 601 里常常保留原名**，用它的 `<init>` 第一个参数类型反推宿主混淆名：
+
+| 未混淆的内层类 | 宿主 = `<init>` 第一个参数类型 | 宿主是谁 |
+|---|---|---|
+| `…specscene.manager.SpecSceneConfigRepository$batchCheckTCA$1` | `Lcom/xiaomi/smarthome/specscene/manager/OooOOOO;` | `SpecSceneConfigRepository` |
+| `…specscene.manager.SpecSceneDeviceListViewModel$getAllData$1` | `Lcom/xiaomi/smarthome/specscene/manager/Oooo000;` | `SpecSceneDeviceListViewModel` |
+
+顺带一个读字节码的小坑：`dexdump -d` 输出里类与方法之间是**点号**（`L_m_j/wqr;.OooOo00:`），不是 `->`，
+按 `->` grep 会一条都抓不到。
+
+### 数据流：出口换了，构造点没换
+
+601 的 `Oooo000`（选设备页 ViewModel）只剩三个方法：`<init>(OooOOOO, String, Z)`、
+`static OooO0o0(Oooo000, ContinuationImpl): Object`（`getAllData` 的静态实现）、`OooO0o(): String`。
+501 那个直接返回列表的 `OooOOO(): List<DeviceInfo>` **在 601 已经不存在** —— 这就是模块第一挂点
+（`CL_LIST_VM` + `M_COLLECT`）在 601 上静默 skip、选不到模拟设备的根因。
+
+`getAllData` 的流程（日志串可作真机核对锚点）：打 `"SceneDeviceList"`、
+`"server room=" + Room.getName() + ") dids=" + Room.getDids()`、`"server home.dids(unassigned)=" + Home.getDids()`，
+数据源是 `homeroom.OooOo00.o0000oo()`（= HomeManager）→ `OooO0Oo(): Home` → `Home.getRoomList()`
+→ `Room.getDids()` / `Home.getDids()`，逐台解析成 `Device`。**与 501 逻辑一致，所以 `RoomDidsHook`
+补进去的模拟 did 能走到这一步。**
+
+差别只在收尾：结果不是返回值，而是 emit 进 `Oooo000.OoooOoOO`（`MutableSharedFlow`）。
+
+### 三层数据类（字段名已混淆，类型已确认）
+
+| 混淆名 | 形状 | 语义 |
+|---|---|---|
+| `_m_j.pcf` | 4 个 String：`OooO00o` / `OooO0O0` / `OooO0OO` / `OooO0Oo` | DeviceInfo —— 参数序字节码确认是 **`Device.did` → `Device.model` → `Device.name`（扬声器组走 `zef.Oooo0o0(Device)` 取名）→ `Device.getIcon()`** |
+| `_m_j.fff` | `String roomId` / `String roomName` / `List` / `Z isDefault` | 房间分组；另有 `static OooO00o(fff, ArrayList): fff` |
+| `_m_j.d0g` | `ArrayList` + `<init>(ArrayList)` | emit 出去的包装 |
+
+`pcf` 的第一个字段名仍是 `OooO00o`，与 501 的 `F_DID` 常量一致，所以读 did 的代码两版通用。
+
+### 挂点
+
+`HookSniper` 按方法名找、不支持 `<init>`，这里直接用 `XposedHelpers.findAndHookConstructor`：
+
+```java
+XposedHelpers.findAndHookConstructor(group,                      // _m_j.fff
+        String.class, String.class, List.class, boolean.class,
+        BEFORE_ROOM_GROUP_601);                                  // before 里换掉 args[2]
+```
+
+在 `beforeHookedMethod` 里把 `args[2]` 复制成 `ArrayList`、用 `injectSimItems` 补上该房间缺的模拟设备、
+再写回 `args[2]`。四个防护点（改之前想清楚为什么要）：
+
+1. `args[2]` 不是 `List` 直接返回；
+2. 列表非空时**元素类名必须是 `_m_j.pcf`** 才动手 —— `fff` 是混淆产物，短名可能被别的「三字段 + 列表」
+   模型摊到同一个名字上，宁可不动；
+3. 按 did 去重（避免 `RoomDidsHook` 已经把 did 补进 `Room.getDids()` 时重复两条）；
+4. 列表不可写（`Arrays.asList` 之类）时逐条 try，抛了就停、保留宿主原数据。
+
+623 与 601 共用 `injectSimItems(List<Object>, Class<?>)`：623 在 `AFTER_COLLECT` 里补返回值，
+601 在构造前补分组列表，构造条目都是 4 String（did / model / name / icon）。
+
+### 还没验证的部分
+
+静态证据到这里是闭合的，但**没有真机跑过**：装 v603 后进米家 → 自动化 → 新建 → 选设备，
+看模拟设备在不在列表、选中后能不能保存。若不在，先看体检页「钩子命中」里 `scene-picker` /
+`_m_j.fff` 是 OK 还是 FAIL —— OK 却没有设备，说明宿主在构造之后又做了过滤（那时再往上找一层）。

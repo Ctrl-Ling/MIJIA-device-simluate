@@ -281,14 +281,15 @@ public final class HealthCheck {
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
         }
 
-        // ⑧b 米家版本适配：601 起场景/自动化编辑是结构性接不上，得如实说，别让用户在场景页里白试。
-        //    它不算"病"，但也不该显示成一切正常 —— 用户点进场景页发现选不到模拟设备时，
-        //    至少知道这是版本限制、以及设备控制并没有坏。
+        // ⑧b 米家版本适配：601 这一档模块已改在房间分组拼装处补写模拟设备，但还没真机验证，
+        //    所以显示成「实验性接管 + 怎么反馈」，而不是之前那句「接不上」。
         try {
             String mijiaVer = ctx.getPackageManager()
                     .getPackageInfo(Consts.TARGET_PACKAGE, 0).versionName;
             String note = MijiaCompat.sceneEditorNote(mijiaVer);
-            if (note != null) {
+            if (MijiaCompat.sceneEditorExperimental(mijiaVer)) {
+                r.checks.add(new Check(WARN, "场景编辑：实验性接管（未真机验证）", note, "debug"));
+            } else if (note != null) {
                 r.checks.add(new Check(WARN, "场景编辑：当前米家版本接不上", note, null));
             } else {
                 r.checks.add(new Check(OK, "米家版本适配",

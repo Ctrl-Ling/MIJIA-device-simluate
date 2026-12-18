@@ -56,11 +56,35 @@ public class MijiaCompatTest {
         assertNull(MijiaCompat.sceneEditorNote("11.11.501"));
         assertNull(MijiaCompat.sceneEditorNote(null));
 
-        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        // v603：11.11.601 及以后改走「实验性接管」的提示，这条通用文案留给
+        // 结构确实变过的更远版本（次版本号跳走或大版本跳跃）
+        String note = MijiaCompat.sceneEditorNote("11.12.0");
         assertNotNull(note);
-        assertTrue(note.contains("11.11.601"));
+        assertTrue(note.contains("11.12.0"));
         // 必须说清楚设备控制不受影响，否则用户会以为整个模块坏了
         assertTrue(note.contains("设备控制不受影响"));
+    }
+
+    @Test
+    public void 实验性接管只覆盖六百零一及以后() {
+        // v603：601 的挂点找到了（房间分组构造仍在），不该再被判成「结构性无解」
+        assertTrue(MijiaCompat.sceneEditorExperimental("11.11.601"));
+        assertTrue(MijiaCompat.sceneEditorExperimental("11.11.601(111116011)"));
+        assertTrue(MijiaCompat.sceneEditorExperimental("11.11.700"));
+        assertFalse(MijiaCompat.sceneEditorExperimental("11.11.600"));
+        assertFalse(MijiaCompat.sceneEditorExperimental("11.11.501"));
+        assertFalse(MijiaCompat.sceneEditorExperimental("11.12.0"));
+        assertFalse(MijiaCompat.sceneEditorExperimental(null));
+    }
+
+    @Test
+    public void 实验性提示要说清挂了哪一段并给反馈出口() {
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("房间分组"));
+        assertTrue(note.contains("钩子命中"));
+        // 601 仍不是「实测通过」，文案里要留着未验证的措辞
+        assertTrue(note.contains("真机"));
     }
 
     @Test
