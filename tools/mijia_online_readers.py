@@ -38,9 +38,29 @@
      （WidgetDeviceEntity ← MiuiDeviceCacheManager.convertDeviceModel ← isWidgetDeviceOnline
      ← Device.isOnlineAdvance，pid!=6 时直接返回 true），所以同样不算缺口。
 
+2026-12-19 口径修正（夜间自查第 3 轮，字节码证据见 docs/HOOKS.md 附四十八）：
+
+  4. 新增可选 `--calls <calls.tsv>`：把 CLOUD_ONLY 名单与全包调用图交叉，逐类标
+     「命中方法里有没有入边」。没有入边的读法是「静态缺口、实际走不到」（死方法，
+     或已被 R8 内联进调用方 —— 内联的话调用方自己会命中 CLOUD，类级分类仍然覆盖）。
+     首个实证：601 的 `MiJiaFusionDeviceRender.getOnline(JSONObject)` 在 307,547 条
+     调用边里零入边，是留作兜底的取值方法，不是独立缺口。
+     calls.tsv 由 `mijia_offline_audit.py --workdir` 生成（`<workdir>/calls.tsv`）。
+
+  5. 修掉 `RE_CODE` 的致命口径 bug：原来用「竖线 + 4 位数字 + 冒号」匹配指令行，
+     而 dexdump 的指令偏移是**十六进制**，`|005b:` 这种带 a–f 的行整行被丢弃 ——
+     方法越长丢得越多。改成匹配 4–6 位十六进制后：
+     601 有在线态读法的类 274→361、FIELD 系 150→214，623 279→365、153→217。
+     所以本脚本 2026-12-19 00:5x 之前的绝对数字一律作废（见 docs/HOOKS.md 附四十八）。
+     同批修掉：RE_CLASS/RE_METHOD 锚定行首缩进（防代码里的字符串常量冒充结构行）、
+     行归属改为按类收集（dexdump 会把同一方法分几段输出）。
+  6. 新增 `INTENT_EXTRA`：字面量附近是 `Intent.get*Extra/put*Extra` 的，
+     是跨界面传参（桌面小组件跳设备页），不是读设备在线态。
+
 用法：
     python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk
     python3 tools/mijia_online_readers.py <apk> --top 40 --json out.json
+    python3 tools/mijia_online_readers.py <apk> --calls /tmp/aud601/calls.tsv
 
 需要 dexdump（默认从 $ANDROID_HOME/build-tools/*/ 里找）。
 """
@@ -71,13 +91,18 @@ MARKERS = [
     ("CLOUD", re.compile(r"Lcom/miui/circulate/device/api/DeviceInfo;\.\w*[Oo]nline")),
 ]
 
-# "online" / "isOnline" 只是候选：它们是 JSON key、MatrixCursor 列名、日志文案三合一的字面量。
-# 同方法里出现 JSONObject 才算云端读，否则归 KEY_ONLY（不进缺口名单）。
+# "online" / "isOnline" 只是候选：它们是 JSON key、MatrixCursor 列名、日志文案、
+# Intent 传参名三合一的字面量。要看字面量的**使用点**（前后 3 条指令窗口）才算。
 JSON_KEY_CANDIDATE = re.compile(r'const-string v\d+, "(?:online|isOnline)"')
 JSON_OBJECT_REF = re.compile(r"Lorg/json/JSONObject;")
+# 真的在读 JSON：optBoolean/getBoolean/has/opt 之类
+JSON_READ = re.compile(r"Lorg/json/JSONObject;\.(?:opt|get|has)\w*:")
 # 字面量拿来和某个字符串做等值判断，就是「读一个字符串形态的在线态」（如 Mico 的
 # Admin$Mico.isOnline：const-string "online" + String.equalsIgnoreCase）。
 STRING_CMP = re.compile(r"Ljava/lang/String;\.(?:equals|equalsIgnoreCase|contentEquals):")
+# Intent 参数名：`Intent.getBooleanExtra("isOnline", ...)` / `putExtra("isOnline", ...)`
+# 是跨界面传参（桌面小组件跳设备页就是这么传的），不是读设备在线态。
+INTENT_EXTRA = re.compile(r"Landroid/content/Intent;\.(?:get|put)\w*Extra:")
 
 # 别的实体的 isOnline 字段：派生，不是直接读 Device，也不是云端下发对象。
 ENTITY_FIELD = re.compile(r"(?:iget|iput)-boolean v\d+, v\d+, (L[^;\s]+;)\.isOnline:Z")
@@ -90,9 +115,16 @@ PROP_STORE_CLASSES = [
     "Lcom/xiaomi/smarthome/smarthome/props/SmartHomePropManager;",
 ]
 
-RE_CLASS = re.compile(r"Class descriptor  : '([^']+)'")
-RE_METHOD = re.compile(r"\s+name          : '([^']+)'")
-RE_CODE = re.compile(r"\|\d{4}: ")
+# dexdump 的结构行必须锚定行首缩进：代码里也可能出现 `const-string "Class descriptor  : '…'"`，
+# 用 search 会被字符串常量误判成「新类开始」，把后面的指令全部切走到别的桶里
+# （623 `RnSceneProviderImpl.o00o0oO` 的 `Device.isOnlineAdvance()` 就是这么消失的）。
+RE_CLASS = re.compile(r"^\s{2}Class descriptor  : '([^']+)'")
+RE_METHOD = re.compile(r"^\s{6}name          : '([^']+)'")
+# 指令行形如 `2a7f86: 6e10 0b33 0400      |005b: invoke-virtual ...`。
+# 偏移是十六进制，含 a-f 的行以前用「竖线+4 位数字」的正则全部被丢掉（`|005b:` 里 b 不是数字），
+# 于是恰好落在字母偏移上的指令（如 `RnSceneProviderImpl.o00o0oO` 的
+# `Device.isOnlineAdvance()`）被静默漏判 —— 夜间自查第 3 轮实测。
+RE_CODE = re.compile(r"\|[0-9a-f]{4,6}: ")
 
 
 def add_store_markers(extra_classes):
@@ -115,6 +147,28 @@ def find_dexdump():
     raise SystemExit("找不到 dexdump：请设 ANDROID_HOME 或把它放进 PATH")
 
 
+def load_calls(path):
+    """读 offline_audit 产出的 calls.tsv（`次数\tLcom/x/A;.method:(sig)ret`），
+    返回 {(类描述符, 方法名): 入边次数}。类描述符保持原样（含 `L...;`）。"""
+    edges = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            cnt, _, sig = line.rstrip("\n").partition("\t")
+            if not sig:
+                continue
+            try:
+                n = int(cnt)
+            except ValueError:
+                continue
+            cls, sep, rest = sig.partition(";.")
+            if not sep:
+                continue
+            meth = rest.partition(":")[0]
+            key = (cls + ";", meth)
+            edges[key] = edges.get(key, 0) + n
+    return edges
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk")
@@ -124,6 +178,7 @@ def main():
                     help="额外指定属性仓库类名（可多次），用于统计「谁在调属性仓库」")
     ap.add_argument("--all", action="store_true",
                     help="连包内第三方 SDK（支付宝/facebook 等）一起统计；默认只看米家自己的代码")
+    ap.add_argument("--calls", help="offline_audit 的 calls.tsv，用全包调用图给 CLOUD_ONLY 标入边")
     args = ap.parse_args()
 
     # 只看米家自己的类：第三方 SDK 里也有 "online" 之类的常量，混进来会淹没结论
@@ -142,28 +197,45 @@ def main():
         class_dex = {}
         total_methods = 0
 
-        def flush(cls, meth, body):
-            """一个方法体扫完再判：字面量要看同方法里有没有 JSONObject 才算云端读。"""
-            if not body or cls is None:
+        def mark(cls, tag, meth):
+            readers.setdefault(cls, {}).setdefault(tag, set()).add(meth or "?")
+
+        def flush_class(cls, lines, meths):
+            """一个类扫完再判。lines/meths 是同一类内所有 code 行与其所属方法名（平行数组）。
+
+            按「类」收行而不是按方法 flush：dexdump 偶尔会把一个方法输出成几段
+            （`RnSceneProviderImpl.o00o0oO` 在 623 classes6 就是这样：0000→0099 只被收进
+            48 条，`|005b: Device.isOnlineAdvance()` 落到了别的桶里），按方法切就会漏判。
+            行序是 dex 里的真实顺序，所以窗口判定仍然有效。
+            """
+            if cls is None or not lines:
                 return
             if not args.all and not own.match(cls):
                 return
-            tags = set()
-            has_json = any(JSON_OBJECT_REF.search(l) for l in body)
-            has_strcmp = any(STRING_CMP.search(l) for l in body)
-            for line in body:
+            # ① 行内自证的判据（FIELD / FIELD_GETTER / PROP / CLOUD-DeviceInfo / ENTITY_FIELD）
+            for i, line in enumerate(lines):
                 for tag, rx in MARKERS:
                     if rx.search(line):
-                        tags.add(tag)
+                        mark(cls, tag, meths[i])
                         break
+                m = ENTITY_FIELD.search(line)
+                if m and m.group(1) != "Lcom/xiaomi/smarthome/device/Device;":
+                    mark(cls, "ENTITY_FIELD", meths[i])
+            # ② 字面量候选：只看同一方法内前后 3 条指令，判它的身份
+            for i, line in enumerate(lines):
+                if not JSON_KEY_CANDIDATE.search(line):
+                    continue
+                # 同一个方法里既有「拼请求体 JSON」又有「读响应 JSON」很常见，
+                # 全方法级会互相污染（DeviceLauncher2.OooOOo0 就是这么被误判的）。
+                win = [lines[j] for j in range(max(0, i - 3), min(len(lines), i + 4))
+                       if meths[j] == meths[i]]
+                if any(JSON_READ.search(w) for w in win) or \
+                        any(STRING_CMP.search(w) for w in win):
+                    mark(cls, "CLOUD", meths[i])
+                elif any(INTENT_EXTRA.search(w) for w in win):
+                    mark(cls, "INTENT_EXTRA", meths[i])
                 else:
-                    if JSON_KEY_CANDIDATE.search(line):
-                        tags.add("CLOUD" if (has_json or has_strcmp) else "KEY_ONLY")
-                    m = ENTITY_FIELD.search(line)
-                    if m and m.group(1) != "Lcom/xiaomi/smarthome/device/Device;":
-                        tags.add("ENTITY_FIELD")
-            for tag in tags:
-                readers.setdefault(cls, {}).setdefault(tag, set()).add(meth or "?")
+                    mark(cls, "KEY_ONLY", meths[i])
 
         for name in names:
             path = os.path.join(work, name)
@@ -171,31 +243,31 @@ def main():
                                     stderr=subprocess.DEVNULL, text=True,
                                     encoding="utf-8", errors="replace")
             cls = meth = None
-            body = []
+            lines, meths = [], []
             for line in proc.stdout:
                 m = RE_CLASS.search(line)
                 if m:
-                    flush(cls, meth, body)
-                    body = []
+                    flush_class(cls, lines, meths)
+                    lines, meths = [], []
                     cls = m.group(1)
                     class_dex[cls] = name
+                    meth = None
                     continue
                 m = RE_METHOD.match(line)
                 if m:
-                    flush(cls, meth, body)
-                    body = []
                     meth = m.group(1)
                     total_methods += 1
                     continue
                 if not RE_CODE.search(line):
                     continue
-                body.append(line)
-            flush(cls, meth, body)
+                lines.append(line)
+                meths.append(meth)
+            flush_class(cls, lines, meths)
             proc.wait()
 
         groups = {"FIELD": [], "FIELD_GETTER": [], "PROP": [], "PROP_ANCHOR": [], "PROP_STORE": [],
                   "CLOUD": [], "CLOUD_ONLY": [], "FIELD_AND_CLOUD": [],
-                  "ENTITY_FIELD": [], "KEY_ONLY": []}
+                  "ENTITY_FIELD": [], "KEY_ONLY": [], "INTENT_EXTRA": []}
         field_union = set()
         for cls, slot in readers.items():
             tags = set(slot)
@@ -213,11 +285,11 @@ def main():
             if "FIELD" in tags and "CLOUD" in tags:
                 groups["FIELD_AND_CLOUD"].append((cls, hit))
 
-        def dump(title, key, note=""):
+        def dump(title, key, note="", tag=None):
             items = sorted(groups[key])
             print("\n## %s（%d 个类）%s" % (title, len(items), note))
             for cls, hit in items[:args.top]:
-                meths = readers[cls].get(key, set())
+                meths = readers[cls].get(tag or key, set())
                 shown = ", ".join(sorted(meths)[:4])
                 more = "" if len(meths) <= 4 else " +%d" % (len(meths) - 4)
                 print("  %-62s %s" % (cls.replace("L", "", 1).rstrip(";"), shown + more))
@@ -233,21 +305,48 @@ def main():
         dump("  ├ 含 prop.online 字面量", "PROP_ANCHOR", "（跨版本稳定锚点）")
         dump("  └ 调属性仓库类", "PROP_STORE", "（按类名，覆盖所有属性读取）")
         dump("只读云端下发对象", "CLOUD_ONLY", "（没兜 —— 缺口候选）")
+        if args.calls:
+            edges = load_calls(args.calls)
+            print("\n## CLOUD_ONLY 入边核查（按 %s）" % args.calls)
+            live = dead = 0
+            for cls, _hit in sorted(groups["CLOUD_ONLY"]):
+                meths = sorted(readers[cls].get("CLOUD", set()))
+                ref = {m: edges.get((cls, m), 0) for m in meths}
+                active = [m for m, n in ref.items() if n]
+                label = "有入边" if active else "UNREF 零入边"
+                if active:
+                    live += 1
+                else:
+                    dead += 1
+                names = ", ".join(m if ref[m] else m + "(0)" for m in meths[:5])
+                more = "" if len(meths) <= 5 else " +%d" % (len(meths) - 5)
+                print("  %-58s %-12s %s%s" % (cls.replace("L", "", 1).rstrip(";"), label, names, more))
+            print("   → 活跃 %d 个 / 零入边 %d 个（零入边 = 静态缺口但实际走不到，"
+                  "或被 R8 内联进调用方 —— 后者调用方自己也命中 CLOUD，类级仍覆盖）"
+                  % (live, dead))
         dump("字段与云端都读", "FIELD_AND_CLOUD", "（字段这条路已兜住）")
         dump("读派生实体的 isOnline 字段", "ENTITY_FIELD",
              "（不是 Device 也不是 DeviceInfo，看写点来源）")
         dump("只有 online/isOnline 字面量", "KEY_ONLY",
-             "（方法内无 JSONObject = 列名/写出/日志，已从缺口名单剔除）")
+             "（附近无 JSON 读/字符串比较/Intent 传参 = 列名/序列化名/写出/日志）")
+        dump("Intent 参数里带 online/isOnline", "INTENT_EXTRA",
+             "（跨界面传参，不是读设备在线态）")
 
         if args.json:
             out = {cls: {t: sorted(v) for t, v in slot.items()} for cls, slot in readers.items()}
+            payload = {"apk": args.apk, "readers": out,
+                       "cloud_only": [c for c, _ in groups["CLOUD_ONLY"]],
+                       "entity_field": [c for c, _ in groups["ENTITY_FIELD"]],
+                       "key_only": [c for c, _ in groups["KEY_ONLY"]],
+                       "field_union": sorted(field_union)}
+            if args.calls:
+                edges = load_calls(args.calls)
+                payload["cloud_only_ref"] = {
+                    cls: {m: edges.get((cls, m), 0)
+                          for m in sorted(readers[cls].get("CLOUD", set()))}
+                    for cls, _ in groups["CLOUD_ONLY"]}
             with open(args.json, "w", encoding="utf-8") as f:
-                json.dump({"apk": args.apk, "readers": out,
-                           "cloud_only": [c for c, _ in groups["CLOUD_ONLY"]],
-                           "entity_field": [c for c, _ in groups["ENTITY_FIELD"]],
-                           "key_only": [c for c, _ in groups["KEY_ONLY"]],
-                           "field_union": sorted(field_union)},
-                          f, ensure_ascii=False, indent=1)
+                json.dump(payload, f, ensure_ascii=False, indent=1)
             print("\n写出 %s" % args.json)
 
         if not groups["PROP_STORE"]:
@@ -255,9 +354,13 @@ def main():
                   "否则 PROP 只剩 prop.online 锚点（会少算一批只读其它属性的地方）。")
         print("\n判定口径：CLOUD_ONLY 只是「静态上没被兜住」，不等于现在会显示离线 ——"
               "它还要被走到才生效。验的时候按页面实测，不要按这里的分组下结论。"
-              "\n2026-12-19 起：'online'/'isOnline' 字面量要同方法内出现 JSONObject 或"
-              " String.equals 才算云端读，否则进 KEY_ONLY（序列化字段名/Cursor 列名/拼日志/写出）；"
-              "FIELD 系含 isOnline() 与 isOnlineAdvance()。")
+              "\n2026-12-19 起：'online'/'isOnline' 字面量要看**前后 3 条指令**的实际用法 ——"
+              "附近有 JSONObject.opt/get/has 或 String.equals 才是云端读；"
+              "附近是 Intent.get/putExtra 归 INTENT_EXTRA（跨界面传参）；"
+              "都不是归 KEY_ONLY（列名/序列化名/写出/日志）。"
+              "\n同批修正：指令行正则改 [0-9a-f]{4,6}（原 \\d{4} 会丢掉所有含 a-f 的偏移，"
+              "导致统计少算约四成，旧数字作废）。"
+              "\nFIELD 系含 isOnline() 与 isOnlineAdvance()；--calls 可给 CLOUD_ONLY 标入边。")
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

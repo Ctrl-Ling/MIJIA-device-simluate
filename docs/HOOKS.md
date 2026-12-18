@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 00:14:00 +08:00
+  Last Modified At: 2026-12-19 00:58:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -88,6 +88,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 内容 |
 |---|---|
 | 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
+| 附四十八 | `RE_CODE` 把 dexdump 的十六进制偏移当十进制，含 a–f 的指令行全被丢 —— 之前所有在线态统计少算约四成（601 类 274→361、FIELD 系 150→214；623 279→365、153→217）；`--calls` 交叉调用图后 `MiJiaFusionDeviceRender.getOnline` 全包零入边结案；字面量补 `INTENT_EXTRA` 身份 |
 | 附四十六 | `mijia_online_readers.py`：按「谁在读在线态」分类 | 三条路 `FIELD` / `PROP` / `CLOUD`；601 111·96·20、623 115·102·19；623 属性仓库是真名；CLOUD 独占的是小组件/RN/MIOT 模型 |
 | 附二十 | `mijia_dex_index.py` 的 `--class 'X*'` 与 `--contains`，以及 BrokenPipeError 修复 |
 | 附四十三 | 详情页状态文字要不要接管 / 两个 `(String)Device` 到底查什么 | 详情页读 `prop.online` 与 `Device.isOnline`，两者都已守住；`OoooOo0`/`o0ooOoO` 是 5/7 号缓存取，调用者不在场景链上 |
@@ -4142,3 +4143,93 @@ python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk --json /tmp/r6
 `cloud_only` / `entity_field` / `key_only` 三个集合分别比，不要只看总数。
 口径变更后（2026-12-19）`CLOUD_ONLY` 的数字与附四十六 那张表不可直接比。
 
+
+---
+
+## 附四十八、`RE_CODE` 把十六进制偏移当十进制 —— 之前所有「在线态读取类」的统计都少算了四成
+
+抓 `MiJiaFusionDeviceRender.getOnline(JSONObject)` 的时候先卡了一件事：脚本明明扫了
+1,096,141 个方法，`RnSceneProviderImpl.o00o0oO` 里那行
+`|005b: invoke-virtual {v4}, Lcom/xiaomi/smarthome/device/Device;.isOnlineAdvance:()Z`
+就是不出现，于是这类被判成「只有 KEY_ONLY」。
+
+根因在解析 dexdump 指令行的那条正则：
+
+```
+旧：RE_CODE = re.compile(r"\|\d{4}: ")     # \d 只认 0-9
+行：2a7f86: 6e10 0b33 0400      |005b: invoke-virtual …
+```
+
+dexdump 的指令偏移是**十六进制**，`|005b:` 里有 `b`，`\d` 不匹配 → 整行被丢掉。
+也就是说：凡是指令偏移落在含 `a`–`f` 的位置，该指令在统计里就不存在。方法体越长，
+被吞的越多（长方法几乎必然踩到）。修正为 `\|[0-9a-f]{4,6}: `。
+
+影响面（同一份 apk、同一份工具，只改这一条正则）：
+
+| 口径 | 601 旧 | 601 新 | 623 旧 | 623 新 |
+|---|---|---|---|---|
+| 有在线态读法的类 | 274 | **361** | 279 | **365** |
+| FIELD（读 `Device.isOnline` 字段） | 111 | **163** | 115 | **169** |
+| FIELD_GETTER（`isOnline()` / `isOnlineAdvance()`） | 43 | **65** | 44 | **64** |
+| FIELD 系合计 | 150 | **214** | 153 | **217** |
+| PROP（属性仓库） | 96 | **115** | 102 | **120** |
+| ├ 含 `prop.online` 字面量 | 7 | **17** | 8 | **16** |
+| ENTITY_FIELD（派生实体字段） | 29 | **42** | 32 | **42** |
+| CLOUD_ONLY | 6 | **7** | 6 | **5** |
+| KEY_ONLY | 21 | **31** | 20 | **29** |
+| INTENT_EXTRA | 3 | **5** | 1 | **4** |
+
+结论：**附四十六、附四十七 的绝对数字一律作废**（它们是在残缺样本上算的），跨轮对比
+只认 2026-12-19 00:5x 之后的数据。相对结论不受影响：四条用户可见路径仍在 FIELD/PROP，
+桌面部件的链路仍闭合 —— 只是样本变全了，没有推翻任何定性判断。
+
+顺手修掉的两个同类脆弱点：
+
+1. `RE_CLASS` / `RE_METHOD` 从 `search` / `\s+` 改成锚定行首缩进（`^\s{2}Class descriptor`
+   与 `^\s{6}name`）。原先代码里只要有一条 `const-string "Class descriptor  : '…'"`
+   就会把后面的指令全部划给一个不存在的「新类」。
+2. 行归属从「按方法 flush」改成「按类收集 + 方法名平行数组」。dexdump 对同一个方法偶尔
+   分几段输出，按方法切会在段边界漏行。
+
+### `--calls`：CLOUD_ONLY 到底有没有人调
+
+`mijia_online_readers.py` 新增 `--calls <calls.tsv>`（`mijia_offline_audit.py --workdir`
+的工作区里就有）。做法是把 CLOUD_ONLY 的命中方法与全包调用图交叉，逐类标「有入边 / UNREF」。
+
+601 七个 CLOUD_ONLY：
+
+| 类 | 入边 | 判定 |
+|---|---|---|
+| `_m_j/cy8.onReply` | 0 | UNREF，mtop 回复解析，走不到 |
+| `com.xiaomi.smarthome.fusion.card.MiJiaFusionDeviceRender.getOnline(JSONObject)` | **0** | UNREF —— 见下 |
+| `_m_j/gy8.OooO0O0` | 有 | 待下轮 |
+| `com.xiaomi.mico.api.model.Admin$Mico.isOnline` | 有 | 读字符串形态状态（`equalsIgnoreCase`），非设备卡片 |
+| `com.xiaomi.smarthome.fusion.carditem.BaseControlCardItem.OooOO0O()Z` | 有 | **新进，且贴着融合卡片，下轮优先** |
+| `com.xiaomi.smarthome.mainpage.env.OooO00o.OooO` | 有 | 环境图表，非设备卡片 |
+| `com.xiaomi.smarthome.mamlwidget.OooO00o.OooOoo` | 有 | maml 小组件 |
+
+623 五个：`Admin$Mico`、`MiJiaFusionDeviceRender.getOnline`（同样 UNREF）、
+`BaseControlCardItem`、`HomeEnvChartDataManager$Companion`、`_m_j/pdf`。
+
+`MiJiaFusionDeviceRender.getOnline(JSONObject)Z` 结案：**全包零入边**。307,547 条调用边里
+没有一条指向它，classes11 内也没有一处 `invoke-virtual … MiJiaFusionDeviceRender;.getOnline`。
+它是留作兜底的取值方法（或被 R8 内联进调用方 —— 后一种情况下调用方自己也命中 CLOUD，
+类级分类照样覆盖）。所以它不是缺口，不必再为它加钩子。
+
+### 第三个身份：Intent 传参
+
+`DeviceLauncher2.OooOOo0()` 里的 `"isOnline"` 一度被判成云端读，实际是：
+
+```
+const-string v3, "isOnline"
+invoke-virtual {v1, v3, v2}, Landroid/content/Intent;.getBooleanExtra:(Ljava/lang/String;Z)Z
+```
+
+桌面小组件跳设备页时把在线态塞进 Intent，这里是**读 Intent 参数**。字面量判据补一档：
+前后 3 条指令里出现 `Intent.get*Extra/put*Extra` 的，归 `INTENT_EXTRA`，不进缺口名单。
+
+### 一轮的边界
+
+只做本地 commit，不推送、不动 PR #28、不出包。下一轮建议：先把
+`BaseControlCardItem.OooOO0O()Z`（601 classes11）的读取路径读到底 —— 它是新口径下唯一
+既活跃、又直接长在融合卡片上的云端读点。
