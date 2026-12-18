@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 23:38:00 +08:00
+  Last Modified At: 2026-12-19 00:14:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -87,6 +87,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
 | 附四十六 | `mijia_online_readers.py`：按「谁在读在线态」分类 | 三条路 `FIELD` / `PROP` / `CLOUD`；601 111·96·20、623 115·102·19；623 属性仓库是真名；CLOUD 独占的是小组件/RN/MIOT 模型 |
 | 附二十 | `mijia_dex_index.py` 的 `--class 'X*'` 与 `--contains`，以及 BrokenPipeError 修复 |
 | 附四十三 | 详情页状态文字要不要接管 / 两个 `(String)Device` 到底查什么 | 详情页读 `prop.online` 与 `Device.isOnline`，两者都已守住；`OoooOo0`/`o0ooOoO` 是 5/7 号缓存取，调用者不在场景链上 |
@@ -4044,3 +4045,100 @@ python3 tools/mijia_online_readers.py <apk> --prop-class <本版本属性仓库�
 
 `CLOUD_ONLY` 只是「静态上没被兜住」，不等于现在会显示离线 —— 它还要被走到才生效。
 判缺口要看「有没有用户能看见的页面走到它」，不能只看分组。
+
+## 附四十七、桌面小组件的在线态其实也走 `Device.isOnline`；字面量判据要加一道闸
+
+附四十六 的分类里，`CLOUD` 的判据有一条是「类里出现 `"isOnline"` 字面量」。这一条误伤了
+`MiniDeviceWidgetContentProvider` —— 它是桌面小组件的数据出口，`<init>` 里那个 `"isOnline"`
+只是 MatrixCursor 的**列名**。顺着这条线查下去，反而把桌面小组件的整条在线态链核清了。
+
+### 一、桌面小组件的在线态从哪来（623 实证）
+
+```
+MiniDeviceWidgetContentProvider.query(Cursor)          ← provider 给桌面宿主返回游标
+  └ iget-boolean v5, v7, WidgetDeviceEntity;.isOnline:Z   （OooO0o 里还有一处，同一个字段）
+        ↑ 谁写的
+MiuiDeviceCacheManager.convertDeviceModel(Device)      ← 003e: invoke-static isWidgetDeviceOnline
+  └ iput-boolean v4, v0, WidgetDeviceEntity;.isOnline:Z  （0005–003e，同方法内一堆 getDid/getModel）
+MiuiDeviceCacheManager.migrateDeviceModel(...)         ← 007e→0080→0084，同一套写法
+  └ iput-boolean v5, v0, WidgetDeviceEntity;.isOnline:Z
+        ↑ 谁算的
+MiuiDeviceCacheManager.isWidgetDeviceOnline(Device)    ← PRIVATE STATIC，只有 45 个 code unit
+  0000 const/4 v0, #0
+  0001 if-eqz device → return false
+  000c invoke-virtual {device}, Device;.isOnlineAdvance:()Z
+  0010 if-nez → 002b（= const/4 v0,#1 / return）        ← 不在线时并非直接返 false
+  0012 iget device.pid ; 0015 if-eq pid,6 → 002b
+  0019–0021 只有 pid==6 才看 spec 卡的 Card.OooO0OO() 与 y48.OooOOO0(model)
+        ↑ 谁算的
+Device.isOnlineAdvance()Z   ← 3 个 code unit：
+  iget-boolean v0, v1, Device;.isOnline:Z ; return v0      ← 与 isOnline() 同一个字段
+Device.isOnline()Z          ← 8 个 code unit（多一个 monitor-enter/exit），同样 iget 同一字段
+```
+
+三条结论：
+
+1. `isOnlineAdvance()` 不是「另一套判断」，就是 `Device.isOnline` 字段的单行直读。
+   我们 `DeviceBeanFactory.fillCommonFields` 填 `cfg.online`，这一路自动为 true。
+2. `isWidgetDeviceOnline` 的语义是**对非 pid==6 的设备乐观**：`isOnlineAdvance()` 为 false 也会
+   落到 `const/4 v0,#1`。所以桌面小组件的离线文字对绝大多数设备根本不该出现，出现就说明
+   读的不是这条函数（更可能是 provider 读到了别的列，或者宿主自己缓存了旧 cursor）。
+3. 因此 `WidgetDeviceEntity.isOnline` 属于**派生字段**，不算云端独有；把它算缺口是错判。
+
+### 二、口径改了三处
+
+| 改动 | 原因 |
+|---|---|
+| 字面量从「即时判」改成「先攒方法体再判」 | `"online"`/`"isOnline"` 一个字符串三种身份：JSON key、Cursor 列名、日志文案。逐行判必然把列名当云端读 |
+| 字面量升 `CLOUD` 的条件：同方法内有 `Lorg/json/JSONObject;` 或 `String.equals/equalsIgnoreCase/contentEquals` | 前者是真的在 JSON 里取值；后者是拿字面量比一个字符串形态的状态（`Admin$Mico.isOnline` 就是这么写的：`const-string "online"` + `String.equalsIgnoreCase`） |
+| 新增 `FIELD_GETTER`、`ENTITY_FIELD` 两节，`FIELD` 计数保持不变 | `isOnline()`/`isOnlineAdvance()` 是字段的读法之一；实体字段是派生。分开列，历史数字才能跨轮对比 |
+
+`FIELD` 系合计（字段 + 两种 getter）才是「我们兜住了多少类」的真实口径，
+单看 `FIELD` 一列会低估 —— 623 上合计比字段一列多出 38 个类。
+
+### 三、新口径下的数字（同日复跑，同两个包）
+
+| | 11.11.601 | 11.10.623 |
+|---|---|---|
+| dex / 方法 | 12 / 1,096,141 | 82 / 6,074,476 |
+| 有在线态读法的类 | 274 | 279 |
+| `FIELD`（字段） | 111 | 115 |
+| `FIELD_GETTER`（getter） | 43 | 44 |
+| **`FIELD` 系合计** | **150** | **153** |
+| `PROP` 合计 | 96（7 + 94） | 102（8 + 101） |
+| `ENTITY_FIELD`（派生实体） | 29 | 32 |
+| `KEY_ONLY`（列名/写出/日志） | 16 | 15 |
+| **`CLOUD_ONLY`（缺口）** | **20 → 8** | **19 → 7** |
+
+退出的 14 / 14 个类逐个核过用法，分三类：
+
+- **Cursor 列名**：`DeviceRecord.readCursor`（本地设备表 `getColumnIndex("isOnline")`）、
+  `MiniDeviceWidgetContentProvider.<init>`（MatrixCursor 列定义）。
+- **序列化字段名**：`_m_j/df9.<clinit>`（kotlinx `PluginGeneratedSerialDescriptor` 注册 `"isOnline"`）。
+- **写出与日志**：`_m_j/jn6.OooO0oo`（`Intent.putExtra("isOnline", Z)`）、
+  `SHGetuiIntentService.onReceiveOnlineState`（`String.concat` + 日志）、`Admin$Mico.expectOnlineAfterBind`。
+
+### 四、剩下的 8 / 7 个，两类
+
+| 类 | 读法 | 性质 |
+|---|---|---|
+| `MiJiaFusionDeviceRender.getOnline(JSONObject)` | `v48.OooOo0(json,"commonInfoData")` → `json.optBoolean("isOnline")` | 融合卡片的 JSON 数据，与附三十七 的 `OooOOo` 同源，属已接管的 JSON 路径 |
+| `_m_j/cy8`、`_m_j/gy8`、`_m_j/pdf`、`_m_j/mvq` | `DeviceInfo.online` 直读 | 云端快照 |
+| `DeviceLauncher2`、`mainpage/env/OooO00o`、`HomeEnvChartDataManager$Companion` | `DeviceInfo.online` 直读 | 启动器/首页环境图，非卡片文字 |
+| `mamlwidget/OooO00o`、`TinyMamlUiDataManagerImpl`、`RnSceneProviderImpl` | JSON 或 `DeviceInfo` | 桌面小组件与 RN 容器 |
+| `Admin$Mico`、`ai/android/core/a` | 字符串形态的在线态 | Mico 语音模型，不是设备卡片 |
+
+`MiJiaFusionDeviceRender.getOnline` 值得记一笔：它读的是 JSON 子对象 `commonInfoData.isOnline`，
+所以「能不能兜住」取决于**调用它的那个 JSON 是不是已经被我们在 `OoooOOo` / `OoooOOo` 下游改过**。
+静态只到这一步，调用点顺序留到下一轮。
+
+### 五、怎么用
+
+```
+python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk --json /tmp/r601.json
+```
+
+`--json` 现在多写三组：`entity_field`、`key_only`、`field_union`，跨轮对比时按
+`cloud_only` / `entity_field` / `key_only` 三个集合分别比，不要只看总数。
+口径变更后（2026-12-19）`CLOUD_ONLY` 的数字与附四十六 那张表不可直接比。
+
