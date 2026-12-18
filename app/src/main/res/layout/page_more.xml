@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-18 02:37:30 +08:00
+-->
+<!--
   v567：从 activity_main.xml 拆出来的独立页面。
   原先两页全内联在同一个文件里（749 行、80+ 个 View，lint 报 TooManyViews），
   改一处样式要在两页之间来回翻。拆出来后外面用 <include> 引用，
@@ -25,15 +30,6 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_6"
-            android:text="@string/tab_more"
-            android:textColor="@color/ink"
-            android:textSize="@dimen/text_18"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_2"
             android:text="@string/more_subtitle"
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_11" />
