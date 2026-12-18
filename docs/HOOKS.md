@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 04:25:00 +08:00
+  Last Modified At: 2026-12-19 04:48:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附五十六 | `FORCE_JSON_ONLINE` 里 `commonInfo` 为 null 时跳过，算不算漏 | `MiJiaControlViewHostService.OooOo0()`（= `rebuildTinyFromCacheOnConfigChanged`）在 `0086` 按 `json.optJSONObject("commonInfo")` 分流：非空走 `OooO0o0`→`OooO0OO`（v631 两处挂点覆盖的那条），为空走 `createCardRootFromJson` + `renderCardFromJson(View,int,Device,topComponent,commonInfoData,titleAndChild,Resources)` 旧扁平 schema，在线态取 `commonInfoData.isOnline`。所以跳过不是漏判；要兜旧 schema 就改顶层 `commonInfoData`，**别造 `commonInfo`**（会让宿主换渲染器） |
 | 附二十四 | 列表里正常、点开就写「设备离线」是为什么 | 副标题自己算了一遍：短路条件看 `DeviceInfo.mijiaParams`，模拟设备没有这份云端数据，短路失效 → `pid != 6` 把非蓝牙设备判成离线 |
 | 附二十五 | 挂上去的钩子到底会不会被调到 | `tools/mijia_callgraph.py` dump 全部 dex 数每个方法的直接调用次数；175 处挂点 43 处有调用，27 处零调用逐个查明是间接调用 |
 | 附二十六 | 501 的调用图和被截断的 dump | 单 dex dump 被截断到 36MB 会得出反向结论；501 其实与 601 同构（`createCardRoot` 里调 `o0000OOo`） |
@@ -4795,3 +4796,72 @@ isOffline:()Z  同形，字面量 "offline"
   `HomeEnvChartDataManager$Companion` —— 同样全部有结论。
 
 两版 CLOUD_ONLY 至此没有「待判」项，剩下的都是已定性的「不是缺口」或「已覆盖 / 记档未动手」。
+
+---
+
+## 附五十六、`commonInfo` 缺失时宿主换的是**另一条渲染路线**（`rebuildTinyFromCacheOnConfigChanged` 里的分流）
+
+附四十九 留了个「`FORCE_JSON_ONLINE` 在 `common == null` 时 continue，算不算漏」的问题。本轮把
+`com/xiaomi/smarthome/fusion/MiJiaControlViewHostService.OooOo0()V`（`classes11.dex`，PUBLIC FINAL，
+235 code unit，`ins=1` 即无参）读透了 —— 它是 **`rebuildTinyFromCacheOnConfigChanged`**
+（方法尾部的失败日志串 `"rebuildTinyFromCacheOnConfigChanged failed, fallback cardId="` 自证）。
+
+**一、分流点（`json` 取自本地 tiny 卡片缓存）**
+
+```
+0005: iget-object v10, this, MiJiaControlViewHostService;.Oooo00o:DeviceInfo
+0007: if-nez v10, 000a            // DeviceInfo 为 null 直接 return
+0055: OooO0oO(json) : JSONArray   → v18   // titleAndChild
+0059: json.optJSONObject("topComponent") → v16
+005f: json.optJSONObject("commonInfo")   → v17
+0086: if-nez v17, 009c            // ←←← 分流就在这里
+```
+
+- **路径 A（`commonInfo` 非空，0098 起）**：`008d OooO0o0(DeviceInfo, json, Device, cardId, 副标题布尔)`
+  → `0006 OooO0OO(DeviceInfo, JSONObject, I, Z, Z) : View` 建卡 → `checkViewReady`。
+  这正是 v631 的两个挂点（`(DeviceInfo,View)V` 直挡 / `(DeviceInfo,IZZ)V` 建卡改参）和
+  `FORCE_JSON_ONLINE` 覆盖的那条；也说明 hook 在这个入口一定拿得到带 `commonInfo` 的 JSON。
+- **路径 B（`commonInfo` 为空，009c 起）**：`00a6 createCardRootFromJson$default(...)` 建壳，
+  `00b7 MiJiaFusionDeviceRender.renderCardFromJson(View, int, Device, JSONObject, JSONObject, JSONArray, Resources)`
+  渲染 —— 换成了**旧 schema 的扁平三块**：`topComponent` / `commonInfoData` / `titleAndChild`。
+  旁证：另一处调用点 `MiJiaControlViewHostService$createCardDevice$2$2$1$1$1$onCreate$1` 的 `resume` 里，
+  同一签名的实参就是捕获字段 `$topComponent`、`$commonInfoData`、`$titleAndChild`（`iget-object` 三连），
+  与 `renderCardFromJson` 的两个 JSONObject 形参一一对号。
+
+**二、旧 schema 的在线态从哪来**
+
+`MiJiaFusionDeviceRender.getOnline(JSONObject)Z`（12 code unit，偏移 4c0170）：
+
+```
+0000: const-string v0, "commonInfoData"
+0002: v48.OooOo0(json, v0)        // checkNotNull 风格的入参断言
+0005: const-string v0, "isOnline"
+0007: invoke-virtual {v2, v0}, Lorg/json/JSONObject;.optBoolean:(Ljava/lang/String;)Z
+```
+
+即 `commonInfoData.isOnline`。这与 `BaseControlCardItem.OooOO0O()Z` 的**第二 fallback** 是同一份数据，
+也和 `renderCardFromJson` 头部对 `commonInfoData` 入参做的非空断言一致 —— 旧路线里它是**必填**的。
+
+**三、结论：`common == null → continue` 不是漏判，补法也不是造 `commonInfo`**
+
+`commonInfo` 缺失在宿主自己眼里 = **这份 JSON 是旧 schema，要走 `renderCardFromJson`**。
+所以：
+
+- 若真要兜旧 schema，正确位置是 **`commonInfo == null` 时去改顶层 `commonInfoData.isOnline`**
+  （`FORCE_JSON_ONLINE` 的同一段循环里加一个分支即可）；
+- **不能**反过来给 JSON 造一个 `commonInfo` —— 宿主 `0086` 一旦看到非空就会从路径 B 切到路径 A，
+  等于把渲染器换成卡片 item 那条，风险远大于收益。
+
+**四、悬案状态：仍是「静态可补、无线索」**
+
+v631 用户实测「副标题正常」**不能**证明模拟设备卡片 JSON 里有 `commonInfo` ——
+副标题纯函数判的是 `!Objects.equals(online, FALSE)`，`commonInfo` 缺失时取到 `null` 同样不拼
+「设备离线」，所以「文字正常 + 按钮/滑块灰」这个组合在旧 schema 下依然成立。
+要不要补这条 fallback，取决于真机是否复现「文字正常、控件灰」，本轮只钉结论不动 Java。
+
+**五、入边数字（601 classes11）**
+
+- `OooOo0()V` 全包 **1** 条入边（配置变更时重建缓存卡片的那次）；
+- `OooO0o0(DeviceInfo,JSONObject,Device,IZ)` 2 处调用（`OooOo0` 路径 A + 其 `$default` 合成）；
+- `MiJiaFusionDeviceRender.renderCardFromJson(...)` 全包 **3** 处调用（`OooOo0` 路径 B、
+  `createCardDevice$...onCreate$1.invokeSuspend`、另一处协程续体）。
