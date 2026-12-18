@@ -1,0 +1,84 @@
+package com.mijia.devicesim.core;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 米家版本能力判定：哪些版本的场景/自动化编辑还能被模块接管。
+ *
+ * <p>背景（v593–v596 的静态排查结论）：11.11.601 做了一轮很激进的 R8 合并，场景系的类大面积被
+ * 并进别的宿主，而且取数入口从「同步方法 + 单例」整体迁到「Flow + suspend」。把
+ * {@code SpecSceneConfigRepository}（601 里是 {@code specscene.manager.OooOOOO}）与
+ * {@code TcaDetailSelectViewModel}（{@code specscene.manager.o00oO0o}）的方法表扫完之后，
+ * 确认**没有任何同步的注入点**：
+ *
+ * <ul>
+ *   <li>{@code OooOOOO} 的取数出口全是 {@code (…, ContinuationImpl)} 的 suspend 方法；</li>
+ *   <li>唯一的同步方法 {@code OooOo0o(Home, Set)} 是把 did 集合按类型分类计数；</li>
+ *   <li>{@code o00oO0o} 的 {@code OooOO0o(List, je6)} 是把已有列表按分组 key 映射成选项，
+ *       上游列表里没有模拟设备就补不进去；</li>
+ *   <li>场景桥接层 {@code scene.bridge.OooO00o} 里那两个 {@code (String)->Device} 只是转发，
+ *       {@code o0000O0O(String)} 又是「按 did 反查引用它的场景」，方向相反。</li>
+ * </ul>
+ *
+ * <p>所以这一档版本上「给模拟设备建自动化时选不到设备」是**结构性限制**，不是没找对挂点。
+ * 与其让用户在场景页里反复试，不如在体检页直接说清楚。设备控制主路径（首页卡片、详情页、
+ * 融合面板、房间视图）不受影响，这条判定只管场景/自动化编辑。
+ *
+ * <p>阈值取 {@code 11.11.600}：501（{@code 11.11.501}）实测可用，601（{@code 11.11.601}）
+ * 起是新的合并形态；更早的 {@code 11.10.7xx} 按字典序也在阈值之下，判为可用。
+ */
+public final class MijiaCompat {
+
+    /** 场景/自动化编辑开始无法接管的首个版本号。*/
+    private static final int SCENE_BREAK_MAJOR = 11;
+    private static final int SCENE_BREAK_MINOR = 11;
+    private static final int SCENE_BREAK_PATCH = 600;
+
+    private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)");
+
+    private MijiaCompat() {
+    }
+
+    /**
+     * 场景/自动化编辑页能不能认出模拟设备。
+     *
+     * @param mijiaVersion 米家 {@code versionName}，允许带后缀（如 {@code 11.11.601}、
+     *                     {@code 11.11.501(111115011)}）
+     * @return {@code false} 表示当前版本属于已知限制；版本串认不出时返回 {@code true}
+     *         —— 未知就按可用处理，不拿一个猜出来的结论去吓用户
+     */
+    public static boolean sceneEditorSupported(String mijiaVersion) {
+        int[] v = parse(mijiaVersion);
+        if (v == null) return true;
+        if (v[0] != SCENE_BREAK_MAJOR) return v[0] < SCENE_BREAK_MAJOR;
+        if (v[1] != SCENE_BREAK_MINOR) return v[1] < SCENE_BREAK_MINOR;
+        return v[2] < SCENE_BREAK_PATCH;
+    }
+
+    /**
+     * 给体检页用的一句话结论；{@code null} 表示不用提示（版本可用或认不出）。
+     */
+    public static String sceneEditorNote(String mijiaVersion) {
+        if (sceneEditorSupported(mijiaVersion)) return null;
+        String v = mijiaVersion == null ? "" : mijiaVersion.trim();
+        return "米家 " + v + " 起，场景/自动化编辑页的取数入口整体改成了挂起函数链，模块没有可靠的注入点，"
+                + "给模拟设备建自动化时可能选不到它。设备控制不受影响 —— 首页卡片、详情页、融合面板、"
+                + "房间视图都正常。";
+    }
+
+    private static int[] parse(String versionName) {
+        if (versionName == null) return null;
+        Matcher m = VERSION.matcher(versionName);
+        if (!m.find()) return null;
+        try {
+            return new int[]{
+                    Integer.parseInt(m.group(1)),
+                    Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3)),
+            };
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+}

@@ -120,7 +120,11 @@ public final class SceneCreateLocalHook {
                 "[oO0]{3,6}", BEFORE_SAVE_ENTRY);
         int converted = HookSniper.hook(cl, GROUP, CL_CONVERT, new String[]{M_CONVERT},
                 HookSniper.Shape.of(null, "Context", "String", null), BEFORE_CONVERT);
-        int saved = HookSniper.hook(cl, GROUP, CL_SAVE, new String[]{M_SAVE},
+        // v598：`_m_j.x0p` 是 R8 会随手复用的短名字 —— 11.11.501 上它是个长按监听器
+        // （只有 `<init>(j1p,int)` 和 `onLongClick(View)`），形状对不上、挂不上属正常；
+        // 601 上这个类整个没了。原来用 hook 会在 501 上记一条 FAIL，把体检刷成「有钩子点失败」，
+        // 但实际场景保存走上面 CL_SAVE_ENTRY 那条，功能没问题。改可选挂点，只记 SKIP。
+        int saved = HookSniper.hookOptional(cl, GROUP, CL_SAVE, new String[]{M_SAVE},
                 HookSniper.Shape.of(null, "SceneInfo", "Callback"), BEFORE_SAVE);
 
         // 纯观测：失败分支打原样错误码/文案，方便升级后第一时间知道是哪一段拒绝的

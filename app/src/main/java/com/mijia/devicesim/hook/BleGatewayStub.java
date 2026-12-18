@@ -96,7 +96,11 @@ public final class BleGatewayStub {
         // 模拟设备的 mac 在配置里是空的，页面拿 mac 来问网关状态时 isSimMac() 认不出，
         // 于是回落到云端/蓝牙栈，返回「未连接」→ RN 页压根不启动取数服务（见 MainPage
         // componentDidMount：网关未连只走 BLE 分支），开关/亮度永远停在 JS 默认值。
-        int page = HookSniper.hook(lpparam.classLoader, GROUP, CL_MPK,
+        // v598：`PluginHostApiImpl#setCurrentDid` 在 11.11.501 与 601 的方法表里都没有
+        // （501 有 10 个 `OooO0o(String)` 形态的混淆方法，但一个都不叫这个名字；正则精确，
+        // 不会误挂）。它只在插件进程的宿主实现里有，主进程扫不到属正常，改成可选挂点，
+        // 免得每次打开都记一条 FAIL。真挂不上时上面那行 HookReport 里的「页面 did 通道 0」能看出来。
+        int page = HookSniper.hookOptional(lpparam.classLoader, GROUP, CL_MPK,
                 new String[]{"setCurrentDid"}, HookSniper.Shape.of(null, "String"),
                 "setCurrentDid", PAGE_DID);
         n += page;

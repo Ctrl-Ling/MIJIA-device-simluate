@@ -1,0 +1,65 @@
+package com.mijia.devicesim.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * v597：米家版本能力判定的回归。
+ *
+ * <p>这条判定的用处只有一个 —— 在体检页如实告诉用户「你这一版米家上，场景编辑认不出模拟设备」。
+ * 所以两个方向都要盯住：**该拦的别漏**（601 起必须为 false），**不该拦的别误伤**
+ * （501 与 11.10.x 必须为 true）。版本串认不出时按可用处理，不能凭猜测吓人。
+ */
+public class MijiaCompatTest {
+
+    @Test
+    public void 六百零一起场景编辑判为不可用() {
+        assertFalse(MijiaCompat.sceneEditorSupported("11.11.601"));
+        assertFalse(MijiaCompat.sceneEditorSupported("11.11.700"));
+        assertFalse(MijiaCompat.sceneEditorSupported("11.12.0"));
+        assertFalse(MijiaCompat.sceneEditorSupported("12.0.0"));
+    }
+
+    @Test
+    public void 五百零一及更早判为可用() {
+        assertTrue(MijiaCompat.sceneEditorSupported("11.11.501"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11.11.599"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11.10.703"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11.9.9"));
+        assertTrue(MijiaCompat.sceneEditorSupported("10.99.999"));
+    }
+
+    @Test
+    public void 带后缀与括号的版本串也能认() {
+        // 用户实际装的是「米家-11.11.601(111116011)」这种串
+        assertFalse(MijiaCompat.sceneEditorSupported("11.11.601(111116011)"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11.11.501 (111115011)"));
+        assertTrue(MijiaCompat.sceneEditorSupported("  11.11.501  "));
+    }
+
+    @Test
+    public void 版本串认不出时按可用处理() {
+        assertTrue(MijiaCompat.sceneEditorSupported(null));
+        assertTrue(MijiaCompat.sceneEditorSupported(""));
+        assertTrue(MijiaCompat.sceneEditorSupported("unavailable"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11"));
+        assertTrue(MijiaCompat.sceneEditorSupported("11.11"));
+    }
+
+    @Test
+    public void 提示文案只在不可用时给出且带上版本号() {
+        assertNull(MijiaCompat.sceneEditorNote("11.11.501"));
+        assertNull(MijiaCompat.sceneEditorNote(null));
+
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("11.11.601"));
+        // 必须说清楚设备控制不受影响，否则用户会以为整个模块坏了
+        assertTrue(note.contains("设备控制不受影响"));
+    }
+}

@@ -1,5 +1,63 @@
 [
   {
+    "version": "v601",
+    "versionName": "1.26.12181140-v601-release",
+    "date": "2026-12-18",
+    "label": "v601",
+    "items": [
+      "合并上游 v599（去掉更多页内重复的「更多」标题）与 v600（HA 连接设置 / 更多开关弹窗偶发掉帧）",
+      "把「遥控属性订阅补偿」与「订阅登记静态入口修复」并入新基线（上游已占用 v599 / v600 的版本号，故顺延为 v601）",
+      "修「关于 → 更新日志」显示成空条目：读取端改为兼容三套字段（label/items、versionName/changes、version/notes），历史五十多条不再有空白行",
+      "单测 444 → 450 例，LogicSelfTest 24/24，lint 0 errors / 72 warnings（新基线清掉 2 条）"
+    ]
+  },
+  {
+    "version": "v600",
+    "versionName": "1.26.12181119-v600-dialog-smooth",
+    "date": "2026-12-18",
+    "label": "v600（已并入 v601）",
+    "items": [
+      "订阅登记入口不再误挑静态方法：11.11.501 的 DevicePropSubscriber 上有两个 static (Map)V 与真正的实例入口 OooO0Oo(Map)，反射不排静态会调错",
+      "反射调静态方法时实例参数被忽略、照样走通，登记表会写进与订阅无关的静态容器：不抛异常、日志干净，只是状态不透传",
+      "挑选逻辑抽成 core/SubscribeEntryPicker（单参 + Map + void + 非静态，精确 Map 优先于 HashMap），只找到静态入口时单独记日志",
+      "核对 501 的 SpecStateUpdater#updateState，确认与 601 同样会追加遥控属性 key，v599 的补偿对两版都成立"
+    ]
+  },
+  {
+    "version": "v599",
+    "versionName": "1.26.12181102-v599-release",
+    "date": "2026-12-18",
+    "label": "v599（已并入 v601）",
+    "items": [
+      "补上米家会给每台设备追加的「遥控属性」订阅：nff.OooO0o(device.specUrn) 返回的不是 urn，而是 recommended-standard 服务里 remote-controllable 属性的 key",
+      "那条 key 形如 prop.siid.piid，米家把它并进复制出的 HashSet 后再登记；此前把它当噪音剔掉，远程控制的状态回执会缺一条",
+      "新增 MiotSpec#remoteControlPropKey 复刻该查找，订阅登记表的 value 改成 HashSet 并补这条",
+      "docs/HOOKS.md 附六记下 nff.OooO0o 的字节码与三步查找"
+    ]
+  },
+  {
+    "version": "v598",
+    "versionName": "1.26.12181052-v598-release",
+    "date": "2026-12-18",
+    "label": "v598",
+    "items": [
+      "清掉三处会刷红体检的假失败：SceneCreateLocalHook 的 _m_j.x0p（501 上是长按监听器）、SceneTcaDataHook 的 specscene.manager.OooOo00（501 是 lambda、601 是 Flow 收集器）、BleGatewayStub 的 PluginHostApiImpl#setCurrentDid（两版都没有）",
+      "根因是 HookSniper 在「类存在、名字不在、但有形状兜底」时记 FAIL 而不是 SKIP，三处全改 hookOptional",
+      "反编译确认 601 的 OooO0o 与 OooO0oO 两个 (String,String)boolean 都是白名单判定"
+    ]
+  },
+  {
+    "version": "v597",
+    "versionName": "1.26.12181038-v597-release",
+    "date": "2026-12-18",
+    "label": "v597",
+    "items": [
+      "体检页如实说明版本限制：新增 core/MijiaCompat 按米家 versionName 判定场景编辑能否接管，阈值 11.11.600",
+      "601 及以上显示「场景编辑：当前米家版本接不上」并写明设备控制不受影响；501 及更早显示绿色",
+      "版本串认不出时不提示，按可用处理"
+    ]
+  },
+  {
     "version": "v596",
     "versionName": "1.26.12181002-v596-release",
     "date": "2026-12-18",

@@ -143,7 +143,10 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 米家 11.11.6xx（601 等）上详情页数值不跟随、开关回弹 | 601 做了激进 R8 合并，外层 `DeviceCardApi` 的类型描述符都被消掉，v588 的读挂点 `DeviceCardApi.OooOO0o` 挂空 | 升到 v589 及以上（新增 `SpecStateUpdater#updateState` 读路线）；日志里搜「spec 卡片读闸口」看「汇总」个数是否 &gt;0 |
 | 601 上「全屋」tab / 分享页看不到模拟设备 | 601 的频次仓库与 `_m_j.tv6` 都没了，落点换成 `homeroom.o00Ooo#OooO0Oo(String)`（家庭设备缓存） | 升到 v592 及以上；v591 及以前在 601 上会因同名静态方法 `OooO00o(o00Ooo)V` 误挂，等于没生效 |
 | 601 上开模拟设备后米家闪退 / 日志有 Boolean 转 ArrayList 之类的类型转换异常 | v591 给标准插件路由加 601 第二条路时，候选出口沿用了老名字 `OooO0oO`，而 601 这个同名方法就是白名单判定本身 `(String,String):Z`；「名字在但形状全变」的兜底会把候选钩子挂上去，命中模拟型号时 `setResult(List)` 覆盖掉 boolean 返回值 | 升到 v594 及以上（601 候选改真名 `OooO0OO` + 严格形状）；日志搜「标准插件路由(候选)」 |
-| 601 上给模拟设备建自动化时选不到设备 / 场景卡片显示设备缺失 | 场景系的 `_m_j.dxe`、`SceneListViewModel`、`SpecSceneConfigRepository` 等在 601 被 R8 合并掉或改成 Flow，挂点全空 | 目前无解（v593 已把可用/不可用点位成表写进 `docs/HOOKS.md` 附二）；不影响已有设备的控制与状态回传 |
+| 远程控制的属性（如「遥控」开关）只在详情页变、首页卡片不回显 | 601 的 `SpecStateUpdater#updateState` 会给每台设备**追加**一条订阅 —— `nff.OooO0o(device.specUrn)` 名字骗人，返回的是 `recommended-standard` 服务里 `remote-controllable` 属性的 key（`prop.siid.piid`）；v598 及以前把它当 specUrn 噪音剔掉，这条补偿就丢了 | 升到 v599 及以上（`MiotSpec#remoteControlPropKey` 复刻该查找、value 改 `HashSet` 并补这条）；仍不回显就说明这台设备的 spec 里短名是 `remote-control` 而非 `remote-controllable`，本来就没有这条补偿，检查 `haMap` 与轮询 |
+| 面板数值/开关状态一直不动，但控制能下发、日志也没有报错 | 订阅登记表没写进真正的订阅对象：11.11.501 的 `DevicePropSubscriber` 上有两个 `static (Map)V` 与真正的实例入口 `OooO0Oo(Map)`，反射不排静态就会调错 —— 实例参数被忽略、照样走通、不抛异常 | 升到 v600 及以上（`core/SubscribeEntryPicker` 排掉静态、精确 `Map` 优先）；日志里若出现「spec 订阅登记只找到静态入口」说明该版本形状又变了，把这条贴出来 |
+| 601 上给模拟设备建自动化时选不到设备 / 场景卡片显示设备缺失 | 场景系的 `_m_j.dxe`、`SceneListViewModel`、`SpecSceneConfigRepository` 等在 601 被 R8 合并掉或改成 Flow，挂点全空 | v597 起体检页会直接说明：601 及以上显示黄色「场景编辑：当前米家版本接不上」，501 及更早显示绿色。仍无解法（`docs/HOOKS.md` 附二/附三/附四 有成表结论与 `scene.bridge.OooO00o` 三条出口的语义）；不影响已有设备的控制与状态回传 |
+| 体检页说「有 N 个钩子点失败」但功能都正常 | 失败明细里的类在目标版本上确实存在、只是方法名被 R8 挪走，形状兜底又没命中，`HookSniper` 就记成 FAIL 而不是 SKIP | 升到 v598 及以上（清掉三处假失败：`_m_j.x0p`、`specscene.manager.OooOo00`、`PluginHostApiImpl#setCurrentDid`）；仍报错就点「实时调试」看是哪一组，按 `docs/HOOKS.md` 附五对账 |
 
 ## 九、排错入口：三件套 + 一条命令
 

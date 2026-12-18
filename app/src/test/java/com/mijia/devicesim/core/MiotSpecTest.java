@@ -266,4 +266,64 @@ public class MiotSpecTest {
         MiotSpec s = new MiotSpec(raw);
         assertEquals("", s.defaultValue(s.findProp(2, 1)));
     }
+
+    // ---------- v599：遥控属性 key（复刻米家 nff.OooO0o 的行为） ----------
+
+    /** 造一台只带一个服务的 spec，service / property 的 type 可指定。*/
+    private static MiotSpec oneService(String svcType, int siid, String propType, int piid) {
+        JSONObject raw = new JSONObject();
+        JSONArray services = new JSONArray();
+        JSONObject svc = new JSONObject();
+        put(svc, "iid", siid);
+        if (svcType != null) put(svc, "type", svcType);
+        JSONArray props = new JSONArray();
+        JSONObject p = prop(piid, "remote", "bool", new String[]{"read", "write"}, null, null);
+        if (propType != null) put(p, "type", propType);
+        add(props, p);
+        put(svc, "properties", props);
+        add(services, svc);
+        put(raw, "services", services);
+        return new MiotSpec(raw);
+    }
+
+    @Test
+    public void remoteControlPropKey_命中recommended服务里的controllable属性() {
+        MiotSpec s = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 2);
+        assertEquals("prop.3.2", s.remoteControlPropKey());
+    }
+
+    @Test
+    public void remoteControlPropKey_没有这条属性时返回空串() {
+        // 只有服务名对、属性是别的短名（remote-control 与 remote-controllable 是两个不同的定义）
+        MiotSpec other = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-control:00000001:demo:1", 2);
+        assertEquals("", other.remoteControlPropKey());
+
+        // 属性对、服务不对
+        MiotSpec wrongSvc = oneService(
+                "urn:miot-spec-v2:service:air-conditioner:0000780A:demo:1", 2,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 1);
+        assertEquals("", wrongSvc.remoteControlPropKey());
+
+        // 连 type 都没有
+        assertEquals("", oneService(null, 2, null, 1).remoteControlPropKey());
+
+        // 米家原实现的第一行就是 isEmpty(urn) 直接返回空串
+        assertEquals("", new MiotSpec(new JSONObject()).remoteControlPropKey());
+    }
+
+    @Test
+    public void remoteControlPropKey_返回的key能被SpecKey认作属性() {
+        // 这条 key 是要并进订阅表的，格式必须和 "prop.siid.piid" 一致，否则会被前一步的过滤剔掉
+        MiotSpec s = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 2);
+        String key = s.remoteControlPropKey();
+        assertTrue(SpecKey.isProp(key));
+        assertEquals(3, SpecKey.siid(key));
+        assertEquals(2, SpecKey.piid(key));
+    }
 }

@@ -142,10 +142,18 @@ public final class SceneTcaDataHook {
         // 623 的 OooOo00 上已经没有 OooOoo0/OooOoo（旧触发缓存与远端追踪），这两条挂点在
         // 这一版是死的；能力页的生效点统一由 SceneTcaSeedHook 负责，这里只留仍存在的观测点。
         // 执行动作侧：同一仓库的缓存方法 (String did, ContinuationImpl)
-        boolean action = HookSniper.hook(loader, GROUP,
-                new String[]{CL_REPO, CL_REPO_623}, new String[]{M_ACTION_CACHE_BY},
-                HookSniper.Shape.of(null, "String", "Continuation"),
-                M_ACTION_CACHE_BY, ACTION_CACHE_BY) > 0;
+        //
+        // v598：两个候选类在实测版本上都不是仓库 —— 11.11.501 的 `specscene.manager.OooOo00`
+        // 只有 `<init>(ZZ,List,String,Ref$ObjectRef)` 和 `invoke()`（是个 lambda），601 的同名
+        // 类只有 `<init>(FlowCollector)` 和 `emit(Object,sm3)`（Flow 收集器）。名字正则又是精确的
+        // `OooOO0`，扫不到就是扫不到，不会误挂；但用 hook 会记 FAIL、把体检刷红。
+        // 这类「跨版本被 R8 挪走」的锚点按可选挂点处理，只记 SKIP。
+        boolean action = false;
+        for (String repo : new String[]{CL_REPO, CL_REPO_623}) {
+            action |= HookSniper.hookOptional(loader, GROUP, repo, new String[]{M_ACTION_CACHE_BY},
+                    HookSniper.Shape.of(null, "String", "Continuation"),
+                    M_ACTION_CACHE_BY, ACTION_CACHE_BY) > 0;
+        }
 
         Log.d("TCA 挂点安装 进程=" + HookReport.process() + " 过期=" + expire + " 型号=" + models
                 + " 详情=" + hif + " 动作=" + action);

@@ -20,6 +20,7 @@ import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MijiaCompat;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
@@ -278,6 +279,23 @@ public final class HealthCheck {
             }
             r.checks.add(new Check(fails == 0 ? OK : WARN, "钩子命中",
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
+        }
+
+        // ⑧b 米家版本适配：601 起场景/自动化编辑是结构性接不上，得如实说，别让用户在场景页里白试。
+        //    它不算"病"，但也不该显示成一切正常 —— 用户点进场景页发现选不到模拟设备时，
+        //    至少知道这是版本限制、以及设备控制并没有坏。
+        try {
+            String mijiaVer = ctx.getPackageManager()
+                    .getPackageInfo(Consts.TARGET_PACKAGE, 0).versionName;
+            String note = MijiaCompat.sceneEditorNote(mijiaVer);
+            if (note != null) {
+                r.checks.add(new Check(WARN, "场景编辑：当前米家版本接不上", note, null));
+            } else {
+                r.checks.add(new Check(OK, "米家版本适配",
+                        "米家 " + mijiaVer + "，场景/自动化编辑可正常接管。", null));
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // 没装米家就不用提这一项，别凭空多一条黄
         }
 
         // ⑨ 语音口令：和语音页状态卡用同一套口径（VoiceHealth），两页不再各算各的。

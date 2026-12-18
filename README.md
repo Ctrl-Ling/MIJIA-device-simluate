@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v596**（`1.26.12181002-v596-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v601**（`1.26.12181140-v601-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
-| v596 | 2026-12-18 | 修 CI 上 `TimeFmtTest` 三例 `parseIso` 用例失败：用例用 JVM 默认时区拼期望值，CI runner 是 UTC 而本地是 UTC+8；测试类改为 `@BeforeClass` 钉死 Asia/Shanghai、`@AfterClass` 还原，生产代码不变 |
-| v595 | 2026-12-18 | 订阅登记入口加唯一性判定（精确 Map 优先、多候选记日志）；补齐 17 个 `_m_j.*` 锚点的静态排查（全部静默失效但不误挂），并把 601 场景系「无同步注入点」的结论固化进 `docs/HOOKS.md` 附三 |
-| v594 | 2026-12-18 | 修 601 标准插件候选出口误挂：601 把白名单方法占了老候选名 `OooO0oO(String,String):Z`，按名兜底会让候选钩子挂到白名单上、`setResult(List)` 覆盖 boolean 返回值并让米家崩；改用真名 `OooO0OO` + 严格形状 |
-| v593 | 2026-12-18 | 挂点加严格形状（名字在但形状全变时宁可不挂），场景配置两处改严格模式；`docs/HOOKS.md` 补 601 适配现状表，标明哪些点位实测可用、哪些类已被合并 |
-| v592 | 2026-12-18 | 全屋频次列表在 601 上重新接上（`homeroom.o00Ooo#OooO0Oo(String)` 按 homeId 取家庭设备缓存），并修掉「同名静态方法被误选」的坑：出口识别改成名字 + 形状双重校验 |
+| v601 | 2026-12-18 | 合并上游 v599（去掉更多页重复标题）/ v600（弹窗掉帧），把「遥控属性订阅补偿」与「订阅登记静态入口修复」叠到新基线（上游占了 v599 / v600 的号，故顺延 v601）；修「关于 → 更新日志」显示空条目 —— 读取端改为兼容 `label/items`、`versionName/changes`、`version/notes` 三套字段 |
+| v600 | 2026-12-18 | 订阅登记不再误挑静态方法：核对 501 的 `SpecStateUpdater#updateState` 确认它与 601 同样会追加遥控属性 key（调用点 `SpecUtils.OooOo00`），但 501 的 `DevicePropSubscriber` 上有两个 `static (Map)V` 与真正的实例入口 `OooO0Oo(Map)`，反射不排静态就会调错（实例参数被忽略、照样走通、日志干净）；挑选逻辑抽成 `core/SubscribeEntryPicker`（单参 + Map + void + 非静态，精确 Map 优先）并补 7 例单测 |
+| v599 | 2026-12-18 | 补上米家会给每台设备追加的那条「遥控属性」订阅：反编译 601 的 `updateState` 发现 `nff.OooO0o(device.specUrn)` 返回的是 `recommended-standard` 服务里 `remote-controllable` 属性的 key（不是 specUrn，异常日志是 `getRemoteControlPropKey specInstance is null`），v589 把它当噪音剔掉的方向相反；新增 `MiotSpec#remoteControlPropKey` 复刻该查找，订阅登记表的 value 改成 HashSet 并补这条 |
+| v598 | 2026-12-18 | 三处会刷红体检的假失败改成可选挂点：`SceneCreateLocalHook` 的 `_m_j.x0p`（501 上是长按监听器）、`SceneTcaDataHook` 的 `specscene.manager.OooOo00`（501 是 lambda、601 是 Flow 收集器）、`BleGatewayStub` 的 `PluginHostApiImpl#setCurrentDid`（两版都没有），都是类在但方法不在、正则精确扫不到导致记 FAIL；同时反编译确认 601 的 `OooO0o` 与 `OooO0oO` 两个都是白名单判定 |
+| v597 | 2026-12-18 | 体检页如实说明版本限制：新增 `core/MijiaCompat` 按米家 versionName 判定场景编辑能否接管（阈值 11.11.600），601 起显示「场景编辑接不上」并写明设备控制不受影响，501 及更早显示绿色；版本串认不出时不提示 |
 
 ## 环境与兼容性
 

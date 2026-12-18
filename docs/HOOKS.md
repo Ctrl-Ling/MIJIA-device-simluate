@@ -227,7 +227,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **HostApiPanelHook** — 设备详情页的数据层：插件 Host API（`XmPluginHostApi`）这一层
 - **CardPropSyncHook** — 首页卡片快捷按钮 ↔ 详情页面板：双向同步
 - **CardMoreActionHook** — 设备卡片「更多操作」：恢复米家原链路，只做观测（v134）
-- **SpecCardReadStub** — spec 属性读的本地应答层，双路线并存：老的 `DeviceCardApi.OooOO0o(...)`（≤11.11.5xx）+ 新的 `SpecStateUpdater#updateState(...)`（v589 起，11.11.6xx 把外层 DeviceCardApi 合并掉了，`updateState` 是未混淆的订阅汇总入口）。谁先到谁接，整批不是模拟设备就放行。`updateState` 的 value 里混着 specUrn，只认三段式 `prop.<siid>.<piid>`（`core/SpecKey`）；接管后反射补回 `mPropSubscriber` 的 did→props 登记，否则状态通知透传不到卡片（v590）
+- **SpecCardReadStub** — spec 属性读的本地应答层，双路线并存：老的 `DeviceCardApi.OooOO0o(...)`（≤11.11.5xx）+ 新的 `SpecStateUpdater#updateState(...)`（v589 起，11.11.6xx 把外层 DeviceCardApi 合并掉了，`updateState` 是未混淆的订阅汇总入口）。谁先到谁接，整批不是模拟设备就放行。`updateState` 的 value 里除三段式 `prop.<siid>.<piid>`（`core/SpecKey`）外，米家还会**追加**一条遥控属性 key —— `nff.OooO0o(device.specUrn)` 名字骗人，返回值是「`recommended-standard` 服务里 `remote-controllable` 属性的 key」，两条都是 `prop.` 开头；接管后反射补回 `mPropSubscriber` 的 did→HashSet 登记，并按 `MiotSpec#remoteControlPropKey` 复刻那条追加，否则远程控制的回执到不了卡片（v590 登记、v599 补遥控属性）
 - **SpecCardWriteStub** — spec 卡片的写闸口（v588）：`DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` / `$SpecActionApi#setDeviceSpecAction`，融合面板与首页卡片的开关、模式键落本地状态机
 - **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
 - **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）
@@ -350,3 +350,178 @@ for (t14 item : list) {
 它只处理「已经在那份 List 里」的设备。上游拿不到模拟设备时，挂在这里也补不出条目 —— 要补就得自己造 `t14` 与 `wzf` 实例并写混淆字段，成本高且没有真机可验证。
 
 **所以 601 的场景/自动化编辑在静态层面确实没有可靠注入点**，不是没找到，而是这一版把入口全挪进了挂起函数链。这条结论写在这里，避免下次再重复挖一遍。
+
+## 附四：`scene.bridge.OooO00o` 的三条出口（v597 补查）
+
+附二、附三都把 601 场景系判成「无同步注入点」。v597 把 129 方法的场景桥接合并体 `scene.bridge.OooO00o` 里剩下的三条可疑出口也读完了，结论不变，但把语义记下来免得再挖：
+
+| 方法 | 形状 | 实际做什么 |
+| --- | --- | --- |
+| `Oooooo` | `(String)Device` | 只有 5 条指令，纯转发到 `_m_j.ni4.o00000OO(String)` |
+| `o000O00O` | `(String)Device` | 读静态 `_m_j.aff.OooO00o:_m_j.zef`，再转发 `zef.OooOOOO(String)` |
+| `o0000O0O` | `(String)List` | **按 did 反查引用它的场景**，不是「按场景取设备」 |
+
+`o0000O0O` 反编译后的语义（入参是 did，出参是 `List<SceneInfo>`）：
+
+```text
+ArrayList all = _m_j.n6e.OooO0O0().OooO00o;        // 全局场景缓存
+if (TextUtils.isEmpty(did)) return out;
+for (k1e scene : all) {
+    long t = scene.OooOoO;                          // LAUNCH_TYPE 的数值
+    if (!(1000 <= t && t <= 1003)) continue;        // 只看「按设备触发」那几类
+    for (y0e trigger : scene.Oooo0oo) {             // 触发项
+        if (trigger.OooO00o != LAUNCH_TYPE.DEVICE) continue;
+        if (trigger.OooO0OO == null) continue;
+        if (!TextUtils.equals(trigger.OooO0OO.OooO00o, did)) continue;
+        out.add(n6e.OooO0Oo(scene)); break;
+    }
+    for (x0e action : scene.Oooo0oO) {              // 动作项
+        String s = (String) action.OooO0oO.OooO0Oo;
+        if (TextUtils.isEmpty(s)) continue;
+        if (!s.equalsIgnoreCase(did)) continue;
+        out.add(n6e.OooO0Oo(scene)); break;
+    }
+}
+```
+
+方向和场景编辑页要的正相反 —— 它给 did 找场景，而编辑页要的是给场景找设备。挂它顶多能让「删除模拟设备」时提示「有 N 个场景在用它」，与「让模拟设备出现在可选设备列表里」无关。
+
+两个 `(String)Device` 转发同理：只在「已经拿到 did、想换成 Device 对象取名字/图标」的路径上有用，不改上游列表就补不出条目。三条都不作注入锚点。
+
+## 附五：501 / 601 双版本锚点对账（v598）
+
+附二到附四都只看 601。v598 把 501 的 dex 索引也建了起来（`hookapk/dex/` 84 个 dex，861,892 行），于是可以反问一个更该问的问题：**v589 以后新加的 601 专用分支，在 501 上会不会被误触发？**
+
+### 601 专用锚点在 501 上的身份
+
+| 601 锚点 | 在 501 上 | 风险 |
+| --- | --- | --- |
+| `framework.plugin.standard.OooO0o`（`CL_CONFIG_601`） | 类不存在 | 无，走 skip |
+| `homeroom.OooOo00`（`CL_HOME_MANAGER_601`） | 类不存在 | 无，走 skip |
+| `homeroom.o00Ooo`（v592 频次落点） | 类不存在 | 无，走 skip |
+| `specscene.manager.OooOOOO` | 存在，但是另一个类 | 无，代码没挂它 |
+| `scene.bridge.OooO00o` | 存在，只有 1 个方法，不是场景桥接 | 无，代码没挂它 |
+
+结论：两套锚点并行挂、靠类与形状自适应的做法是安全的，**501 上不会误入 601 分支**。
+
+### `SpecStateUpdater` 在 501 上也有 `updateState`
+
+v589 的读路线二按名字 `updateState` 挂 `SpecStateUpdater`，一度怀疑这只在 601 存在。实际 501 上也有：
+
+```text
+updateState(Ljava/util/Map;JL_m_j/z51;)V
+updateState(Ljava/util/Map;L_m_j/z51;)V
+```
+
+只是 501 的 `SpecStateUpdater` 还是「每台设备一个实例」的旧形态（`<init>(List, OnStateChangedListener)`），另有静态 `OooO00o(List, SpecParamFilter, Map)V`。**两条读路线在 501 都能挂上**，不是假红。
+
+### 三处真会记 FAIL 的挂点（v598 已修）
+
+`HookSniper.mount` 记 FAIL 的条件是「类存在 + `resolve` 没命中 + problem 为空」，典型场景就是**名字不在、形状有兜底、正则又精确**。这类锚点跨版本被 R8 挪走是常态，记 FAIL 会白刷红体检：
+
+| 挂点 | 501 上是什么 | 601 上是什么 | 修法 |
+| --- | --- | --- | --- |
+| `SceneCreateLocalHook` → `_m_j.x0p` | 长按监听器，只有 `<init>(j1p,int)` / `onLongClick(View)Z` | 类不存在 | `hookOptional` |
+| `SceneTcaDataHook` → `specscene.manager.OooOo00` | lambda，只有 `<init>(ZZ,List,String,Ref$ObjectRef)` / `invoke()` | Flow 收集器，只有 `<init>(FlowCollector)` / `emit(Object,sm3)` | 循环两个候选类、各自 `hookOptional` |
+| `BleGatewayStub` → `PluginHostApiImpl#setCurrentDid` | 无此方法（有 10 个 `OooO0o(String)` 形态的混淆方法，一个都不叫这名字） | 无此方法 | `hookOptional` |
+
+这三处**都不会误挂**（名字正则精确、形状也对不上），只是报告难看。改完以后，501 与 601 上普通 `hook` 已经没有「类在、名不在、正则精确」的组合。
+
+### 601 `standard.OooO0o`：两个 boolean 都是白名单判定
+
+v594 只定性了 `OooO0oO(String,String):Z`。v598 反编译了另一个 `OooO0o(String,String):Z`，两者结构几乎一样，只是取串的路径不同：
+
+```text
+OooO0o(arg0, arg1):
+    c = anf.OooO0O0(arg0)              // category int
+    s = anf.OooO0Oo(c, arg0)           // category -> 串
+    list = OooO0Oo(c, s, "model_list", arg0)
+    return list != null && !list.isEmpty() && list.contains(arg1)   // catch: log "get isWhiteListContained err: "
+
+OooO0oO(arg0, arg1):
+    s = anf.OooO0o0(arg0)              // 直接取串，少一步 category 映射
+    list = OooO0Oo(0, s, "model_list", arg0)
+    return list != null && list.size() > 0 && list.contains(arg1)   // catch: 只 printStackTrace
+```
+
+所以白名单钩子在这两个方法上各挂一次是**正确**的 —— 601 把白名单判定拆成了「按 category」与「直接」两条入口。
+
+## 附六：`nff.OooO0o` 的真身 —— `getRemoteControlPropKey`（v599）
+
+`SpecStateUpdater#updateState(Map,JL_m_j/b80;)V`（601，`classes10.dex`）的实际流程：
+
+```text
+if (map == null || map.isEmpty()) { if (cb != null) cb.onSuccess(new ArrayList()); return; }
+u0g.Oooo0oO() -> y4f;  y4f.Oooo(this)                  // 注册到全局状态中心
+HashMap out = new HashMap();
+for (String did : map.keySet()) {
+    Collection s = (Collection) map.get(did);
+    if (s == null) s = new HashSet();
+    else if (!(s instanceof HashSet)) s = new HashSet(s);   // ★ 先复制成 HashSet
+    Device d = o00oO0o.OooO0Oo.OooO0O0.getDeviceByDid(did);
+    if (d != null) {
+        String rk = nff.OooO0o(d.specUrn);                  // ★ 返回值是属性 key，不是 urn
+        if (!TextUtils.isEmpty(rk)) s.add(rk);
+    }
+    out.put(did, s);
+}
+mPropSubscriber.OooO0O0(out);                               // 传这份新 map
+yu4.OooO00o(out, ts, dataSource, filter, cb);               // 真正干活
+```
+
+`_m_j.nff#OooO0o(String):String`（同 `classes11.dex`，tag `SpecUtils`）的三步：
+
+```text
+if (TextUtils.isEmpty(urn)) return "";
+SpecialDevice sd = o0O0O00.OooO0o0(urn);                    // urn -> spec 实例
+if (sd == null) { log("getRemoteControlPropKey specInstance is null "); return ""; }
+for (Service sv : sd.getServices().values()) {
+    if (!"recommended-standard".equals(sv.getTypeName())) continue;
+    for (Property p : sv.getProperties().values()) {
+        if (!"remote-controllable".equals(p.getTypeName())) continue;
+        return "prop." + sv.getIid() + "." + p.getIid();     // 形如 prop.2.1
+    }
+}
+return "";
+```
+
+三点结论：
+
+1. **名字骗人**：入参是设备的 `specUrn`，返回值是一条 `prop.<siid>.<piid>`。判断依据是异常分支的日志文案 `getRemoteControlPropKey specInstance is null`，以及拼接点前一次 `StringBuilder.append("prop.")`。
+2. **它不是噪音，是补偿**：`updateState` 的入参 map 只带调用方关心的属性，米家在这里给每台设备补一条「遥控」属性订阅，保证远程控制的状态回执能回来。模块接管后如果只传剔除过的 `ArrayList`，这条订阅就丢了。
+3. **value 的元素是字符串**（`Collection<String>`），不是 `SpecParam` 对象 —— 所以 `restoreSubscribe` 那边按「单 Map 参数 + void」反射调用是成立的，真正要补的是 `HashSet` 复制与这条 key。
+
+模块侧对应实现：`MiotSpec#remoteControlPropKey()` 用 `typeSegment()`（取 urn 第四段）比对 `recommended-standard` / `remote-controllable`，拼同样的 `prop.siid.piid`；`SpecCardReadStub` 在接管时按 did 构造 `HashSet` 并并入该 key。注意 `remote-control` 与 `remote-controllable` 是**两个不同的短名**，官方 spec 里更常见的是前者，所以这一条多数情况下算不出来、返回空串即是正确行为（不补也不影响，只是少了米家原本那条补偿）。
+
+### 附六补：11.11.501 上的同一步，以及一个会静默写错的地方（v600）
+
+501 的 `SpecStateUpdater#updateState(Map,JL_m_j/z51;)V`（`classes16.dex`）流程与 601 逐句对应：
+
+```text
+u0g/smarthome$state.SmartHomePropManager.OooOoO0().Ooooo00(this)   // 注册监听
+HashMap out = new HashMap();
+for (did : map.keySet()) {
+    HashSet v = new HashSet();
+    HashSet s = new HashSet(v);                      // 复制
+    Device d = SmartHomeDeviceManager.OooOooO().OooOo0(did);   // 按 did 取设备
+    String rk = L_m_j/wqr;.OooOo00(d);               // SpecUtils 取遥控属性 key
+    if (!TextUtils.isEmpty(rk)) s.add(rk);
+    out.put(did, s);
+}
+v11.OooO0Oo(out)                                     // DevicePropSubscriber，登记 did -> props
+L_m_j/y18;.OooO0OO(out, ts, dataSource, filter, cb)
+```
+
+`_m_j.wqr` = `com.xiaomi.smarthome.newui.card.spec.SpecUtils`，两个版本的方法都在：`getRemoteControlPropKey`（直接查 spec 实例）与 `getRemoteControlPropKey2`（memory miss 时回落到 rawData，还判 `isIoThread`）。601 的 `nff.OooO0o` 是前者的瘦身版。
+
+**这里的坑在「挑哪个方法登记」**：`DevicePropSubscriber` 有三个「单 Map 参数、返回 void」的方法 ——
+
+| 方法 | 静态 | 是不是米家入口 |
+|---|---|---|
+| `static OooO0o(Map)` | 是 | 不是 |
+| `static OooO0o0(Map)` | 是 | 不是 |
+| `OooO0Oo(Map)` | 否 | **是** |
+
+反射挑方法时不排静态就会挑中前两个之一。而 `Method#invoke` 调静态方法时**实例参数被忽略、照样调通**，于是 did→props 登记表写进一个与订阅无关的静态容器：不抛异常、日志干净、面板也不报错，只是状态再也不透传。
+
+结论固化成 `core/SubscribeEntryPicker`：单参数 + 参数是 `Map` + 返回 `void` + **非静态**，参数精确写成 `Map` 的优先于 `HashMap` 之类的子类型（`getDeclaredMethods` 顺序不作保证，不能靠"第一个命中"）。只找到静态候选时单独记一条日志说明「已跳过」，不跟「没找到入口」混在一起。
