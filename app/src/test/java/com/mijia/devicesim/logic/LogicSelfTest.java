@@ -176,6 +176,37 @@ public final class LogicSelfTest {
                         new String[]{"boolean", "long", "_m_j.Abc"}),
                 "_m_j.Abc");
 
+        // ---- 第 16 组：离线防线档位（v626）----
+        // 501 的形状：融合面板 (DeviceInfo,Device,View) 命中、卡片入口 (DeviceInfo,View) 命中，
+        // 但纯函数不在候选名单里（当时还是 v623 的口径，报成了「核心 1/2」）
+        eq("16a 501 双入口直挡 → 核心 2/2",
+                OfflineGuardLevel.core(true, 1, 1, 0), 2);
+        eq("16a 文案走入口直挡",
+                OfflineGuardLevel.cardRoute(1, 1, 0), "入口直挡");
+        // 601 的形状：卡片入口两个形状都没有，靠建卡 + 纯函数兜底
+        eq("16b 601 只靠兜底 → 核心 2/2",
+                OfflineGuardLevel.core(true, 0, 1, 1), 2);
+        eq("16b 文案走兜底",
+                OfflineGuardLevel.cardRoute(0, 1, 1), "建卡 + 改参兜底");
+        // 半套：只有建卡标记、纯函数没挂上 —— 不构成兜底
+        eq("16c 只有建卡标记不算挡住",
+                OfflineGuardLevel.core(true, 0, 1, 0), 1);
+        eq("16c 只有纯函数也不算挡住",
+                OfflineGuardLevel.core(true, 0, 0, 1), 1);
+        // 全无
+        eq("16d 全无 → 核心 0/2",
+                OfflineGuardLevel.core(false, 0, 0, 0), 0);
+        eq("16d 缺失清单两条都列",
+                OfflineGuardLevel.missing(false, 0, 0, 0), "融合面板副标题刷新、卡片副标题");
+        eq("16e 只缺融合面板",
+                OfflineGuardLevel.missing(false, 1, 0, 0), "融合面板副标题刷新");
+        eq("16e 只缺卡片",
+                OfflineGuardLevel.missing(true, 0, 0, 0), "卡片副标题");
+        eq("16f 齐了返回空串",
+                OfflineGuardLevel.missing(true, 1, 0, 0), "");
+        eq("16f 两条都不通文案",
+                OfflineGuardLevel.cardRoute(0, 0, 0), "两条都不通");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

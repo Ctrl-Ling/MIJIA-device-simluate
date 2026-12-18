@@ -2754,3 +2754,107 @@ v622 把四道合成一个「4/4」，口径糊了 —— 缺了「加强层」�
 `(boolean, boolean, String, String, Object, String)` 很通用，纯形状扫描可能误挂到别的类上，
 但**不在建卡栈里就直接返回**，误挂也不会改参。这是「宽松挂、严格用」的一个正面例子：
 挂载点可以容忍模糊，副作用必须在回调里自己把住。
+
+---
+
+## 附三十四：v626 离线防线判定口径修正 + 纯函数候选化
+
+### 一、起因：501 上的体检页在骗人
+
+v623 把离线防线分成核心/加强两层，判定写成：
+
+```java
+boolean coreSubtitle = subtitle > 0;              // 两个形状的命中数加在一起
+boolean coreCard = cardMark > 0 && cardPure > 0;  // 只认「建卡标记 + 纯函数改参」
+```
+
+在 601 上这是对的，因为 601 的卡片 host 两个副标题形状都没有，只能靠兜底。
+但 501 不是：它的卡片 host 上有一个 `(DeviceInfo, View)V`（`o00000oO`），
+这个形状包含在 `CL_SUBTITLE_HOSTS` 的循环里，**入口就已经挡死了**。
+
+结果 501 上实际状态是「融合面板挡住了、卡片也挡住了」，体检页却因为
+`cardPure == 0`（501 没有 `_m_j.np3` 这个类）判成「核心 1/2，卡片仍可能写设备离线」。
+一条纯误报 —— 而体检页的价值全在「说 OK 就真 OK」，误报比不报更糟。
+
+### 二、修法：两条路占一条就算挡住
+
+两个形状覆盖的是**两条不同的实现路径**，不是同一条路上的两道工序：
+
+```
+① 融合面板   (DeviceInfo, Device, View)  →  subtitleDev
+② 卡片侧     (DeviceInfo, View)          →  subtitleCard     ← 501 走这条
+             或 建卡标记 + 纯函数改参                      ← 601 走这条
+```
+
+判定抽到 `logic/OfflineGuardLevel`：
+
+| 方法 | 作用 |
+|---|---|
+| `fusion(boolean)` | 融合面板那条 |
+| `card(int cardEntry, int cardMark, int cardPure)` | `cardEntry > 0 \|\| (cardMark > 0 && cardPure > 0)` |
+| `cardRoute(...)` | 返回「入口直挡」/「建卡 + 改参兜底」/「两条都不通」，进日志和体检页 |
+| `core(...)` | 0/1/2 |
+| `missing(...)` | 「融合面板副标题刷新、卡片副标题」这种清单 |
+
+第 16 组 12 条单测盯着它（16a–16f），合计 62 条。特别覆盖了「只有建卡标记没有纯函数」
+和「只有纯函数没有建卡标记」两种半套 —— 这两种都不算挡住，因为 601 上两者必须配对才有意义。
+
+### 三、顺带：副标题纯函数改成候选列表
+
+`CL_SUBTITLE_PURE_601 = "_m_j.np3"` 这个锚点跟 v621 修过的属性仓库是同一类问题：
+**独立类名跨版本不可移植**。501 上这段拼接逻辑藏在两个 host 的内部类里：
+
+| 版本 | 落点 | 返回类型 | 活调用来自 |
+|---|---|---|---|
+| 601 | `_m_j.np3` | `_m_j.qp3` | `OooO0o0`（1 次）、`computeSubtitleOutcome`（死） |
+| 501 卡片 | `ControlViewHostService$OooO00o` | `OooO0O0` | `o00000oO`（1 次）、`computeSubtitleOutcome`（死） |
+| 501 融合 | `MiJiaControlViewHostService$OooO0O0` | `OooO0OO` | 待核（`o0000OOo` 被 SKIP 挡住，实际调不到） |
+
+所以改成 `CL_SUBTITLE_PURE_CANDIDATES` 数组，`for` 循环 + `findClassQuiet` 判在不在，
+在就 `hookOnClassOptional`（不走 `hookOptional`，避免类不存在时刷 SKIP 噪音）。
+
+501 上挂这条**功能上不是必需的**：`subtitleCard` 已经把 `o00000oO` 挡住了，
+纯函数根本不会被调到。挂上不多余，因为 `FORCE_CARD_ONLINE` 的 `before` 第一步是栈判空。
+
+### 四、新工具：`tools/mijia_offline_audit.py`
+
+v606 到 v625 这二十版，每换一个米家版本都要手工做一遍
+「dump dex → grep 类名 → 数调用次数 → 判断形状唯不唯一」，一轮几十分钟，
+而且极易出错（v611 就因为只 dump 了单个被截断的 dex 得出了「501 零调用」的反向结论）。
+
+现在一条命令：
+
+```bash
+python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.601.apk --workdir /tmp/aud601
+```
+
+它建索引 + 调用图，然后按形状扫出四道防线的所有落点、每处的调用次数、属性仓库候选，
+最后给出「这一版装上去体检页大概会显示什么」。两个版本的实测输出：
+
+| | 601 | 501 |
+|---|---|---|
+| 核心① 融合面板 | `MiJiaControlViewHostService.OooOOo0` 4 次 | `o0000OOo` 3 次 |
+| 核心② 卡片 | 入口形状 0 个 → 兜底：`ControlViewHostService.OooO0o0` 2 次 + `_m_j.np3.OooO00o` 2 次 | `o00000oO` 1 次 |
+| 加强③④ | `_m_j.y4f`（`OooOO0` 97 / `OooO` 4） | `SmartHomePropManager`（`Oooo00O` 106 / `OooOooo` 4） |
+| 体检页预测 | 核心 2/2 · 加强 2/2 | 核心 2/2 · 加强 2/2 |
+
+拿到 623 的包之后，一条命令就能知道 v596–v605 那批场景改动和 v606–v626 这条离线线
+在 623 上到底命中了几个 —— 不用再猜。
+
+### 五、这一版也核清了一件事：融合面板的建卡入口不需要接管
+
+审计脚本把 `(DeviceInfo, IZZ)View` 这个形状全扫出来，发现它有两个类都有：
+
+```
+com.xiaomi.smarthome.control.card.ControlViewHostService.OooO0o0      2 次  ← 已挂
+com.xiaomi.smarthome.fusion.MiJiaControlViewHostService.createCardRoot 2 次  ← 没挂
+```
+
+一开始看着像漏了一处。查了 `_m_j.s1a.OooO00o`（融合侧纯函数）的调用点，只有两个：
+`computeSubtitleOutcome$fusion_control_service_release`（0 次 = 死）和
+`OooOOo0`（就是 `updateSubTitle` 本身）。**融合侧建卡入口不拼副标题**，
+它的副标题一律在 `OooOOo0` 里拼，而那里已经被 `SKIP_SUBTITLE` 挡住。
+
+结论：现状安全。但这是**结构性的偶然**——如果哪天米家让融合面板卡片也走
+「建卡 → 拼副标题」，`MiJiaControlViewHostService.createCardRoot` 就会变成一条没覆盖的活路。
+留着这个记录，下次审计看到「非预期位置」命中时能立刻判断是真漏还是像这次一样虚惊。

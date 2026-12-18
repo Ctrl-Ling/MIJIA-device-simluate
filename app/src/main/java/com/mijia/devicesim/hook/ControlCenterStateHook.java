@@ -14,6 +14,7 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.logic.BuildMarkStack;
 import com.mijia.devicesim.logic.DeviceIds;
+import com.mijia.devicesim.logic.OfflineGuardLevel;
 import com.mijia.devicesim.logic.PropOnlineFill;
 import com.mijia.devicesim.logic.PropStoreLocator;
 
@@ -147,8 +148,14 @@ public final class ControlCenterStateHook {
      * 逐条同构：{@code areEqual(offline, Boolean.FALSE)} 才不拼 {@code " " + suffix}。
      */
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
-    /** 设备属性仓库：{@code OooOO0(did, key)} 就是「读一条属性」。 */
-    /** 601 上属性仓库被 R8 改成的名字。 */
+    /** 副标题纯函数的所有已知落点，按版本从新到旧。 */
+    private static final String[] CL_SUBTITLE_PURE_CANDIDATES = {
+            CL_SUBTITLE_PURE_601,
+            // 501：卡片侧与融合侧各有一个内部类实现同一段拼接
+            "com.xiaomi.smarthome.control.card.ControlViewHostService$OooO00o",
+            "com.xiaomi.smarthome.fusion.MiJiaControlViewHostService$OooO0O0",
+    };
+    /** 601 上属性仓库被 R8 改成的名字。{@code OooOO0(did, key)} 就是「读一条属性」。 */
     private static final String CL_PROP_STORE_601 = "_m_j.y4f";
     /** 501 上同一个类的真名（没混淆）。 */
     private static final String CL_PROP_STORE_501 = "com.xiaomi.smarthome.state.SmartHomePropManager";
@@ -202,7 +209,11 @@ public final class ControlCenterStateHook {
         int probed = HookSniper.hookOptional(cl, GROUP, CL_STATE_REQUEST, new String[]{M_CALL},
                 HookSniper.Shape.of("Bundle", "String", "Bundle"), PROBE);
 
-        int subtitle = 0;
+        // 两个形状分开计：它们覆盖的是两条不同的路径，健康判定也不一样（v626）
+        //   (DeviceInfo, Device, View) → 融合面板的副标题刷新
+        //   (DeviceInfo, View)         → 501 控制中心卡片的副标题刷新
+        int subtitleDev = 0;
+        int subtitleCard = 0;
         for (String host : CL_SUBTITLE_HOSTS) {
             // 全部用 hookOptional：四个组合本来就是「有的有、有的没有」，
             // 缺一个属于版本差异而不是故障，不该在体检页刷 FAIL：
@@ -222,7 +233,7 @@ public final class ControlCenterStateHook {
                 byName = HookSniper.hookOptional(cl, GROUP, host, new String[0],
                         HookSniper.Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
             }
-            subtitle += byName;
+            subtitleDev += byName;
 
             // 501 的控制中心卡片是另一个形状：(DeviceInfo, View)，没有 Device
             int byNameCard = HookSniper.hookOptional(cl, GROUP, host,
@@ -232,11 +243,13 @@ public final class ControlCenterStateHook {
                 byNameCard = HookSniper.hookOptional(cl, GROUP, host, new String[0],
                         HookSniper.Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
             }
-            subtitle += byNameCard;
+            subtitleCard += byNameCard;
         }
+        int subtitle = subtitleDev + subtitleCard;
 
         if (subtitle > 0) {
-            HookReport.ok(GROUP, "subtitle", "展开卡片不再给在线模拟设备写「设备离线」（副标题刷新已跳过 " + subtitle + " 处）");
+            HookReport.ok(GROUP, "subtitle", "展开卡片不再给在线模拟设备写「设备离线」（副标题刷新已跳过 "
+                    + subtitle + " 处：融合面板 " + subtitleDev + " / 卡片 " + subtitleCard + "）");
         }
 
         // 601 卡片的第二条路径（v615）：入口标记 + 纯函数改参数，两个都挂上才有意义。
@@ -252,10 +265,27 @@ public final class ControlCenterStateHook {
                     HookSniper.Shape.strictOf("View", "DeviceInfo", "int", "boolean", "boolean"),
                     MARK_CARD_BUILDING);
         }
-        int cardPure = HookSniper.hookOptional(cl, GROUP, CL_SUBTITLE_PURE_601,
-                new String[]{M_SUBTITLE_PURE},
-                HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
-                FORCE_CARD_ONLINE);
+        //
+        // 纯函数的位置每个版本都不一样，501 和 601 就完全不是一回事（v626 才发现）：
+        //   601 → 独立的 _m_j.np3（返回 _m_j.qp3）
+        //   501 → 卡片 host 的内部类 ControlViewHostService$OooO00o（返回 OooO0O0）
+        //   501 → 融合 host 的内部类 MiJiaControlViewHostService$OooO0O0（返回 OooO0OO）
+        // 501 上这条其实不是必需的（subtitleCard 已经把 o00000oO 挡住了，纯函数不会被调到），
+        // 但挂上不多余 —— FORCE_CARD_ONLINE 的 before 第一步是栈判空，不在建卡栈里直接返回。
+        int cardPure = 0;
+        for (String pure : CL_SUBTITLE_PURE_CANDIDATES) {
+            Class<?> pureCls = HookUtil.findClassQuiet(pure, cl);
+            if (pureCls == null) continue;
+            int hit = HookSniper.hookOnClassOptional(pureCls, GROUP, new String[]{M_SUBTITLE_PURE},
+                    HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
+                    FORCE_CARD_ONLINE);
+            if (hit == 0) {
+                hit = HookSniper.hookOnClassOptional(pureCls, GROUP, new String[0],
+                        HookSniper.Shape.strictOf(null, "boolean", "boolean", "String", "String", "Object", "String"),
+                        FORCE_CARD_ONLINE);
+            }
+            cardPure += hit;
+        }
         if (cardMark > 0 && cardPure > 0) {
             HookReport.ok(GROUP, "cardSubtitle", "控制中心卡片副标题已接管（在线模拟设备不再拼「设备离线」）");
         } else if (cardMark > 0 || cardPure > 0) {
@@ -324,9 +354,14 @@ public final class ControlCenterStateHook {
         //     ④ 属性读取 (Device, key)
         //   这层依赖属性仓库的类名，换版本最容易失效；失效的后果是「别处不同步」，
         //   不是「卡片显示离线」。
-        boolean coreSubtitle = subtitle > 0;
-        boolean coreCard = cardMark > 0 && cardPure > 0;
-        int core = (coreSubtitle ? 1 : 0) + (coreCard ? 1 : 0);
+        // ① 融合面板的副标题刷新（(DeviceInfo, Device, View)）
+        // ② 卡片侧：要么它的刷新入口本来就认得到（501 的 (DeviceInfo, View)），
+        //    要么走「建卡标记 + 纯函数改参」这条兜底（601 卡片 host 两个形状都没有）。
+        //    v623 只认后者，导致 501 上明明挡住了却报「核心 1/2」（v626 修）。
+        // 判定口径抽到 logic/OfflineGuardLevel，第 16 组单测盯着它。
+        int core = OfflineGuardLevel.core(subtitleDev > 0, subtitleCard, cardMark, cardPure);
+        Log.d("离线防线卡片侧：" + OfflineGuardLevel.cardRoute(subtitleCard, cardMark, cardPure)
+                + "（入口 " + subtitleCard + " / 建卡 " + cardMark + " / 改参 " + cardPure + "）");
         int extra = (propOnline > 0 ? 1 : 0) + (propOnlineDev > 0 ? 1 : 0);
         if (core == 2 && extra == 2) {
             HookReport.ok(GROUP, "offlineGuard",
@@ -343,12 +378,7 @@ public final class ControlCenterStateHook {
                     "卡片副标题防线已就位（核心 2/2）；加强层 " + extra + "/2 未命中（缺 " + miss
                             + "），详情页等处的在线状态可能不同步");
         } else {
-            StringBuilder miss = new StringBuilder();
-            if (!coreSubtitle) miss.append("副标题刷新跳过");
-            if (!coreCard) {
-                if (miss.length() > 0) miss.append("、");
-                miss.append("卡片副标题改参");
-            }
+            String miss = OfflineGuardLevel.missing(subtitleDev > 0, subtitleCard, cardMark, cardPure);
             HookReport.skip(GROUP, "offlineGuard",
                     "核心防线 " + core + "/2（缺 " + miss + "）—— 卡片仍可能写「设备离线」，"
                             + "说明这一版把这几处方法的形状改了");
