@@ -342,8 +342,8 @@ def main(argv):
             for desc, method, sig in sorted(strict_in)[:3]:
                 print("      %s.%s%s" % (pretty(desc), method, sig))
             if len(strict_in) > 1:
-                print("      ⚠ 同形状 %d 个 —— 按名挂只挂认知的那个，纯形状兜底会全挂（附三十五有记录）"
-                      % len(strict_in))
+                print("      ⚠ 同形状 %d 个 —— 按名挂只挂认知的那个，纯形状兜底会全挂。" % len(strict_in))
+                print("        601 上这对已经核过：一个写标题、一个写副标题，多挂无害（docs/HOOKS.md 附三十七）")
         elif loose_in:
             loose_only += 1
             print("  ~ %-16s 只有宽松命中 %d 处（签名与 601 不一致，v628 起能挂上）" % (label, len(loose_in)))

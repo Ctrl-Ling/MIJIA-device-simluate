@@ -3180,3 +3180,92 @@ python3 tools/mijia_offline_audit.py mijia-11.10.623.apk
 
 扫描结果里如果六处形状与上表完全一致，那 v628 就是纯保险；哪一处不一致，
 报告会直接把「实际形状」打出来，照着改 `Shape` 常量即可。
+
+---
+
+## 附三十七、v629：JSON 建卡里那两个同形状方法，谁写「离线」
+
+### 一、起因
+
+v628 的宽松兜底和审计脚本都留了一句话：「同形状 2 个，纯形状扫描会全挂」。
+601 的 `MiJiaControlViewHostService` 上确实有一对：
+
+```
+OooOOo (View, JSONObject)V     ← 名字挂在 Hook 里
+OooOOoo(View, JSONObject)V     ← 纯形状扫描会连带挂上
+```
+
+如果两个都往副标题写东西，双挂就是互相覆盖。查完（classes11）结论是：不会。
+
+### 二、`OooOOo` 才是副标题，离线就在这儿拼
+
+方法头 `[4b8eb4]`，指令摘要：
+
+| 位置 | 动作 |
+|---|---|
+| `4b8ec4` | `const-string "subTitle"` → `optJSONArray` |
+| `4b8ed4` | `length()`；`4b8ef6` `if-ne v1, 1 → 006e`（1 个取 `[0].value`，多个走拼接） |
+| `4b8f12` | `const-string "commonInfo"` → `optJSONObject` |
+| `4b8f1c` | **`move-result-object v10`** —— v10 原来存的是整份 json，这里被覆盖成 commonInfo |
+| `4b8f1e` | `if-eqz v10, 0039` —— commonInfo 为 null 就不取 online（`Boolean` 保持 null） |
+| `4b8f22` | `const-string "isOnline"` → **`v10.optBoolean`** → `Boolean.valueOf` |
+| `4b8f46` | `v48.OooO(online, Boolean.FALSE)`，即 `Objects.equals(online, FALSE)` |
+| `4b8f72` | 命中才 `getString(#7f0c052d)`（「 \| 设备离线」）→ `StringBuilder.append` |
+| `4b8f36`/`4b8f56`/`4b8f8e` | `findViewById(#7f0b1ef5)` → TextView `setText` → 上色 `#7f070f95` |
+
+**`4b8f1c` 那行是重点**：online 读的是 `json.commonInfo.isOnline`，不是根上的 `isOnline`。
+这正好把 v627 的改键坐实 —— `FORCE_JSON_ONLINE` put 的就是 `commonInfo.isOnline`，位置对，
+不是「改了根键所以没用」。
+
+再补两个体感细节：
+
+- `subTitle` 是**数组**。只有 1 个元素时直接取它的 `value`；多个时用 `" | "` 串起来。
+  所以卡片上看到的是「书房中央空调 | 设备离线」这种两段式。
+- `commonInfo` 为 null 时 online 是 null，`Objects.equals(null, FALSE)` 为 false —— **不拼**。
+  也就是说「没有 commonInfo 的卡片」天生不会写离线，v627 里那句注释是对的。
+
+### 三、`OooOOoo` 是标题，跟离线无关
+
+方法体只有 21 个 code unit（`[4b9038]`）：
+
+```
+4b9048  const-string "title"  → optJSONObject
+4b9058  const-string "value"  → optString
+4b9068  const v0, #7f0b1e10    → view.findViewById
+4b9076  check-cast TextView    → setText
+4b9080  const v2, #7f070f97    → OooO00o.OooOOO0(TextView, int) 上色
+```
+
+全函数没有 `commonInfo`、没有 `np3`、没有 `#7f0c052d`。
+
+**挂上去会发生什么**：`FORCE_JSON_ONLINE.before` 先看建卡栈标记（不在栈里直接返回），
+再看 `param.args[1].optJSONObject("commonInfo")`。这个入口收到的是**卡片根 JSON**，
+根上是有 `commonInfo` 的，于是会 `put("isOnline", true)`。
+而紧接着 `OooOOo` 读的就是同一份根 json 的 `commonInfo.isOnline` —— **等于提前把值改好**，
+不但无害，还正好是我们想要的效果。
+
+### 四、为什么两个会被相邻调用
+
+两个都只在 `OooO0OO(DeviceInfo, JSONObject, I, Z, Z)`（JSON 建卡入口）的
+「复用已有外壳」分支里被调：
+
+```
+4b6584  log "createCardRootFromJson reuse shell cardId="
+4b659c  findViewById(#7f0b0ef8) as ViewGroup → removeAllViews
+4b65ae  findViewById(#7f0b0c24) as SimpleDraweeView → setImageURI(json.deviceIcon)
+4b65ca  OooOOoo(view, json)     ← 标题
+4b65d0  OooOOo (view, json)     ← 副标题（离线在这）
+4b65d6  findViewById(#7f0b15af) as TextView → setVisibility
+```
+
+同一个方法体、相邻两条、吃同一份 json，一个写标题一个写副标题。
+所以 v628 的纯形状扫描把两个都挂上，属于「多挂一个无害的」，
+不需要为它单独加排除条件 —— 加排除反而会在别的版本上漏掉真正的那一个。
+
+### 五、这条结论的边界
+
+- 只核了 601。501 上没有 `(View, JSONObject)V` 这一对（JSON 建卡这一套是 601 才有的），
+  501 走的是入口直挡 + 属性仓库，别拿这节的结论往 501 上套。
+- 623 未知。拿到包后先跑审计脚本，若「JSON 副标题刷新」一栏又出现 ≥2 处，
+  照本节的办法在 dexdump 里看谁读 `commonInfo`、谁只读 `title`，就能分出主次。
+- 静态结论，真机仍以体检页的「离线防线」为准。
