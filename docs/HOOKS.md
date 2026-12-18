@@ -853,6 +853,36 @@ return v0
 `OooOoo` 里没有一个调用点是「隐藏成员表」语义，全是从 did 拿设备对象做展示或后续动作，
 所以放行不会引入附九里担心的那个副作用。
 
+### 附十一补：`_m_j.fff` 的构造点只有 4 处，别去页面类里找
+
+v603 挂的是房间分组的构造器。复核对的时候容易走偏 —— **选设备页 `EditControllableDeviceList`
+自己并不 new `fff`**，它 collect 的是 ViewModel 的 `StateFlow`，分组是在 ViewModel 里拼好的。
+全 12 个 dex 里 `new-instance L_m_j/fff;` 只出现这 4 次：
+
+| 构造点 | 是谁 |
+|---|---|
+| `specscene.manager.Oooo000#OooO0o0`（两处） | 选设备页 ViewModel 的 `getAllData`，**这就是 v603 要命中的地方** |
+| `specscene.device.EditDurationDeviceList#initPageByMode$default` | 编辑延时页，元素是 `ocf`（v603 不补、只打跳过日志） |
+| `_m_j.fff#OooO00o` | `fff` 自己的复制构造 |
+| `_m_j.icf#OooO00o` | 另一处复制（元素原样 copy，不做类型判断，对模拟设备中性） |
+
+`Oooo000#OooO0o0` 里那两个构造分属「默认房间」和「其余房间」两条分支，
+所以 `BEFORE_ROOM_GROUP_601` 在一次 `getAllData` 里会被调两次 —— 这是正常的，不是重复挂载。
+
+### 三层在 601 上是怎么闭环的
+
+```
+RoomDidsHook 往 Room.getDids() 里塞假 did
+   └→ Oooo000#OooO0o0 遍历 Room.getDids()，按 did 解析 DeviceInfo
+        ├ 解析走 ri7.o00Oo0（v604 放行）—— 拿不到就丢在这里
+        ├ TCA 闸门 Set.contains（v589 起放行）
+        └ 拼成 _m_j.pcf 进 fff（v603 补写兜底）
+             └→ StateFlow → EditControllableDeviceList 渲染
+```
+
+只要 did 进了 `Room.getDids()`，后三步都有对应的放行/兜底；`Room` 的字段名在 601 完整保留，
+所以第一步也有据可依。
+
 ## 附十二：601 的能力列表链（TCA 三路查询）整条挂空
 
 「选设备页能选到模拟设备」之后还有一关：点进**触发 / 条件 / 执行动作**详情页，要列出这台设备

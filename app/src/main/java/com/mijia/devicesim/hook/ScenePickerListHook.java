@@ -160,8 +160,11 @@ public final class ScenePickerListHook {
                     // 这里留一条日志，真机上「有分组但没补写」时能立刻分清是哪一种。
                     int s = sSkip601.incrementAndGet();
                     if (s <= 3) {
+                        // 全 12 个 dex 里 new fff 只有两处：Oooo000#OooO0o0（选设备页，
+                        // 元素 pcf）和 EditDurationDeviceList（编辑延时页，元素 ocf）。
+                        // 所以走到这里基本就是延时页。
                         Log.d("601 房间分组元素是 " + itemClass.getSimpleName()
-                                + "（不是选设备页的 DeviceInfo），跳过补写");
+                                + "（不是选设备页的 DeviceInfo；多半是编辑延时页），跳过补写");
                     }
                     return;
                 }
