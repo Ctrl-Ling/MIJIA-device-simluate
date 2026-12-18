@@ -5,6 +5,7 @@
  */
 package com.mijia.devicesim.ui;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.Toasts;
 
@@ -81,6 +82,8 @@ public class DeviceEditActivity extends SimActivity {
     static final String EXTRA_DID = "did";
     /** v548：从首页「复制到… → 同型号已有设备」进来时，自动打开批量复制映射的弹窗。*/
     static final String EXTRA_AUTO_HA_COPY = "auto_ha_copy";
+    /** v558：保存成功后把「改之前那台设备」整份回传，首页据此提供编辑撤销。*/
+    static final String EXTRA_UNDO_JSON = "undo_json";
     /** 从型号库新建设备时带上：进来就自动把 spec 拉下来，不用再点「在线取 spec」。*/
     static final String EXTRA_AUTO_SPEC = "autoSpec";
     private static final String EXTRA_MODEL = "model";
@@ -96,6 +99,13 @@ public class DeviceEditActivity extends SimActivity {
 
     /** 进页面那一刻的内容指纹：返回时拿它跟当前值对比，判断有没有动了没保存的修改。*/
     private String savedSignature;
+    /**
+     * v558：进页面时的设备快照（JSON）。
+     *
+     * <p>编辑页保存原来完全不可撤销 —— 改错一个字段只能整份「恢复上一版配置」，
+     * 而那会把这段时间里别处的改动一起退回去。存一份自己的旧快照，首页就能只回滚这一台。</p>
+     */
+    private String deviceSnapshotBeforeEdit;
     /** 进页面时的设备名：改名后用它把旧名下的别名迁到新名。*/
     private String aliasOriginalName;
 
@@ -200,6 +210,7 @@ public class DeviceEditActivity extends SimActivity {
         }
 
         // 进页面先把「干净」的指纹记下来；之后返回时跟它比，改过就弹二次确认
+        deviceSnapshotBeforeEdit = dev.toJsonSafe().toString();
         aliasOriginalName = dev.name;
         savedSignature = contentSignature();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -356,7 +367,7 @@ public class DeviceEditActivity extends SimActivity {
         b.spinnerType.setAdapter(a);
         b.spinnerType.setBackgroundResource(R.drawable.bg_glass_pill_input);
         b.spinnerType.setPopupBackgroundResource(R.drawable.bg_glass_popup);
-        b.spinnerType.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 10), 0);
+        b.spinnerType.setPadding(Ui.dp(this, Ui.SPACE_XL), 0, Ui.dp(this, Ui.SPACE_L), 0);
         b.spinnerType.setSelection(Labels.typeIndex(dev.type), false);
         b.spinnerType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -382,7 +393,7 @@ public class DeviceEditActivity extends SimActivity {
         Ui.textSize(t, 12f);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
-        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6));
+        t.setPadding(Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_SM));
         t.setBackgroundResource(R.drawable.bg_glass_pill);
         t.setTextColor(Ui.muted(DeviceEditActivity.this));
         return t;
@@ -407,7 +418,7 @@ public class DeviceEditActivity extends SimActivity {
         ad.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
         sp.setAdapter(ad);
         sp.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        sp.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 10), 0);
+        sp.setPadding(Ui.dp(this, Ui.SPACE_XL), 0, Ui.dp(this, Ui.SPACE_L), 0);
         sp.setPopupBackgroundResource(R.drawable.bg_glass_popup);
     }
 
@@ -453,8 +464,8 @@ public class DeviceEditActivity extends SimActivity {
             } else {
                 row = new LinearLayout(DeviceEditActivity.this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(Ui.dp(DeviceEditActivity.this, 10), Ui.dp(DeviceEditActivity.this, 9),
-                        Ui.dp(DeviceEditActivity.this, 10), Ui.dp(DeviceEditActivity.this, 9));
+                row.setPadding(Ui.dp(DeviceEditActivity.this, Ui.SPACE_L), Ui.dp(DeviceEditActivity.this, 9),
+                        Ui.dp(DeviceEditActivity.this, Ui.SPACE_L), Ui.dp(DeviceEditActivity.this, 9));
                 TextView title = new TextView(DeviceEditActivity.this);
                 title.setId(android.R.id.text1);
                 Ui.textSize(title, 14f);
@@ -466,7 +477,7 @@ public class DeviceEditActivity extends SimActivity {
                 sub.setId(android.R.id.text2);
                 Ui.textSize(sub, 11f);
                 sub.setTextColor(Ui.muted(DeviceEditActivity.this));
-                sub.setPadding(0, Ui.dp(DeviceEditActivity.this, 2), 0, 0);
+                sub.setPadding(0, Ui.dp(DeviceEditActivity.this, Ui.SPACE_XS), 0, 0);
                 row.addView(sub);
             }
             HaEntity e = items.get(position);
@@ -485,9 +496,6 @@ public class DeviceEditActivity extends SimActivity {
         }
     }
 
-    private void toast(String msg) {
-        Toasts.show(this, msg);
-    }
 
     /**
      * 动态构建「米家三方设备映射」卡片：选一台账号里真实存在的设备，自动对齐动作编号。
@@ -532,8 +540,8 @@ public class DeviceEditActivity extends SimActivity {
         box.addView(fwdBody);
 
         TextView intro = Ui.text(this, "把假设备的开关/动作转发给一台真设备。选好会自动对齐动作编号，"
-                + "也可手改；留空不转发。", 12, false, Ui.muted(this));
-        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+                + "也可手改；留空不转发。开转发时 HA 映射不生效（同一台只能走一条出口）。", 12, false, Ui.muted(this));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_SM));
         fwdBody.addView(intro);
 
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
@@ -547,8 +555,8 @@ public class DeviceEditActivity extends SimActivity {
         Ui.textSize(fwdTargetText, 13f);
         fwdTargetText.setTextColor(Ui.ink(this));
         fwdTargetText.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        fwdTargetText.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
-        fwdTargetText.setMinimumHeight(Ui.dp(this, 44));
+        fwdTargetText.setPadding(Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_M), Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_M));
+        fwdTargetText.setMinimumHeight(Ui.dp(this, Ui.H_CONTROL));
         fwdTargetText.setGravity(Gravity.CENTER_VERTICAL);
         fwdTargetText.setSingleLine(true);
         fwdTargetText.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -563,14 +571,14 @@ public class DeviceEditActivity extends SimActivity {
         fwdMapSummary = new TextView(this);
         Ui.textSize(fwdMapSummary, 12f);
         fwdMapSummary.setTextColor(Ui.muted(this));
-        fwdMapSummary.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        fwdMapSummary.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, Ui.dp(this, Ui.SPACE_XS));
         fwdBody.addView(fwdMapSummary);
 
         // 动作映射 JSON 挪到独立容器（XML 里位于「所属房间」下方），不再挤在转发卡片里
         android.widget.LinearLayout mapBox = b.fwdMapContainer;
         mapBox.removeAllViews();
         TextView mapLabel = Ui.text(this, "动作映射 JSON（自动生成，可手改；留空=整台透传）", 12, false, Ui.muted(this));
-        mapLabel.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 2));
+        mapLabel.setPadding(0, Ui.dp(this, Ui.SPACE_L), 0, Ui.dp(this, Ui.SPACE_XS));
         mapBox.addView(mapLabel);
 
         fwdMapField = new UiInput(this);
@@ -580,7 +588,7 @@ public class DeviceEditActivity extends SimActivity {
         fwdMapField.setMinLines(2);
         Ui.textSize(fwdMapField, 12f);
         fwdMapField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        fwdMapField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        fwdMapField.setPadding(Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L), Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L));
         mapBox.addView(fwdMapField);
 
         // 回填已有配置
@@ -652,20 +660,21 @@ public class DeviceEditActivity extends SimActivity {
         box.addView(haBody);
 
         TextView intro = Ui.text(this, "把模拟设备和 Home Assistant 实体双向映射：HA 改了会回写米家，"
-                + "米家操作也会下发到 HA。和真设备转发互斥，只能开一个。", 12, false, Ui.muted(this));
-        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+                + "米家操作也会下发到 HA。和上面的真设备转发互斥，只能开一个；"
+                + "两个都开着时以转发为准，HA 这边不生效。", 12, false, Ui.muted(this));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_SM));
         haBody.addView(intro);
 
         haMapSummary = new TextView(this);
         Ui.textSize(haMapSummary, 12f);
         haMapSummary.setTextColor(Ui.muted(this));
-        haMapSummary.setPadding(0, 0, 0, Ui.dp(this, 6));
+        haMapSummary.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_SM));
         haBody.addView(haMapSummary);
 
         Button settings = pillButton("HA 映射设置");
         settings.setOnClickListener(v -> showHaMapDialog());
         haBody.addView(settings, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
 
         // v534：同型号多台时不用逐台重配 —— 一键把当前映射覆盖过去，并留一次撤销
         haCopyButton = pillButton("再次应用映射到同型号");
@@ -673,12 +682,12 @@ public class DeviceEditActivity extends SimActivity {
         haCopyButton.setVisibility(View.GONE);
         // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
         haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
 
         haCopyNote = new TextView(this);
         Ui.textSize(haCopyNote, 12f);
         haCopyNote.setTextColor(Ui.muted(this));
-        haCopyNote.setPadding(0, Ui.dp(this, 6), 0, 0);
+        haCopyNote.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, 0);
         haCopyNote.setVisibility(View.GONE);
         haCopyNote.setOnClickListener(v -> haCopy.undoLast());
         haBody.addView(haCopyNote);
@@ -736,7 +745,7 @@ public class DeviceEditActivity extends SimActivity {
         }
         if (haMapSummary != null) {
             if (haCount == 0) {
-                haMapSummary.setText("还没有映射：点下面按钮填 haMap（Home Assistant 实体和属性的对应表）。");
+                haMapSummary.setText(R.string.hint_ha_map_empty);
                 haMapSummary.setTextColor(Ui.muted(this));
             } else {
                 StringBuilder sb = new StringBuilder("已配置 ").append(haCount).append(" 条映射");
@@ -770,7 +779,7 @@ public class DeviceEditActivity extends SimActivity {
         prefetchHaEntities();
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 4));
+        wrap.setPadding(Ui.dp(this, 18), Ui.dp(this, Ui.SPACE_M), Ui.dp(this, 18), Ui.dp(this, Ui.SPACE_S));
         // 容器先抢焦点：EditText 就不会在弹窗一打开时自动获焦、把键盘弹起来
         wrap.setFocusable(true);
         wrap.setFocusableInTouchMode(true);
@@ -780,7 +789,7 @@ public class DeviceEditActivity extends SimActivity {
         TextView ownerHint = new TextView(this);
         Ui.textSize(ownerHint, 12f);
         ownerHint.setTextColor(Ui.warn(this));
-        ownerHint.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 2));
+        ownerHint.setPadding(Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_XS));
         wrap.addView(ownerHint);
         refreshOwnerHint(ownerHint, HaBridge.haMapOf(dev));
 
@@ -798,118 +807,42 @@ public class DeviceEditActivity extends SimActivity {
         // 能力（亮度/色温/模式/温区…）对到这台米家设备的属性上，勾选后写入 haMap。
         Button pick = pillButton("从 HA 选实体（自动反向映射米家属性）");
         LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        pickLp.topMargin = Ui.dp(this, 10);
-        pickLp.bottomMargin = Ui.dp(this, 10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        pickLp.topMargin = Ui.dp(this, Ui.SPACE_L);
+        pickLp.bottomMargin = Ui.dp(this, Ui.SPACE_L);
         wrap.addView(pick, pickLp);
 
         // v462：一台设备一次配完 —— 按 spec 把电源/模式/档位/净化/传感器一次扫成整套 haMap
         Button auto = pillButton("整机自动识别（一台设备一次配完）");
         LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        autoLp.bottomMargin = Ui.dp(this, 10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        autoLp.bottomMargin = Ui.dp(this, Ui.SPACE_L);
         wrap.addView(auto, autoLp);
 
         // v515：配置写好以后想改某一档（米家 3 档 ↔ HA 4 档）或某个换算倍数时，
         // 以前只能整段删掉重配；这里按现有 haMap 摊开成同一个确认弹窗，逐条改。
         Button edit = pillButton("编辑当前配置（逐条调整现有 haMap）");
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        editLp.bottomMargin = Ui.dp(this, 10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        editLp.bottomMargin = Ui.dp(this, Ui.SPACE_L);
         wrap.addView(edit, editLp);
 
         // v536：v533 的「校验这条」只能逐条点，二十条要点二十次；这里一次查完（只读）。
         Button probeAll = pillButton("校验全部规则（一次查完，只读）");
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
-        allLp.bottomMargin = Ui.dp(this, 10);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        allLp.bottomMargin = Ui.dp(this, Ui.SPACE_L);
         wrap.addView(probeAll, allLp);
 
         TextView label = Ui.text(this, "映射内容（可直接编辑）", 11, false, Ui.muted(this));
-        label.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 4));
+        label.setPadding(Ui.dp(this, Ui.SPACE_S), 0, 0, Ui.dp(this, Ui.SPACE_S));
         wrap.addView(label);
 
-        final EditText field = new UiInput(this);
-        Ui.textSize(field, 11.5f);
-        field.setTypeface(android.graphics.Typeface.MONOSPACE);
-        field.setMinLines(6);
-        field.setMaxLines(12);   // 再长就在框内滚动，弹窗本身不跟着长到屏幕外
-        field.setGravity(Gravity.TOP | Gravity.START);
-        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        field.setBackgroundResource(R.drawable.bg_glass_input);
-        field.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        field.setTextColor(Ui.ink(this));
-        field.setHintTextColor(Ui.muted(this));
-        field.setText(HaBridge.haMapOf(dev));
-        field.setHint("[{\"prop\":\"2:1\",\"entity\":\"light.xxx\"}]");
+        final EditText field = haMapEditor();
         wrap.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // v555：映射模板 —— 把当前一台的 haMap 连型号一起复制走，换机/换型号时粘回来
-        // 先填进编辑框，再走现有的「校验全部规则」和保存前自查，不静默套用。
-        LinearLayout tplRow = new LinearLayout(this);
-        tplRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button copyTpl = pillButton("复制映射模板");
-        Button pasteTpl = pillButton("粘贴映射模板");
-        LinearLayout.LayoutParams tplLp = new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 44), 1f);
-        tplLp.topMargin = Ui.dp(this, 8);
-        tplLp.rightMargin = Ui.dp(this, 4);
-        tplRow.addView(copyTpl, tplLp);
-        LinearLayout.LayoutParams tplLp2 = new LinearLayout.LayoutParams(
-                0, Ui.dp(this, 44), 1f);
-        tplLp2.topMargin = Ui.dp(this, 8);
-        tplLp2.leftMargin = Ui.dp(this, 4);
-        tplRow.addView(pasteTpl, tplLp2);
-        wrap.addView(tplRow);
-
-        copyTpl.setOnClickListener(v -> {
-            String raw = field.getText().toString().trim();
-            if (raw.isEmpty()) {
-                toast("当前还没有映射可复制");
-                return;
-            }
-            try {
-                JSONObject root = new JSONObject();
-                root.put("model", dev.model == null ? "" : dev.model);
-                root.put("haMap", new JSONArray(raw));
-                UiKit.copy(this, root.toString(2), "当前还没有映射可复制",
-                        "米家模拟映射模板", "映射模板已复制（" + dev.name + "）");
-            } catch (Throwable t) {
-                toast("复制失败：" + t.getMessage());
-            }
-        });
-        pasteTpl.setOnClickListener(v -> {
-            String text = UiKit.readClipboard(this).trim();
-            if (text.isEmpty()) {
-                toast("剪贴板里没有模板");
-                return;
-            }
-            try {
-                JSONArray arr;
-                String fromModel = "";
-                if (text.startsWith("{")) {
-                    JSONObject root = new JSONObject(text);
-                    fromModel = root.optString("model", "").trim();
-                    arr = root.optJSONArray("haMap");
-                    if (arr == null) {
-                        toast("模板里没有 haMap");
-                        return;
-                    }
-                } else {
-                    arr = new JSONArray(text);
-                }
-                field.setText(arr.toString(2));
-                String note = fromModel.isEmpty() || fromModel.equals(dev.model)
-                        ? "已填入 " + arr.length() + " 条映射，保存前先点「校验全部规则」"
-                        : "模板来自 " + fromModel + "，已填入 " + arr.length()
-                        + " 条；型号不同，逐条核对 prop 后再保存";
-                toast(note);
-            } catch (Throwable t) {
-                toast("模板格式不对：" + t.getMessage());
-            }
-        });
+        wrap.addView(haMapTemplateRow(field));
 
         pick.setOnClickListener(v -> startEntityPicker(field));
         auto.setOnClickListener(v -> startAutoMap(field));
@@ -923,7 +856,7 @@ public class DeviceEditActivity extends SimActivity {
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("HA 映射设置（haMap）")
                 .setView(sv)
-                .setPositiveButton("保存", null)     // 点下去先别关，校验通过才算数
+                .setPositiveButton(R.string.action_save, null)     // 点下去先别关，校验通过才算数
                 .setNeutralButton("清空映射", null)
                 .setNegativeButton(Ui.cancelText(this), null)
                 .create();
@@ -949,7 +882,7 @@ public class DeviceEditActivity extends SimActivity {
                     try {
                         arr = new JSONArray(text);
                     } catch (Throwable t) {
-                        toast("haMap 不是合法的 JSON 数组，先别保存");
+                        Toasts.show(this, "haMap 不是合法的 JSON 数组，先别保存");
                         return;      // 不关弹窗，就地改
                     }
                     // v536：结构问题（缺 entity/prop、prop 重复）本地就能看出来，
@@ -977,10 +910,105 @@ public class DeviceEditActivity extends SimActivity {
     }
 
     /** v536：把弹窗里那份文本落盘 + 关窗（保存与「结构有问题仍要保存」共用）。*/
+    /**
+     * v559：haMap 编辑框。
+     *
+     * <p>等宽字体 + 多行 + 框内滚动：JSON 一多行靠等宽才看得清层级，弹窗本身不跟着长到屏幕外。
+     * 抽出来是因为 {@link #showHaMapDialog()} 原来一口气搭到两百多行，改一处要在里面翻找变量。</p>
+     */
+    private EditText haMapEditor() {
+        EditText field = new UiInput(this);
+        Ui.textSize(field, 11.5f);
+        field.setTypeface(android.graphics.Typeface.MONOSPACE);
+        field.setMinLines(6);
+        field.setMaxLines(12);
+        field.setGravity(Gravity.TOP | Gravity.START);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setBackgroundResource(R.drawable.bg_glass_input);
+        field.setPadding(Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L),
+                Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L));
+        field.setTextColor(Ui.ink(this));
+        field.setHintTextColor(Ui.muted(this));
+        field.setText(HaBridge.haMapOf(dev));
+        field.setHint("[{\"prop\":\"2:1\",\"entity\":\"light.xxx\"}]");
+        return field;
+    }
+
+    /**
+     * v555/v559：映射模板行 —— 把当前这台设备的 haMap 连型号一起复制走，换机/换型号时粘回来。
+     *
+     * <p>只负责「填进编辑框」，不静默套用：填完仍要走「校验全部规则」和保存前自查。</p>
+     */
+    private LinearLayout haMapTemplateRow(final EditText field) {
+        LinearLayout tplRow = new LinearLayout(this);
+        tplRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyTpl = pillButton("复制映射模板");
+        Button pasteTpl = pillButton("粘贴映射模板");
+        LinearLayout.LayoutParams tplLp = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, Ui.H_CONTROL), 1f);
+        tplLp.topMargin = Ui.dp(this, Ui.SPACE_M);
+        tplLp.rightMargin = Ui.dp(this, Ui.SPACE_S);
+        tplRow.addView(copyTpl, tplLp);
+        LinearLayout.LayoutParams tplLp2 = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, Ui.H_CONTROL), 1f);
+        tplLp2.topMargin = Ui.dp(this, Ui.SPACE_M);
+        tplLp2.leftMargin = Ui.dp(this, Ui.SPACE_S);
+        tplRow.addView(pasteTpl, tplLp2);
+
+        copyTpl.setOnClickListener(v -> {
+            String raw = field.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toasts.show(this, "当前还没有映射可复制");
+                return;
+            }
+            try {
+                JSONObject root = new JSONObject();
+                root.put("model", dev.model == null ? "" : dev.model);
+                root.put("haMap", new JSONArray(raw));
+                UiKit.copy(this, root.toString(2), "当前还没有映射可复制",
+                        "米家模拟映射模板", "映射模板已复制（" + dev.name + "）");
+            } catch (Throwable t) {
+                Toasts.show(this, "复制失败：" + t.getMessage());
+            }
+        });
+        pasteTpl.setOnClickListener(v -> {
+            String text = UiKit.readClipboard(this).trim();
+            if (text.isEmpty()) {
+                Toasts.show(this, "剪贴板里没有模板");
+                return;
+            }
+            try {
+                JSONArray arr;
+                String fromModel = "";
+                if (text.startsWith("{")) {
+                    JSONObject root = new JSONObject(text);
+                    fromModel = root.optString("model", "").trim();
+                    arr = root.optJSONArray("haMap");
+                    if (arr == null) {
+                        Toasts.show(this, "模板里没有 haMap");
+                        return;
+                    }
+                } else {
+                    arr = new JSONArray(text);
+                }
+                field.setText(arr.toString(2));
+                String note = fromModel.isEmpty() || fromModel.equals(dev.model)
+                        ? "已填入 " + arr.length() + " 条映射，保存前先点「校验全部规则」"
+                        : "模板来自 " + fromModel + "，已填入 " + arr.length()
+                        + " 条；型号不同，逐条核对 prop 后再保存";
+                Toasts.show(this, note);
+            } catch (Throwable t) {
+                Toasts.show(this, "模板格式不对：" + t.getMessage());
+            }
+        });
+        return tplRow;
+    }
+
     private void applyHaMap(String text, AlertDialog dlg) {
         HaBridge.setHaMap(dev, text);
         refreshMappingSections();
-        toast(text.isEmpty() ? "已清空 HA 映射（保存页面后生效）"
+        Toasts.show(this, text.isEmpty() ? "已清空 HA 映射（保存页面后生效）"
                 : "HA 映射已写入（保存页面后生效）");
         if (dlg != null && dlg.isShowing()) dlg.dismiss();
     }
@@ -992,14 +1020,14 @@ public class DeviceEditActivity extends SimActivity {
     private void probeAllRules(EditText field, Button btn) {
         String text = field.getText().toString().trim();
         if (text.isEmpty()) {
-            toast("还没有配映射，先选实体或整机自动识别");
+            Toasts.show(this, "还没有配映射，先选实体或整机自动识别");
             return;
         }
         JSONArray arr;
         try {
             arr = new JSONArray(text);
         } catch (Throwable t) {
-            toast("haMap 不是合法的 JSON 数组，先改对格式再校验");
+            Toasts.show(this, "haMap 不是合法的 JSON 数组，先改对格式再校验");
             return;
         }
         java.util.List<String> issues = HaRuleProbe.issues(arr);
@@ -1007,14 +1035,14 @@ public class DeviceEditActivity extends SimActivity {
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
-            toast("先在 底部「更多」tab → HA 连接设置 里填好地址、令牌与桥接开关");
+            Toasts.show(this, "先在 底部「更多」tab → HA 连接设置 里填好地址、令牌与桥接开关");
             return;
         }
         java.util.ArrayList<HaRuleProbe.Plan> plans = new java.util.ArrayList<>();
         for (int i = 0; i < arr.length(); i++) plans.add(HaRuleProbe.of(arr.optJSONObject(i)));
         final int total = plans.size();
         btn.setEnabled(false);
-        btn.setText("校验中…（共 " + total + " 条）");
+        btn.setText(getString(R.string.edit_checking_n, total));
         MAP_POOL.execute(() -> {
             java.util.List<String> lines = HaBridge.probeAll(url, token, plans);
             runOnUiThread(() -> {
@@ -1069,14 +1097,14 @@ public class DeviceEditActivity extends SimActivity {
     private void startAutoMap(final EditText field) {
         MiotSpec spec = SpecRepository.forModel(this, dev.model);
         if (spec == null) {
-            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
             return;
         }
         SimConfig cfg = UiBackend.config();
         String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
         String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
         if (url.isEmpty() || token.isEmpty() || !cfg.haEnabled) {
-            toast("先去「更多 → HA 连接设置」填地址、令牌并打开桥接");
+            Toasts.show(this, "先去「更多 → HA 连接设置」填地址、令牌并打开桥接");
             return;
         }
         Toasts.show(this, "正在读取 HA 实体并自动匹配…");
@@ -1119,13 +1147,13 @@ public class DeviceEditActivity extends SimActivity {
     /** 整机识别结果：合并进现有 haMap，弹「生成了几条 / 哪些没认出来」。*/
     private void showAutoMapResult(final EditText field, final HaAutoMapper.DevicePlan plan) {
         if (isFinishing() || plan == null) {
-            if (plan == null) toast("自动识别出错，换用「从 HA 选实体」逐条配");
+            if (plan == null) Toasts.show(this, "自动识别出错，换用「从 HA 选实体」逐条配");
             return;
         }
         if (plan.count == 0) {
             String tip = "没匹配上任何实体，先确认 HA 里这台设备的实体名带型号关键词";
             if (!plan.notes.isEmpty()) tip += "\n\n没认出的属性：\n· " + plan.notes.get(0);
-            toast(tip);
+            Toasts.show(this, tip);
             return;
         }
         // v510：整机识别改成合并 —— 以前直接 setText 会把手工调好的规则整段冲掉
@@ -1148,7 +1176,7 @@ public class DeviceEditActivity extends SimActivity {
     private void startEditCurrentMap(final EditText field) {
         MiotSpec spec = SpecRepository.forModel(this, dev.model);
         if (spec == null) {
-            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1163,7 +1191,7 @@ public class DeviceEditActivity extends SimActivity {
         }
         String text = field.getText() == null ? "" : field.getText().toString().trim();
         if (text.isEmpty() || "[]".equals(text)) {
-            toast("当前还没有映射，先用上面两个按钮配一份");
+            Toasts.show(this, "当前还没有映射，先用上面两个按钮配一份");
             return;
         }
         fetchHaEntitiesForEdit(field, spec, url, token, true);
@@ -1175,13 +1203,9 @@ public class DeviceEditActivity extends SimActivity {
         HaBridge.fetchEntities(url, token, (list, error) -> {
             if (isFinishing()) return;
             if (error != null) {
-                new AlertDialog.Builder(this)
-                        .setTitle("读取 HA 实体失败")
-                        .setMessage(error + "\n\n编辑现有映射要先读回实体清单，"
-                                + "连不上就展不开档位候选。")
-                        .setPositiveButton("重试", (d, w) -> fetchHaEntitiesForEdit(field, spec, url, token, false))
-                        .setNegativeButton(Ui.cancelText(this), null)
-                        .show();
+                Ui.confirm(this, "读取 HA 实体失败",
+                        error + "\n\n编辑现有映射要先读回实体清单，连不上就展不开档位候选。",
+                        "重试", () -> fetchHaEntitiesForEdit(field, spec, url, token, false));
                 return;
             }
             showCurrentMapDialog(field, spec, list);
@@ -1192,7 +1216,7 @@ public class DeviceEditActivity extends SimActivity {
                                       final List<HaEntity> all) {
         HaAutoMapper.DevicePlan plan = HaAutoMapper.planFromHaMap(field.getText().toString(), spec, all);
         if (plan.items.isEmpty()) {
-            toast(plan.notes.isEmpty() ? "当前 haMap 里没有能展开的条目" : plan.notes.get(0));
+            Toasts.show(this, plan.notes.isEmpty() ? "当前 haMap 里没有能展开的条目" : plan.notes.get(0));
             return;
         }
         StringBuilder head = new StringBuilder("当前已配置 " + plan.count + " 条");
@@ -1206,7 +1230,7 @@ public class DeviceEditActivity extends SimActivity {
     private void startEntityPicker(final EditText field) {
         MiotSpec spec = SpecRepository.forModel(this, dev.model);
         if (spec == null) {
-            toast("这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1239,7 +1263,7 @@ public class DeviceEditActivity extends SimActivity {
                 return;
             }
             if (list.isEmpty()) {
-                toast("HA 已经连上，但里面没有任何实体");
+                Toasts.show(this, "HA 已经连上，但里面没有任何实体");
                 return;
             }
             showEntityPicker(field, spec, list);
@@ -1249,16 +1273,13 @@ public class DeviceEditActivity extends SimActivity {
     /** 访问失败：把错误原文 + 该检查哪几项一起摊开，给「重试」入口。*/
     private void showHaFetchError(final EditText field, final MiotSpec spec,
                                   final String url, final String token, String error) {
-        new AlertDialog.Builder(this)
-                .setTitle("读取 HA 实体失败")
-                .setMessage(error + "\n\n请检查：\n"
+        Ui.confirm(this, "读取 HA 实体失败",
+                error + "\n\n请检查：\n"
                         + "· 手机和 HA 主机在同一局域网（HA 地址 " + url + "）\n"
                         + "· 底部「更多」tab → HA 连接设置 里的地址和端口（默认 8123）\n"
                         + "· 长期访问令牌是否被删除或过期\n"
-                        + "· HA 服务本身是否在运行")
-                .setPositiveButton("重试", (d, w) -> fetchHaEntities(field, spec, url, token, false))
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+                        + "· HA 服务本身是否在运行",
+                "重试", () -> fetchHaEntities(field, spec, url, token, false));
     }
 
     /** ② 选 HA 实体：分组胶囊 + 搜索 + 可选辅助实体；控件一律走模块的玻璃皮肤。 */
@@ -1346,7 +1367,7 @@ public class DeviceEditActivity extends SimActivity {
         k.usableCount = idx.usable;
         k.wrap = new LinearLayout(this);
         k.wrap.setOrientation(LinearLayout.VERTICAL);
-        k.wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 2));
+        k.wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, Ui.SPACE_M), Ui.dp(this, 16), Ui.dp(this, Ui.SPACE_XS));
 
         // 搜索框：和编辑页每个输入格用同一张玻璃胶囊底，不再是系统带下划线的方框
         k.search = new UiInput(this);
@@ -1356,9 +1377,9 @@ public class DeviceEditActivity extends SimActivity {
         k.search.setHintTextColor(Ui.muted(this));
         k.search.setHint("搜名称或 entity_id，例如 客厅 / light.");
         k.search.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        k.search.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        k.search.setPadding(Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_M), Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_M));
         k.wrap.addView(k.search, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
 
         // 分组：横向可滑的胶囊条。原来是系统 Spinner，展开是一大片湖蓝方块，
         // 压在浅色玻璃弹窗上像块补丁；胶囊条跟首页筛选、语音页同一套皮肤。
@@ -1378,7 +1399,7 @@ public class DeviceEditActivity extends SimActivity {
             TextView c = chipView(k.groups[i]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
-            lp.rightMargin = Ui.dp(this, 6);
+            lp.rightMargin = Ui.dp(this, Ui.SPACE_SM);
             strip.addView(c, lp);
             k.chips.add(c);
             c.setOnClickListener(v -> {
@@ -1391,7 +1412,7 @@ public class DeviceEditActivity extends SimActivity {
         TextView auxChip = chipView("＋辅助实体");
         LinearLayout.LayoutParams auxLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
-        auxLp.rightMargin = Ui.dp(this, 6);
+        auxLp.rightMargin = Ui.dp(this, Ui.SPACE_SM);
         strip.addView(auxChip, auxLp);
         auxChip.setOnClickListener(v -> {
             k.aux[0] = !k.aux[0];
@@ -1405,7 +1426,7 @@ public class DeviceEditActivity extends SimActivity {
         hs.addView(strip);
         LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
-        hsLp.topMargin = Ui.dp(this, 8);
+        hsLp.topMargin = Ui.dp(this, Ui.SPACE_M);
         k.wrap.addView(hs, hsLp);
 
         k.ad = new EntityRowAdapter();
@@ -1415,10 +1436,10 @@ public class DeviceEditActivity extends SimActivity {
         k.lv.setDividerHeight(0);
         k.lv.setBackgroundResource(R.drawable.bg_glass_input);
         k.lv.setClipToPadding(false);
-        k.lv.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        k.lv.setPadding(Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_S));
         LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 300));
-        lvLp.topMargin = Ui.dp(this, 6);
+        lvLp.topMargin = Ui.dp(this, Ui.SPACE_SM);
         k.wrap.addView(k.lv, lvLp);
 
         // 多选批量映射：长按勾一条进入多选态，底部出操作条；一次把多个实体写成一份 haMap
@@ -1439,15 +1460,15 @@ public class DeviceEditActivity extends SimActivity {
         batchAction.setOrientation(LinearLayout.HORIZONTAL);
         // 外壳改用更实的底 + 更硬的描边：这层浅玻璃上，半透白胶囊的轮廓根本看不出来
         batchAction.setBackgroundResource(R.drawable.bg_seg_group);
-        batchAction.setElevation(Ui.dp(this, 2));
-        batchAction.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+        batchAction.setElevation(Ui.dp(this, Ui.SPACE_XS));
+        batchAction.setPadding(Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS));
         k.batchClear = new TextView(this);
         k.batchClear.setText("取消多选");
         Ui.textSize(k.batchClear, 12f);
         k.batchClear.setTextColor(Ui.muted(this));
         k.batchClear.setGravity(Gravity.CENTER);
         k.batchClear.setBackgroundResource(R.drawable.bg_pill_ripple);
-        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1f);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, Ui.dp(this, Ui.H_CONTROL_SM), 1f);
         batchAction.addView(k.batchClear, clearLp);
         k.batchGo = new TextView(this);
         k.batchGo.setText("批量映射");
@@ -1455,21 +1476,21 @@ public class DeviceEditActivity extends SimActivity {
         k.batchGo.setTextColor(androidx.core.content.ContextCompat.getColor(this, android.R.color.white));
         k.batchGo.setGravity(Gravity.CENTER);
         k.batchGo.setBackgroundResource(R.drawable.bg_seg_action);
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, Ui.dp(this, 30), 1f);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(0, Ui.dp(this, Ui.H_CONTROL_SM), 1f);
         batchAction.addView(k.batchGo, goLp);
         LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
                 Ui.dp(this, 196), ViewGroup.LayoutParams.WRAP_CONTENT);
-        actLp.leftMargin = Ui.dp(this, 6);
+        actLp.leftMargin = Ui.dp(this, Ui.SPACE_SM);
         k.batchBar.addView(batchAction, actLp);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        barLp.topMargin = Ui.dp(this, 2);
+        barLp.topMargin = Ui.dp(this, Ui.SPACE_XS);
         k.wrap.addView(k.batchBar, barLp);
 
         k.batchUpd = () -> {
             int n = k.ad.selected.size();
             k.batchBar.setVisibility(n == 0 ? View.GONE : View.VISIBLE);
-            if (n > 0) k.batchText.setText("已选 " + n + " 条");
+            if (n > 0) k.batchText.setText(getString(R.string.edit_selected_n, n));
         };
         k.batchClear.setOnClickListener(v -> {
             k.ad.selected.clear();
@@ -1480,7 +1501,7 @@ public class DeviceEditActivity extends SimActivity {
         k.count = new TextView(this);
         Ui.textSize(k.count, 11f);
         k.count.setTextColor(Ui.muted(DeviceEditActivity.this));
-        k.count.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
+        k.count.setPadding(Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_SM), 0, 0);
         k.wrap.addView(k.count);
 
         k.dlg = new AlertDialog.Builder(this)
@@ -1500,9 +1521,10 @@ public class DeviceEditActivity extends SimActivity {
                 String q = k.search.getText().toString().trim();
                 fillEntityList(k.ad, k.shown, k.idx.sorted, k.idx.byGroup, k.recentIdx,
                         k.recDomains, q, k.groups[Math.max(0, k.selGroup[0])], k.aux[0]);
-                String more = k.shown.size() >= k.usableCount ? "" : "（已按分组/搜索收窄）";
-                k.count.setText("当前 " + k.shown.size() + " 条 / 可选 " + k.usableCount + " 条" + more
-                        + "；点一条进入属性映射确认");
+                String more = k.shown.size() >= k.usableCount
+                        ? "" : getString(R.string.edit_count_narrowed);
+                k.count.setText(getString(R.string.edit_count_line,
+                        k.shown.size(), k.usableCount, more));
                 k.batchUpd.run();
             }
         };
@@ -1541,7 +1563,7 @@ public class DeviceEditActivity extends SimActivity {
                 if (k.ad.selected.contains(e.id)) picked.add(e);
             }
             if (picked.isEmpty()) {
-                toast("先长按勾选要映射的实体");
+                Toasts.show(this, "先长按勾选要映射的实体");
                 return;
             }
             applyBatchMap(field, spec, picked, k.dlg);
@@ -1689,7 +1711,7 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (chosen.isEmpty()) {
-            toast("这 " + picked.size() + " 条实体里没有可直接写入的映射"
+            Toasts.show(this, "这 " + picked.size() + " 条实体里没有可直接写入的映射"
                     + (needChoice > 0 ? "（" + needChoice + " 条待确认，请点单条处理）" : "")
                     + (noMap > 0 ? "（" + noMap + " 条对不上米家属性）" : ""));
             return;
@@ -1700,7 +1722,7 @@ public class DeviceEditActivity extends SimActivity {
             HaBridge.setHaMap(dev, merged);
             refreshMappingSections();
             for (HaEntity e : picked) rememberRecent(e.id);
-            toast("已批量写入 " + chosen.size() + " 条映射（来自 " + picked.size() + " 个实体）"
+            Toasts.show(this, "已批量写入 " + chosen.size() + " 条映射（来自 " + picked.size() + " 个实体）"
                     + (needChoice > 0 ? "，跳过 " + needChoice + " 条待确认" : "")
                     + (dup > 0 ? "，" + dup + " 条被前面的实体覆盖" : "")
                     + (noMap > 0 ? "，" + noMap + " 条对不上" : "")
@@ -1710,7 +1732,7 @@ public class DeviceEditActivity extends SimActivity {
             haMapAfterWrite = null;
             if (after != null) after.run();
         } catch (Throwable t) {
-            toast("批量生成 haMap 失败：" + t.getMessage());
+            Toasts.show(this, "批量生成 haMap 失败：" + t.getMessage());
         }
     }
 
@@ -1746,14 +1768,14 @@ public class DeviceEditActivity extends SimActivity {
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 4));
+        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, 16), Ui.dp(this, Ui.SPACE_S));
         TextView headView = Ui.text(this, head, 12, false, Ui.muted(this));
-        headView.setPadding(0, 0, 0, Ui.dp(this, 6));
+        headView.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_SM));
         wrap.addView(headView);
 
         TextView summary = Ui.text(this, "共 " + proposals.size() + " 条：已匹配 " + (proposals.size() - needChoice - unsupported)
                 + " · 待确认 " + needChoice + " · 无法映射 " + unsupported, 12, false, Ui.ink(this));
-        summary.setPadding(0, 0, 0, Ui.dp(this, 6));
+        summary.setPadding(0, 0, 0, Ui.dp(this, Ui.SPACE_SM));
         wrap.addView(summary);
 
         final ProposalRows rows = new ProposalRows();
@@ -1804,7 +1826,7 @@ public class DeviceEditActivity extends SimActivity {
             rows.boxed.add(p);
 
             TextView detail = Ui.text(this, p.previewLine() + (p.detail.isEmpty() ? "" : "\n" + p.detail), 11, false, Ui.muted(this));
-            detail.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
+            detail.setPadding(Ui.dp(this, Ui.INDENT_SUB), 0, 0, Ui.dp(this, Ui.SPACE_XS));
             wrap.addView(detail);
 
             // v533：校验这条规则指向的实体与服务名（只读两查，不发写命令，点了不会把灯打开）
@@ -1812,8 +1834,8 @@ public class DeviceEditActivity extends SimActivity {
                 Button probe = pillButton("校验这条规则（查实体与服务名）");
                 LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
-                prLp.leftMargin = Ui.dp(this, 30);
-                prLp.bottomMargin = Ui.dp(this, 4);
+                prLp.leftMargin = Ui.dp(this, Ui.INDENT_SUB);
+                prLp.bottomMargin = Ui.dp(this, Ui.SPACE_S);
                 wrap.addView(probe, prLp);
                 probe.setOnClickListener(v -> probeProposal(p, probe));
             }
@@ -1826,13 +1848,13 @@ public class DeviceEditActivity extends SimActivity {
                         + (p.haUnit.isEmpty() ? "" : "（" + p.haUnit + "）"));
                 Ui.textSize(srcLine, 11f);
                 srcLine.setTextColor(Ui.ink(this));
-                srcLine.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
+                srcLine.setPadding(Ui.dp(this, Ui.INDENT_SUB), 0, 0, Ui.dp(this, Ui.SPACE_XS));
                 wrap.addView(srcLine);
                 Button repoint = pillButton("改挂实体…（换成别的 HA 实体 / 传感器）");
                 LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
-                rpLp.leftMargin = Ui.dp(this, 30);
-                rpLp.bottomMargin = Ui.dp(this, 4);
+                rpLp.leftMargin = Ui.dp(this, Ui.INDENT_SUB);
+                rpLp.bottomMargin = Ui.dp(this, Ui.SPACE_S);
                 wrap.addView(repoint, rpLp);
                 repoint.setOnClickListener(v -> showRepointPicker(p, srcLine, rows.scaleInputs, allEntities));
             }
@@ -1843,13 +1865,13 @@ public class DeviceEditActivity extends SimActivity {
                 src.setText("来源实体：未选择");
                 Ui.textSize(src, 11f);
                 src.setTextColor(Ui.ink(this));
-                src.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
+                src.setPadding(Ui.dp(this, Ui.INDENT_SUB), 0, 0, Ui.dp(this, Ui.SPACE_XS));
                 wrap.addView(src);
                 Button choose = pillButton("选择实体…");
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 38));
-                lp.leftMargin = Ui.dp(this, 30);
-                lp.bottomMargin = Ui.dp(this, 4);
+                lp.leftMargin = Ui.dp(this, Ui.INDENT_SUB);
+                lp.bottomMargin = Ui.dp(this, Ui.SPACE_S);
                 wrap.addView(choose, lp);
                 choose.setOnClickListener(v -> chooseSourceEntity(p, allEntities, fcb, src));
             }
@@ -1862,7 +1884,7 @@ public class DeviceEditActivity extends SimActivity {
                     LinearLayout row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 2));
+                    row.setPadding(Ui.dp(this, Ui.INDENT_SUB), 0, 0, Ui.dp(this, Ui.SPACE_XS));
                     TextView mi = new TextView(this);
                     mi.setText(s.mi + "　" + s.miLabel + (s.inferred ? "（推断）" : ""));
                     Ui.textSize(mi, 12f);
@@ -1918,13 +1940,13 @@ public class DeviceEditActivity extends SimActivity {
                 LinearLayout srow = new LinearLayout(this);
                 srow.setOrientation(LinearLayout.HORIZONTAL);
                 srow.setGravity(Gravity.CENTER_VERTICAL);
-                srow.setPadding(Ui.dp(this, 30), Ui.dp(this, 2), 0, Ui.dp(this, 2));
+                srow.setPadding(Ui.dp(this, Ui.INDENT_SUB), Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_XS));
                 TextView tip = new TextView(this);
                 Ui.textSize(tip, 11f);
                 String units = (p.haUnit.isEmpty() && p.miUnit.isEmpty()) ? ""
                         : "（HA " + (p.haUnit.isEmpty() ? "无单位" : p.haUnit)
                         + " → 米家 " + (p.miUnit.isEmpty() ? "无单位" : p.miUnit) + "）";
-                tip.setText("换算 米家 = HA ÷" + units);
+                tip.setText(getString(R.string.unit_convert, units));
                 tip.setLayoutParams(new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
                 srow.addView(tip);
@@ -1942,7 +1964,7 @@ public class DeviceEditActivity extends SimActivity {
             }
             if (!p.warning.isEmpty()) {
                 TextView warn = Ui.text(this, "⚠ " + p.warning, 11, false, Ui.WARN_COLOR);
-                warn.setPadding(Ui.dp(this, 30), 0, 0, Ui.dp(this, 4));
+                warn.setPadding(Ui.dp(this, Ui.INDENT_SUB), 0, 0, Ui.dp(this, Ui.SPACE_S));
                 wrap.addView(warn);
             }
         }
@@ -1960,13 +1982,13 @@ public class DeviceEditActivity extends SimActivity {
         final String url = curCfg == null || curCfg.haBaseUrl == null ? "" : curCfg.haBaseUrl;
         final String token = curCfg == null || curCfg.haToken == null ? "" : curCfg.haToken;
         if (url.trim().isEmpty() || token.trim().isEmpty()) {
-            toast("先到「更多 → HA 连接设置」填地址与长期令牌");
+            Toasts.show(this, "先到「更多 → HA 连接设置」填地址与长期令牌");
             return;
         }
         final HaRuleProbe.Plan plan = HaRuleProbe.ofProposal(p);
         btn.setEnabled(false);
         btn.setText("校验中…");
-        new Thread(() -> {
+        Bg.io(() -> {
             String out;
             try {
                 out = HaBridge.probeRule(url, token, plan);
@@ -1980,12 +2002,12 @@ public class DeviceEditActivity extends SimActivity {
                 boolean ok = res.startsWith("✓");
                 btn.setText(ok ? "✓ 校验通过" : "✗ 未通过，点看详情");
                 if (ok) {
-                    toast(res);
+                    Toasts.show(this, res);
                 } else {
                     Ui.info(this, "校验结果（这一条）", res);
                 }
             });
-        }).start();
+        });
     }
 
     /**
@@ -2069,7 +2091,7 @@ public class DeviceEditActivity extends SimActivity {
             chosen.add(p);
         }
         if (chosen.isEmpty()) {
-            toast(skipped > 0 ? "没有可写入的映射（" + skipped + " 条未确认）" : "没有勾选任何映射");
+            Toasts.show(this, skipped > 0 ? "没有可写入的映射（" + skipped + " 条未确认）" : "没有勾选任何映射");
             return;
         }
         try {
@@ -2080,7 +2102,7 @@ public class DeviceEditActivity extends SimActivity {
             // 再点页面「保存」，看上去既不结束也不回退。
             HaBridge.setHaMap(dev, merged);
             refreshMappingSections();
-            toast("已生成 " + chosen.size() + " 条映射并写入设备"
+            Toasts.show(this, "已生成 " + chosen.size() + " 条映射并写入设备"
                     + (skipped > 0 ? "（跳过 " + skipped + " 条未确认）" : "")
                     + (mergedSlots > 0 ? "（其中 " + mergedSlots + " 档 HA 分不出，已并到相邻档）" : "")
                     + "，点右上「保存」生效");
@@ -2088,7 +2110,7 @@ public class DeviceEditActivity extends SimActivity {
             haMapAfterWrite = null;   // 只收尾一次
             if (after != null) after.run();
         } catch (Throwable t) {
-            toast("生成 haMap 失败：" + t.getMessage());
+            Toasts.show(this, "生成 haMap 失败：" + t.getMessage());
         }
     }
 
@@ -2105,14 +2127,14 @@ public class DeviceEditActivity extends SimActivity {
                                    final List<HaEntity> all) {
         final List<HaEntity> cands = HaAutoMapper.repointCandidates(p, all, 0);
         if (cands.isEmpty()) {
-            toast(p.readOnly ? "HA 里没有可用的 sensor / number 实体可换"
+            Toasts.show(this, p.readOnly ? "HA 里没有可用的 sensor / number 实体可换"
                     : "HA 里没有同域的实体可换（开关只能换开关，下拉只能换下拉）");
             return;
         }
 
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Ui.dp(this, 14), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 2));
+        wrap.setPadding(Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, 14), Ui.dp(this, Ui.SPACE_XS));
 
         final EditText search = new UiInput(this);
         search.setSingleLine(true);
@@ -2137,7 +2159,7 @@ public class DeviceEditActivity extends SimActivity {
             Ui.textSize(chip, 11f);
             chip.setMinHeight(Ui.dp(this, 32));
             chip.setMinimumHeight(Ui.dp(this, 32));
-            chip.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+            chip.setPadding(Ui.dp(this, Ui.SPACE_L), 0, Ui.dp(this, Ui.SPACE_L), 0);
             chip.setLayoutParams(new LinearLayout.LayoutParams(0,
                     Ui.dp(this, 36), 1f));
             chipRow.addView(chip);
@@ -2148,7 +2170,7 @@ public class DeviceEditActivity extends SimActivity {
         final TextView count = new TextView(this);
         Ui.textSize(count, 11f);
         count.setTextColor(Ui.muted(DeviceEditActivity.this));
-        count.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        count.setPadding(Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_XS));
         wrap.addView(count);
 
         final LinearLayout listBox = new LinearLayout(this);
@@ -2174,7 +2196,7 @@ public class DeviceEditActivity extends SimActivity {
             for (HaEntity e : shown) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+                row.setPadding(Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_SM));
                 TextView main = new TextView(this);
                 String unit = e.attrs.optString("unit_of_measurement", "").trim();
                 boolean cur = e.id.equalsIgnoreCase(p.entity);
@@ -2293,14 +2315,14 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (candidates.isEmpty()) {
-            toast("HA 里没有 number / input_number / sensor 实体");
+            Toasts.show(this, "HA 里没有 number / input_number / sensor 实体");
             return;
         }
         java.util.Collections.sort(candidates, (a, b) -> a.id.compareToIgnoreCase(b.id));
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), 0);
+        wrap.setPadding(Ui.dp(this, 16), Ui.dp(this, Ui.SPACE_SM), Ui.dp(this, 16), 0);
         final EditText search = new UiInput(this);
         search.setSingleLine(true);
         search.setHint("搜实体名，例如 湿度 / humidity");
@@ -2379,15 +2401,15 @@ public class DeviceEditActivity extends SimActivity {
         if (fwdPickButton != null && fwdTargetText != null && fwdPickRow != null) {
             if (on) {
                 fwdTargetText.setVisibility(View.VISIBLE);
-                fwdTargetText.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+                fwdTargetText.setLayoutParams(new LinearLayout.LayoutParams(0, Ui.dp(this, Ui.H_CONTROL), 1f));
                 LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 44));
-                bp.leftMargin = Ui.dp(this, 8);
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, Ui.H_CONTROL));
+                bp.leftMargin = Ui.dp(this, Ui.SPACE_M);
                 fwdPickButton.setLayoutParams(bp);
             } else {
                 fwdTargetText.setVisibility(View.GONE);
                 fwdPickButton.setLayoutParams(new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
             }
         }
         if (on) {
@@ -2429,7 +2451,7 @@ public class DeviceEditActivity extends SimActivity {
     private void pickRealDevice() {
         final List<RealRow> all = loadRealRows();
         if (all.isEmpty()) {
-            toast("还没读到米家真实设备。请打开米家首页让设备列表刷新一次，再回来选。");
+            Toasts.show(this, "还没读到米家真实设备。请打开米家首页让设备列表刷新一次，再回来选。");
             return;
         }
 
@@ -2496,7 +2518,7 @@ public class DeviceEditActivity extends SimActivity {
                             showRealDeviceList(subset, homeNames, picked);
                         } catch (Throwable t) {
                             // 不让异常把整个编辑页带走：至少给出可看懂的提示
-                            toast("打开设备列表失败：" + HookMsg(t));
+                            Toasts.show(this, "打开设备列表失败：" + HookMsg(t));
                         }
                     });
         });
@@ -2546,7 +2568,7 @@ public class DeviceEditActivity extends SimActivity {
                 out.add(r);
             }
         } catch (Throwable t) {
-            toast("真实设备清单解析失败：" + HookMsg(t));
+            Toasts.show(this, "真实设备清单解析失败：" + HookMsg(t));
         }
         return out;
     }
@@ -2554,23 +2576,39 @@ public class DeviceEditActivity extends SimActivity {
     /** 玻璃卡片设备列表：设备库同款「左产品图 + 右昵称粗体 + 型号/家庭小字」。*/
     private void showRealDeviceList(final List<RealRow> rows, final Map<String, String> homeNames,
                                     final String pickedHome) {
-        final String title = "选一台米家真设备（" + (pickedHome == null ? "全部家庭" : pickedHome) + "）";
         // 设备库型号目录（按 model 找产品图），没加载过就加载一次；加载失败则只显示文字
-        DeviceCatalog catalog = DeviceCatalog.cached();
+        final DeviceCatalog catalog = DeviceCatalog.cached();
         if (catalog == null) {
-            try {
-                catalog = DeviceCatalog.load(this);
-            } catch (Throwable ignored) {
-                // 目录不可用时仍可绑定，只是没有图片
-            }
+            // v565：解析整份目录（catalog.bin + 图标 + 16 个详情分片）是几 MB 的活，
+            // 以前在主线程干，第一次点「转发到真机」会明显顿一下；现在后台装好再弹。
+            Toasts.show(this, "正在准备型号图标…");
+            Bg.io("catalog-for-picker", () -> {
+                DeviceCatalog loaded = null;
+                try {
+                    loaded = DeviceCatalog.load(this);
+                } catch (Throwable ignored) {
+                    // 目录不可用也照样能选，只是没有产品图
+                }
+                final DeviceCatalog ok = loaded;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    showRealDeviceList(rows, homeNames, pickedHome, ok);
+                });
+            });
+            return;
         }
-        final DeviceCatalog catalogForList = catalog;
+        showRealDeviceList(rows, homeNames, pickedHome, catalog);
+    }
+
+    private void showRealDeviceList(final List<RealRow> rows, final Map<String, String> homeNames,
+                                    final String pickedHome, final DeviceCatalog catalog) {
+        final String title = "选一台米家真设备（" + (pickedHome == null ? "全部家庭" : pickedHome) + "）";
         try {
             ScrollView scroll = new ScrollView(this);
             LinearLayout box = new LinearLayout(this);
             box.setOrientation(LinearLayout.VERTICAL);
-            int p = Ui.dp(this, 10);
-            box.setPadding(p, Ui.dp(this, 4), p, Ui.dp(this, 4));
+            int p = Ui.dp(this, Ui.SPACE_L);
+            box.setPadding(p, Ui.dp(this, Ui.SPACE_S), p, Ui.dp(this, Ui.SPACE_S));
 
             // 「不转发」置顶，跟设备库行同高，不占图
             RealRow none = new RealRow();
@@ -2597,7 +2635,7 @@ public class DeviceEditActivity extends SimActivity {
         } catch (Throwable t) {
             // v345 的降级列表只有昵称，用户反馈看不到型号/图标；这里改为同样走
             // addRealDeviceRow（型号+图标+家庭都在），并把异常原因显示出来便于定位。
-            toast("设备列表改用兼容样式：" + HookMsg(t));
+            Toasts.show(this, "设备列表改用兼容样式：" + HookMsg(t));
             final List<RealRow> fallback = new ArrayList<>(rows);
             RealRow none = new RealRow();
             none.did = "";
@@ -2606,12 +2644,12 @@ public class DeviceEditActivity extends SimActivity {
             try {
                 LinearLayout fbox = new LinearLayout(this);
                 fbox.setOrientation(LinearLayout.VERTICAL);
-                int fp = Ui.dp(this, 10);
-                fbox.setPadding(fp, Ui.dp(this, 4), fp, Ui.dp(this, 4));
+                int fp = Ui.dp(this, Ui.SPACE_L);
+                fbox.setPadding(fp, Ui.dp(this, Ui.SPACE_S), fp, Ui.dp(this, Ui.SPACE_S));
                 for (RealRow r : fallback) {
                     String url = "";
-                    if (catalogForList != null && r.model != null && !r.model.isEmpty()) {
-                        DeviceCatalog.Item it = catalogForList.find(r.model);
+                    if (catalog != null && r.model != null && !r.model.isEmpty()) {
+                        DeviceCatalog.Item it = catalog.find(r.model);
                         if (it != null && it.icon != null) url = it.icon;
                     }
                     addRealDeviceRow(fbox, r, homeNames, url);
@@ -2649,7 +2687,7 @@ public class DeviceEditActivity extends SimActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackgroundResource(R.drawable.bg_glass_card_faint);
-        row.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
+        row.setPadding(Ui.dp(this, Ui.SPACE_M), Ui.dp(this, Ui.SPACE_S), Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_S));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(this, 7);
@@ -2667,7 +2705,7 @@ public class DeviceEditActivity extends SimActivity {
         textCol.setOrientation(LinearLayout.VERTICAL);
         textCol.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        textCol.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        textCol.setPadding(Ui.dp(this, Ui.SPACE_L), 0, 0, 0);
 
         TextView name = Ui.text(this, nameText, 15, false, Ui.ink(this));
         name.getPaint().setFakeBoldText(true);
@@ -2689,7 +2727,7 @@ public class DeviceEditActivity extends SimActivity {
         }
         if (sub.length() > 0) {
             TextView meta = Ui.text(this, sub.toString(), 11, false, Ui.muted(this));
-            meta.setPadding(0, Ui.dp(this, 2), 0, 0);
+            meta.setPadding(0, Ui.dp(this, Ui.SPACE_XS), 0, 0);
             textCol.addView(meta);
         }
         row.addView(textCol);
@@ -2707,7 +2745,7 @@ public class DeviceEditActivity extends SimActivity {
             fwdRealName = "";
             fwdMapField.setText("");
             refreshForwardSummary(null, null);
-            toast("已关闭转发");
+            Toasts.show(this, "已关闭转发");
         } else {
             dev.extra.put(ForwardBridge.K_FORWARD_DID, r.did);
             fwdRealModel = r.model;
@@ -2738,7 +2776,7 @@ public class DeviceEditActivity extends SimActivity {
             return;
         }
         // 本地没有该真设备 spec：在线取，取回后再对齐
-        fwdMapSummary.setText("正在在线获取真设备 spec（" + realModel + "）…");
+        fwdMapSummary.setText(getString(R.string.dev_fetching_spec, realModel));
         SpecFetcher.importByModel(this, realModel, (ok, model, payload) -> {
             if (isFinishing() || isDestroyed()) return;
             MiotSpec fetched = SpecRepository.forModel(this, realModel);
@@ -2748,8 +2786,7 @@ public class DeviceEditActivity extends SimActivity {
                 fwdMapField.setText("");
                 dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
                 refreshForwardSummary(realDid, null);
-                fwdMapSummary.setText("取不到该真设备的 spec（非标/射频设备常见）："
-                        + "可留空整台透传，或在下方手填映射。");
+                fwdMapSummary.setText(R.string.hint_fwd_spec_missing);
             }
         });
     }
@@ -2761,7 +2798,7 @@ public class DeviceEditActivity extends SimActivity {
         if (result.total == 0) {
             fwdMapField.setText("");
             dev.extra.remove(ForwardBridge.K_FORWARD_MAP);
-            fwdMapSummary.setText("假设备还没加载 spec，无法自动对齐；先确认上方型号能取到 spec。");
+            fwdMapSummary.setText(R.string.hint_fwd_map_no_spec);
             return;
         }
         if (result.matched == 0) {
@@ -2802,19 +2839,19 @@ public class DeviceEditActivity extends SimActivity {
         box.addView(title);
 
         TextView intro = Ui.text(this, "填这台设备的其它叫法，逗号隔开。保存时检查重名，小爱喊起来更准。", 12, false, Ui.muted(this));
-        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_SM));
         box.addView(intro);
 
         aliasField = new UiInput(this);
         aliasField.setHint("如：除全仪,空气净化器，甲醛仪");
         Ui.textSize(aliasField, 13f);
         aliasField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        aliasField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        aliasField.setPadding(Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L), Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L));
         box.addView(aliasField);
 
         aliasConflictText = new TextView(this);
         Ui.textSize(aliasConflictText, 12f);
-        aliasConflictText.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+        aliasConflictText.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XS));
         box.addView(aliasConflictText);
 
         // 回填这台设备已有的别名（键是设备名）；改名前的旧名另由 save() 迁移
@@ -2833,13 +2870,13 @@ public class DeviceEditActivity extends SimActivity {
         if (aliasField == null || aliasConflictText == null) return;
         List<String> vals = AliasUtil.splitAliases(aliasField.getText().toString());
         if (vals.isEmpty()) {
-            aliasConflictText.setText("未填别名：小爱只能用设备名「" + dev.name + "」喊它。");
+            aliasConflictText.setText(getString(R.string.alias_not_filled, dev.name));
             aliasConflictText.setTextColor(Ui.muted(DeviceEditActivity.this));
             return;
         }
         List<AliasUtil.Conflict> conflicts = checkAliasConflicts(vals);
         if (conflicts.isEmpty()) {
-            aliasConflictText.setText("✓ 无冲突：" + vals.size() + " 个别名都可用。");
+            aliasConflictText.setText(getString(R.string.alias_none_conflict, vals.size()));
             aliasConflictText.setTextColor(Ui.accentDeep(this));
         } else {
             StringBuilder sb = new StringBuilder("⚠ 检测到 " + conflicts.size() + " 处冲突：\n");
@@ -2870,7 +2907,7 @@ public class DeviceEditActivity extends SimActivity {
         if (vals.isEmpty()) all.remove(canon);
         else all.put(canon, vals);
         boolean ok = VoiceRuleStore.saveAliases(this, all);
-        if (!ok) toast("别名保存失败（配置未就绪），设备其它改动已保存");
+        if (!ok) Toasts.show(this, "别名保存失败（配置未就绪），设备其它改动已保存");
     }
 
     /* ---------- v332 语音默认指令卡片（跟别名同理，按设备存） ---------- */
@@ -2889,7 +2926,7 @@ public class DeviceEditActivity extends SimActivity {
 
         TextView intro = Ui.text(this, "没说模式时按这里指定的执行。例：打开除醛仪=除醛仪智能模式。"
                 + "每行一条，目标须在指令表里存在。", 12, false, Ui.muted(this));
-        intro.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_XS), 0, Ui.dp(this, Ui.SPACE_SM));
         box.addView(intro);
 
         defaultField = new UiInput(this);
@@ -2901,12 +2938,12 @@ public class DeviceEditActivity extends SimActivity {
         defaultField.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         defaultField.setBackgroundResource(R.drawable.bg_glass_pill_input);
-        defaultField.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        defaultField.setPadding(Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L), Ui.dp(this, Ui.SPACE_XL), Ui.dp(this, Ui.SPACE_L));
         box.addView(defaultField);
 
         defaultHintText = new TextView(this);
         Ui.textSize(defaultHintText, 12f);
-        defaultHintText.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+        defaultHintText.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XS));
         box.addView(defaultHintText);
 
         // 回填属于这台设备的默认指令（按简称/别名认领，见 DeviceOrder）
@@ -2953,11 +2990,10 @@ public class DeviceEditActivity extends SimActivity {
             if (!found) targetMissing++;
         }
         if (targetMissing > 0) {
-            defaultHintText.setText("已填 " + lines + " 条；其中 " + targetMissing
-                    + " 条旧目标不在表里，保存时会以输入框为准。");
+            defaultHintText.setText(getString(R.string.defaults_filled, lines, targetMissing));
             defaultHintText.setTextColor(Ui.warn(this));   // v537 警示用琥珀
         } else {
-            defaultHintText.setText("✓ " + lines + " 条默认指令。");
+            defaultHintText.setText(getString(R.string.defaults_ok, lines));
             defaultHintText.setTextColor(Ui.accentDeep(this));
         }
     }
@@ -2997,7 +3033,7 @@ public class DeviceEditActivity extends SimActivity {
             if (!a.isEmpty() && !b.isEmpty()) all.put(a, b);
         }
         if (!VoiceRuleStore.saveDefaults(this, all)) {
-            toast("默认指令保存失败（配置未就绪），设备其它改动已保存");
+            Toasts.show(this, "默认指令保存失败（配置未就绪），设备其它改动已保存");
         }
     }
 
@@ -3234,10 +3270,10 @@ public class DeviceEditActivity extends SimActivity {
             Toasts.show(this, R.string.msg_need_model);
             return;
         }
-        b.specSummary.setText("正在从 miot-spec.org 取 " + dev.model + " …");
+        b.specSummary.setText(getString(R.string.msg_spec_fetching_model, dev.model));
         SpecFetcher.importByModel(this, dev.model.trim(), (ok, model, payload) -> {
             if (!isFinishing() && !isDestroyed()) {
-                b.specSummary.setText(ok ? "已导入 spec：" + model + "\n" + SpecRepository.describe(this, dev.model)
+                b.specSummary.setText(ok ? getString(R.string.msg_spec_imported, model) + "\n" + SpecRepository.describe(this, dev.model)
                         : "在线导入失败：" + payload);
             }
             if (ok) reloadSpec();
@@ -3303,14 +3339,40 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
-        if (UiBackend.save(this, cfg)) {
+        // v580：这台设备参与 HA 桥接时，保存顺手带一个「立即同步」请求号。
+        // 配置本来就要写这一次盘，请求号捎在同一份 JSON 里，米家进程的看门狗 300ms 内
+        // 就会拉一次 HA —— 用户改完映射回到首页立刻能用，不用等下一轮 1.5s 轮询
+        // （以前常被当成「映射没生效」，回头再点一遍保存）。
+        try {
+            if (cfg != null && cfg.haEnabled && HaBridge.isDeviceSwitchOn(dev)) {
+                cfg.haSyncReq = System.currentTimeMillis();
+            }
+        } catch (Throwable ignored) {
+        }
+        // v581：写盘挪到后台（主线程只换内存态），设备多、haMap 长时点保存不再顿一下
+        UiBackend.saveAsync(this, cfg, ok -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!ok) {
+                Toasts.show(this, R.string.msg_save_failed);
+                return;
+            }
+            // v562：编辑页选/改过的型号也算「最近用过」，否则从首页新建的同型号设备不进最近列表
+            if (dev.model != null && !dev.model.trim().isEmpty()) {
+                com.mijia.devicesim.core.ModelFavStore.touchRecent(this, dev.model.trim());
+            }
             commitAliases(aliasOriginalName);
             commitDefaults(aliasOriginalName);
-            Toasts.show(this, R.string.msg_saved);
-            setResult(RESULT_OK);
+            // v559：口令整句里带的旧设备名也一起换掉，否则改名后喊新名字不认
+            int renamed = VoiceRuleStore.renameDevicePhrases(
+                    this, dev.did, aliasOriginalName, dev.name);
+            Toasts.show(this, renamed > 0
+                    ? "已保存，并同步 " + renamed + " 条口令里的设备名"
+                    : getString(R.string.msg_saved));
+            // v558：把改之前那份带给首页，撤销条上就能「恢复这台改之前的样子」
+            Intent undo = new Intent();
+            undo.putExtra(EXTRA_UNDO_JSON, deviceSnapshotBeforeEdit);
+            setResult(RESULT_OK, undo);
             finish();
-        } else {
-            Toasts.show(this, R.string.msg_save_failed);
-        }
+        });
     }
 }

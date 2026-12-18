@@ -30,6 +30,19 @@ public final class Ui {
     public static final int DIM_COLOR = 0xFF5C6B7A;
     public static final int NOTE_COLOR = 0xFF5C6B7A;
 
+    /**
+     * v558：控件高度三档，跟 dimens.xml 的 control_h(44) 是同一个数。
+     *
+     * <p>以前这 14 处直接写 44、2 处写 30，改一档要 grep 全工程还得靠猜哪几处是真高度。
+     * 命名之后「这是什么」写在调用点上，视觉一致性有据可依。</p>
+     */
+    public static final int H_CONTROL = 44;
+    public static final int H_CONTROL_SM = 30;
+    /** 子层级缩进：卡片内「详细说明 / 来源行」统一比标题右移 30dp。*/
+    public static final int INDENT_SUB = 30;
+    /** 列表行内图标边长。*/
+    public static final int ICON_MD = 48;
+
     private Ui() {
     }
 
@@ -90,6 +103,39 @@ public final class Ui {
     }
 
     /**
+     * v568：所有「没做成」的提示统一走这里，格式固定为<b>{动作}失败：{原因}</b>。
+     *
+     * <p>以前同一个原因有十几种说法：「保存失败，房间没有改（检查存储权限）」「保存失败（配置未就绪）」
+     * 「保存失败，没有覆盖」「克隆失败：配置写不进去」……用户看不出这些其实是同一件事，
+     * 也看不出该去修什么。现在只保留一套原因词（见 {@code fail_*} 资源），动作词也走资源。</p>
+     */
+    public static String fail(Context ctx, int actionRes, int reasonRes) {
+        if (ctx == null) return "";
+        return ctx.getString(com.mijia.devicesim.R.string.fail_format,
+                ctx.getString(actionRes), ctx.getString(reasonRes));
+    }
+
+    /** 同上，原因是一段现成的文本（异常 message、具体数字等）。*/
+    public static String fail(Context ctx, int actionRes, CharSequence reason) {
+        if (ctx == null) return "";
+        String r = reason == null || reason.length() == 0
+                ? ctx.getString(com.mijia.devicesim.R.string.fail_unknown)
+                : reason.toString();
+        return ctx.getString(com.mijia.devicesim.R.string.fail_format,
+                ctx.getString(actionRes), r);
+    }
+
+    /**
+     * 「写不进配置」的快捷口径：本地已经改过、但持久化失败，等于这次操作没生效。
+     *
+     * <p>注意措辞只说「配置通道不可用」——模块只申请了 INTERNET / TRANSMIT_IR，
+     * 从来没有存储权限，以前让人「检查存储权限」是彻底指错方向。</p>
+     */
+    public static String saveFail(Context ctx, int actionRes) {
+        return fail(ctx, actionRes, com.mijia.devicesim.R.string.fail_channel);
+    }
+
+    /**
      * 页面里的「玻璃卡」容器（v529 收口）。
      *
      * <p>体检页和语音页各自写了一份一模一样的：{@code bg_glass_card_faint} 底、
@@ -109,6 +155,20 @@ public final class Ui {
         c.setLayoutParams(lp2);
         return c;
     }
+
+    /**
+     * v559：常用微间距（dp）。
+     *
+     * <p>代码里拼视图时 {@code Ui.dp(this, Ui.SPACE_S)} / {@code 6} / {@code 10} 这类数字散在
+     * 两百多处，改一次整体松紧就得全局搜数字，也看不出哪几个是同一档。这里把 6 档
+     * 定死：与 {@code res/values/dimens.xml} 的 space_* 同值，两边对得上。</p>
+     */
+    public static final int SPACE_XS = 2;
+    public static final int SPACE_S = 4;
+    public static final int SPACE_SM = 6;
+    public static final int SPACE_M = 8;
+    public static final int SPACE_L = 10;
+    public static final int SPACE_XL = 12;
 
     /**
      * 药丸按钮（v532 收口）。
@@ -270,6 +330,39 @@ public final class Ui {
                 .setNegativeButton(cancelText(act), null)
                 .setCancelable(true)
                 .show();
+    }
+
+    /**
+     * v563：导出前的「要不要脱敏」只留一个实现。
+     *
+     * <p>以前首页用 AlertDialog（推荐项在正位）、详情页用列表（「完整」排在第一个），
+     * 同一个问题两套按钮顺序，点错一次就把带令牌的配置发出去了。统一成一份：
+     * 列表第一项永远是「脱敏」。</p>
+     *
+     * @param then true = 脱敏，false = 完整
+     */
+    public static void redactChoice(android.content.Context ctx,
+                                    java.util.function.Consumer<Boolean> then) {
+        redactChoice(ctx, null, null, then);
+    }
+
+    /**
+     * v567：脱敏询问的通用版（标题 / 补充说明可换，按钮顺序与措辞不变）。
+     *
+     * <p>诊断包那边自己建了两个 {@code AlertDialog}，用正/负键摆「脱敏 / 完整」，
+     * 而首页、详情页走的是这份列表（「完整」排第二）。同一个问题三种摆法，
+     * 点错一次就是带令牌的文件外传，所以只留这一份实现。</p>
+     */
+    public static void redactChoice(android.content.Context ctx, CharSequence title,
+                                    CharSequence extra, java.util.function.Consumer<Boolean> then) {
+        String base = "脱敏（推荐分享）：HA 令牌、设备 token 打码成 ***，发给别人求助不会泄露密钥。\n\n"
+                + "完整（自己备份）：保留令牌，恢复时不用重新填，但别外传。";
+        if (extra != null && extra.length() > 0) base += "\n\n" + extra;
+        list(ctx, title == null ? "导出配置：要脱敏吗？" : title, base,
+                new CharSequence[]{"脱敏（分享用）", "完整（备份用）"},
+                (d, which) -> {
+                    if (then != null) then.accept(which == 0);
+                });
     }
 
     /**

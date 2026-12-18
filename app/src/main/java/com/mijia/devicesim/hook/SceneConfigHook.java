@@ -118,10 +118,13 @@ public final class SceneConfigHook {
         hookSaveResult(lpparam);
         ClassLoader loader = lpparam.classLoader;
         // 落表补写 / 查表兜底：名字 + (Map,Map)/(String,String) 形状，改名后在同类里按混淆名模式兜底
-        HookSniper.hook(loader, GROUP, CL_MANAGER, new String[]{"OooOOo0"},
-                HookSniper.Shape.of(null, "Map", "Map"), "[oO0]{6,9}", AFTER_FILL);
-        HookSniper.hook(loader, GROUP, CL_MANAGER, new String[]{"OooOOO0"},
-                HookSniper.Shape.of(null, "String", "String"), "[oO0]{6,9}", AFTER_LOOKUP);
+        // 11.11.601：这个类还在，但两个出口都变了 —— OooOOo0 没了，OooOOO0 变成
+        // (Context,boolean,ArrayList×4,Pair,kef,boolean)V 的模板批量入口。按名兜底会挂到这个
+        // 七参方法上（回调拿到的是 void + 完全无关的参数），所以改严格模式：形状不符就不挂。
+        HookSniper.hookOptional(loader, GROUP, CL_MANAGER, new String[]{"OooOOo0"},
+                HookSniper.Shape.strictOf(null, "Map", "Map"), "[oO0]{6,9}", AFTER_FILL);
+        HookSniper.hookOptional(loader, GROUP, CL_MANAGER, new String[]{"OooOOO0"},
+                HookSniper.Shape.strictOf(null, "String", "String"), "[oO0]{6,9}", AFTER_LOOKUP);
     }
 
     /* ---------- 0. did → 设备（自动化选设备页的唯一解析口） ---------- */

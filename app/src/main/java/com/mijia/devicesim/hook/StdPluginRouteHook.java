@@ -54,6 +54,15 @@ public final class StdPluginRouteHook {
     private static final String GROUP = "std-plugin-route";
     private static final String CL_CONFIG =
             "com.xiaomi.smarthome.framework.plugin.standard.StdPluginConfig";
+    /**
+     * 11.11.601：{@code StdPluginConfig} 整个类被 R8 合并进 {@code standard.OooO0o}
+     * （同包只剩 {@code StdPluginConfig$1} 这个匿名 CoreAsyncTask 残留）。方法名全部重排，
+     * 但四个出口的形状对得上：{@code OooO0OO(String,String):ArrayList} 候选、
+     * {@code OooO0o0(String,String):String} 型号、{@code OooO0o}/{@code OooO0oO}(String,String):Z 白名单。
+     * 所以这里按「形状 + 名字模式」挂，不写死 601 的混淆方法名。
+     */
+    private static final String CL_CONFIG_601 =
+            "com.xiaomi.smarthome.framework.plugin.standard.OooO0o";
     private static final String CL_NYR = "_m_j.nyr";
     private static final String CL_LAUNCHER = "com.xiaomi.smarthome.frame.plugin.StdPluginLauncher";
     private static final String CL_PLUGIN_API = "com.xiaomi.smarthome.frame.plugin.PluginApi";
@@ -63,6 +72,13 @@ public final class StdPluginRouteHook {
     private static final String M_WHITELIST = "OooOOO";
     private static final String M_BY_CATEGORY = "OooOOOO";
     private static final String M_NYR_MODEL = "OooO0o0";
+    /**
+     * 601 里候选出口的真名。别拿老的 {@code M_CANDIDATES="OooO0oO"} 去 601 上找 ——
+     * 那个名字在 601 被白名单用掉了（{@code OooO0oO(String,String):Z}），
+     * 名字命中而形状不符时会按名兜底，结果是候选钩子挂到白名单方法上，
+     * {@code setResult(List)} 把 boolean 返回值覆盖掉，米家那边直接类型转换崩。
+     */
+    private static final String M_CANDIDATES_601 = "OooO0OO";
     private static final String CACHE_DIR = "std_plugin_config_cache";
     private static final String META_SUFFIX = "_std_plugin_meta_config_";
 
@@ -89,6 +105,19 @@ public final class StdPluginRouteHook {
                 HookSniper.Shape.of("String", "String", "String"),
                 NAME_RE, MODEL);
         int whitelist = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG,
+                new String[]{M_WHITELIST, M_BY_CATEGORY},
+                HookSniper.Shape.of("boolean", "String", "String"),
+                NAME_RE, WHITELIST);
+        // 11.11.601 起：同一个逻辑换了类和混淆方法名，按形状再挂一遍（老的挂不上会自动跳过）
+        int c601 = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG_601,
+                new String[]{M_CANDIDATES_601},
+                HookSniper.Shape.strictOf("ArrayList", "String", "String"),
+                NAME_RE, CANDIDATES);
+        int m601 = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG_601,
+                new String[]{M_MODEL},
+                HookSniper.Shape.of("String", "String", "String"),
+                NAME_RE, MODEL);
+        int w601 = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG_601,
                 new String[]{M_WHITELIST, M_BY_CATEGORY},
                 HookSniper.Shape.of("boolean", "String", "String"),
                 NAME_RE, WHITELIST);
@@ -122,6 +151,7 @@ public final class StdPluginRouteHook {
                 NAME_RE, RESOURCE_VALID);
         Log.d("标准插件路由安装: 候选=" + candidates + " 型号=" + model
                 + " 白名单=" + whitelist + " 入口=" + entry
+                + " 601=[" + c601 + "/" + m601 + "/" + w601 + "]"
                 + " 诊断=[" + installed + "/" + available + "/" + open
                 + "/" + download + "/" + custom + "] 资源校验=" + resource);
     }

@@ -17,10 +17,13 @@ import com.mijia.devicesim.core.Log;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.Reflect;
 import com.mijia.devicesim.core.SimDevice;
+import com.mijia.devicesim.core.SpecKey;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -55,6 +58,7 @@ public final class SpecCardReadStub {
 
     private static final String GROUP = "specread";
     private static final String CL_CARD_API = "com.xiaomi.smarthome.newui.card.DeviceCardApi";
+    private static final String CL_UPDATER = "com.xiaomi.smarthome.device.SpecStateUpdater";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -66,13 +70,25 @@ public final class SpecCardReadStub {
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         if (sInstalled) return;
         sInstalled = true;
+        // 路线一（11.11.5xx 及更早）：spec 卡聚合器 DeviceCardApi.OooOO0o(Context, Collection, int, filter, cb)。
         // 方法名是混淆名（各版本可能不同），先按名字+形状；名字在但签名变了会自动退回按名全挂
         int n = HookSniper.hook(lpparam.classLoader, GROUP, CL_CARD_API,
                 new String[]{"OooOO0o"},
                 HookSniper.Shape.of(null, "Context", "Collection", "int", "SpecParamFilter", "c61"),
                 "OooOO0o", READ);
-        HookReport.ok(GROUP, CL_CARD_API, "属性读本地应答 " + n + " 个挂点");
-        Log.d("spec 卡片读闸口: " + n + " 个挂点");
+        // 路线二（11.11.6xx 起）：外层 DeviceCardApi 被 R8 合并掉了，读请求汇总到未混淆的
+        // SpecStateUpdater.updateState(Map<did, Collection<"prop.siid.piid">>, long, cb)，
+        // 由历史门面的静态工具类自己拼 /miotspec/prop/get。类名/方法名都未混淆，跨版本最稳。
+        int u = HookSniper.hook(lpparam.classLoader, GROUP, CL_UPDATER,
+                new String[]{"updateState"},
+                HookSniper.Shape.anyArgs(null),
+                "updateState", UPDATE);
+        if (n > 0 || u > 0) {
+            HookReport.ok(GROUP, "spec-read", "属性读本地应答：卡片聚合 " + n + " / 订阅汇总 " + u);
+        } else {
+            HookReport.skip(GROUP, "spec-read", "两个读入口都没找到，详情页数值仍走云端");
+        }
+        Log.d("spec 卡片读闸口: 聚合=" + n + " 汇总=" + u);
     }
 
     /* ---------- 读属性：本地状态机直接应答 ---------- */
@@ -190,6 +206,198 @@ public final class SpecCardReadStub {
             }
         }
     };
+
+    /* ---------- 路线二：订阅汇总入口 SpecStateUpdater#updateState ---------- */
+
+    /** 缓存 {@code SpecParam} 类，省掉每次反射查找。*/
+    private static volatile Class<?> sSpecParamClass;
+
+    private static final XC_MethodHook UPDATE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null) return;
+                Map<?, ?> map = null;
+                Object callback = null;
+                for (Object a : param.args) {
+                    if (a instanceof Map) {
+                        map = (Map<?, ?>) a;
+                    } else if (a != null && hasMethod(a.getClass(), "onSuccess", 1)) {
+                        callback = a;
+                    }
+                }
+                if (map == null || map.isEmpty() || callback == null) return;
+
+                Context ctx = DeviceListHook.context();
+                if (ctx == null) return;
+
+                // 整批校验：每个 did 都得是启用中的模拟设备、spec 拿得到；有一条不是就整批放行
+                for (Object k : map.keySet()) {
+                    String did = k == null ? null : String.valueOf(k);
+                    if (did == null || did.isEmpty() || !Consts.isSimulatedDid(did)) return;
+                    SimDevice dev;
+                    try {
+                        dev = ConfigRepository.current().findEnabledByDid(did);
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    if (dev == null || DeviceListHook.specOf(dev) == null) return;
+                }
+
+                Class<?> paramCls = specParamClass(param.method.getDeclaringClass().getClassLoader());
+                if (paramCls == null) return;
+
+                // updateState 的 value 集合里除 "prop.siid.piid" 之外，米家自己还会塞一条
+                // specUrn（nff.OooO0o(device.specUrn)，形如 urn:miot-spec-v2:...）。那条不是
+                // 属性 key，必须跳过而不是当成解析失败整批放行 —— v589 里这个判断写错过一次，
+                // 结果是每次读都带着 specUrn，整批直接放行、新挂点等于没装。
+                HashMap<String, Collection<String>> cleaned = new HashMap<>();
+                int propKeys = 0;
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    ArrayList<String> keep = new ArrayList<>();
+                    Object boxed = e.getValue();
+                    if (!(boxed instanceof Collection)) return;
+                    for (Object ko : (Collection<?>) boxed) {
+                        if (ko == null) continue;
+                        String key = String.valueOf(ko);
+                        if (!SpecKey.isProp(key)) continue;   // specUrn / action.* / event.* 都不是属性
+                        keep.add(key);
+                    }
+                    propKeys += keep.size();
+                    cleaned.put(String.valueOf(e.getKey()), keep);
+                }
+                if (propKeys == 0) return;   // 一条属性都没有，交给原逻辑
+
+                ArrayList<Object> payload = new ArrayList<>();
+                long now = System.currentTimeMillis();
+                int filled = 0;
+                int missing = 0;
+                String firstDid = null;
+                for (Map.Entry<String, Collection<String>> e : cleaned.entrySet()) {
+                    String did = e.getKey();
+                    SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
+                    MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
+                    if (dev == null || spec == null) return;
+                    if (firstDid == null) firstDid = did;
+                    for (String key : e.getValue()) {
+                        int siid = SpecKey.siid(key);
+                        int piid = SpecKey.piid(key);
+                        Object p;
+                        try {
+                            p = XposedHelpers.callStaticMethod(paramCls, "createParam", did, key);
+                        } catch (Throwable t) {
+                            return;
+                        }
+                        if (p == null) return;
+                        Object value = DeviceStateStore.read(ctx, dev, spec, siid, piid);
+                        if (value == null) {
+                            // 状态机里没这个属性：不给值，页面按未取到处理，绝不编造
+                            missing++;
+                            continue;
+                        }
+                        call(p, "setValue", value);
+                        call(p, "setResultCode", 0);
+                        try {
+                            call(p, "setTimestamp", now);
+                        } catch (Throwable ignored) {
+                            // 老版本没有这个 setter 也无所谓
+                        }
+                        payload.add(p);
+                        filled++;
+                    }
+                }
+
+                // 跳过原方法会把它的两个副作用一起带走：
+                //   1) mPropSubscriber.OooO0O0(map) —— 登记 did→props，onStateChanged/onTimeChanged
+                //      就是靠这张表过滤的，表空了后续任何状态通知都透传不到卡片；
+                //   2) u0g.Oooo0oO().Oooo(this) —— 注册到全局状态中心（混淆类名，放弃精确补，
+                //      假设备本来也没有 MQTT 推送，卡片刷新走重读）。
+                restoreSubscribe(param.thisObject, cleaned);
+
+                // 原方法不再发请求（假 did 打云端必然失败）；回调交回调用方
+                param.setResult(null);
+                final Object cb = callback;
+                final ArrayList<Object> out = payload;
+                MAIN.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            XposedHelpers.callMethod(cb, "onSuccess", out);
+                        } catch (Throwable t) {
+                            Log.w("spec 订阅读回调失败: " + HookUtil.shortMsg(t));
+                        }
+                    }
+                });
+                Log.d("详情页读属性(订阅汇总): did=" + firstDid + " 回填 " + filled
+                        + "/" + (filled + missing) + " 项");
+                if (filled > 0 && firstDid != null) {
+                    SimDevice d0 = ConfigRepository.current().findEnabledByDid(firstDid);
+                    com.mijia.devicesim.core.CallLog.record(ctx,
+                            com.mijia.devicesim.core.CallLog.OP_GET, firstDid,
+                            d0 == null ? null : d0.model,
+                            "spec-subscribe-get", filled, filled + missing, 0,
+                            "SpecStateUpdater#updateState");
+                }
+            } catch (Throwable t) {
+                Log.v("spec 订阅读放行: " + HookUtil.shortMsg(t));
+            }
+        }
+    };
+
+    /**
+     * 补回 {@code SpecStateUpdater.updateState} 被跳过的那一步：{@code mPropSubscriber.OooO0O0(map)}。
+     *
+     * <p>字段名 {@code mPropSubscriber} 在 11.11.601 里仍是原文（类 {@code SpecStateUpdater} 未混淆），
+     * 但它指向的 {@code _m_j.ir4} 是混淆类、方法名跨版本会变，所以按「一个 Map 参数」在运行时限定的
+     * 目标对象上找，不做类名字面量依赖。失败只影响状态通知透传，不影响本次读值。
+     */
+    private static void restoreSubscribe(Object self, Map<String, Collection<String>> map) {
+        if (self == null || map.isEmpty()) return;
+        try {
+            Object sub = XposedHelpers.getObjectField(self, "mPropSubscriber");
+            if (sub == null) return;
+            Class<?> c = sub.getClass();
+            while (c != null && c != Object.class) {
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    Class<?>[] ps = m.getParameterTypes();
+                    if (ps.length != 1 || !Map.class.isAssignableFrom(ps[0])) continue;
+                    if (m.getReturnType() != void.class) continue;
+                    try {
+                        m.setAccessible(true);
+                        m.invoke(sub, map);
+                        return;
+                    } catch (Throwable ignored) {
+                        // 继续找下一个同名形状的方法
+                    }
+                }
+                c = c.getSuperclass();
+            }
+            Log.v("spec 订阅登记没找到入口，状态通知可能不透传");
+        } catch (Throwable t) {
+            Log.v("spec 订阅登记失败: " + HookUtil.shortMsg(t));
+        }
+    }
+
+    /** 找 {@code com.xiaomi.smarthome.device.api.spec.operation.SpecParam}（可能被合并改名，找不到就返回 null）。*/
+    private static Class<?> specParamClass(ClassLoader loader) {
+        Class<?> c = sSpecParamClass;
+        if (c != null) return c;
+        String[] names = {
+                "com.xiaomi.smarthome.device.api.spec.operation.SpecParam",
+                "com.miot.spec.operation.SpecParam",
+        };
+        for (String n : names) {
+            try {
+                c = XposedHelpers.findClass(n, loader);
+                if (c != null) {
+                    sSpecParamClass = c;
+                    return c;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
 
     /* ---------- 小工具 ---------- */
 

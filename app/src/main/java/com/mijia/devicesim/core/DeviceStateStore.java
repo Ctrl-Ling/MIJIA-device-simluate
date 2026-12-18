@@ -56,6 +56,16 @@ public final class DeviceStateStore {
     private static volatile ScheduledFuture<?> sReloadFuture;
     /** 本进程写过 sState 的次数：重载期间有新写入就放弃这次替换，避免盖掉新值（v417 语义）。*/
     private static final AtomicLong sWriteSeq = new AtomicLong();
+
+    /**
+     * v581：状态机版本号，给「读侧做无变化快进」用（首页卡片属性表、详情页刷新）。
+     *
+     * <p>它就是 {@link #sWriteSeq}：本地写、HA 回写、整台重置都会 +1。读侧记下上次扫过
+     * 的版本，版本没变就不用再逐条比对一遍属性。
+     */
+    public static long version() {
+        return sWriteSeq.get();
+    }
     private static final long RELOAD_DEBOUNCE_MS = 250L;
     private static volatile Handler sMainHandler;
     private static volatile boolean sObserving;
@@ -454,9 +464,10 @@ public final class DeviceStateStore {
         SimDevice dev = ConfigRepository.current().findEnabledByDid(did);
         MiotSpec spec = dev == null ? null : SpecRepository.forModelOnline(ctx, dev.model);
         try {
-            String[] parts = key.split(":");
-            if (spec != null && parts.length == 2) {
-                MiotSpec.Prop def = spec.findProp(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+            // v581：键解析按串缓存，不再每条回写 split + 两次 parseInt
+            int[] sp = Consts.parseKey(key);
+            if (spec != null && sp != null) {
+                MiotSpec.Prop def = spec.findProp(sp[0], sp[1]);
                 if (def != null) applied = spec.coerce(def, value);
             }
         } catch (Throwable t) {

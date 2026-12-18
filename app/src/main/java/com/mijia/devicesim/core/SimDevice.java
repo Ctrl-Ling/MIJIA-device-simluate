@@ -62,6 +62,13 @@ public class SimDevice {
     public int sort = 0;
     /** 加进模块的时间（毫秒）。老配置没有这个字段，读出来是 0，按 sort 兜底排序。*/
     public long addedAt = 0;
+    /**
+     * v562：置顶标记。
+     *
+     * <p>只影响列表展示顺序（排序/拖拽之后都仍排最前），不参与配置指纹比较 ——
+     * 老配置没有这个键，读出来是 false，行为与以前完全一致。</p>
+     */
+    public boolean pinned = false;
     /** 面板初始属性：键 "siid:piid"，值按 spec 的 format 给。*/
     public Map<String, Object> initialProps = new LinkedHashMap<>();
     /** 原样透传给 Device.extra 的字段（icon、partnerId 等）。*/
@@ -81,17 +88,39 @@ public class SimDevice {
     public boolean hasHaMapping(String propKey) {
         if (propKey == null) return false;
         String map = extra == null ? null : extra.get("haMap");
-        if (map == null || map.trim().isEmpty()) return false;
+        // v578：原来是 {@code map.trim().isEmpty()} —— 有映射（等于每次都要走下面）+ 每次读属性
+        // 都会因为 trim() 新分配一个和原串等长的字符串。只判空串即可：全是空白的串下面
+        // 解析失败会被当成「没绑」，结论不变，还省掉每帧一次分配。
+        if (map == null || map.isEmpty()) return false;
+        // v576：面板每帧每个属性都会问一次「这条属性绑没绑 HA」，旧实现每次都把整串
+        // haMap 重新 new JSONArray 再线性扫一遍 —— 8 个属性 × 每秒几十帧全是重复解析。
+        // 解析结果按源字符串缓存，源串变了才重解析；配置保存会重建 SimDevice，缓存随对象回收。
+        java.util.Set<String> props = haMapProps(map);
+        return props != null && props.contains(propKey);
+    }
+
+    /** 已解析的 haMap 属性键集合（按源串校验，源串变了自动重解析）。解析失败返回空集。*/
+    private transient volatile String sHaMapSrc;
+    private transient volatile java.util.Set<String> sHaMapProps;
+
+    private java.util.Set<String> haMapProps(String map) {
+        java.util.Set<String> cached = sHaMapProps;
+        if (cached != null && map.equals(sHaMapSrc)) return cached;
+        java.util.Set<String> props = new java.util.HashSet<>();
         try {
             JSONArray arr = new JSONArray(map);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
-                if (propKey.equals(o.optString("prop"))) return true;
+                String p = o.optString("prop");
+                if (p != null && !p.isEmpty()) props.add(p);
             }
         } catch (Throwable ignored) {
         }
-        return false;
+        java.util.Set<String> frozen = java.util.Collections.unmodifiableSet(props);
+        sHaMapProps = frozen;
+        sHaMapSrc = map;
+        return frozen;
     }
 
     /**
@@ -175,6 +204,7 @@ public class SimDevice {
         o.put("enabled", enabled);
         o.put("sort", sort);
         o.put("addedAt", addedAt);
+        if (pinned) o.put("pinned", true);
         o.put("props", new JSONObject(initialProps));
         o.put("extra", new JSONObject(extra));
         return o;
@@ -196,6 +226,7 @@ public class SimDevice {
         d.enabled = o.optBoolean("enabled", true);
         d.sort = o.optInt("sort");
         d.addedAt = o.optLong("addedAt", 0);
+        d.pinned = o.optBoolean("pinned", false);
         JSONObject props = o.optJSONObject("props");
         if (props != null) {
             JSONArray keys = props.names();
@@ -240,6 +271,7 @@ public class SimDevice {
             JSONObject o = toJson();
             o.remove("addedAt");
             o.remove("sort");
+            o.remove("pinned");
             return canonical(o);
         } catch (Throwable t) {
             return "";

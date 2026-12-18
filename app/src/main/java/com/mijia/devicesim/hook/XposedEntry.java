@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 20:34:43 +08:00
+ * Last Modified At: 2026-12-08 16:37:50 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -32,8 +32,10 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *   <li>{@link CloudSyncGuard}：云端下发列表时别把假设备冲掉。</li>
  * </ol>
  *
- * <p>另外本模块自己也在工作区作用域里（{@code xposed_scope} 第二项），所以界面进程会走到
+ * <p>另外本模块也会被注入到自己身上（用户手动在工作区里勾上本模块时），所以界面进程会走到
  * {@link #hookSelf()} —— 用「自挂探针」证明框架确实在给本模块下钩子，界面上的「已生效」不是猜的。
+ * v572：{@code xposed_scope} 推荐列表里已去掉本模块自己 —— LSPosed 不会给模块自勾，
+ * 列在推荐项里只会让用户白勾。
  */
 public class XposedEntry implements IXposedHookLoadPackage {
 
@@ -155,6 +157,16 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 上游 v367（issue #7）：首页卡片快捷按钮 ↔ 详情页双向同步——卡片写落状态机、
             // 卡片读被状态机覆盖、假设备卡片 RPC 本地回成功；并通过 WriteListener 反向推卡片。
             CardPropSyncHook.install(lpparam);
+            // v585：系统控制中心「融合设备中心」的在线态不在主进程里算 —— 它经
+            // content://com.xiaomi.smarthome.control_state（米家 :widgetControl 进程）取数，
+            // 在线与否只认云端那张 is_online 表。这里把假 did 补进去，虚拟设备才不显示离线
+            // （见 ControlCenterStateHook 注释）
+            ControlCenterStateHook.install(lpparam);
+            // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
+            // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
+            // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。
+            // 这里把「整批都是模拟设备」的下发接进本地状态机（见 SpecCardWriteStub 注释）
+            SpecCardWriteStub.install(lpparam);
             // RN 插件页（PluginRNActivity）的观测层：桥上每一句 JS→native 调用打一行，
             // 用来定位详情页到底从哪个 NativeModule 读属性（见 RnBridgeProbe 注释）
             if (ConfigRepository.current().probesEnabled) {
@@ -185,15 +197,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 插件页会问「网关连上没」，云端答案永远是没连 → 顶部红条「未连接蓝牙网关」；
             // 这层只对启用的假 mac/did 回「已连接」（见 BleGatewayStub 注释）
             defer(() -> BleGatewayStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
-            // 门锁/音箱这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
-            // 模拟 mac 一律回「已连接」。v536：这一层必须**进程启动就挂**——插件 bundle 的
-            // packageWillLoad 一进来就调 BLEManager.connect()，比 v425 的 1200ms 推迟还早
-            // （m02a 的 1609886 bundle：27.86 加载，桩 28.82 才装好，connect 直接漏掉）。
-            // 类还没进内存时 install 返回 0，下面 defer 里的同一句会自动重试（见 BleConnectStub）。
-            BleConnectStub.install(lpparam);
             // 门锁这类直连 BLE 的插件页：JS 的 connect / checkBleConnectedFromNative 对
             // 模拟 mac 一律回「已连接」，否则点「添加用户」弹「蓝牙未连接」（见 BleConnectStub）
-            defer(() -> BleConnectStub.install(lpparam));   // v425：早装失败时的重试
+            defer(() -> BleConnectStub.install(lpparam));   // v425：页面级挂点，推迟到首帧之后
             // 门锁这类直连 BLE 的插件页：补「虚拟外设」应答层 —— 连上后广播服务/特征值发现，
             // setNotify / write 回成功，batteryInfo / addPassword 造应答帧；否则点「下一步」
             // 会因为 _notifyState=notifyError 静默失败（见 LockBleSimStub）

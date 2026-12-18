@@ -448,6 +448,15 @@ public final class ConfigChannel {
     }
 
     /**
+     * v573：只把「本进程新增的那几条」交给 Provider 合并。
+     * 老实现是「读整份 → 去重排序 → 整份写回」，每 800ms 一次、每次搬 200 条 JSON，
+     * 流水一满就等于持续写放大；追加接口把去重和截断放到 Provider 侧做，调用方只发增量。
+     */
+    public static boolean appendCallLog(Context ctx, String deltaJson) {
+        return providerPut(ctx, Consts.CALL_APPEND_CALLLOG, null, deltaJson);
+    }
+
+    /**
      * 语音本地转发命令：小爱进程写、米家进程读。
      * 单条命令 JSON（含 seq 去抖），米家侧靠 ContentObserver 监听 PATH_VOICECMD 变化即时执行。
      */
@@ -509,14 +518,92 @@ public final class ConfigChannel {
      * {@code Home#getRoomList()} 每次被调用都会把清单推过来（只在内容变了时写一次），
      * 编辑页再也不用让用户手打房间名。
      */
+    /* ---------- v575：homes / rooms / realdevs 三份清单的短 TTL 缓存 ---------- */
+
+    /**
+     * 三份清单都是「米家进程写、模块界面读」，编辑页的弹窗会连着读好几遍
+     * （选房间读一次、选家庭再读一次、选真设备又读一次）。走 root 文件时是两次文件读，
+     * 走 Provider 时每次最多要等 {@code PROVIDER_TIMEOUT_MS} —— 连着读三遍就是两秒多白等，
+     * 而且全在 UI 线程上。这里给 3 秒 TTL 的小缓存，写点自己失效。
+     *
+     * <p>跨进程写入（米家侧推新清单）最多滞后 3 秒，对「选房间」这种操作无感。
+     */
+    private static final long LIST_TTL_MS = 30_000L;
+    private static final java.util.Map<String, Object[]> sListCache = new java.util.HashMap<>();
+    private static final Object LIST_LOCK = new Object();
+    /** 每份清单各挂一个 ContentObserver：米家侧写新清单会 notify，缓存立刻作废。*/
+    private static final java.util.Map<String, android.database.ContentObserver> sObservers =
+            new java.util.HashMap<>();
+
+    private interface ListLoader {
+        String load();
+    }
+
+    /** 第一次用到某份清单时，给它挂上「变了就失效」的观察者（只挂一次）。*/
+    private static void ensureObserver(Context ctx, String key, String path) {
+        if (ctx == null) return;
+        synchronized (LIST_LOCK) {
+            if (sObservers.containsKey(key)) return;
+            final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            try {
+                android.database.ContentObserver ob = new android.database.ContentObserver(
+                        new android.os.Handler(android.os.Looper.getMainLooper())) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        invalidateList(key);
+                    }
+                };
+                app.getContentResolver().registerContentObserver(uri(path), false, ob);
+                sObservers.put(key, ob);
+            } catch (Throwable t) {
+                Log.v("清单观察者挂不上（继续用 TTL 兜底）: " + t);
+            }
+        }
+    }
+
+    private static String cachedList(String key, ListLoader loader) {
+        synchronized (LIST_LOCK) {
+            Object[] hit = sListCache.get(key);
+            if (hit != null && System.currentTimeMillis() - (Long) hit[1] < LIST_TTL_MS) {
+                return (String) hit[0];
+            }
+        }
+        String v;
+        try {
+            v = loader.load();
+        } catch (Throwable t) {
+            Log.v("读清单 " + key + " 失败: " + t);
+            return null;
+        }
+        if (v != null) {
+            synchronized (LIST_LOCK) {
+                sListCache.put(key, new Object[]{v, System.currentTimeMillis()});
+            }
+        }
+        return v;
+    }
+
+    /** 写完清单立刻让缓存失效，自己写的东西不能读回旧的。*/
+    private static void invalidateList(String key) {
+        synchronized (LIST_LOCK) {
+            sListCache.remove(key);
+        }
+    }
+
     public static String readRooms(Context ctx) {
-        String root = rootFile("rooms.json");
-        if (root != null) return root;
-        return providerGet(ctx, Consts.CALL_GET_ROOMS, null);
+        ensureObserver(ctx, "rooms", Consts.PATH_ROOMS);
+        final Context c = ctx;
+        return cachedList("rooms", () -> {
+            String root = rootFile("rooms.json");
+            if (root != null) return root;
+            return providerGet(c, Consts.CALL_GET_ROOMS, null);
+        });
     }
 
     public static boolean writeRooms(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_ROOMS, null, json);
+        boolean ok = providerPut(ctx, Consts.CALL_PUT_ROOMS, null, json);
+        if (ok) invalidateList("rooms");
+        return ok;
     }
 
     /**
@@ -524,13 +611,19 @@ public final class ConfigChannel {
      * 和 rooms.json 一样是米家写、模块界面读：界面用它选择「这台设备属于哪个家庭的哪个房间」。
      */
     public static String readHomes(Context ctx) {
-        String root = rootFile("homes.json");
-        if (root != null) return root;
-        return providerGet(ctx, Consts.CALL_GET_HOMES, null);
+        ensureObserver(ctx, "homes", Consts.PATH_HOMES);
+        final Context c = ctx;
+        return cachedList("homes", () -> {
+            String root = rootFile("homes.json");
+            if (root != null) return root;
+            return providerGet(c, Consts.CALL_GET_HOMES, null);
+        });
     }
 
     public static boolean writeHomes(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_HOMES, null, json);
+        boolean ok = providerPut(ctx, Consts.CALL_PUT_HOMES, null, json);
+        if (ok) invalidateList("homes");
+        return ok;
     }
 
     /**
@@ -539,13 +632,19 @@ public final class ConfigChannel {
      * 账号里现成的设备并标出型号，选一台就自动填 did，不用手打。
      */
     public static String readRealDevs(Context ctx) {
-        String root = rootFile("realdevs.json");
-        if (root != null) return root;
-        return providerGet(ctx, Consts.CALL_GET_REALDEVS, null);
+        ensureObserver(ctx, "realdevs", Consts.PATH_REALDEVS);
+        final Context c = ctx;
+        return cachedList("realdevs", () -> {
+            String root = rootFile("realdevs.json");
+            if (root != null) return root;
+            return providerGet(c, Consts.CALL_GET_REALDEVS, null);
+        });
     }
 
     public static boolean writeRealDevs(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_REALDEVS, null, json);
+        boolean ok = providerPut(ctx, Consts.CALL_PUT_REALDEVS, null, json);
+        if (ok) invalidateList("realdevs");
+        return ok;
     }
 
     /** 型号名会当文件名用，必须先把路径分隔符和奇怪字符换掉。*/

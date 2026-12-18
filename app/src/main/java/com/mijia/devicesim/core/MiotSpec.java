@@ -10,8 +10,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * MIoT Spec 的只读模型（官方 JSON 结构：services -> properties / actions / events）。
@@ -79,19 +81,76 @@ public class MiotSpec {
     /* ---------- 查询 ---------- */
 
     public Prop findProp(int siid, int piid) {
+        Prop p = propIndex().get(indexKey(siid, piid));
+        if (p != null) return p;
+        // 索引建好之后仍是空 = 真没有这条属性；保留线性兜底只为应对 iid 超界的极端 spec。
+        if (siid >= 0 && siid < INDEX_SERVICE_MAX && piid >= 0 && piid < INDEX_PROP_MAX) return null;
         for (Service s : services) {
             if (s.iid != siid) continue;
-            for (Prop p : s.properties) if (p.iid == piid) return p;
+            for (Prop p2 : s.properties) if (p2.iid == piid) return p2;
         }
         return null;
     }
 
     public Action findAction(int siid, int aiid) {
+        Action a = actionIndex().get(indexKey(siid, aiid));
+        if (a != null) return a;
+        if (siid >= 0 && siid < INDEX_SERVICE_MAX && aiid >= 0 && aiid < INDEX_PROP_MAX) return null;
         for (Service s : services) {
             if (s.iid != siid) continue;
-            for (Action a : s.actions) if (a.iid == aiid) return a;
+            for (Action a2 : s.actions) if (a2.iid == aiid) return a2;
         }
         return null;
+    }
+
+    /* ---------- v576：属性/动作索引 ---------- */
+
+    /**
+     * 面板每读一个属性都要 {@code findProp(siid, piid)}，旧实现是两层线性遍历
+     * （services × properties）。spec 解析完不再变化，按 {@code siid,piid} 建一次索引，
+     * 之后都是 O(1) 查表 —— 一台空调 5 个 service、30 条属性时省下的不止是循环，
+     * 还有每帧重复扫同一个列表的 CPU 缓存抖动。
+     */
+    private static final int INDEX_SERVICE_MAX = 256;
+    private static final int INDEX_PROP_MAX = 256;
+
+    private static int indexKey(int siid, int piid) {
+        return (siid << 8) | (piid & 0xFF);
+    }
+
+    private transient volatile Map<Integer, Prop> sPropIndex;
+    private transient volatile Map<Integer, Action> sActionIndex;
+
+    private Map<Integer, Prop> propIndex() {
+        Map<Integer, Prop> idx = sPropIndex;
+        if (idx != null) return idx;
+        Map<Integer, Prop> built = new HashMap<>();
+        for (Service s : services) {
+            if (s.iid < 0 || s.iid >= INDEX_SERVICE_MAX) continue;
+            for (Prop p : s.properties) {
+                if (p.iid < 0 || p.iid >= INDEX_PROP_MAX) continue;
+                Integer k = indexKey(s.iid, p.iid);
+                if (!built.containsKey(k)) built.put(k, p);
+            }
+        }
+        sPropIndex = built;
+        return built;
+    }
+
+    private Map<Integer, Action> actionIndex() {
+        Map<Integer, Action> idx = sActionIndex;
+        if (idx != null) return idx;
+        Map<Integer, Action> built = new HashMap<>();
+        for (Service s : services) {
+            if (s.iid < 0 || s.iid >= INDEX_SERVICE_MAX) continue;
+            for (Action a : s.actions) {
+                if (a.iid < 0 || a.iid >= INDEX_PROP_MAX) continue;
+                Integer k = indexKey(s.iid, a.iid);
+                if (!built.containsKey(k)) built.put(k, a);
+            }
+        }
+        sActionIndex = built;
+        return built;
     }
 
     /**
@@ -137,13 +196,23 @@ public class MiotSpec {
      * Wi-Fi 已连接事件，新增同族型号零改动。
      */
     public boolean hasWifiState() {
+        // v576：订阅应答、面板构建都会问一次，扫全量属性 + 每条小写化的结论按 spec 缓存。
+        Boolean cached = sHasWifiState;
+        if (cached != null) return cached;
+        boolean found = false;
         for (Prop p : allProps()) {
             if (p.type == null) continue;
             String t = p.type.toLowerCase(Locale.ROOT);
-            if (t.contains(":wifi-state") || t.contains(":wifi_state")) return true;
+            if (t.contains(":wifi-state") || t.contains(":wifi_state")) {
+                found = true;
+                break;
+            }
         }
-        return false;
+        sHasWifiState = found;
+        return found;
     }
+
+    private transient volatile Boolean sHasWifiState;
 
     /* ---------- 取值处理 ---------- */
 
@@ -301,6 +370,44 @@ public class MiotSpec {
         public final double[] range;
         public final String unit;
 
+        /* ---------- v576：按需计算的判定结果缓存 ---------- */
+
+        /**
+         * type 的小写形式。面板每帧每条属性都会问 {@code isConnectState / isSyncState /
+         * isBatteryLevel}，旧实现每次都 {@code type.toLowerCase()} 新分配一个字符串，
+         * 一台设备几十条属性、面板刷新几十帧，等于每秒上千次无意义的小对象分配。
+         * type 在解析完就固定，算一次存下来。
+         */
+        private transient volatile String sTypeLower;
+
+        private String lowerType() {
+            String t = sTypeLower;
+            if (t == null) {
+                t = type == null ? "" : type.toLowerCase(Locale.ROOT);
+                sTypeLower = t;
+            }
+            return t;
+        }
+
+        /**
+         * v578：三个「按 type 判断是什么属性」的结论缓存。
+         *
+         * <p>面板每读一条属性都会问一遍「是不是电量 / 连接态 / 同步态」，每个判断是 2~6 次
+         * {@code String.contains}；一台设备几十条属性、每帧一轮，等于每秒几千次字符串扫描。
+         * type 在解析后不再变，结论算一次存下来。
+         */
+        private transient volatile Boolean sBatteryLevel;
+        private transient volatile Boolean sConnectState;
+        private transient volatile Boolean sSyncState;
+
+        /** connectedValue() 的结果：枚举名匹配要遍历 value-list 并拼字符串，算一次即可。*/
+        private transient volatile Object sConnectedValue;
+        private transient volatile boolean sConnectedResolved;
+
+        /** idleSyncValue() 的结果，同上。*/
+        private transient volatile Object sIdleValue;
+        private transient volatile boolean sIdleResolved;
+
         Prop(int siid, JSONObject o) {
             this.siid = siid;
             iid = o.optInt("iid");
@@ -330,6 +437,23 @@ public class MiotSpec {
 
         public String key() {
             return Consts.propKey(siid, iid);
+        }
+
+        /**
+         * 米家共享属性服务用的键：{@code prop.<siid>.<piid>}。
+         *
+         * <p>v577：首页卡片每次刷新都会对整台设备的每条属性拼一次这个键
+         * （{@code CardPropSyncHook} 的 getPropsMap 覆盖），旧实现每条每帧新分配一个字符串。
+         * 内容只跟 siid/iid 有关，算一次存下来。
+         */
+        private transient volatile String sStateKey;
+
+        public String stateKey() {
+            String k = sStateKey;
+            if (k != null) return k;
+            k = "prop." + siid + '.' + iid;
+            sStateKey = k;
+            return k;
         }
 
         public boolean readable() {
@@ -366,11 +490,14 @@ public class MiotSpec {
          * 否则页面会顶一条「门锁电量不足」，添加用户/录入凭据整条链路直接被拦。
          */
         public boolean isBatteryLevel() {
-            if (type == null) return false;
-            String t = type.toLowerCase(Locale.ROOT);
-            return t.contains(":battery-level")
-                    || t.contains(":lithium-battery")
-                    || t.contains(":dry-battery");
+            Boolean cached = sBatteryLevel;
+            if (cached != null) return cached;
+            boolean v = type != null && (
+                    lowerType().contains(":battery-level")
+                    || lowerType().contains(":lithium-battery")
+                    || lowerType().contains(":dry-battery"));
+            sBatteryLevel = v;
+            return v;
         }
 
         /**
@@ -388,14 +515,20 @@ public class MiotSpec {
          * 本地音乐/同步卡片一起灰。并入同一判定，任何带 wifi-state 的在线模拟设备都受益。
          */
         public boolean isConnectState() {
-            if (type == null) return false;
-            String t = type.toLowerCase(Locale.ROOT);
-            return t.contains(":connect-state")
-                    || t.contains(":connect_state")
-                    || t.contains(":bluetooth-connected")
-                    || t.contains(":ble-connected")
-                    || t.contains(":wifi-state")
-                    || t.contains(":wifi_state");
+            Boolean cached = sConnectState;
+            if (cached != null) return cached;
+            boolean v = false;
+            if (type != null) {
+                String t = lowerType();
+                v = t.contains(":connect-state")
+                        || t.contains(":connect_state")
+                        || t.contains(":bluetooth-connected")
+                        || t.contains(":ble-connected")
+                        || t.contains(":wifi-state")
+                        || t.contains(":wifi_state");
+            }
+            sConnectState = v;
+            return v;
         }
 
         /**
@@ -404,6 +537,14 @@ public class MiotSpec {
          * 官方 spec 没给枚举名时退回最大值（连接态通常排在未连接之后）。找不到返回 null。
          */
         public Object connectedValue() {
+            if (sConnectedResolved) return sConnectedValue;
+            Object value = computeConnectedValue();
+            sConnectedValue = value;
+            sConnectedResolved = true;
+            return value;
+        }
+
+        private Object computeConnectedValue() {
             if (!hasValueList()) return null;
             ValueUnit fallback = null;
             for (ValueUnit v : valueList) {
@@ -435,8 +576,11 @@ public class MiotSpec {
          * 未配 HA 映射时由 {@link DeviceStateStore#read} 强制回 Idle。
          */
         public boolean isSyncState() {
-            if (type == null) return false;
-            return type.toLowerCase(Locale.ROOT).contains(":sync-state");
+            Boolean cached = sSyncState;
+            if (cached != null) return cached;
+            boolean v = type != null && lowerType().contains(":sync-state");
+            sSyncState = v;
+            return v;
         }
 
         /**
@@ -444,6 +588,14 @@ public class MiotSpec {
          * （oh3s 是 2）；没有枚举名时退回 null（由调用方决定不覆盖）。
          */
         public Object idleSyncValue() {
+            if (sIdleResolved) return sIdleValue;
+            Object value = computeIdleSyncValue();
+            sIdleValue = value;
+            sIdleResolved = true;
+            return value;
+        }
+
+        private Object computeIdleSyncValue() {
             if (!hasValueList()) return null;
             for (ValueUnit v : valueList) {
                 String label = ((v.description == null ? "" : v.description) + " "

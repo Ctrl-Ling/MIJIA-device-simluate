@@ -62,6 +62,9 @@ public final class DeviceClone {
         d.name = SimDevice.taggedName(copyName(base, index), src.model);
         d.addedAt = System.currentTimeMillis();
         d.sort = 0;
+        // v564：置顶是「这台设备」的属性，不该跟着 JSON 往返落到副本上。
+        // 不重置的话，克隆一台钉住的设备会凭空多出一台同样钉在最前的新设备。
+        d.pinned = false;
         return d;
     }
 

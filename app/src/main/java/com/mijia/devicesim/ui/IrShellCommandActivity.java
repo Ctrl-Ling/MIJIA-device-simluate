@@ -15,6 +15,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -50,7 +51,7 @@ import java.util.Locale;
  * Binder 的数组参数按「长度 + 元素」展开，所以要在频率后面补一个 i32 段数。
  * 旧系统没有包名参数，本页会按运行时的接口签名自动选格式。
  */
-public class IrShellCommandActivity extends SimActivity {
+public class IrShellCommandActivity extends CommandPage {
 
     /** 一段抓到的波形。*/
     private static final class Cap {
@@ -77,7 +78,6 @@ public class IrShellCommandActivity extends SimActivity {
     private ActivityIrShellCommandBinding b;
     private final List<Cap> caps = new ArrayList<>();
     /** 程序化回填时别触发选中回调。*/
-    private boolean filling;
     /** 一次抓都没抓到过时，把「作用域可能没勾」的提示亮出来。*/
     private boolean everEmpty = true;
 
@@ -87,7 +87,7 @@ public class IrShellCommandActivity extends SimActivity {
         b = ActivityIrShellCommandBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
         EdgeToEdge.apply(this);
-        setTitle("生成红外Shell命令");
+        setTitle(R.string.title_ir_shell_command);
 
         b.spCap.setPopupBackgroundResource(R.drawable.bg_glass_popup);
         b.spCap.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -121,12 +121,12 @@ public class IrShellCommandActivity extends SimActivity {
     /* ---------- 读取抓码 ---------- */
 
     private void refresh() {
-        new Thread(() -> {
+        Bg.io("ir-cap-read", () -> {
             final String json = ConfigChannel.providerGet(
                     getApplicationContext(), Consts.CALL_GET_IRCAP, null);
             final List<Cap> parsed = parse(json);
             runOnUiThread(() -> apply(parsed, json));
-        }, "ir-cap-read").start();
+        });
     }
 
     private static List<Cap> parse(String json) {
@@ -182,11 +182,9 @@ public class IrShellCommandActivity extends SimActivity {
 
         if (!caps.isEmpty()) {
             everEmpty = false;
-            b.tvScope.setText("抓码通道：已收到 " + caps.size() + " 段。列表最多保留 "
-                    + IRCAP_MAX + " 段，新的挤掉最旧的。");
+            b.tvScope.setText(getString(R.string.msg_ir_caps_got, caps.size(), IRCAP_MAX));
         } else if (everEmpty) {
-            b.tvScope.setText("抓码通道：暂无数据。LSPosed 作用域里要有「万能遥控」；"
-                    + "勾完要强制停止万能遥控再重开，旧进程不会加载新钩子。");
+            b.tvScope.setText(R.string.ir_caps_none);
         }
     }
 
@@ -236,6 +234,8 @@ public class IrShellCommandActivity extends SimActivity {
      */
     private static boolean needsPackageArg() {
         try {
+            // PrivateApi：Binder 代理里 transmit 的入参个数决定要不要补 packageName，
+            // SDK 不公开这个方法签名，只能反射数参数。
             Class<?> proxy = Class.forName("android.hardware.IConsumerIrService$Stub$Proxy");
             boolean sawTransmit = false;
             for (Method m : proxy.getDeclaredMethods()) {
@@ -253,9 +253,7 @@ public class IrShellCommandActivity extends SimActivity {
     /* ---------- 按钮 ---------- */
 
     private void copy(String text) {
-        // 「还没有…」的占位串也按没东西可复制处理
-        if (text != null && text.startsWith("还没有")) text = null;
-        UiKit.copy(this, text, "先选一段抓到的码", "mijia-ir-command", "已复制红外命令");
+        copyCommand(text, "先选一段抓到的码", "mijia-ir-command", "已复制红外命令");
     }
 
     /** 本机试发：模块自己申请了 TRANSMIT_IR（普通权限，装包即给），不经过 shell。*/
@@ -266,7 +264,7 @@ public class IrShellCommandActivity extends SimActivity {
             return;
         }
         b.tvResult.setText("试发中…");
-        new Thread(() -> {
+        Bg.io("ir-test-send", () -> {
             String out;
             try {
                 ConsumerIrManager ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
@@ -286,7 +284,7 @@ public class IrShellCommandActivity extends SimActivity {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) b.tvResult.setText(text);
             });
-        }, "ir-test-send").start();
+        });
     }
 
     private void openRemote() {
@@ -310,14 +308,14 @@ public class IrShellCommandActivity extends SimActivity {
         Ui.confirm(this, "清空抓码列表",
                 "会把已经抓到的 " + caps.size() + " 段波形全部删掉，删了只能回万能遥控重新按。",
                 "清空", () -> {
-                    new Thread(() -> {
+                    Bg.io("ir-cap-clear", () -> {
                         ConfigChannel.providerPut(getApplicationContext(),
                                 Consts.CALL_CLEAR_IRCAP, null, null);
                         runOnUiThread(() -> {
                             Toasts.show(this, "已清空");
                             refresh();
                         });
-                    }, "ir-cap-clear").start();
+                    });
                 });
     }
 
@@ -325,7 +323,4 @@ public class IrShellCommandActivity extends SimActivity {
 
     private static final int IRCAP_MAX = 40;
 
-    private ArrayAdapter<Object> adapter(Object... items) {
-        return UiKit.spinnerAdapter(this, items);
-    }
 }

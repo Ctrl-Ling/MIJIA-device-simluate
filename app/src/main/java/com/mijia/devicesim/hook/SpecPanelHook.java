@@ -396,7 +396,27 @@ public final class SpecPanelHook {
         return !"0".equals(String.valueOf(v)) && !"false".equalsIgnoreCase(String.valueOf(v));
     }
 
+    /**
+     * 上一次读 did 的控制器对象与读到的 did。
+     *
+     * <p>v578：{@code getPropertyValue} 每帧每条属性都会进来，旧实现每次都走一次
+     * {@code XposedHelpers.getObjectField}（JNI + 字段解析）。面板一次只读一台设备，
+     * 同一个控制器对象会被连续问几十次，按对象身份留一格缓存就够；换了设备对象
+     * 身份不等，立刻重新读，不会串味。
+     *
+     * <p>缓存里的对象用弱引用：详情页关掉后控制器可以被回收，不会因为这一格缓存赖着不放。
+     */
+    private static final java.lang.ref.WeakReference<Object> DID_HIT_OWNER = new java.lang.ref.WeakReference<>(null);
+    private static final java.lang.ref.WeakReference<Object> DID_MISS_OWNER = new java.lang.ref.WeakReference<>(null);
+    /** 与上面的弱引用配对：引用被回收时 get() 返回 null，天然让缓存失效。*/
+    private static volatile java.lang.ref.WeakReference<Object> sDidHitOwner = DID_HIT_OWNER;
+    private static volatile java.lang.ref.WeakReference<Object> sDidMissOwner = DID_MISS_OWNER;
+    private static volatile String sDidValue;
+
     private static String didOf(Object controller) {
+        if (controller == null) return null;
+        if (controller == sDidHitOwner.get()) return sDidValue;
+        if (controller == sDidMissOwner.get()) return null;
         Object v = HookUtil.readFieldQuiet(controller, "did");
         if (v == null) {
             try {
@@ -404,7 +424,16 @@ public final class SpecPanelHook {
             } catch (Throwable ignored) {
             }
         }
-        return v == null ? null : String.valueOf(v);
+        if (v == null) {
+            // 读不到也别每帧重试一遍反射：同一对象只试一次，换对象再试
+            sDidMissOwner = new java.lang.ref.WeakReference<>(controller);
+            sDidHitOwner = DID_HIT_OWNER;
+            return null;
+        }
+        sDidValue = String.valueOf(v);
+        sDidHitOwner = new java.lang.ref.WeakReference<>(controller);
+        sDidMissOwner = DID_MISS_OWNER;
+        return sDidValue;
     }
 
     private static String stringOf(Object target, String getter) {

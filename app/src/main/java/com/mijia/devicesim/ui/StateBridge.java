@@ -44,8 +44,12 @@ final class StateBridge {
 
     /** 一台设备被面板改过的实时值（没被碰过的属性不在这里，读值时要回落到初值/默认值）。*/
     static Map<String, Object> readDevice(Context ctx, String did) {
+        return toMap(root(ctx).optJSONObject(did));
+    }
+
+    /** JSONObject 的一层属性 → 有序 Map；null / 空对象都给空表。*/
+    private static Map<String, Object> toMap(JSONObject per) {
         Map<String, Object> out = new LinkedHashMap<>();
-        JSONObject per = root(ctx).optJSONObject(did);
         if (per == null) return out;
         java.util.Iterator<String> keys = per.keys();
         while (keys.hasNext()) {
@@ -54,6 +58,49 @@ final class StateBridge {
             if (v != null && v != JSONObject.NULL) out.put(k, v);
         }
         return out;
+    }
+
+    /**
+     * v582：多台设备的覆盖值，只读一次整份 state。
+     *
+     * <p>批量重置以前是「N 台设备各调一次 {@link #readDevice}」，每次都要跨进程把整份
+     * state.json 读回界面进程再解析一遍 —— 勾 30 台就是 30 次 Binder + 30 次全量解析，
+     * 全在主线程上，确认框一确认就卡住。这里一次读完再按 did 拆表。
+     */
+    static Map<String, Map<String, Object>> readDevices(Context ctx, java.util.Collection<String> dids) {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (dids == null || dids.isEmpty()) return out;
+        JSONObject all = root(ctx);
+        for (String did : dids) {
+            if (did == null || did.trim().isEmpty()) continue;
+            out.put(did, toMap(all.optJSONObject(did)));
+        }
+        return out;
+    }
+
+    /**
+     * v582：一次写掉多台设备的覆盖值（批量重置状态用）。
+     *
+     * <p>和 {@link #resetDevice} 的区别只在「写几次」：N 台合并成一次读 + 一次写，
+     * 米家进程也只需要重载一次。全部都不存在覆盖值时直接返回 true，不做空写。
+     */
+    static boolean resetDevices(Context ctx, java.util.Collection<String> dids) {
+        if (ctx == null || dids == null || dids.isEmpty()) return true;
+        JSONObject all = root(ctx);
+        boolean touched = false;
+        for (String did : dids) {
+            if (did == null || did.trim().isEmpty()) continue;
+            if (all.has(did)) {
+                all.remove(did);
+                touched = true;
+            }
+        }
+        if (!touched) return true;
+        try {
+            return ConfigChannel.writeState(ctx, all.toString());
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 写一个属性；value 传 null 表示删掉这一格（回落到配置初值）。返回是否落进 Provider。*/
@@ -90,6 +137,30 @@ final class StateBridge {
         }
     }
 
+    /**
+     * v559：把一台设备的覆盖值整份写回（「重置实时状态」的撤销用）。
+     * 传空表等于清掉这台设备的覆盖值，和 {@link #resetDevice} 等效。
+     */
+    static boolean restoreDevice(Context ctx, String did, Map<String, Object> props) {
+        if (ctx == null || did == null || did.trim().isEmpty()) return false;
+        JSONObject root = root(ctx);
+        try {
+            if (props == null || props.isEmpty()) {
+                if (!root.has(did)) return true;
+                root.remove(did);
+            } else {
+                JSONObject per = new JSONObject();
+                for (Map.Entry<String, Object> e : props.entrySet()) {
+                    per.put(e.getKey(), e.getValue());
+                }
+                root.put(did, per);
+            }
+            return ConfigChannel.writeState(ctx, root.toString());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /* v413：移除 rootStateShadowed()。state 读取已不走根兜底（ConfigChannel 方案 A），
      * 根目录残留 state.json 不再影响界面写入，这个提示已失真。
      * config 的根兜底仍是早期 adb 播种的合法流程，rootConfigShadowed() 保留。*/
@@ -98,15 +169,16 @@ final class StateBridge {
         return ConfigChannel.rootFile("config.json") != null;
     }
 
-    /** 键 "siid:piid" 解析成 {siid, piid}；非法返回 null。*/
+    /**
+     * 键 "siid:piid" 解析成 {siid, piid}；非法返回 null。
+     *
+     * <p>v582：原来自己 {@code split(":")} 再两次 {@code parseInt}，和 {@link Consts#parseKey}
+     * 是同一件事的第二份实现（而且不认前后空白以外的差异）。收敛到同一份，顺带吃到缓存，
+     * 返回的是共享数组（只读，别改）。
+     */
     static int[] parseKey(String key) {
         if (key == null) return null;
-        String[] parts = key.split(Consts.KEY_SEPARATOR);
-        if (parts.length != 2) return null;
-        try {
-            return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())};
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        // 旧实现会 trim 掉每一段，这里先整体 trim 再交给缓存，容忍 "3 : 1" 之外的空白差异
+        return Consts.parseKey(key.trim());
     }
 }

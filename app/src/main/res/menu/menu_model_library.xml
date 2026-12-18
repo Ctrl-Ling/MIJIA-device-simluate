@@ -8,12 +8,17 @@
   v473：顺序按「拿库 → 建库 → 换源 → 自动检查 → 兜底恢复」排；恢复内置会盖掉现有库，放最后。
 -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- v561：四条「库操作」按语义重排——三条更新来源挨在一起（本机米家 / 网络仓库 / 换源），
+         补 spec、导入导出、清空最近在中间，会盖掉快照的「恢复内置」始终最后。 -->
     <item
         android:id="@+id/action_sync_mijia"
         android:title="@string/action_sync_mijia" />
     <item
         android:id="@+id/action_update_catalog"
         android:title="@string/action_update_catalog" />
+    <item
+        android:id="@+id/action_catalog_source"
+        android:title="@string/action_catalog_source" />
     <item
         android:id="@+id/action_fill_used_specs"
         android:title="@string/action_fill_used_specs" />
@@ -24,8 +29,8 @@
         android:id="@+id/action_export_specs"
         android:title="@string/action_export_specs" />
     <item
-        android:id="@+id/action_catalog_source"
-        android:title="@string/action_catalog_source" />
+        android:id="@+id/action_clear_recent"
+        android:title="@string/action_clear_recent" />
     <item
         android:id="@+id/action_check_on_start"
         android:checkable="true"

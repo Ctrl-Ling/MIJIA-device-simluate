@@ -149,4 +149,39 @@ public class VoiceCsvTest {
         assertFalse(row("开灯", "switch.turn_on", "switch.a", "", "").dangling());
         assertFalse(row("开灯", "", "", "", "{\"did\":\"90001\"}").dangling());
     }
+    /** v569：可读表最后一列「启用」，0 表示这条口令在模块里被单独停用。*/
+    @Test
+    public void 停用标记能导出也能导回() {
+        List<VoiceCsv.Row> rows = new ArrayList<VoiceCsv.Row>();
+        rows.add(VoiceCsv.Row.of("开灯", "switch.turn_on", "switch.a", "", "", true));
+        rows.add(VoiceCsv.Row.of("关灯", "switch.turn_off", "switch.a", "", "", false));
+        String csv = VoiceCsv.build(rows);
+        assertTrue("表头要带启用列", csv.startsWith("\ufeff" + VoiceCsv.HEADER));
+        assertTrue(csv.contains(",启用"));
+        assertTrue("停用的那条导成 0", csv.contains("\"关灯\",\"switch.turn_off\",\"switch.a\",\"\",\"\",\"0\""));
+
+        List<VoiceCsv.Row> back = VoiceCsv.parse(csv);
+        assertEquals(2, back.size());
+        assertTrue(back.get(0).enabled);
+        assertFalse("导回来仍应是停用", back.get(1).enabled);
+    }
+
+    @Test
+    public void 老表没有启用列时按启用处理() {
+        String csv = "\ufeff口令,服务,HA实体,参数,本地转发\r\n\"开灯\",\"switch.turn_on\",\"switch.a\",\"\",\"\"\r\n";
+        List<VoiceCsv.Row> rows = VoiceCsv.parse(csv);
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0).enabled);
+    }
+
+    @Test
+    public void 启用状态变化算修改不算还原样() {
+        List<VoiceCsv.Row> before = new ArrayList<VoiceCsv.Row>();
+        before.add(VoiceCsv.Row.of("开灯", "switch.turn_on", "switch.a", "", "", true));
+        List<VoiceCsv.Row> after = new ArrayList<VoiceCsv.Row>();
+        after.add(VoiceCsv.Row.of("开灯", "switch.turn_on", "switch.a", "", "", false));
+        VoiceCsv.Diff d = VoiceCsv.compare(before, after);
+        assertEquals(0, d.added);
+        assertEquals(1, d.modified);
+    }
 }

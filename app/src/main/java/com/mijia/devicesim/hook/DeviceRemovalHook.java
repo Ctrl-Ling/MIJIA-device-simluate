@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import android.content.Context;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
@@ -80,7 +81,7 @@ public final class DeviceRemovalHook {
                 if (ctx == null) return;
                 for (String did : hits) {
                     // Provider 调用可能跨进程，别堵米家的删除调用线程
-                    new Thread(() -> recordTombstone(ctx, did), "devicesim-removed").start();
+                    Bg.io("devicesim-removed", () -> recordTombstone(ctx, did));
                 }
             } catch (Throwable t) {
                 Log.v("删除墓碑观测跳过: " + t);

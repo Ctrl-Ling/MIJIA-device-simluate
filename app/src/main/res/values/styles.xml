@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v562：「更多」页的行、分割线、分组小标题抽成样式。
+
+  之前 12 行逐段复制，每行 10 行属性完全一样，改一次行高要改 12 处，
+  activity_main.xml 因此长到近千行、单页 view 数超过 lint 的 80 个阈值。
+  这里只抽样式、不动结构：每行仍然是「LinearLayout(id) + TextView + ImageView」，
+  点按、水波、箭头图片都保持原样，方便继续单独给某一行加内容。
+-->
+<resources>
+
+    <!-- 一行菜单：点整行触发，右边一只箭头 -->
+    <style name="MenuRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/list_row_h</item>
+        <item name="android:background">@drawable/bg_pill_ripple</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">@dimen/space_14</item>
+        <item name="android:paddingEnd">@dimen/space_6</item>
+    </style>
+
+    <!-- 行内主标签：占满剩余宽度，14sp 墨色 -->
+    <style name="MenuRowLabel">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textSize">@dimen/text_14</item>
+    </style>
+
+    <!-- 行尾箭头：32dp 触区，只做视觉指示 -->
+    <style name="MenuRowChevron">
+        <item name="android:layout_width">32dp</item>
+        <item name="android:layout_height">32dp</item>
+        <!-- v563：纯装饰箭头，读屏不该念它；只写 contentDescription=@null 仍会被 lint 报缺描述 -->
+        <item name="android:contentDescription">@null</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:src">@drawable/ic_chevron_right</item>
+    </style>
+
+    <!-- 行间发丝线：两侧留 14dp，不顶到卡片边 -->
+    <style name="MenuDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginStart">@dimen/space_14</item>
+        <item name="android:layout_marginEnd">@dimen/space_14</item>
+        <item name="android:background">@color/glass_divider</item>
+    </style>
+
+    <!-- 分组小标题（v537 加的，十行平铺按用途分段） -->
+    <style name="MenuGroupTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">@dimen/space_14</item>
+        <item name="android:paddingTop">@dimen/space_10</item>
+        <item name="android:paddingEnd">@dimen/space_14</item>
+        <item name="android:paddingBottom">@dimen/space_4</item>
+        <item name="android:textColor">@color/ink_muted</item>
+        <item name="android:textSize">@dimen/text_12</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <!-- 行尾开关（v562：启动时检查更新用），与整行点击互不影响 -->
+    <style name="MenuRowSwitch">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingEnd">@dimen/space_10</item>
+    </style>
+
+</resources>

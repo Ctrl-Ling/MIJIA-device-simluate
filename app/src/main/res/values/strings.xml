@@ -21,8 +21,9 @@
          XposedEntry 遍历 Consts.VOICE_PACKAGES 兜底匹配，用户手动勾了照样生效，
          不放进推荐列表是为了免得 LSPosed 里出现一堆「未安装」项干扰。 -->
     <string-array name="xposed_scope">
+        <!-- v572：原来这里还列了 com.mijia.devicesim 自己。LSPosed 不允许把模块作用域
+             勾到自己身上（勾了也不生效），留在推荐列表里只会让人白勾一项。 -->
         <item>com.xiaomi.smarthome</item>
-        <item>com.mijia.devicesim</item>
         <item>com.miui.voiceassist</item>
         <item>com.duokan.phone.remotecontroller</item>
     </string-array>
@@ -61,6 +62,7 @@
     <string name="label_mac">MAC 地址</string>
 
     <string name="hint_no_device">还没有设备。点「新增设备」挑个型号开始。</string>
+    <string name="msg_loading">读取中…</string>
     <string name="msg_module_inactive">LSPosed 里启用本模块并勾选米家，再重启米家。</string>
 
     <string name="dlg_unsaved_title">还没保存</string>
@@ -159,14 +161,31 @@
     <string name="msg_exported">已导出</string>
     <string name="msg_export_failed">导出失败：文件选择器没给到可写位置</string>
     <string name="msg_state_reset">该设备实时状态已清，回到配置初值</string>
+    <!-- v567：重置失败只有一种原因（读不到本地状态），首页与详情页不再各说一套 -->
+    <string name="msg_reset_failed">重置失败：读不到本地状态（米家是否在运行、模块作用域是否勾选）</string>
     <string name="msg_calls_cleared">调用流水已清空</string>
     <string name="title_pick_gateway">选择父网关</string>
     <string name="label_none_gateway">不挂网关</string>
     <string name="confirm_delete_title">删除这台模拟设备？保存后米家列表立刻少一台。</string>
+    <!-- v567：详情页房间行 -->
+    <string name="detail_room_line">房间：%1$s　点此修改</string>
+    <!-- v567：批量删除的标题（后果说明与单台共用 confirm_delete_body）-->
+    <string name="confirm_delete_batch_title">删除 %1$d 台模拟设备？米家列表会跟着少 %1$d 台。</string>
+    <!-- v566：首页与详情页共用同一份删除后果说明 -->
+    <!-- v566：置顶动作名（首页行菜单与详情页「更多」共用，字面量原来各写一份）-->
+    <string name="action_pin">置顶（排序时也留在最前）</string>
+    <string name="action_unpin">取消置顶</string>
+    <!-- v566：行尾开关的撤销条标题 -->
+    <string name="undo_enable_device">启用「%1$s」</string>
+    <string name="undo_disable_device">停用「%1$s」</string>
+    <!-- v566：房间视图组头的台数（搜索态要说明这是筛选后的数量）-->
+    <string name="room_group_count">%1$d 台</string>
+    <string name="room_group_count_filtered">筛选后 %1$d 台</string>
+    <string name="confirm_delete_body">删除 = 云端解绑：这台模拟设备会从模块配置里移除，本地状态和指向它的语音口令一起清掉，关联自动化会失效。\n\n删错了可回列表点「撤销」，设备和关联口令会一起回来。</string>
     <string name="lbl_root_hint">同名文件（/data/local/tmp/mijia_devicesim）Hook 优先读，界面保存可能被盖。</string>
     <!-- v549：体检页统一叫「体检与调试」，和主界面入口、页内说明一致 -->
     <string name="title_health">体检与调试</string>
-    <string name="usage_text">底部四个 tab：模拟设备 / 型号库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，按用途分四段：脚本与红外抓码（生成米家Shell命令 / 生成红外Shell命令）、调试与诊断（体检与调试）、连接与数据（HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置）、进程与开关（重启小爱 / 重启米家 / 更多开关），最后是使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启小爱」或「重启米家」——只停对应进程，下次打开才加载新 Hook；两路都改了就先小爱再米家各点一次。\n\n② 加设备：模拟设备页「新增设备」→ 选型号（型号库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏；长按行可「复制到…」/ 导出此设备 / 看属性历史 / 重置 / 批量多选；拖拽条调顺序。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成」→ 选「只补齐缺失」或「整表覆盖」，可导出 JSON / CSV、导入、回退备份；对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置，可选存文件 / 剪贴板与脱敏 / 完整；完整备份含语音表、房间、真设备绑定，换机一个文件；「恢复上一版配置」保留最近 3 版可选。\n\n⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
+    <string name="usage_text">底部四个 tab：模拟设备 / 型号库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，按用途分四段：脚本与红外抓码（生成米家Shell命令 / 生成红外Shell命令）、调试与诊断（体检与调试）、连接与数据（HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置）、进程与开关（重启作用域 / 更多开关），最后是使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启作用域」——它一次停掉你勾选的那几个进程（米家 / 小爱 / 万能遥控），下次打开才加载新 Hook。只改配置不用点这里，保存后米家会自己热重载。\n\n② 加设备：模拟设备页「新增设备」→ 选型号（型号库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏。\n\n②-1 行菜单（点行右端「⋯」或长按行）：置顶 / 上移 / 下移 / 复制到同型号设备 / 导出此设备 / 属性历史 / 重置实时状态 / 批量多选 / 删除，顺序固定，两处入口一致。上移下移只在本房间内换位；右侧拖拽条不受房间限制，拖到哪算哪。\n\n②-2 房间视图：右上「房间视图」按房间分组。组内顺序跟米家走，所以两颗排序 chip 会变灰——要换位用行菜单的上移 / 下移。置顶只在设备视图生效，房间视图里不参与排序（否则整组房间会提前，组内也不再是米家那套顺序）。搜索时组头显示「筛选后 N 台」，不是该房间总数。\n\n②-3 复制到…：编辑页的「复制到…」和详情页「更多」里的同一入口，可把整台设备的型号、规格、映射、语音口令一次复制到其它设备（同型号最省事）。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成」→ 选「只补齐缺失」或「整表覆盖」，可导出 JSON / CSV、导入、回退备份；对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置，可选存文件 / 剪贴板与脱敏 / 完整；完整备份含语音表、房间、真设备绑定，换机一个文件；「恢复上一版配置」保留最近 3 版可选。\n\n⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>
@@ -227,7 +246,8 @@
     <string name="action_update_catalog">从仓库更新型号库</string>
     <string name="action_catalog_source">型号库更新源</string>
     <string name="action_check_on_start">启动时检查型号库更新</string>
-    <string name="action_restore_previous_config">恢复上一版配置</string>
+    <string name="action_restore_previous_config">恢复上一版配置（整表回滚）</string>
+    <string name="msg_restore_previous_vs_undo">这是整表回滚到某次保存之前，跟底部「撤销」不是一回事：撤销只退最近 5 步操作，这里退的是整份配置。</string>
     <string name="msg_catalog_syncing">正在读米家自带的型号目录（约 17MB，几秒）…</string>
     <string name="msg_catalog_synced">已同步 %1$d 个型号（米家 %2$s）</string>
     <string name="msg_catalog_sync_failed">同步失败：%1$s</string>
@@ -319,12 +339,167 @@
     <string name="action_sync_map">同步映射到同型号…</string>
     <string name="action_export_device">导出此设备配置</string>
     <string name="msg_no_ha_map">这台还没有 HA 映射，先到编辑页配好再复制</string>
-    <string name="msg_detail_state_reset">已重置这台设备的本地状态</string>
     <string name="action_fill_used_specs">补全已用型号 spec</string>
     <string name="msg_fill_specs_none">当前设备的型号 spec 都在本地，不用补</string>
     <string name="action_reset_short">重置状态</string>
-    <string name="title_tab_devices">模拟设备</string>
-    <string name="title_tab_library">型号库</string>
-    <string name="title_tab_voice">语音指令表</string>
-    <string name="title_tab_more">更多</string>
+
+    <!-- v559：布局里剩下的 hint 与一句说明也收进资源（原先 5 个 hint + 1 句 text 写死在 XML） -->
+    <string name="hint_search_devices">搜设备名 / 房间 / 型号 / DID / HA 实体 / 别名</string>
+    <string name="hint_shell_did">DID（跟着上面选设备自动填）</string>
+    <string name="hint_shell_key">KEY（跟着上面选功能自动填）</string>
+    <string name="hint_shell_value">功能值（toggle/reset 不用填）</string>
+    <string name="hint_shell_args">args（动作入参 JSON 数组，可空）</string>
+    <string name="msg_switches_note">改动点「保存」后生效；探针类开关要重启米家</string>
+
+    <!-- v558：布局里的硬编码文案收进资源，跟 Java 侧共用一个来源 -->
+    <string name="glyph_unchecked">○</string>
+    <string name="glyph_checked">✓</string>
+    <string name="tab_devices">模拟设备</string>
+    <string name="tab_library">型号库</string>
+    <string name="tab_voice">语音指令表</string>
+
+    <!-- v558：命令页与红外抓码页的说明/按钮文案，原来写死在布局里 -->
+    <string name="shell_cmd_intro">作用：不用进米家 App，在这页拼一条控制命令（set/call/toggle/reset），由模块写入米家按命令执行。可只改模拟设备状态，也可把同样的功能转发给你绑定过的真机，拼好后复制到 adb 执行，或点「发送并等回执」当场验证。</string>
+    <string name="shell_cmd_step_pick_device">1. 选设备</string>
+    <string name="shell_cmd_label_device">设备</string>
+    <string name="shell_cmd_label_mode">执行模式</string>
+    <string name="shell_cmd_label_did">DID</string>
+    <string name="shell_cmd_step_pick_action">2. 选功能</string>
+    <string name="shell_cmd_label_op">操作</string>
+    <string name="shell_cmd_label_action">功能</string>
+    <string name="shell_cmd_label_key">KEY</string>
+    <string name="shell_cmd_label_value">功能值</string>
+    <string name="shell_cmd_label_args">动作入参</string>
+    <string name="shell_cmd_step_copy">3. 复制命令</string>
+    <string name="shell_cmd_copy_content">content call（Base64 载荷）</string>
+    <string name="shell_cmd_copy_broadcast">am broadcast（免编码）</string>
+    <string name="shell_cmd_btn_copy_content">复制 content</string>
+    <string name="shell_cmd_btn_copy_broadcast">复制广播</string>
+    <string name="shell_cmd_btn_send">发送并等回执</string>
+    <string name="shell_cmd_btn_specs">看该设备功能清单</string>
+    <string name="ir_cmd_intro">作用：万能遥控里按一下已配对设备的键，模块就把这一下真实发射的红外波形（载波频率 + 整段脉冲）抄下来，拼成一条 adb shell service call 命令。拿去就能直接发射，不需要 root、不需要再进万能遥控。</string>
+    <string name="ir_cmd_step_capture">1. 先抓一段码</string>
+    <string name="ir_cmd_how_to">① LSPosed 作用域里勾选「万能遥控」，再强制停止并重开万能遥控（只做一次）。\n② 点「打开万能遥控」，进空调/电视等已配对设备，按一下想复刻的键。\n③ 回到本页点「刷新」，刚按的那一段就会出现在下面。\n\n原理：模块挂在万能遥控进程的红外发射口上，按键时把频率和脉冲抄一份存进模块；不联网、不上传，只在本机。</string>
+    <string name="ir_cmd_btn_open_remote">打开万能遥控</string>
+    <string name="ir_cmd_btn_refresh">刷新抓码</string>
+    <string name="ir_cmd_step_pick_code">2. 选一段抓到的码</string>
+    <string name="ir_cmd_label_codes">抓到的码</string>
+    <string name="ir_cmd_btn_clear">清空抓码列表</string>
+    <string name="ir_cmd_step_generate">3. 生成命令</string>
+    <string name="ir_cmd_generate_hint">service call consumer_ir（按本机安卓版本生成参数）</string>
+    <string name="ir_cmd_btn_copy">复制命令</string>
+    <string name="ir_cmd_btn_send_local">本机试发</string>
+    <string name="batch_change_model">改型号</string>
+    <string name="batch_model_title">批量改型号（%1$d 台）</string>
+    <string name="batch_model_hint">型号，例如 zhimi.airpurifier.mb3</string>
+    <string name="batch_model_note">型号决定这台设备的属性表（spec）和能在详情页控制什么。改完请到详情页确认功能清单；映射到 HA 的实体名可能对不上新型号，需要重新映射。可撤销。</string>
+    <string name="msg_model_empty">型号不能为空</string>
+    <string name="msg_inject_off_hint">总开关「向米家注入模拟设备」关着，先打开它这台才会出现在米家</string>
+    <string name="scope_all">全部</string>
+    <string name="scope_fav">收藏</string>
+    <string name="scope_recent">最近</string>
+    <string name="scope_fav_title">收藏 %1$d</string>
+    <string name="scope_recent_title">最近 %1$d</string>
+    <string name="msg_scope_fav_empty">还没收藏型号。长按列表里的型号，选「收藏」就能固定在这里。</string>
+    <string name="msg_scope_recent_empty">还没有用过的型号。打开型号详情或按型号建过设备，就会留在这里。</string>
+    <string name="action_fav_add">收藏该型号</string>
+    <string name="msg_fav_added">已加入收藏</string>
+    <string name="msg_fav_removed">已取消收藏</string>
+    <string name="action_fav_remove">取消收藏</string>
+    <string name="action_clear_recent">清空「最近」</string>
+    <string name="msg_recent_cleared">已清空最近使用</string>
+    <string name="msg_recent_clear_confirm">清空 %1$d 条最近使用记录？收藏不受影响。</string>
+    <string name="msg_fn_count">共 %1$d 个功能，选中会自动带出 key 与值格式。</string>
+    <string name="msg_spec_fetching">本地没有 %1$s 的 spec，正在在线获取（要拉全量清单约 7MB，稍等）…</string>
+    <string name="msg_spec_failed_hint">取不到 %1$s 的 spec（详见上方提示），功能列表为空；可回「模拟设备」页重新导入该型号。</string>
+    <string name="msg_spec_empty_hint">该型号没有可用 spec（尝试在线取）：功能列表为空，可回「模拟设备」页重新导入。</string>
+    <string name="msg_spec_fetch_error">取 %1$s 的 spec 失败：%2$s。功能列表为空，可回设备库手动导入。</string>
+    <string name="msg_ir_caps_got">抓码通道：已收到 %1$d 段。列表最多保留 %2$d 段，新的挤掉最旧的。</string>
+    <string name="msg_voice_count_more">共 %1$d 条，先列前 %2$d 条；输入关键词缩小范围</string>
+    <string name="msg_voice_count">共 %1$d 条</string>
+    <string name="msg_spec_fetching_model">正在从 miot-spec.org 取 %1$s …</string>
+    <string name="msg_spec_imported">已导入 spec：%1$s</string>
+    <string name="action_clear">清空</string>
+    <string name="title_ha_overview">HA 映射总览</string>
+    <string name="title_shell_command">生成米家 Shell 命令</string>
+    <string name="title_ir_shell_command">生成红外 Shell 命令</string>
+    <string name="row_update_auto">启动时检查更新</string>
+    <string name="msg_update_auto_on">每次启动最多查一次更新（一天一次）</string>
+    <string name="msg_update_auto_off">已关闭启动时的更新检查，仍可在上一行手动检查</string>
+    <!-- v563：置顶设备的行内图钉（给读屏用） -->
+    <string name="pin_badge_desc">已置顶</string>
+    <!-- v568：失败提示统一口径。格式固定「{动作}失败：{原因}」，动作词与原因词都从这里取 -->
+    <string name="fail_format">%1$s失败：%2$s</string>
+    <string name="fail_unknown">没有拿到具体原因</string>
+    <string name="fail_channel">配置通道不可用（模块未生效或被禁用）</string>
+    <string name="fail_not_ready">配置还没载入完，稍后再试</string>
+    <string name="fail_write">写不进这个位置</string>
+    <string name="what_save">保存</string>
+    <string name="what_room">房间</string>
+    <string name="what_model">型号</string>
+    <string name="what_enable">启用状态</string>
+    <string name="what_delete">删除</string>
+    <string name="what_import">导入</string>
+    <string name="what_export">导出</string>
+    <string name="what_undo">撤销</string>
+    <string name="what_rollback">回退</string>
+    <string name="what_restore">恢复</string>
+    <string name="what_clone">克隆</string>
+    <string name="what_copy">复制</string>
+    <string name="what_generate">生成</string>
+    <string name="what_writeback">写回</string>
+    <string name="msg_device_gone">这台设备已不在配置里</string>
+    <string name="msg_clone_no_model">这台还没有型号，先把型号补好再克隆</string>
+    <string name="msg_clone_bad_model">型号不可用，没有克隆出设备</string>
+    <string name="msg_open_url_none">没有可打开链接的应用</string>
+    <string name="msg_writeback_fail">米家进程没在跑，或配置通道不可用</string>
+    <!-- v569：拼接式 setText 里能资源化的部分（纯文案 + 计数），技术拼接（did / 实体 id / adb 命令）仍留在代码里 -->
+    <string name="hist_title">属性历史 · %1$s</string>
+    <string name="hist_subtitle">按秒采样，本地最多 1000 条 / 185 天；点一行复制，长按写回这个值</string>
+    <string name="hist_summary">显示最近 %1$d 条（倒序）</string>
+    <string name="hist_summary_more">显示最近 %1$d 条（倒序）；更早的记录可在导出里查</string>
+    <string name="hist_chart_hint">最近 %1$d 个数值点 · 纵轴按最小/最大自适应</string>
+    <string name="health_checking">正在检查…（HA 连接最多 4 秒，root 探测最多 6 秒）</string>
+    <string name="what_health">体检</string>
+    <string name="health_summary">检查完成：%1$d 项正常 · %2$d 项提醒 · %3$d 项要修</string>
+    <string name="health_export_dir">导出位置：%1$s</string>
+    <string name="health_export_dir_default">下载/米家设备模拟</string>
+    <string name="shell_cmd_need_input">把 did / key 填完就会出现命令</string>
+    <string name="ir_caps_none">抓码通道：暂无数据。LSPosed 作用域里要有「万能遥控」；勾完要强制停止万能遥控再重开，旧进程不会加载新钩子。</string>
+    <string name="ha_settings_title">Home Assistant 连接</string>
+    <string name="ha_settings_subtitle">地址与令牌保存在模块配置里；测试连接不需要先保存。</string>
+    <string name="ha_switch_enable">启用 HA 双向同步</string>
+    <string name="ha_need_enable">请先勾选上方「启用 HA 双向同步」并保存</string>
+    <string name="ha_sync_hint">点一次即让米家进程拉取 /api/states，并把变化写回对应假设备</string>
+    <string name="ha_syncing">已通知米家进程同步，正在等待结果…</string>
+    <string name="ha_sync_delivered">已投递请求，但没等到米家进程的回应。确认米家正在运行（可点首页「打开米家」），它会在这之后自动完成这次同步。</string>
+    <string name="ha_sync_done">同步完成：%1$s</string>
+    <string name="ha_sync_fail">投递失败：模块 Provider 不可达，请确认模块已在 LSPosed 启用作用域并重启作用域</string>
+    <string name="hint_ha_map_empty">还没有映射：点下面按钮填 haMap（Home Assistant 实体和属性的对应表）。</string>
+    <string name="hint_fwd_map_no_spec">假设备还没加载 spec，无法自动对齐；先确认上方型号能取到 spec。</string>
+    <string name="hint_fwd_spec_missing">取不到该真设备的 spec（非标/射频设备常见）：可留空整台透传，或在下方手填映射。</string>
+    <string name="dev_fetching_spec">正在在线获取真设备 spec（%1$s）…</string>
+    <string name="edit_checking_n">校验中…（共 %1$d 条）</string>
+    <string name="edit_selected_n">已选 %1$d 条</string>
+    <string name="edit_count_line">当前 %1$d 条 / 可选 %2$d 条%3$s；点一条进入属性映射确认</string>
+    <string name="edit_count_narrowed">（已按分组/搜索收窄）</string>
+    <string name="alias_none_conflict">✓ 无冲突：%1$d 个别名都可用。</string>
+    <string name="alias_not_filled">未填别名：小爱只能用设备名「%1$s」喊它。</string>
+    <string name="defaults_filled">已填 %1$d 条；其中 %2$d 条旧目标不在表里，保存时会以输入框为准。</string>
+    <string name="defaults_ok">✓ %1$d 条默认指令。</string>
+    <string name="verify_progress">校验中…（%1$d/%2$d）</string>
+    <string name="batch_selected">已选 %1$d 台</string>
+    <string name="batch_selected_visible">已选 %1$d 台（当前可见 %2$d 台）</string>
+    <string name="unit_convert">换算 米家 = HA ÷%1$s</string>
+
+    <!-- v570：HA 映射批量复制的共用文案（编辑页与 HA 总览页原来各写一套） -->
+    <string name="dlg_copy_hama_title">复制 HA 映射到同型号设备</string>
+    <string name="action_copy">复制</string>
+    <string name="hint_call_log_filter">按设备 / 属性 / 操作过滤</string>
+    <string name="debug_calls_shown">显示 %1$d / 共 %2$d 条</string>
+    <string name="debug_calls_truncated">显示 %1$d / 共 %2$d 条（只画最近 %3$d 条，用过滤缩小范围）</string>
+    <string name="debug_calls_none">没有匹配的记录</string>
+    <string name="msg_loading_table">正在读口令表…</string>
+    <!-- v575：属性行的手输框。读屏念不出「这是什么」，只能听到「编辑框」-->
+    <string name="desc_prop_input">属性值输入</string>
 </resources>

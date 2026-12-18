@@ -13,6 +13,7 @@
   每个区块之间的纵向间距统一 8dp。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:focusable="true"
@@ -76,6 +77,56 @@
             android:textColor="@android:color/white"
             android:textSize="@dimen/text_13"
             android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- v560：浏览范围三档（全部 / 收藏 / 最近）。一万两千多个型号只能靠搜，
+         常用的几个每次都要重搜一遍；这三颗 36dp 矮药丸常驻，不随筛选面板收起。 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_8"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btn_scope_all"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/scope_all"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13" />
+
+        <TextView
+            android:id="@+id/btn_scope_fav"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="@dimen/space_8"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/scope_fav"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13" />
+
+        <TextView
+            android:id="@+id/btn_scope_recent"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="@dimen/space_8"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/scope_recent"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13" />
     </LinearLayout>
 
     <!-- 收起后的筛选摘要：类型 / 品牌 / 数量 / 排序一行看完，点一下重新展开 -->
@@ -199,7 +250,7 @@
             android:background="@null"
             android:clickable="true"
             android:drawablePadding="1dp"
-            android:drawableEnd="@drawable/ic_sort_idle"
+            app:drawableEndCompat="@drawable/ic_sort_idle"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center_vertical"
@@ -218,7 +269,7 @@
             android:background="@null"
             android:clickable="true"
             android:drawablePadding="1dp"
-            android:drawableEnd="@drawable/ic_sort_idle"
+            app:drawableEndCompat="@drawable/ic_sort_idle"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
             android:gravity="center_vertical"

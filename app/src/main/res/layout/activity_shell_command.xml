@@ -23,7 +23,7 @@
             android:lineSpacingExtra="2dp"
             android:paddingStart="@dimen/space_4"
             android:paddingEnd="@dimen/space_4"
-            android:text="作用：不用进米家 App，在这页拼一条控制命令（set/call/toggle/reset），由模块写入米家按命令执行。可只改模拟设备状态，也可把同样的功能转发给你绑定过的真机，拼好后复制到 adb 执行，或点「发送并等回执」当场验证。"
+            android:text="@string/shell_cmd_intro"
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_12" />
 
@@ -38,7 +38,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="1. 选设备"
+                android:text="@string/shell_cmd_step_pick_device"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -47,7 +47,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="设备"
+                android:text="@string/shell_cmd_label_device"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -85,7 +85,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_8"
-                    android:text="执行模式"
+                    android:text="@string/shell_cmd_label_mode"
                     android:textColor="@color/ink_muted"
                     android:textSize="@dimen/text_12" />
 
@@ -118,7 +118,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="DID"
+                android:text="@string/shell_cmd_label_did"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -132,7 +132,7 @@
                 android:cursorVisible="false"
                 android:focusable="false"
                 android:focusableInTouchMode="false"
-                android:hint="DID（跟着上面选设备自动填）"
+                android:hint="@string/hint_shell_did"
                 android:inputType="none"
                 android:paddingStart="@dimen/space_14"
                 android:paddingTop="@dimen/space_12"
@@ -155,7 +155,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="2. 选功能"
+                android:text="@string/shell_cmd_step_pick_action"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -164,7 +164,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="操作"
+                android:text="@string/shell_cmd_label_op"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -196,7 +196,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="功能"
+                android:text="@string/shell_cmd_label_action"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -228,7 +228,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="KEY"
+                android:text="@string/shell_cmd_label_key"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -242,7 +242,7 @@
                 android:cursorVisible="false"
                 android:focusable="false"
                 android:focusableInTouchMode="false"
-                android:hint="KEY（跟着上面选功能自动填）"
+                android:hint="@string/hint_shell_key"
                 android:inputType="none"
                 android:paddingStart="@dimen/space_14"
                 android:paddingTop="@dimen/space_12"
@@ -265,7 +265,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="功能值"
+                android:text="@string/shell_cmd_label_value"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -302,7 +302,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_2"
                 android:background="@drawable/bg_glass_pill_input"
-                android:hint="功能值（toggle/reset 不用填）"
+                android:hint="@string/hint_shell_value"
                 android:inputType="text"
                 android:paddingStart="@dimen/space_14"
                 android:paddingTop="@dimen/space_12"
@@ -322,7 +322,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_8"
-                    android:text="动作入参"
+                    android:text="@string/shell_cmd_label_args"
                     android:textColor="@color/ink_muted"
                     android:textSize="@dimen/text_12" />
 
@@ -333,7 +333,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_2"
                     android:background="@drawable/bg_glass_pill_input"
-                    android:hint="args（动作入参 JSON 数组，可空）"
+                    android:hint="@string/hint_shell_args"
                     android:inputType="textMultiLine"
                     android:minLines="1"
                     android:paddingStart="@dimen/space_14"
@@ -357,7 +357,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="3. 复制命令"
+                android:text="@string/shell_cmd_step_copy"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -366,7 +366,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_6"
-                android:text="content call（Base64 载荷）"
+                android:text="@string/shell_cmd_copy_content"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_11" />
 
@@ -384,7 +384,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="am broadcast（免编码）"
+                android:text="@string/shell_cmd_copy_broadcast"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_11" />
 
@@ -409,7 +409,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="复制 content" />
+                    android:text="@string/shell_cmd_btn_copy_content" />
 
                 <Button
                     android:id="@+id/btn_copy_am"
@@ -417,7 +417,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
-                    android:text="复制广播" />
+                    android:text="@string/shell_cmd_btn_copy_broadcast" />
             </LinearLayout>
 
             <LinearLayout
@@ -431,7 +431,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="发送并等回执" />
+                    android:text="@string/shell_cmd_btn_send" />
 
                 <Button
                     android:id="@+id/btn_describe"
@@ -439,7 +439,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
-                    android:text="看该设备功能清单" />
+                    android:text="@string/shell_cmd_btn_specs" />
             </LinearLayout>
 
             <TextView

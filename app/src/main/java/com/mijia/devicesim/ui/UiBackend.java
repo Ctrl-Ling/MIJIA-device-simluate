@@ -8,6 +8,7 @@ package com.mijia.devicesim.ui;
 import android.content.Context;
 import android.net.Uri;
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.ConfigChannel;
@@ -36,14 +37,22 @@ final class UiBackend {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static volatile boolean sInited;
 
-    /** 每个 Activity 的 onCreate 先调这个；重复调用只会刷新一份缓存。*/
+    /**
+     * 每个 Activity 的 onCreate 先调这个。
+     *
+     * <p>v562：以前每次进二级页都会再 {@code reload()} 一次，而它是一条同步跨进程读
+     * （ContentResolver.call 拿整份 config.json 再解析），米家进程忙的时候就是白屏几百毫秒。
+     * 现在只保证「有一份可用的配置」：没初始化过就初始化（那是真的没有数据），
+     * 已经初始化过就直接用缓存 —— 外部改动本来就有 ContentObserver 在后台重载并通知。</p>
+     */
     static void ensure(Context ctx) {
         Context app = ctx.getApplicationContext();
         if (!sInited) {
             ConfigRepository.init(app);
             sInited = true;
-        } else {
-            ConfigRepository.reload();
+        } else if (!ConfigRepository.loaded()) {
+            // 上次一份都没读到（Provider 没起来）：这次再试一趟，成功与否由后续读取决定
+            ConfigRepository.reloadAsync();
         }
     }
 
@@ -52,6 +61,10 @@ final class UiBackend {
     }
 
     /** 保存 = 写 Provider + 触发米家进程重载；返回 false 说明 Provider 不通。*/
+    static void saveAsync(Context ctx, SimConfig cfg, ConfigRepository.SaveCb cb) {
+        ConfigRepository.saveAsync(ctx, cfg, cb);
+    }
+
     static boolean save(Context ctx, SimConfig cfg) {
         return ConfigRepository.save(ctx, cfg);
     }
@@ -118,13 +131,25 @@ final class UiBackend {
         }
     }
 
-    /** 本模块 apk 的版本名，用来判断米家侧那份报告是不是旧版留下的。*/
+    /**
+     * 本模块 apk 的版本名，用来判断米家侧那份报告是不是旧版留下的。
+     *
+     * <p>v567：加一级缓存。状态卡每跳（原来 3 秒）都会问一次，而版本名在一个进程里
+     * 不可能变 —— 等于每 3 秒白敲一次 PackageManager。</p>
+     */
+    private static volatile String sModuleVersion;
+
     static String moduleVersion(Context ctx) {
+        String cached = sModuleVersion;
+        if (cached != null) return cached;
+        String v;
         try {
-            return ctx.getPackageManager().getPackageInfo(Consts.MODULE_PACKAGE, 0).versionName;
+            v = ctx.getPackageManager().getPackageInfo(Consts.MODULE_PACKAGE, 0).versionName;
         } catch (Throwable t) {
-            return "?";
+            return "?";   // 取不到就别缓存，下次再试
         }
+        if (v != null) sModuleVersion = v;
+        return v == null ? "?" : v;
     }
 
     /**
@@ -145,7 +170,7 @@ final class UiBackend {
         StringBuilder sb = new StringBuilder(head);
         sb.append("\n米家进程 Hook：");
         if (!"?".equals(mine) && !mine.equals(reported)) {
-            sb.append("报告版本 ").append(reported).append("（旧进程，重启米家后更新为 ")
+            sb.append("报告版本 ").append(reported).append("（旧进程，到「更多」点「重启作用域」后会更新为 ")
                     .append(mine).append("）。此版本差不影响小爱语音。");
         } else {
             sb.append("已是当前版本 ").append(reported);
@@ -165,15 +190,8 @@ final class UiBackend {
         return sb.toString();
     }
 
-    /** 米家进程上报的 Hook 版本；没上报过返回 null。*/
-    static String hostReportedVersion(Context ctx) {
-        org.json.JSONObject r = hostReport(ctx);
-        return r == null ? null : r.optString("moduleVersion", "?");
-    }
-
-    /** 米家那份报告写出来的时刻（毫秒）；没上报过或字段缺失都返回 0。*/
-    static long hostCapturedAt(Context ctx) {
-        org.json.JSONObject r = hostReport(ctx);
+    /** v564：已经读过报告时直接用这份算，别再为同一份报告再走一趟 Provider。*/
+    static long capturedAt(org.json.JSONObject r) {
         return r == null ? 0L : r.optLong("capturedAt", 0L);
     }
 
@@ -183,12 +201,17 @@ final class UiBackend {
      * 才提示重启米家，让新版本的代码注入进去。
      */
     static String localVersionLine(Context ctx) {
+        return localVersionLine(ctx, hostReport(ctx));
+    }
+
+    /** v564 重载：传入已读到的报告，避免状态卡为同一份 report 连续读三遍。*/
+    static String localVersionLine(Context ctx, org.json.JSONObject r) {
         String mine = moduleVersion(ctx);
         StringBuilder sb = new StringBuilder("本地模块版本：").append(mine);
-        String reported = hostReportedVersion(ctx);
+        String reported = r == null ? null : r.optString("moduleVersion", "?");
         if (reported != null && !"?".equals(mine) && !mine.equals(reported)) {
             sb.append("（与米家进程 Hook 版本 ").append(reported)
-                    .append(" 不一致，请重启米家）");
+                    .append(" 不一致，请到「更多」点「重启作用域」）");
         }
         return sb.toString();
     }
@@ -198,7 +221,11 @@ final class UiBackend {
      * 避免「注入开关」被换行拆成「注入开 / 关=开」那种读不通的样子。
      */
     static String hostReportLine(Context ctx) {
-        org.json.JSONObject r = hostReport(ctx);
+        return hostReportLine(ctx, hostReport(ctx));
+    }
+
+    /** v564 重载：用调用方已经读到的报告。*/
+    static String hostReportLine(Context ctx, org.json.JSONObject r) {
         if (r == null) {
             return ctx.getString(R.string.lbl_host_report) + "：—（米家侧还没有上报）";
         }
@@ -229,9 +256,12 @@ final class UiBackend {
      * 混成一个就会把「其实好用」的界面写成「未生效」。
      */
     static boolean hostInjected(Context ctx) {
-        org.json.JSONObject r = hostReport(ctx);
+        return injected(hostReport(ctx), moduleVersion(ctx));
+    }
+
+    /** v564 重载：报告与版本号都由调用方给（版本号在状态卡里也只查一次包信息）。*/
+    static boolean injected(org.json.JSONObject r, String mine) {
         if (r == null) return false;
-        String mine = moduleVersion(ctx);
         String reported = r.optString("moduleVersion", "?");
         return "?".equals(mine) || mine.equals(reported);
     }
@@ -253,6 +283,22 @@ final class UiBackend {
         return sb.toString();
     }
 
+    /**
+     * 小爱是否装了：装了却「未生效」才是提醒勾作用域，没装就该直接说没装
+     * —— 以前两种情况共用一句「勾小爱作用域」，没装小爱的机器上等于指错方向。
+     */
+    static boolean voiceInstalled(Context ctx) {
+        if (ctx == null) return false;
+        for (String pkg : Consts.VOICE_PACKAGES) {
+            try {
+                ctx.getPackageManager().getPackageInfo(pkg, 0);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
     /** 目标 App 是否装了：没装的话提示用户先去装米家。*/
     static boolean targetInstalled(Context ctx) {
         try {
@@ -264,6 +310,28 @@ final class UiBackend {
     }
 
     /* ---------- 文件读写（SAF Uri） ---------- */
+
+    /**
+     * v567：后台写文件，写完回主线程报告结果。
+     *
+     * <p>整份配置、语音表 JSON/CSV、型号库 spec 汇总都是几百 KB 起，以前都在
+     * {@code onActivityResult} 里同步写 SAF 流 —— 目标在云盘或慢速 SD 卡上时界面就僵住。
+     * 诊断包那条链路早已后台化，这里补上其余几处。</p>
+     */
+    static void writeTextAsync(final Context ctx, final Uri uri, final String text,
+                               final java.util.function.Consumer<Boolean> then) {
+        if (ctx == null || uri == null || text == null) {
+            if (then != null) then.accept(false);
+            return;
+        }
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        Bg.io("export-writer", () -> {
+            final boolean ok = writeText(app, uri, text);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                if (then != null) then.accept(ok);
+            });
+        });
+    }
 
     static boolean writeText(Context ctx, Uri uri, String text) {
         if (ctx == null || uri == null || text == null) return false;
@@ -277,18 +345,62 @@ final class UiBackend {
         }
     }
 
-    static String readText(Context ctx, Uri uri) {
+    /**
+     * v564：带体积上限的读取。超限时置 {@code tooLarge[0] = true} 并返回 null ——
+     * 导入是一份外部文件，以前整份读进内存、在主线程解析，选错一个几十 MB 的文件就 ANR。
+     */
+    static String readTextCapped(Context ctx, Uri uri, long maxBytes, boolean[] tooLarge) {
         if (ctx == null || uri == null) return null;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             if (in == null) return null;
             byte[] buf = new byte[16384];
+            long total = 0;
             int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (maxBytes > 0 && total > maxBytes) {
+                    if (tooLarge != null && tooLarge.length > 0) tooLarge[0] = true;
+                    return null;
+                }
+                bos.write(buf, 0, n);
+            }
             return new String(bos.toByteArray(), UTF8);
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * v565：导入类文件统一的读法 —— 后台线程读、带回体积上限、读完回主线程。
+     *
+     * <p>首页的配置导入在 v564 已经这么做了，语音表、可读表、设备库 spec 三个入口还留在
+     * 「主线程一次读完整个文件」的老写法上：这几处同样是文件选择器给的任意文件，
+     * 选错一个大包就会把界面钉住。</p>
+     */
+    static final long IMPORT_MAX_BYTES = 2L * 1024 * 1024;
+
+    static void readImportText(final Context ctx, final Uri uri, final long maxBytes,
+                               final java.util.function.Consumer<String> ok,
+                               final Runnable tooLarge) {
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        Bg.io("import-reader", () -> {
+            final boolean[] big = new boolean[1];
+            final String text = readTextCapped(ctx, uri, maxBytes, big);
+            h.post(() -> {
+                if (big[0]) {
+                    if (tooLarge != null) tooLarge.run();
+                    return;
+                }
+                if (ok != null) ok.accept(text);
+            });
+        });
+    }
+
+    /** 超限时统一说这句话，免得几个页面几种说法。*/
+    static String tooLargeText(long maxBytes) {
+        long mb = Math.max(1L, maxBytes / (1024 * 1024));
+        return "文件太大（超过 " + mb + "MB），先确认有没有选错文件";
     }
 
     /** 导出文件名带上时间，省得每次覆盖。*/

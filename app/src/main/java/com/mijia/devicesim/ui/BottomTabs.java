@@ -174,7 +174,7 @@ public final class BottomTabs {
         if (tab < 0 || tab >= icons.length || icons[tab] == null) return;
         final ImageView ic = icons[tab];
         ic.animate()
-                .scaleX(1.16f).scaleY(1.16f).translationY(-Ui.dp(act, 2))
+                .scaleX(1.16f).scaleY(1.16f).translationY(-Ui.dp(act, Ui.SPACE_XS))
                 .setDuration(160L)
                 .setInterpolator(new OvershootInterpolator(3.2f))
                 .withEndAction(() -> ic.animate()

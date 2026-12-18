@@ -50,10 +50,19 @@ public final class HookSniper {
     public static final class Shape {
         private final String[] params;
         private final String ret;
+        /** 严格模式：方法名在但形状全变时**不**退回「按名全挂」，直接报问题。
+         *  <p>默认的宽松兜底是为了「米家给方法加了个参数也还能挂上」，但遇到同名的
+         *  静态方法（形状完全无关）时会挂错地方 —— 这类点位用 {@link #strictOf}。*/
+        private final boolean strict;
 
         private Shape(String ret, String[] params) {
+            this(ret, params, false);
+        }
+
+        private Shape(String ret, String[] params, boolean strict) {
             this.ret = ret;
             this.params = params;
+            this.strict = strict;
         }
 
         /**
@@ -62,6 +71,11 @@ public final class HookSniper {
          */
         public static Shape of(String ret, String... params) {
             return new Shape(ret, params == null ? new String[0] : params);
+        }
+
+        /** 同 {@link #of}，但形状不符时宁可不挂，也不按名字兜底。*/
+        public static Shape strictOf(String ret, String... params) {
+            return new Shape(ret, params == null ? new String[0] : params, true);
         }
 
         /** 只看返回类型/任意参数。*/
@@ -303,6 +317,10 @@ public final class HookSniper {
                 for (Method m : byName) if (shape.matches(m)) r.hits.add(m);
                 if (!r.hits.isEmpty()) {
                     r.how = r.hits.size() == byName.size() ? "名字+形状" : "名字+形状（部分重载）";
+                } else if (shape.strict) {
+                    // 严格模式：名字在、形状全变，说明这个类里现在是另一个方法（常见于 R8 把
+                    // 同名静态方法塞进同一个类），挂上去只会污染调用链 —— 直接报出来不挂
+                    r.problem = "严格模式：方法名存在但形状不符，不兜底；实际 " + describe(byName);
                 } else {
                     // 名字在、形状全变（米家加参数了）——退回旧的「按名全挂」，由回调自己分派；
                     // 实际形状写进报告，下次直接照它改 Shape 常量

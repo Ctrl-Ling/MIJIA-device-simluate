@@ -67,6 +67,35 @@ public final class TimeFmt {
         return fmt("yyyyMMdd-HHmm", ms);
     }
 
+    /**
+     * v559：HA 的 ISO-8601 时间串 → 毫秒，解析不出来返回 0。
+     *
+     * <p>原先这套「三种 pattern 依次试」写在 {@code logic/HaTimestamp} 里，是全仓唯一
+     * 一处自己 new SimpleDateFormat 的地方；时间格式的规则既然都在这里，解析也一起收进来，
+     * 免得下次调格式还得记着还有第二处。</p>
+     *
+     * <p>依次试：带毫秒 → 带时区不带毫秒 → 不带时区。HA 的微秒时间戳（6 位小数）先截到毫秒。</p>
+     */
+    public static long parseIso(String value) {
+        if (value == null || value.isEmpty()) return 0L;
+        String ms = value.replaceFirst("(\\.\\d{3})\\d*", "$1");
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mm:ss",
+        };
+        for (String pattern : patterns) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(pattern, Locale.US);
+                f.setLenient(false);
+                Date d = f.parse(ms);
+                if (d != null) return d.getTime();
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0L;
+    }
+
     private static String fmt(String pattern, long ms) {
         return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date(ms));
     }

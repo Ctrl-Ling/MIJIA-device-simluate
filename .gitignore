@@ -23,3 +23,7 @@ hookapk/
 # IDE
 .idea/
 .DS_Store
+
+# Qoder IDE：只忽略本地索引，wiki 正文（.qoder/repowiki）入库
+.qoder/*
+!.qoder/repowiki/

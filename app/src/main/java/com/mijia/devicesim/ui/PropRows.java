@@ -112,10 +112,22 @@ final class PropRows {
 
         if (useSeek) {
             final Object[] live = {current};
+            final boolean[] dragging = {false};
             int steps = seekSteps(prop);
             b.propSeek.setMax(steps);
             b.propSeek.setProgress(progressOf(prop, current));
             b.propSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                /**
+                 * 拖动过程中只更新显示，松手才提交。
+                 *
+                 * <p>v582：以前每变化一格就 {@code onCommit} 一次，详情页的提交是
+                 * {@code StateBridge.writeProp} —— 每次都跨进程把整份 state.json 读出来改一格再整份写回，
+                 * Provider 写完还要 notify，米家进程跟着重载。拖一条温度滑条等于让米家面板重建几十次，
+                 * 手感上就是「越拖越卡」。现在拖动期间零写入，松手写一次。
+                 *
+                 * <p>非触摸调整（无障碍/外接键盘微调）没有 onStopTrackingTouch，
+                 * 所以不在拖动中时仍然即时提交，行为不退化。
+                 */
                 @Override
                 public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
                     if (!fromUser) return;
@@ -123,17 +135,20 @@ final class PropRows {
                     Object coerced = spec == null ? v : spec.coerce(prop, v);
                     live[0] = coerced;
                     b.propValue.setText(display(prop, coerced));
-                    commit.onCommit(prop, coerced);
+                    if (!dragging[0]) commit.onCommit(prop, coerced);
                 }
 
                 @Override
                 public void onStartTrackingTouch(android.widget.SeekBar bar) {
+                    dragging[0] = true;
                 }
 
                 @Override
                 public void onStopTrackingTouch(android.widget.SeekBar bar) {
+                    dragging[0] = false;
                     // 输入框跟着同步一次，免得拖完两处显示不一致
                     b.propInput.setText(plain(live[0]));
+                    commit.onCommit(prop, live[0]);
                 }
             });
         }

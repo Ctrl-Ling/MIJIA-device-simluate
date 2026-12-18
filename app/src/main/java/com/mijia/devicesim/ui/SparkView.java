@@ -32,7 +32,7 @@ public final class SparkView extends View {
     public SparkView(Context ctx, AttributeSet attrs) {
         super(ctx, attrs);
         line.setStyle(Paint.Style.STROKE);
-        line.setStrokeWidth(Ui.dp(ctx, 2));
+        line.setStrokeWidth(Ui.dp(ctx, Ui.SPACE_XS));
         line.setColor(Ui.accent(ctx));
         dot.setStyle(Paint.Style.FILL);
         dot.setColor(Ui.accentDeep(ctx));
@@ -53,9 +53,9 @@ public final class SparkView extends View {
         super.onDraw(c);
         int w = getWidth();
         int h = getHeight();
-        int left = Ui.dp(getContext(), 8);
-        int right = w - Ui.dp(getContext(), 8);
-        int top = Ui.dp(getContext(), 10);
+        int left = Ui.dp(getContext(), Ui.SPACE_M);
+        int right = w - Ui.dp(getContext(), Ui.SPACE_M);
+        int top = Ui.dp(getContext(), Ui.SPACE_L);
         int bottom = h - Ui.dp(getContext(), 18);
         if (right <= left || bottom <= top) return;
 
@@ -64,7 +64,7 @@ public final class SparkView extends View {
         c.drawLine(left, bottom, right, bottom, grid);
 
         if (values == null || values.size() < 2) {
-            c.drawText("数值点不足 2 个", left, (top + bottom) / 2f - Ui.dp(getContext(), 4), label);
+            c.drawText("数值点不足 2 个", left, (top + bottom) / 2f - Ui.dp(getContext(), Ui.SPACE_S), label);
             return;
         }
         double min = Double.MAX_VALUE, max = -Double.MAX_VALUE;
@@ -95,8 +95,8 @@ public final class SparkView extends View {
 
         String hiText = trim(max);
         String loText = trim(min);
-        c.drawText(hiText, left, top - Ui.dp(getContext(), 2), label);
-        c.drawText(loText, left, h - Ui.dp(getContext(), 4), label);
+        c.drawText(hiText, left, top - Ui.dp(getContext(), Ui.SPACE_XS), label);
+        c.drawText(loText, left, h - Ui.dp(getContext(), Ui.SPACE_S), label);
     }
 
     private static String trim(double v) {

@@ -103,6 +103,7 @@ public final class SimContextHolder {
      */
     private static Context viaActivityThread() {
         try {
+            // PrivateApi：hook 进程里没有 Application 可拿，只能问 ActivityThread 要 Context
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object thread = XposedHelpers.callStaticMethod(at, "currentActivityThread");
             if (thread == null) return null;

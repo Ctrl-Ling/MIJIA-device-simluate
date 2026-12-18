@@ -42,6 +42,24 @@ public final class ConfigRepository {
     private static final Object LOCK = new Object();
     private static final List<Runnable> sListeners = new ArrayList<>();
 
+    /**
+     * v563：本进程「上一次成功写进 Provider 的那份 JSON」。
+     *
+     * <p>备份上一版以前要为了拿旧内容再跨进程读一次整份配置 —— 保存路径于是变成
+     * 「读一次 + 写一次」两趟 Binder，外加 3 次文件轮转，全压在点「保存」/ 松手的那一帧上。
+     * 现在改成：读配置时顺手把这份 JSON 记下来（反正已经读到内存了），保存成功后更新它，
+     * 备份用这份内容去轮转，省掉那一趟读。</p>
+     */
+    private static volatile String sLastWritten;
+
+    /** 备份轮转是纯文件 IO，扔到后台；失败只记日志，不影响保存结果。*/
+    private static final java.util.concurrent.ExecutorService BACKUP_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "config-backup");
+                t.setDaemon(true);
+                return t;
+            });
+
     /** 第一次拿到 Context 时调用；重复调用只做一次注册。*/
     public static void init(Context context) {
         if (context == null) return;
@@ -129,6 +147,28 @@ public final class ConfigRepository {
      * 没有任何退路（语音表有备份，设备配置却没有）。这里只在内容确实变化时刷，
      * 免得同一条配置反复保存把真正有价值的上一版冲掉。
      */
+    /**
+     * v563：保存路径上的备份 —— 已知「上一版内容」，只做文件轮转，放后台。
+     *
+     * <p>首次保存（{@code prev == null}，本进程还没读过配置）时跳过：没有可备份的内容，
+     * 也不值得为此在主线程再读一趟 Provider；下一次保存起就有上一版了。</p>
+     */
+    private static void backupAsync(Context ctx, String prev, String next) {
+        if (ctx == null || prev == null || next == null) return;
+        if (prev.trim().equals(next.trim())) return;
+        final Context app = ctx.getApplicationContext() != null
+                ? ctx.getApplicationContext() : ctx;
+        final String content = prev;
+        BACKUP_EXEC.execute(() -> {
+            try {
+                rotateThenWrite(app, content);
+            } catch (Throwable t) {
+                Log.w("备份上一版配置失败（后台）: " + t);
+            }
+        });
+    }
+
+    /** 同步版备份：只在「恢复上一版」这种冷路径上用，它本来就要按顺序落盘。*/
     static void backupPrevious(Context ctx, String next) {
         try {
             ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(ctx);
@@ -215,10 +255,12 @@ public final class ConfigRepository {
         // v484：结构可能被原地改过（批量启停、改房间），显式让启用列表缓存失效；
         // 即使某处漏掉 updatedAt 也会因为 stamp 变化重算，这里是双保险。
         config.invalidateEnabledCache();
-        String json = config.toJsonString();
-        backupPrevious(ctx, json);
+        final String json = config.toJsonString();
+        // v563：备份不再为拿旧内容读一趟 Provider，也不再在调用线程上做文件轮转
+        backupAsync(ctx, sLastWritten, json);
         boolean ok = ConfigChannel.writeConfig(ctx, json);
         if (ok) {
+            sLastWritten = json;
             synchronized (LOCK) {
                 sConfig = config;
                 sSource = Consts.SOURCE_PROVIDER;
@@ -231,6 +273,77 @@ public final class ConfigRepository {
         }
         return ok;
     }
+
+    /** v581：异步保存完成回调（在主线程回调）。*/
+    public interface SaveCb {
+        void done(boolean ok);
+    }
+
+    /**
+     * v581：保存挪到后台线程，界面线程只做「内存态替换」。
+     *
+     * <p>原来点保存时在主线程同步跑 {@code toJsonString()} + 跨进程 {@code writeConfig}：
+     * 整份配置（每台设备都带着 haMap 文本）序列化一遍再交给 Provider 落盘，设备几十台时
+     * 按钮会明显顿一下。现在内存里的 {@code sConfig} 立刻换成新对象（界面马上读到新值），
+     * 序列化 + 落盘排到单线程队列里按顺序做，完成后在主线程回调结果。
+     *
+     * <p>失败时内存态已经是新的了 —— 只影响「米家进程能不能看到这次修改」，
+     * 所以回调里必须提示保存失败，不能让用户以为已经生效。
+     */
+    public static void saveAsync(Context ctx, SimConfig config, SaveCb cb) {
+        if (ctx == null || config == null) {
+            if (cb != null) cb.done(false);
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext() == null ? ctx : ctx.getApplicationContext();
+        config.version = SimConfig.CURRENT_VERSION;
+        config.updatedAt = System.currentTimeMillis();
+        config.invalidateEnabledCache();
+        synchronized (LOCK) {
+            sConfig = config;
+            sSource = Consts.SOURCE_PROVIDER;
+            sLoaded = true;
+            sRetriedSinceEvent = false;
+        }
+        try {
+            SAVE_QUEUE.execute(new Runnable() {
+                @Override
+                public void run() {
+                    boolean ok;
+                    try {
+                        ok = save(appCtx, config);
+                    } catch (Throwable t) {
+                        Log.e("配置保存失败", t);
+                        ok = false;
+                    }
+                    final boolean result = ok;
+                    if (cb != null) {
+                        new android.os.Handler(android.os.Looper.getMainLooper())
+                                .post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        cb.done(result);
+                                    }
+                                });
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.e("配置保存排队失败", t);
+            if (cb != null) cb.done(false);
+        }
+    }
+
+    /** 保存串行队列：两次快速保存不会互相插队，落盘顺序和点击顺序一致。*/
+    private static final java.util.concurrent.ExecutorService SAVE_QUEUE =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "mijia-config-save");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
 
     public static void addListener(Runnable r) {
         synchronized (sListeners) {
@@ -315,6 +428,8 @@ public final class ConfigRepository {
         repairAutoNames(parsed);
         repairFixedTypes(parsed);
         sConfig = parsed;
+        // 记下磁盘上的这一份，供下一次保存时做「上一版」备份，不再为备份多读一趟 Provider
+        if (sLoaded && p.json != null && !p.json.trim().isEmpty()) sLastWritten = p.json;
         Log.setVerbose(parsed.verboseLog);
         if (sLoaded && !Consts.SOURCE_MIRROR.equals(p.source)) {
             // 只有真从 Provider / adb 兜底读到的才配当镜像；拿镜像回灌自己没意义
@@ -360,14 +475,34 @@ public final class ConfigRepository {
         }
     }
 
+    /**
+     * v562：配置变更回调和界面首屏都改走后台线程。
+     *
+     * <p>以前两条路都在主线程上 {@code ContentResolver.call} 拿整份 config.json 再 JSON 解析：
+     * 米家进程写一次配置就会通知一次，界面正在滑动时来一发就是一次掉帧；
+     * 二级页 onCreate 里的 {@code UiBackend.ensure} 也一样。这里统一挪到一条单线程上，
+     * 顺带保证「多次通知」不会并发重载互相覆盖。</p>
+     */
+    private static final java.util.concurrent.ExecutorService RELOAD_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "config-reload");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** 后台重载一次配置（不阻塞调用线程）。*/
+    public static void reloadAsync() {
+        RELOAD_EXEC.execute(ConfigRepository::reload);
+    }
+
     private static boolean observeChanges(Context ctx) {
         try {
             Handler handler = Looper.myLooper() != null ? new Handler(Looper.myLooper()) : new Handler(Looper.getMainLooper());
             ContentObserver observer = new ContentObserver(handler) {
                 @Override
                 public void onChange(boolean selfChange) {
-                    Log.d("收到配置变更通知，重载");
-                    reload();
+                    Log.d("收到配置变更通知，转入后台重载");
+                    reloadAsync();
                 }
             };
             ctx.getContentResolver().registerContentObserver(ConfigChannel.uri(Consts.PATH_CONFIG), false, observer);

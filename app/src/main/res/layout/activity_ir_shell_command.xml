@@ -23,7 +23,7 @@
             android:lineSpacingExtra="2dp"
             android:paddingStart="@dimen/space_4"
             android:paddingEnd="@dimen/space_4"
-            android:text="作用：万能遥控里按一下已配对设备的键，模块就把这一下真实发射的红外波形（载波频率 + 整段脉冲）抄下来，拼成一条 adb shell service call 命令。拿去就能直接发射，不需要 root、不需要再进万能遥控。"
+            android:text="@string/ir_cmd_intro"
             android:textColor="@color/ink_muted"
             android:textSize="@dimen/text_12" />
 
@@ -39,7 +39,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="1. 先抓一段码"
+                android:text="@string/ir_cmd_step_capture"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -49,7 +49,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
                 android:lineSpacingExtra="3dp"
-                android:text="① LSPosed 作用域里勾选「万能遥控」，再强制停止并重开万能遥控（只做一次）。\n② 点「打开万能遥控」，进空调/电视等已配对设备，按一下想复刻的键。\n③ 回到本页点「刷新」，刚按的那一段就会出现在下面。\n\n原理：模块挂在万能遥控进程的红外发射口上，按键时把频率和脉冲抄一份存进模块；不联网、不上传，只在本机。"
+                android:text="@string/ir_cmd_how_to"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -64,7 +64,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="打开万能遥控" />
+                    android:text="@string/ir_cmd_btn_open_remote" />
 
                 <Button
                     android:id="@+id/btn_refresh"
@@ -72,7 +72,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
-                    android:text="刷新抓码" />
+                    android:text="@string/ir_cmd_btn_refresh" />
             </LinearLayout>
 
             <TextView
@@ -97,7 +97,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="2. 选一段抓到的码"
+                android:text="@string/ir_cmd_step_pick_code"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -106,7 +106,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_8"
-                android:text="抓到的码"
+                android:text="@string/ir_cmd_label_codes"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_12" />
 
@@ -156,7 +156,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="清空抓码列表" />
+                    android:text="@string/ir_cmd_btn_clear" />
             </LinearLayout>
         </LinearLayout>
 
@@ -172,7 +172,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="3. 生成命令"
+                android:text="@string/ir_cmd_step_generate"
                 android:textColor="@color/ink"
                 android:textSize="@dimen/text_15"
                 android:textStyle="bold" />
@@ -181,7 +181,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_6"
-                android:text="service call consumer_ir（按本机安卓版本生成参数）"
+                android:text="@string/ir_cmd_generate_hint"
                 android:textColor="@color/ink_muted"
                 android:textSize="@dimen/text_11" />
 
@@ -206,7 +206,7 @@
                     style="@style/Widget.MijiaSim.Button.Pill"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="复制命令" />
+                    android:text="@string/ir_cmd_btn_copy" />
 
                 <Button
                     android:id="@+id/btn_test"
@@ -214,7 +214,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="@dimen/space_8"
-                    android:text="本机试发" />
+                    android:text="@string/ir_cmd_btn_send_local" />
             </LinearLayout>
 
             <TextView

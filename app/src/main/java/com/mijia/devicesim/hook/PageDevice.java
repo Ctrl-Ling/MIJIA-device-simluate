@@ -45,6 +45,8 @@ final class PageDevice {
     static SimDevice resolve(SimConfig cfg) {
         if (cfg == null) return null;
         try {
+            // PrivateApi：从宿主页面反查设备要靠 ActivityThread.mActivities，
+            // SDK 没有「当前页面 → 参数」的公开通道。
             Object thread = XposedHelpers.callStaticMethod(
                     Class.forName("android.app.ActivityThread"), "currentActivityThread");
             if (thread == null) return null;

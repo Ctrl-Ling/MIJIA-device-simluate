@@ -16,6 +16,7 @@ import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
 
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
@@ -51,7 +52,7 @@ import java.util.Locale;
  * 这里按 spec 列出可选项，生成的东西拿起来就能跑。发送按钮走的是和脚本同一条 Provider 通道，
  * 顺手用 op=wait 把回执捞回来，方便当场确认。
  */
-public class ShellCommandActivity extends SimActivity {
+public class ShellCommandActivity extends CommandPage {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final String URI_BASE = "content://" + Consts.PROVIDER_AUTHORITY;
@@ -145,7 +146,6 @@ public class ShellCommandActivity extends SimActivity {
     private final List<Dev> devices = new ArrayList<>();
     private final List<Fn> fns = new ArrayList<>();
     /** 程序化回填时会触发监听器，用这个标记避免自己打自己。*/
-    private boolean filling;
     /** v463：正在在线取 spec 的型号（同一会话里同一型号只打一次网络）。*/
     private final java.util.Set<String> fetching = new java.util.HashSet<>();
     /** v463：取过但失败/官方库没有的型号，避免每次选中都重扫 7MB 清单。*/
@@ -157,7 +157,7 @@ public class ShellCommandActivity extends SimActivity {
         b = ActivityShellCommandBinding.inflate(getLayoutInflater());
         setContentView(b.getRoot());
         EdgeToEdge.apply(this);
-        setTitle("生成米家Shell命令");
+        setTitle(R.string.title_shell_command);
 
         b.spMode.setAdapter(modeAdapter());
         b.spOp.setAdapter(adapter("set 设置值", "call 调用动作", "toggle 翻转", "reset 恢复初值"));
@@ -278,15 +278,13 @@ public class ShellCommandActivity extends SimActivity {
                 }
             }
             if (spec != null) {
-                b.tvHint.setText("共 " + fns.size() + " 个功能，选中会自动带出 key 与值格式。");
+                b.tvHint.setText(getString(R.string.msg_fn_count, fns.size()));
             } else if (!d.model.isEmpty() && fetching.contains(d.model)) {
-                b.tvHint.setText("本地没有 " + d.model + " 的 spec，正在在线获取"
-                        + "（要拉全量清单约 7MB，稍等）…");
+                b.tvHint.setText(getString(R.string.msg_spec_fetching, d.model));
             } else if (!d.model.isEmpty() && failed.contains(d.model)) {
-                b.tvHint.setText("取不到 " + d.model + " 的 spec（详见上方提示），功能列表为空；"
-                        + "可回「模拟设备」页重新导入该型号。");
+                b.tvHint.setText(getString(R.string.msg_spec_failed_hint, d.model));
             } else {
-                b.tvHint.setText("该型号没有可用 spec（尝试在线取）：功能列表为空，可回「模拟设备」页重新导入。");
+                b.tvHint.setText(R.string.msg_spec_empty_hint);
             }
             refreshKeysAdapter();
             if (!fns.isEmpty()) {
@@ -320,8 +318,7 @@ public class ShellCommandActivity extends SimActivity {
             if (isFinishing() || isDestroyed()) return;
             if (!ok) {
                 failed.add(d.model);
-                b.tvHint.setText("取 " + d.model + " 的 spec 失败：" + payload
-                        + "。功能列表为空，可回设备库手动导入。");
+                b.tvHint.setText(getString(R.string.msg_spec_fetch_error, d.model, payload));
                 return;
             }
             SpecRepository.invalidate(model);
@@ -507,7 +504,7 @@ public class ShellCommandActivity extends SimActivity {
     private void refreshOutput() {
         JSONObject cmd = currentCommand();
         if (cmd == null) {
-            b.tvCmd.setText("把 did / key 填完就会出现命令");
+            b.tvCmd.setText(R.string.shell_cmd_need_input);
             b.tvCmdAm.setText("");
             return;
         }
@@ -537,7 +534,7 @@ public class ShellCommandActivity extends SimActivity {
     /* ---------- 按钮 ---------- */
 
     private void copy(String text, String what) {
-        UiKit.copy(this, text, "还没有生成内容", "mijia-sim-command", "已复制" + what);
+        copyCommand(text, "还没有生成内容", "mijia-sim-command", "已复制" + what);
     }
 
     /** 走和脚本同一条通道：先 control 拿 seq，再 op=wait 等执行回执。*/
@@ -549,7 +546,7 @@ public class ShellCommandActivity extends SimActivity {
         }
         b.tvAck.setText("发送中…");
         final String json = cmd.toString();
-        new Thread(() -> {
+        Bg.io("cmd-wait", () -> {
             String reply = ConfigChannel.controlResult(ShellCommandActivity.this, json);
             long seq = 0L;
             if (reply != null) {
@@ -562,7 +559,7 @@ public class ShellCommandActivity extends SimActivity {
                     ? ConfigChannel.controlWait(ShellCommandActivity.this, seq, 8000L) : null;
             final String out = "收单：" + String.valueOf(reply) + "\n回执：" + String.valueOf(wait);
             runOnUiThread(() -> b.tvAck.setText(out));
-        }, "cmd-wait").start();
+        });
     }
 
     /** describe：把这台设备 spec 派生的属性/动作清单打进下方文本框，方便核对 key。*/
@@ -573,18 +570,14 @@ public class ShellCommandActivity extends SimActivity {
             return;
         }
         b.tvAck.setText("读取功能清单…");
-        new Thread(() -> {
+        Bg.io("cmd-describe", () -> {
             final String out = ConfigChannel.describe(this, did);
             runOnUiThread(() -> b.tvAck.setText(
                     "describe：\n" + (out == null ? "读不到（Provider 不可达或型号无 spec）" : out)));
-        }, "cmd-describe").start();
+        });
     }
 
     /* ---------- 小工具 ---------- */
-
-    private ArrayAdapter<Object> adapter(Object... items) {
-        return UiKit.spinnerAdapter(this, items);
-    }
 
     /** 执行模式专用：收起只显示短标签，展开每项下面多一行灰字说明。*/
     private ArrayAdapter<ModeOpt> modeAdapter() {

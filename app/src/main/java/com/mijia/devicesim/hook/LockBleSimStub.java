@@ -1495,6 +1495,8 @@ public final class LockBleSimStub {
         sRnReceiver = null;
         sRnReceiverCtx = null;
         try {
+            // PrivateApi：要枚举当前进程里还活着的页面，只能读 ActivityThread.mActivities；
+            // 模块是 Xposed 环境，本来就在用非公开接口，这里是「拿宿主页面」的最小代价。
             Class<?> at = Class.forName("android.app.ActivityThread");
             Object thread = at.getMethod("currentActivityThread").invoke(null);
             java.lang.reflect.Field f = at.getDeclaredField("mActivities");

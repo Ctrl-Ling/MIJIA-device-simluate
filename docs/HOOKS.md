@@ -206,9 +206,9 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 ### 设备列表与家/房间（8）
 
 - **DeviceListHook** — 设备列表注入（plan Phase 3）。两条路一起走，缺一条首页就不显示：
-- **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入
+- **HomeRoomDeviceHook** — 新版首页（11.10.623 的 newui）房间设备列表的兜底注入。宿主按版本换：≤11.11.5xx 是 `homeroom.HomeManager`，11.11.601 起合并成 `homeroom.OooOo00`；出口形状从 `(Room)->List` 放宽到 `(Room[,x])->List`（601 的 `o0000O0O(Room, mq3)` 多一个参数），按形状扫、命中即挂
 - **NormalRoomDeviceHook** — 首页房间 tab（feature.vm 这一套）的设备列表注入
-- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点
+- **FreqDeviceHook** — 「全屋」首页（`CommonRoomFragment`）设备卡片的注入点。出口按版本换：≤11.10.623 是 `CommonRoomRepository` 字段持有的频次仓库 `homeroom.OooO0o#Oooo00o(String)`；11.10.703 是 `_m_j.tv6#OooO00o(String)`；11.11.601 起两者都没了（前者主类被合并成 `feature.vm.repository.OooO0o` 且全是协程方法，后者退化成 lambda），落点是 `homeroom.o00Ooo#OooO0Oo(String)` —— 按 homeId 取家庭设备缓存，分享页与消息中心在用。出口识别必须「名字 + 形状」双重校验：601 的 `o00Ooo` 上有个同名静态方法 `OooO00o(o00Ooo)V`，只按名字会误挂（v592）
 - **RoomDidsHook** — 房间 / 家庭设备 did 名单补假设备
 - **HomeAutoScanHook** — 自动抓取「账号里所有家庭」的 did 归属（v349）
 - **DeviceRemovalHook** — 米家侧删除/解绑反向同步（官方语义：删除 = 云端解绑，关联自动化失效）
@@ -227,10 +227,11 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **HostApiPanelHook** — 设备详情页的数据层：插件 Host API（`XmPluginHostApi`）这一层
 - **CardPropSyncHook** — 首页卡片快捷按钮 ↔ 详情页面板：双向同步
 - **CardMoreActionHook** — 设备卡片「更多操作」：恢复米家原链路，只做观测（v134）
-- **SpecCardReadStub** — spec 卡片属性读的本地应答层：`DeviceCardApi.OooOO0o(...)`
+- **SpecCardReadStub** — spec 属性读的本地应答层，双路线并存：老的 `DeviceCardApi.OooOO0o(...)`（≤11.11.5xx）+ 新的 `SpecStateUpdater#updateState(...)`（v589 起，11.11.6xx 把外层 DeviceCardApi 合并掉了，`updateState` 是未混淆的订阅汇总入口）。谁先到谁接，整批不是模拟设备就放行。`updateState` 的 value 里混着 specUrn，只认三段式 `prop.<siid>.<piid>`（`core/SpecKey`）；接管后反射补回 `mPropSubscriber` 的 did→props 登记，否则状态通知透传不到卡片（v590）
+- **SpecCardWriteStub** — spec 卡片的写闸口（v588）：`DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` / `$SpecActionApi#setDeviceSpecAction`，融合面板与首页卡片的开关、模式键落本地状态机
 - **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
 - **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）
-- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上
+- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上。11.11.601 把 `StdPluginConfig` 整个类合并进 `standard.OooO0o`、方法名全部重排，所以 601 这条按形状 + 名字模式挂：候选 `(String,String)->ArrayList`、型号 `(String,String)->String`、白名单两个 `(String,String)->boolean`；老版本的三处挂法保留。**候选这一支必须用 601 的真名 `OooO0OO` + `strictOf`**：601 的白名单方法名恰好是老候选名 `OooO0oO`，若沿用老名字会触发「名字命中但形状不符 → 按名全挂」的兜底，候选钩子挂到白名单上并 `setResult(List)` 覆盖 boolean 返回值，米家侧转 Boolean 抛异常
 - **RnPropInfoHook** — RN 详情页初始状态：用状态机的值重写 `Device.doGetConstants` 里的 `propInfo`
 - **RnSpecHook** — RN 插件页（`PluginRNActivity`）的数据闸口：`MIOTSpec` 这个 NativeModule
 
@@ -279,3 +280,37 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **RnBridgeProbe** — 设备详情页是 RN 插件页（`PluginRNActivity`，跑在 `:plugin0`）
 - **RnProviderProbe** — RN 插件的「Provider」层打点：JS 通过 `MIOTBaseJavaModule.getProvider(Class)。
 
+
+## 附二：米家 11.11.601 适配现状（v593 实测汇总）
+
+601 对 501 是**激进 R8 合并 + 架构协程化**：dex 从 84 个/238 MB 压到 12 个/93 MB，大量未混淆类连类型描述符都消失；场景 / 房间这批业务类同时从「同步方法 + 单例」迁到「Flow + suspend」。判断某个 hook 在不在，不能只看类名 —— 下面这张表是反编译 `classes*.dex` 逐个核过的结果。
+
+### 已适配（能用）
+
+| 组件 | 501 落点 | 601 落点 | 处理 |
+|---|---|---|---|
+| 设备管理器 | `device.DeviceManagerImpl` | `device.impl.OooO0O0` | `KNOWN_MANAGERS` 第 4 位即命中，含 `getDeviceByDid` |
+| spec 读汇总入口 | `SpecStateUpdater#updateState` | 同名未混淆 | v589 新增读路线，v590 修 specUrn 与订阅登记 |
+| spec 卡写闸口 | `DeviceCardApi$SpecPropertyApi/ActionApi` | 同签名保留 | v588 已接管 |
+| 标准插件路由 | `framework.plugin.standard.StdPluginConfig` | `standard.OooO0o`（整个类被合并，方法名全重排） | v591 按形状 + 名字模式挂；v594 候选改真名 `OooO0OO` + 严格形状（老候选名被白名单占用，会误挂） |
+| 家庭 / 房间 | `homeroom.HomeManager` | `homeroom.OooOo00`；房间出口 `o0000O0O(Room,mq3):List` 多一参 | v591 扫描放宽到 1–2 参 |
+| 全屋设备表 | `CommonRoomRepository` 字段持有的频次仓库 | `homeroom.o00Ooo#OooO0Oo(String)`（按 homeId 取缓存） | v592 重接；出口识别必须「名字 + 形状」双校验 |
+| 场景 TCA 数据层 | `scene.dao.LocalDataResource` / `OooOO0` | 同名保留，`OooO(String,Continuation)`、`OooO00o(ArrayList,Continuation)` 形状完全一致 | 无需改动 |
+
+### 挂空（601 上结构已不存在，需真机日志再定位）
+
+| 组件 | 501 落点 | 601 现状 |
+|---|---|---|
+| 场景选设备解析 | `_m_j.dxe#OooOO0(String):Device` | `_m_j.dxe` 变成一个 RecyclerView ViewHolder，与场景无关 |
+| 场景列表 ViewModel | `scene.ui.list.SceneListViewModel` | 合并成 `scene.ui.list.OooOOO0`，出口 `Oooo0OO` 不存在，整身改成 Flow |
+| 场景设备选择 VM | `specscene.manager.SpecSceneDeviceListViewModel` | 合并成 `Oooo000`，只剩 `OooO0o():String` + 静态 lambda |
+| 场景配置仓库 | `specscene.manager.SpecSceneConfigRepository` | 合并成 `OooOOOO`，缓存/远端方法名全变 |
+| 场景详情选择 VM | `specscene.manager.TcaDetailSelectViewModel` | 合并成 `o00oO0o` |
+| 场景操作单例 | `specscene.SceneOperationManager` | 主类消失，只剩匿名 lambda，静态方法拆散 |
+| 场景配置表 | `specscene.manager.OooOOO#OooOOo0(Map,Map)` | 该类还在，但出口变成 `OooOOO0(Context,boolean,ArrayList×4,Pair,kef,boolean)V` 的模板批量入口 |
+
+### 结论与影响面
+
+- **设备控制主路径（首页卡片 / 详情页 / 融合面板 / 房间视图）在 601 上是完整的**，上面「已适配」那六行覆盖了它。
+- 挂空的都是**场景 / 自动化编辑**相关：给模拟设备建自动化时，设备选择页可能选不到、场景卡片可能显示设备缺失。不影响已有设备的控制与状态回传。
+- 这类点位必须靠真机日志定位（哪个页面、点了什么、日志里 `HookReport` 报了什么），纯静态推断容易挂到同名无关方法上 —— v591 的 `OooO00o(o00Ooo)V` 就是这么踩到的。所以 `HookSniper` 在 v593 加了 `Shape.strictOf`：名字在但形状全变时宁可不挂，也不按名兜底。

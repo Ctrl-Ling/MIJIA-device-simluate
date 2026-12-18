@@ -69,14 +69,25 @@ public final class VoiceRuleStore {
          * value 可选（属性写入值 / 动作按值分派用）。为 null 时只走默认透传。
          */
         public final JSONObject localForward;
+        /**
+         * v569：单条停用。{@code false} 时这条口令保留在表里（可以随时再打开），
+         * 但任何一层匹配都不再命中它。缺省 true，老表不用改。
+         */
+        public final boolean enabled;
 
         Rule(String phrase, String service, String entityId, JSONObject payload,
              JSONObject localForward) {
+            this(phrase, service, entityId, payload, localForward, true);
+        }
+
+        Rule(String phrase, String service, String entityId, JSONObject payload,
+             JSONObject localForward, boolean enabled) {
             this.phrase = phrase;
             this.service = service;
             this.entityId = entityId;
             this.payload = payload;
             this.localForward = localForward;
+            this.enabled = enabled;
         }
 
         public boolean hasLocalForward() {
@@ -121,8 +132,31 @@ public final class VoiceRuleStore {
         }
     }
 
+    /**
+     * v572：一份「读一次」的快照 —— 解析好的配置 + 原始 JSON。
+     *
+     * <p>状态卡既要口令条数（用解析后的 Config），又要 generatedAt / aliases（只有原文里有），
+     * 以前这两件事分别调 {@code read()} 和 {@code rawSnapshot()}，等于一次重画读两遍整张表。
+     * 现在读一遍就都拿到。</p>
+     */
+    public static final class Snapshot {
+        public final Config config;
+        /** 生效那份表的原文；三路都读不到时为 null。*/
+        public final String raw;
+
+        Snapshot(Config config, String raw) {
+            this.config = config;
+            this.raw = raw;
+        }
+    }
+
     /** 和 ConfigChannel.readConfigWithSource 同构，但走 voice 专用路径。*/
     public static Config read(Context ctx) {
+        return readSnapshot(ctx).config;
+    }
+
+    /** 读一次，同时给出解析结果与原文（v572）。*/
+    public static Snapshot readSnapshot(Context ctx) {
         String root = ConfigChannel.rootFile(FILE_VOICE);
         String source = Consts.SOURCE_ROOT;
         String json = root;
@@ -143,9 +177,9 @@ public final class VoiceRuleStore {
             source = Consts.SOURCE_MIRROR;
         }
         if (json == null) {
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
+            return new Snapshot(new Config(false, 2, 60, 1200L, new ArrayList<Rule>(),
                     Consts.SOURCE_NONE, new LinkedHashMap<String, List<String>>(),
-                    new LinkedHashMap<String, String>());
+                    new LinkedHashMap<String, String>()), null);
         }
         try {
             JSONObject o = new JSONObject(json);
@@ -166,18 +200,21 @@ public final class VoiceRuleStore {
                             r.optString("service", ""),
                             r.optString("entityId", ""),
                             payload == null ? new JSONObject() : payload,
-                            lf));
+                            lf,
+                            r.optBoolean("enabled", true)));
                 }
             }
             Map<String, List<String>> aliases = readAliases(o);
             Map<String, String> defaults = readDefaults(o);
             Log.v("语音口令表已载入 source=" + source + " rules=" + rules.size()
                     + " aliases=" + aliases.size() + " defaults=" + defaults.size());
-            return new Config(enabled, minLen, maxLen, dedupMs, rules, source, aliases, defaults);
+            return new Snapshot(new Config(enabled, minLen, maxLen, dedupMs, rules, source,
+                    aliases, defaults), json);
         } catch (Throwable t) {
             Log.w("语音口令表解析失败: " + t);
-            return new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
-                    new LinkedHashMap<String, List<String>>(), new LinkedHashMap<String, String>());
+            return new Snapshot(new Config(false, 2, 60, 1200L, new ArrayList<Rule>(), source,
+                    new LinkedHashMap<String, List<String>>(),
+                    new LinkedHashMap<String, String>()), json);
         }
     }
 
@@ -411,6 +448,54 @@ public final class VoiceRuleStore {
     }
 
     /**
+     * v559：设备改名后，把这台设备自己的口令里的旧名一起换掉。
+     *
+     * <p>口令（rules.phrase）是用户喊出来的整句，比如「打开次卧空调」；它既不是别名也不是
+     * 默认指令，所以改设备名时不会被 {@code commitAliases}/{@code commitDefaults} 带走。
+     * 结果就是设备改叫「书房空调」以后，喊新名字不认、喊旧名字才动 —— 只能去语音页一条条
+     * 手改。这里按 localForward.did 认出属于这台设备的口令，把句中的旧名替换成新名。</p>
+     *
+     * @return 被改写的口令条数（0 表示没有需要同步的）
+     */
+    public static int renameDevicePhrases(Context ctx, String did, String oldName, String newName) {
+        if (ctx == null) return 0;
+        String from = oldName == null ? "" : oldName.trim();
+        String to = newName == null ? "" : newName.trim();
+        if (from.isEmpty() || to.isEmpty() || from.equals(to)) return 0;
+        if (did == null || did.trim().isEmpty()) return 0;   // 没有 did 就认不出归属，宁可不改
+        String json = ConfigChannel.rootFile(FILE_VOICE);
+        if (json == null) json = ConfigChannel.providerGet(ctx, CALL_GET_VOICE, null);
+        if (json == null) json = ConfigChannel.mirrorRead(ctx, MIRROR_VOICE);
+        if (json == null) return 0;
+        try {
+            JSONObject o = new JSONObject(json);
+            JSONArray rules = o.optJSONArray("rules");
+            if (rules == null || rules.length() == 0) return 0;
+            int fixed = 0;
+            for (int i = 0; i < rules.length(); i++) {
+                JSONObject r = rules.optJSONObject(i);
+                if (r == null) continue;
+                JSONObject lf = r.optJSONObject("localForward");
+                String lfDid = lf == null ? "" : lf.optString("did", "").trim();
+                if (!did.trim().equals(lfDid)) continue;
+                String phrase = r.optString("phrase", "");
+                if (phrase.isEmpty() || !phrase.contains(from)) continue;
+                r.put("phrase", phrase.replace(from, to));
+                fixed++;
+            }
+            if (fixed == 0) return 0;
+            String out = o.toString();
+            if (!write(ctx, out)) return 0;
+            ConfigChannel.writeRootFile(FILE_VOICE, out);
+            notifyChanged(ctx);
+            return fixed;
+        } catch (Throwable t) {
+            Log.w("改名同步语音口令失败: " + t);
+            return 0;
+        }
+    }
+
+    /**
      * 写口令表。三条读路径（root 文件 / Provider / 镜像）优先级是 root > Provider > 镜像，
      * 所以只写 Provider 会出现「写新读旧」：小爱进程把旧表固化到 root 之后，
      * 界面再生成 / 导入 / 改别名，下次读回来还是那张老表。
@@ -495,6 +580,17 @@ public final class VoiceRuleStore {
         return currentRaw(ctx);
     }
 
+    /**
+     * v573：口令表原文的唯一入口 —— 「root 文件 → Provider → 镜像」这套三跳读法
+     * 以前在三处各写了一遍（{@link #readSnapshot}、语音页、体检的诊断包），
+     * 谁改一处就漏一处。现在都走这里。
+     *
+     * @return 生效那份的原文；三路都空时返回 null
+     */
+    public static String rawOrDefault(Context ctx) {
+        return currentRaw(ctx);
+    }
+
     /** v549：把快照原样写回（含口令、别名、默认指令），并通知小爱侧重读。*/
     public static boolean restoreRaw(Context ctx, String json) {
         if (json == null || json.isEmpty()) return false;
@@ -503,10 +599,25 @@ public final class VoiceRuleStore {
         return ok;
     }
 
+    /**
+     * 写表代数：每次落盘成功自增。
+     *
+     * <p>v572：界面侧的口令表缓存靠它判断「手里这份是不是已经被自己写旧了」，
+     * 省掉每个写点手动失效缓存（漏一个就会显示旧表）。</p>
+     */
+    private static final java.util.concurrent.atomic.AtomicLong sWriteGen =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /** 当前写表代数；变了就说明表被写过。*/
+    public static long writeGen() {
+        return sWriteGen.get();
+    }
+
     /** 真正落盘：Provider + root 文件 + 本进程镜像三处同步，和 write() 原来那套一致。*/
     private static boolean writeRaw(Context ctx, String json) {
         boolean ok = ConfigChannel.providerPut(ctx, CALL_PUT_VOICE, null, json);
         if (!ok || json == null) return ok;
+        sWriteGen.incrementAndGet();
         try {
             ConfigChannel.writeRootFile(FILE_VOICE, json);
         } catch (Throwable t) {

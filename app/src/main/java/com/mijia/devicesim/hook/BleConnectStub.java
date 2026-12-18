@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-14 20:34:43 +08:00
+ * Last Modified At: 2026-12-09 12:17:22 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -71,6 +71,7 @@ public final class BleConnectStub {
 
     public static void install(XC_LoadPackage.LoadPackageParam lpparam) {
         if (sInstalled) return;
+        sInstalled = true;
 
         int n = 0;
         for (String cls : new String[]{CL_CORE, CL_TINY}) {
@@ -131,15 +132,7 @@ public final class BleConnectStub {
                     HookSniper.Shape.anyArgs(null), "force-connected", FORCE_CONNECTED);
         }
 
-        if (n > 0) {
-            sInstalled = true;
-        } else {
-            // 早装时 RN 原生模块类可能还没进内存，交给 XposedEntry 的推迟重试再挂一次。
-            Log.w("蓝牙直连应答安装: 0 处命中，等推迟重试 (loader=@"
-                    + Integer.toHexString(System.identityHashCode(lpparam.classLoader)) + ")");
-        }
-        Log.d("蓝牙直连应答安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关")
-                + ", thread=" + Thread.currentThread().getName());
+        Log.d("蓝牙直连应答安装: " + n + " 个方法, 开关=" + (enabled() ? "开" : "关"));
         HookReport.ok(GROUP, CL_CORE, "connect / checkBleConnectedFromNative 挂载 " + n + " 处，开关=" + enabled());
     }
 
@@ -457,8 +450,8 @@ public final class BleConnectStub {
 
             Object result = newMap.invoke(null);
             Object services = newArray.invoke(null);
-            // 按 mac 认型号：音箱要回 FE95/001A/001B（插件 _checkBleSpec 只认这组），
-            // 门锁回 0100 / FF60。和广播发现事件同一份判定，两条路径口径一致。
+            // v573（合并上游 v560）：按 mac 认型号 —— 音箱回 FE95/001A/001B（插件 _checkBleSpec
+            // 只认这组），门锁回 0100/FF60，和广播发现事件同一份判定。
             String mac = param.args != null && param.args.length > 0 && param.args[0] instanceof String
                     ? (String) param.args[0] : null;
             for (String[] profile : LockBleSimStub.discoveryProfiles(mac)) {

@@ -141,6 +141,25 @@ public final class HaBridge {
         boolean enumRound;
         boolean modeResetFan = true;
         String modeResetFanValue = "";
+
+        /**
+         * v576：caseMap 的解析结果。
+         *
+         * <p>轮询回写和首页搜索每隔一会儿就会问一次「这条规则的互斥组有哪些实体」，
+         * 旧实现每次都把 "3=switch.a,5=switch.b" 拆两遍（先按逗号再按等号）。
+         * Rule 实例现在由 rulesOf 缓存复用，解析一次存下来即可；源串变了照样重解析。</p>
+         */
+        private transient volatile String sCaseSrc;
+        private transient volatile java.util.List<Case> sCases;
+
+        java.util.List<Case> cases() {
+            java.util.List<Case> cached = sCases;
+            if (cached != null && caseMap.equals(sCaseSrc)) return cached;
+            java.util.List<Case> parsed = java.util.Collections.unmodifiableList(casesOf(caseMap));
+            sCases = parsed;
+            sCaseSrc = caseMap;
+            return parsed;
+        }
     }
 
     /** caseMap 里的一项：米家值 → 目标实体与开关服务。*/
@@ -231,12 +250,54 @@ public final class HaBridge {
         return round ? nearest : null;
     }
 
+    /**
+     * 空串 / 全是空白的串。v578：{@code raw.trim().isEmpty()} 在「有映射」的最常见情形下
+     * 每次调用都会复制一遍整串 haMap（字符串不可变，trim 只能新建），而这里被轮询、列表、
+     * 卡片读反复调用；改成逐字符扫描，零分配。
+     */
+    private static boolean isBlank(String s) {
+        if (s == null) return true;
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isWhitespace(s.charAt(i))) return false;
+        }
+        return true;
+    }
+
     /** 解析设备的 haMap；没有 haMap 时返回空列表，调用方回退到旧的单映射字段。*/
     private static java.util.List<Rule> rulesOf(SimDevice dev) {
-        java.util.List<Rule> out = new java.util.ArrayList<>();
-        if (dev == null || dev.extra == null) return out;
+        if (dev == null || dev.extra == null) return java.util.Collections.emptyList();
         String raw = dev.extra.get(K_MAP);
-        if (raw == null || raw.trim().isEmpty()) return out;
+        if (isBlank(raw)) return java.util.Collections.emptyList();
+        // v576：轮询回写 / 首页搜索里一台设备会连着问好几次规则，旧实现每次都把整串
+        // haMap 丢给 new JSONArray + 十几个 optString 重新拼一遍 Rule 对象。
+        // 按「设备实例 + 源串」缓存解析结果：配置保存会重建 SimDevice，缓存随对象回收，
+        // 编辑期同一实例里改了 haMap 源串也会因串不等而立即重解析。
+        RulesCache cached = sRulesCache.get(dev);
+        if (cached != null && raw.equals(cached.raw)) return cached.rules;
+        java.util.List<Rule> rules = parseRules(raw);
+        sRulesCache.put(dev, new RulesCache(raw, rules));
+        return rules;
+    }
+
+    private static final class RulesCache {
+        final String raw;
+        final java.util.List<Rule> rules;
+
+        RulesCache(String raw, java.util.List<Rule> rules) {
+            this.raw = raw;
+            this.rules = rules;
+        }
+    }
+
+    /**
+     * 解析结果缓存。设备对象重建后键自然消失（弱引用），模块界面改映射时不会读到旧规则：
+     * 源串一变就重解析，命中条件比「按时间过期」严格。
+     */
+    private static final java.util.Map<SimDevice, RulesCache> sRulesCache =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<SimDevice, RulesCache>());
+
+    private static java.util.List<Rule> parseRules(String raw) {
+        java.util.List<Rule> out = new java.util.ArrayList<>();
         try {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
@@ -267,6 +328,34 @@ public final class HaBridge {
             }
         } catch (Throwable t) {
             Log.w(TAG + " haMap 解析失败: " + brief(t));
+        }
+        // 缓存里存的是同一份实例，返回只读视图：调用点全是遍历，
+        // 万一以后有人往里 add，也不会把缓存改坏。
+        return out.isEmpty() ? java.util.Collections.<Rule>emptyList()
+                : java.util.Collections.unmodifiableList(out);
+    }
+
+    /**
+     * v560：这台设备在 HA 侧关联到的实体 id（含 caseMap 里的互斥实体），给首页搜索用。
+     *
+     * <p>以前搜「客厅灯」只能搜到米家自己的名字，用户想按 HA 实体找设备（比如
+     * {@code light.ke_ting_zhu_deng}）就只能一台台点开看。</p>
+     */
+    public static java.util.List<String> mappedEntities(SimDevice dev) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (dev == null || dev.extra == null) return out;
+        for (Rule r : rulesOf(dev)) {
+            if (!r.entity.isEmpty() && !out.contains(r.entity)) out.add(r.entity);
+            if (!r.caseMap.isEmpty()) {
+                for (Case c : r.cases()) {
+                    if (!c.entity.isEmpty() && !out.contains(c.entity)) out.add(c.entity);
+                }
+            }
+        }
+        // 老配置的单映射字段也一起算进来，不然只有 haEntityId 的设备搜不到
+        String single = dev.extra.get("haEntityId");
+        if (single != null && !single.trim().isEmpty() && !out.contains(single.trim())) {
+            out.add(single.trim());
         }
         return out;
     }
@@ -337,10 +426,40 @@ public final class HaBridge {
         }
     });
 
+    /**
+     * v580：轮询走独立单线程，不再和「用户操作」抢 POOL。
+     *
+     * <p>以前全量 {@code GET /api/states}（几百 KB）和「开关下发」共用一个 2 线程池：
+     * 一次全量拉取要几百毫秒到一两秒，这期间连点第二下开关，命令只能排在后面等 ——
+     * 感觉就是「按了没反应，过一会儿才动」。分开之后轮询再慢也挡不住命令。
+     */
+    private static final ExecutorService POLL_QUEUE = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "mijia-sim-ha-poll");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
     private static volatile boolean sEnabled;
     private static volatile String sBaseUrl;
     private static volatile String sToken;
     private static volatile long sPollMs = 1500L;
+    /**
+     * 引用实体不超过这个数就逐个取，超过退回一次全量拉取。
+     *
+     * <p>v560：v559 定的 40 太松——40 个实体意味着每 1.5 秒 40 个 GET，
+     * 最坏约 26 请求/秒，HA 的 access log 直接被刷爆（HA 自己还要落盘 recorder）。
+     * 降到 10：10 个实体时逐取仍在 7 请求/秒上下，比整份 states（几百个实体、几百 KB）
+     * 省得多；再往上就一次全量更划算。</p>
+     */
+    private static final int FOCUS_MAX_ENTITIES = 10;
+    /** 上一轮没有任何设备在读 HA（空轮）：把间隔拉到 IDLE_GAP_MS，别再空打。*/
+    private static volatile boolean sPollIdle;
+    private static final long IDLE_GAP_MS = 60000L;
+    /** 息屏时的轮询上限：屏幕黑着没人看，没必要维持 1.5 秒。*/
+    private static final long SCREEN_OFF_GAP_MS = 10000L;
     /** 配置指纹：app 配置优先，没配时才看 ha.json；变了才重载。*/
     private static volatile String sConfigSig = "";
     private static volatile long sLastPoll;
@@ -473,11 +592,27 @@ public final class HaBridge {
      * 成功一次即清零恢复常速；manual 入口（refreshNow）不查这个，仍可立即同步。
      */
     private static long effectivePollGap() {
-        if (sFailStreak <= 0) return sPollMs;
+        long base = sPollMs;
+        if (sPollIdle) base = Math.max(base, IDLE_GAP_MS);
+        if (base <= SCREEN_OFF_GAP_MS && isScreenOff()) base = SCREEN_OFF_GAP_MS;
+        if (sFailStreak <= 0) return base;
         long[] steps = {3000L, 10000L, 30000L, 60000L};
         int i = sFailStreak - 1;
         if (i >= steps.length) i = steps.length - 1;
-        return Math.max(sPollMs, steps[i]);
+        return Math.max(base, steps[i]);
+    }
+
+    /** 屏幕是否亮着。轮询跑在米家进程里，这里只读电源状态，不需要任何权限。*/
+    private static boolean isScreenOff() {
+        try {
+            Context c = ConfigRepository.context();
+            if (c == null) return false;
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return pm != null && !pm.isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 失败计数 +1；返回 true = 失败摘要变化（调用方此时才记一条流水，同错不刷屏）。*/
@@ -544,7 +679,7 @@ public final class HaBridge {
             if (manual) sRefreshQueued.set(true); // 上一次还没回来，完了再补一次
             return;
         }
-        execute(new Runnable() {
+        enqueuePoll(new Runnable() {
             @Override
             public void run() {
                 long t0 = System.currentTimeMillis();
@@ -553,6 +688,7 @@ public final class HaBridge {
                     changed = pollNow(ctx, reason);
                 } finally {
                     sPolling.set(false);
+                    sLastPollDone = System.currentTimeMillis();   // v580：命令后要不要补拉，看这个
                     if (manual) {
                         recordHa(ctx, null, "", "REFRESH/" + reason,
                                 changed < 0 ? "拉取失败" : "changed=" + changed + " 项",
@@ -575,6 +711,18 @@ public final class HaBridge {
             Log.v(TAG + " 线程池拒绝任务: " + t);
         }
     }
+
+    /** 轮询专用队列（单线程、顺序执行，永不与命令抢线程）。*/
+    private static void enqueuePoll(Runnable r) {
+        try {
+            POLL_QUEUE.execute(r);
+        } catch (Throwable t) {
+            Log.v(TAG + " 轮询队列拒绝任务: " + t);
+        }
+    }
+
+    /** 上一次轮询真正结束（成功或失败）的时间，用来判断「刚刚同步过没有」。*/
+    private static volatile long sLastPollDone;
 
     /* ---------- v362：本地写入 vs HA 回读的防抖闸 ---------- */
 
@@ -691,35 +839,25 @@ public final class HaBridge {
     /* ---------- HA -> Mi Home ---------- */
 
     private static int pollNow(Context ctx, String reason) {
-        HttpURLConnection conn = null;
+        SimConfig cfg = ConfigRepository.current();
+        java.util.Set<String> want = wantedEntities(cfg);
+        sPollIdle = want.isEmpty();
+        if (sPollIdle) {
+            // v559：没有任何「启用 + HA 开关打开」的设备在读 HA，就没必要每 1.5 秒
+            // 把 HA 的整份 states 拉回来解析一遍（几百个实体、几百 KB，HA 侧日志也跟着刷）。
+            markHaOk();
+            return 0;
+        }
+        final boolean focus = want.size() <= FOCUS_MAX_ENTITIES;
         try {
-            conn = open("GET", "/api/states", null);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                Log.w(TAG + " GET /api/states -> " + code);
-                String outcome = "HTTP " + code;
-                if (markHaFail(outcome)) {
-                    recordHa(ctx, null, "", "GET /api/states", outcome, 0L);
-                    noteHealth(ctx, false, outcome);
-                }
-                return -1;
-            }
-            String body = readAll(conn.getInputStream());
-            JSONArray states = new JSONArray(body);
+            java.util.Map<String, JSONObject> byId = focus ? fetchFocus(want) : fetchAll();
             markHaOk(); // v414：成功一次即清零退避，HA 恢复后立刻回到常速
             noteHealth(ctx, true, "");
             if (!sPollLogged) {
                 sPollLogged = true;
-                recordHa(ctx, null, "", "GET /api/states", "ok " + states.length() + " entities", 0L);
+                recordHa(ctx, null, "", "GET /api/states",
+                        "ok " + byId.size() + " entities" + (focus ? "（只取映射用到的）" : ""), 0L);
             }
-            java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
-            for (int i = 0; i < states.length(); i++) {
-                JSONObject one = states.optJSONObject(i);
-                if (one == null) continue;
-                String eid = one.optString("entity_id", "");
-                if (!eid.isEmpty()) byId.put(eid, one);
-            }
-            SimConfig cfg = ConfigRepository.current();
             int changed = 0;
             java.util.Set<String> changedDids = new java.util.HashSet<>();
             for (SimDevice dev : cfg.enabledDevices()) {
@@ -740,7 +878,7 @@ public final class HaBridge {
                         // caseMap 规则：HA 侧是多实体互斥开关组，回写要遍历所有 case 实体，
                         // 找当前为 on 的那个，取其米家整数值写回状态机。
                         if (!r.caseMap.isEmpty()) {
-                            java.util.List<Case> cases = casesOf(r.caseMap);
+                            java.util.List<Case> cases = r.cases();
                             Object miVal = null;
                             JSONObject hitState = null;
                             for (Case c : cases) {
@@ -825,9 +963,64 @@ public final class HaBridge {
                 noteHealth(ctx, false, outcome);
             }
             return -1;
-        } finally {
-            close(conn);
         }
+    }
+
+    /**
+     * v559：这次轮询真正需要哪些实体。
+     *
+     * <p>以前是「配置了 HA 地址就每 1.5 秒拉 /api/states 全量」，一台 HA 有几百个实体时，
+     * 一次就是几百 KB，回写只用得上其中几个。这里先把「启用 + 设备级 HA 开关打开」的设备
+     * 引用到的实体收成一个集合，数量少就逐个按实体取，多才退回全量。</p>
+     */
+    private static java.util.Set<String> wantedEntities(SimConfig cfg) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if (cfg == null) return out;
+        for (SimDevice dev : cfg.enabledDevices()) {
+            if (!isDeviceSwitchOn(dev)) continue;
+            java.util.List<Rule> rules = rulesOf(dev);
+            for (Rule r : rules) {
+                if (!r.read || !r.actionService.isEmpty()) continue;   // 纯动作规则不读状态
+                if (r.entity != null && !r.entity.isEmpty()) out.add(r.entity);
+                if (!r.caseMap.isEmpty()) {
+                    for (Case c : r.cases()) {
+                        if (c.entity != null && !c.entity.isEmpty()) out.add(c.entity);
+                    }
+                }
+            }
+            if (rules.isEmpty() && dev.extra != null) {
+                String eid = dev.extra.get(K_ENTITY);
+                if (eid != null && !eid.trim().isEmpty()) out.add(eid.trim());
+            }
+        }
+        return out;
+    }
+
+    /** 只取映射用到的实体：N 个小请求，响应体通常几百字节。*/
+    private static java.util.Map<String, JSONObject> fetchFocus(java.util.Set<String> entities) throws Exception {
+        java.util.Map<String, JSONObject> byId = new java.util.HashMap<String, JSONObject>();
+        for (String eid : entities) {
+            try {
+                // v581：单个实体取不到（改名/删掉）只记一次日志，别让整轮轮询失败
+                byId.put(eid, new JSONObject(getBody(sBaseUrl, sToken, "/api/states/" + eid)));
+            } catch (Throwable t) {
+                Log.w(TAG + " GET /api/states/" + eid + " 失败：" + brief(t));
+            }
+        }
+        return byId;
+    }
+
+    /** 全量兜底：映射引用到的实体多到逐个取不划算时用。*/
+    private static java.util.Map<String, JSONObject> fetchAll() throws Exception {
+        JSONArray states = new JSONArray(getBody(sBaseUrl, sToken, "/api/states"));
+        java.util.Map<String, JSONObject> byId = new java.util.HashMap<String, JSONObject>();
+        for (int i = 0; i < states.length(); i++) {
+            JSONObject one = states.optJSONObject(i);
+            if (one == null) continue;
+            String eid = one.optString("entity_id", "");
+            if (!eid.isEmpty()) byId.put(eid, one);
+        }
+        return byId;
     }
 
     /**
@@ -881,6 +1074,10 @@ public final class HaBridge {
      * <p>为什么合并：RGB/色温滑条一次拖动会连发几十条 set，逐条 POST 会把 HA 和米家
      * 主线程一起拖慢，而且中间值没有意义。这里同一 (did, siid:piid) 180ms 内的多次
      * 写入只保留最后一次（后到的 generation 覆盖先到的），再真正发 HTTP。
+     *
+     * <p>v580：开关类（布尔值）不走这 180ms 窗口 —— 点一下开关本来就没有中间值要合并，
+     * 白等 180ms 才是「按了要顿一下才动」的来源。合并逻辑照旧（generation 仍然覆盖），
+     * 只是零延迟发出：连点两下时仍然只有最后一个值真正下发。
      */
     public static void onPropertyWritten(final Context ctx, final String did, final int siid, final int piid, final Object value) {
         final String slot = did + "|" + siid + ":" + piid;
@@ -889,6 +1086,9 @@ public final class HaBridge {
         Integer prev = sWriteGen.get(slot);
         final int gen = prev == null ? 1 : prev + 1;
         sWriteGen.put(slot, gen);
+        // 布尔量（开关 / 模式互斥）没有「中间值」概念，直接下发；数值量（亮度、色温、音量）
+        // 仍留在 180ms 窗口里合并。
+        final long delay = mergeDelay(ctx, did, siid, piid, value);
         sWriteHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -902,7 +1102,31 @@ public final class HaBridge {
                     Log.e("HA 写回失败 " + did + " " + siid + ":" + piid, t);
                 }
             }
-        }, 180L);
+        }, delay);
+    }
+
+    /** 连续写入（滑条拖动）的合并窗口；布尔量不走这个窗口。*/
+    private static final long WRITE_MERGE_MS = 180L;
+
+    /**
+     * v580：这条写入要不要走 180ms 合并窗口。
+     *
+     * <p>开关类（spec 里 type 是 bool）在米家运行期常常是 {@code Integer 1/0} 而不是
+     * Boolean，只看 value 类型会漏判 —— 那就按 spec 查一次属性类型（spec 有索引、按型号缓存，
+     * 一次 HashMap 查，比白等 180ms 便宜）。取不到 spec 就按数值量处理，保守合并。
+     */
+    private static long mergeDelay(Context ctx, String did, int siid, int piid, Object value) {
+        if (value instanceof Boolean) return 0L;
+        try {
+            SimDevice dev = device(did);
+            if (dev != null) {
+                com.mijia.devicesim.core.MiotSpec spec = SpecRepository.forModelOnline(ctx, dev.model);
+                com.mijia.devicesim.core.MiotSpec.Prop p = spec == null ? null : spec.findProp(siid, piid);
+                if (p != null && p.isBool()) return 0L;
+            }
+        } catch (Throwable ignored) {
+        }
+        return WRITE_MERGE_MS;
     }
 
     private static final java.util.Map<String, Integer> sWriteGen = new java.util.concurrent.ConcurrentHashMap<>();
@@ -983,11 +1207,11 @@ public final class HaBridge {
             if (hit != null) {
                 postCase(hit, true, ctx, did, model, key);
                 for (Case c : cases) if (c != hit) postCase(c, false, ctx, did, model, key);
-                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → " + hit.entity);
+                Log.v("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → " + hit.entity);
             } else {
                 // 未命中的枚举值（如米家 6=关机）：把组内所有模式实体都关掉
                 for (Case c : cases) postCase(c, false, ctx, did, model, key);
-                Log.d("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → 全关");
+                Log.v("caseMap 分发 " + did + " " + key + " 米家值=" + miVal + " → 全关");
             }
             return;
         }
@@ -1053,7 +1277,7 @@ public final class HaBridge {
                         return;
                     }
                     postService(svc.trim(), payload, ctx, did, model, key);
-                    Log.d(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
+                    Log.v(TAG + " 枚举 on/off 分发 " + did + " " + key + " 米家值=" + value
                             + " → " + haVal + " → " + svc);
                     return;
                 }
@@ -1156,7 +1380,7 @@ public final class HaBridge {
             int piid = Integer.parseInt(parts[1].trim());
             Object applied = DeviceStateStore.write(ctx, dev,
                     SpecRepository.forModelOnline(ctx, dev.model), siid, piid, autoMi);
-            Log.d(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
+            Log.v(TAG + " 模式切换重置自动风 " + dev.did + " " + modeRule.prop + "=" + newModeValue
                     + " -> " + fanRule.prop + "=" + applied);
         } catch (Throwable t) {
             Log.v(TAG + " 模式联动失败: " + brief(t));
@@ -1279,7 +1503,11 @@ public final class HaBridge {
                         if (code >= 200 && code < 300) {
                             Log.v(TAG + " HA 命令已下发 " + path + " " + payload);
                             sLastPoll = 0L;
-                            doPoll(ctx, "cmd", false);
+                            // v580：一条命令后立刻重拉整份 states，连点几下就是几次全量拉取，
+                            // 既占带宽又拖慢后续命令。刚同步过（1 秒内）就交给常规轮询收口。
+                            if (System.currentTimeMillis() - sLastPollDone > 1000L) {
+                                doPoll(ctx, "cmd", false);
+                            }
                             retryable = false;
                         } else {
                             Log.w(TAG + " HA 命令失败 " + path + " -> " + code);
@@ -1290,7 +1518,13 @@ public final class HaBridge {
                         Log.e(TAG + " HA 命令异常 " + path, t);
                         retryable = true;
                     } finally {
-                        close(conn);
+                        // v580：2xx 的响应体已经读完，交给 keep-alive 池复用；
+                        // 失败/异常的连接继续 disconnect，免得把坏 socket 留在池子里。
+                        if (outcome.startsWith("HTTP 2")) {
+                            HaHttp.keepAlive(conn);
+                        } else {
+                            close(conn);
+                        }
                         // 诊断里显示实际请求路径，下次导出一眼能看出拼对了没
                         recordHa(ctx, did, model, key,
                                 attempt == 0 ? outcome : outcome + "（重试后）",
@@ -1347,25 +1581,14 @@ public final class HaBridge {
         }
 
         String statesJson;
-        HttpURLConnection conn = null;
         try {
-            conn = HaHttp.open(base, tok, "GET", "/api/states", null,
-                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
-            int code = conn.getResponseCode();
-            if (code == 401 || code == 403) {
-                out.add("✗ 令牌无效（HTTP " + code + "）");
-                return out;
-            }
-            if (code != 200) {
-                out.add("✗ 拉实体清单失败：HTTP " + code);
-                return out;
-            }
-            statesJson = readAll(conn.getInputStream());
+            statesJson = getBody(base, tok, "/api/states");
         } catch (Throwable t) {
-            out.add("✗ 连不上：" + brief(t));
+            int code = httpCode(t);
+            if (code == 401 || code == 403) out.add("✗ 令牌无效（HTTP " + code + "）");
+            else if (code > 0) out.add("✗ 拉实体清单失败：HTTP " + code);
+            else out.add("✗ 连不上：" + brief(t));
             return out;
-        } finally {
-            close(conn);
         }
 
         boolean needService = false;
@@ -1374,21 +1597,13 @@ public final class HaBridge {
         }
         String servicesJson = "";
         if (needService) {
-            conn = null;
             try {
-                conn = HaHttp.open(base, tok, "GET", "/api/services", null,
-                        HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    out.add("✗ 读服务列表失败：HTTP " + code);
-                    return out;
-                }
-                servicesJson = readAll(conn.getInputStream());
+                servicesJson = getBody(base, tok, "/api/services");
             } catch (Throwable t) {
-                out.add("✗ 读服务列表异常：" + brief(t));
+                int code = httpCode(t);
+                if (code > 0) out.add("✗ 读服务列表失败：HTTP " + code);
+                else out.add("✗ 读服务列表异常：" + brief(t));
                 return out;
-            } finally {
-                close(conn);
             }
         }
 
@@ -1552,23 +1767,16 @@ public final class HaBridge {
         StringBuilder sb = new StringBuilder();
         JSONObject stateObj = null;   // v537：属性核对要用，作用域提到方法级
         // ① 实体在不在
-        HttpURLConnection conn = null;
         try {
-            conn = HaHttp.open(base, tok, "GET", "/api/states/" + plan.entity, null,
-                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
-            int code = conn.getResponseCode();
-            if (code == 404) {
-                return "✗ 实体 " + plan.entity + " 在 HA 里找不到（改名或已删除）。";
-            }
-            if (code == 401 || code == 403) return "✗ 令牌无效（HTTP " + code + "）。";
-            if (code != 200) return "✗ 读取实体失败：HTTP " + code + "。";
-            stateObj = new JSONObject(readAll(conn.getInputStream()));
-            sb.append("✓ 实体在，当前 state=").append(stateObj.optString("state", "?"));
+            stateObj = new JSONObject(getBody(base, tok, "/api/states/" + plan.entity));
         } catch (Throwable t) {
+            int code = httpCode(t);
+            if (code == 404) return "✗ 实体 " + plan.entity + " 在 HA 里找不到（改名或已删除）。";
+            if (code == 401 || code == 403) return "✗ 令牌无效（HTTP " + code + "）。";
+            if (code > 0) return "✗ 读取实体失败：HTTP " + code + "。";
             return "✗ 连不上：" + brief(t);
-        } finally {
-            close(conn);
         }
+        sb.append("✓ 实体在，当前 state=").append(stateObj.optString("state", "?"));
 
         // v537：attr 写了实体上不存在的属性时，运行期读到 null（面板动、HA 不动）
         if (plan.checksAttr()) {
@@ -1587,21 +1795,16 @@ public final class HaBridge {
         }
 
         // ② 服务名在不在
-        conn = null;
         try {
-            conn = HaHttp.open(base, tok, "GET", "/api/services", null,
-                    HaHttp.TEST_TIMEOUT_MS, HaHttp.TEST_TIMEOUT_MS);
-            int code = conn.getResponseCode();
-            if (code != 200) return sb + "；✗ 读服务列表失败：HTTP " + code + "。";
-            String body = readAll(conn.getInputStream());
+            String body = getBody(base, tok, "/api/services");
             if (!HaRuleProbe.hasService(body, plan.service)) {
                 return sb + "；✗ 服务 " + plan.service + " 不存在，检查服务名或实体域。";
             }
             sb.append("；✓ 服务 ").append(plan.service).append(" 存在");
         } catch (Throwable t) {
+            int code = httpCode(t);
+            if (code > 0) return sb + "；✗ 读服务列表失败：HTTP " + code + "。";
             return sb + "；✗ 读服务列表异常：" + brief(t);
-        } finally {
-            close(conn);
         }
         if (!plan.note.isEmpty()) sb.append("（").append(plan.note).append("）");
         return sb.toString();
@@ -1687,6 +1890,7 @@ public final class HaBridge {
 
     private static EntityResult loadEntities(String baseUrl, String token) {
         EntityResult r = new EntityResult();
+        boolean loaded = false;
         if (baseUrl == null || baseUrl.trim().isEmpty()) {
             r.error = "还没有填 HA 地址";
             return r;
@@ -1713,6 +1917,7 @@ public final class HaBridge {
                 return r;
             }
             JSONArray arr = new JSONArray(readAll(conn.getInputStream()));
+            loaded = true;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
@@ -1727,7 +1932,12 @@ public final class HaBridge {
             if (m == null || m.trim().isEmpty()) m = String.valueOf(t);
             r.error = "连不上：" + (m.length() > 120 ? m.substring(0, 120) : m);
         } finally {
-            close(conn);
+            // v580：清单是 MB 级的，成功时把连接还回池子，下一次（换配置/过期重拉）少一次握手
+            if (loaded) {
+                HaHttp.keepAlive(conn);
+            } else {
+                close(conn);
+            }
         }
         if (r.error == null) storeEntities(entityCacheKey(baseUrl, token), r.list);
         return r;
@@ -1754,10 +1964,53 @@ public final class HaBridge {
         return url;
     }
 
+    /** 从 {@link #getBody} 抛出的 "HTTP 401" 里取状态码；不是这类异常返回 0。*/
+    private static int httpCode(Throwable t) {
+        String m = t == null ? null : t.getMessage();
+        if (m == null || !m.startsWith("HTTP ")) return 0;
+        try {
+            return Integer.parseInt(m.substring(5).trim());
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     /* ---------- tiny HTTP helper ---------- */
 
     private static HttpURLConnection open(String method, String path, String body) throws Exception {
         return HaHttp.open(sBaseUrl, sToken, method, path, body);
+    }
+
+    /**
+     * v581：GET 一条路径拿回响应体 —— 「打开 → 判 200 → 读干净 → 还池 / 关门」只写一遍。
+     *
+     * <p>收敛前 fetchFocus / fetchAll / loadEntities / probeRule / probeAll 各抄一份：
+     * 有的成功不还池（probe 三处仍 disconnect），有的判码漏出错流，改一处容易漏另外几处。
+     * 非 200 抛 IOException（消息里带状态码），响应体为空也照常返回。
+     */
+    private static String getBody(String base, String tok, String path) throws Exception {
+        HttpURLConnection c = null;
+        boolean done = false;
+        try {
+            c = HaHttp.open(base, tok, "GET", path, null);
+            int code = c.getResponseCode();
+            if (code != 200) {
+                InputStream es = c.getErrorStream();
+                if (es != null) readAll(es);
+                throw new java.io.IOException("HTTP " + code);
+            }
+            String body = readAll(c.getInputStream());
+            done = true;
+            return body;
+        } finally {
+            if (c != null) {
+                if (done) {
+                    HaHttp.keepAlive(c);   // v580：读干净了才还池，省掉下一轮 TCP/TLS 握手
+                } else {
+                    HaHttp.close(c);
+                }
+            }
+        }
     }
 
     private static String readAll(InputStream in) throws Exception {

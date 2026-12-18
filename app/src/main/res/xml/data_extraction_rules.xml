@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v561：Android 12+ 的备份/设备迁移规则。
+  allowBackup 一直是 false（配置里带着 HA 令牌和设备 token，不该跟着账号云备份走），
+  但从 API 31 起系统改看这个文件，缺了会由 lint 报 DataExtractionRules。
+  这里把两条通道都显式关掉，语义和 allowBackup=false 保持一致，不依赖系统默认值。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </device-transfer>
+</data-extraction-rules>

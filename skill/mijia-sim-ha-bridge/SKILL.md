@@ -95,6 +95,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 ## 六、路线 C：本地状态机与语音
 
 - 什么都不配时，假设备就是一块**本地面板**：开关、亮度走本地状态机，不联网，重启米家仍在。小爱读状态也走这里。
+- **系统控制中心的「融合设备中心」读的是同一份在线开关**：模块里把某台设备的「在线」关掉，控制中心那张卡也显示离线；打开则显示正常。v587 起展开卡片不会再被云端在线表翻成「设备离线」。v588 起卡片里的开关、模式键也已接进模块状态机（`SpecCardWriteStub` 接管 `DeviceCardApi$SpecPropertyApi` / `$SpecActionApi`），v589 起读回路加了 601 的 `SpecStateUpdater#updateState` 锚点，点一下会落状态并同步 HA；滑条类控件以实机回显为准。
 - 语音：`更多 → 语音指令表 → 生成语音指令表`，从设备配置自动生成口令（门锁解锁、童锁这类已排除），同页可配别名、试一句自测。前提是 LSPosed 里勾了「小爱同学」，且改完作用域点过「重启作用域」。
 - 语音只负责「听懂」，动作仍落到 A/B/C 三条，所以**语音不动作时先确认对应路线本身是通的**。
 
@@ -134,6 +135,15 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 提示比以前少了、过程提示不弹 | v424 起统一提示：过程态不弹、同文 1.5 秒只弹一次、超 22 字截断 | 设计如此，结果提示仍在 |
 | 诊断包里没有 probes / 场景页记录 | v427 起页面级挂点 1.2 秒后才装、探针 8 秒后才扫 | 打开米家 10 秒后再导出 |
 | 详情页一直「连接中」 | spec 没取到 | 编辑页「在线取 spec」，取不到换型号 |
+| 米家里正常，控制中心「融合设备中心」显示「设备离线」 | 融合面板不看主进程 `DeviceBean.isOnline`，走 `control_state` Provider + 云端批量在线接口 | 升到 v587 及以上（补云端在线表并守住 `Device#toggleOnline`）；仍显示先确认模块里该设备「在线」开关是开着的 |
+| 融合卡片展开后才变离线 | 展开时 `MiJiaControlViewHostService` 拿单机在线结果调 `Device#toggleOnline(false)` | v587 已守卫，低版本叠加此现象需升级 |
+| 融合卡片点开关没反应、设备不动 | 卡片下发走 `DeviceCardApi$SpecPropertyApi#setDeviceSpecProp`（自己拼 `/miotspec/prop/set`），假 did 在云端不存在 | 升到 v588 及以上（SpecCardWriteStub 接管整批模拟设备的下发）；仍未动先看「调用记录」里有没有 `spec-card-set` |
+| 601 上点了模拟设备进不去（提示插件缺失 / 一直转圈） | 601 把 `StdPluginConfig` 合并进 `standard.OooO0o`、方法名全重排，v590 以前的路由钩子挂空 | 升到 v591 及以上；日志搜「标准插件路由安装」，看 `601=[候选/型号/白名单]` 三个数是否都不为 0 |
+| 601 上房间 tab 看不到模拟设备 | `HomeManager` 合并成 `homeroom.OooOo00`，房间出口变成 `(Room,mq3)->List` | 升到 v591 及以上（扫描放宽到 1–2 参并能识别合并后的宿主）；日志搜「home-room」 |
+| 米家 11.11.6xx（601 等）上详情页数值不跟随、开关回弹 | 601 做了激进 R8 合并，外层 `DeviceCardApi` 的类型描述符都被消掉，v588 的读挂点 `DeviceCardApi.OooOO0o` 挂空 | 升到 v589 及以上（新增 `SpecStateUpdater#updateState` 读路线）；日志里搜「spec 卡片读闸口」看「汇总」个数是否 &gt;0 |
+| 601 上「全屋」tab / 分享页看不到模拟设备 | 601 的频次仓库与 `_m_j.tv6` 都没了，落点换成 `homeroom.o00Ooo#OooO0Oo(String)`（家庭设备缓存） | 升到 v592 及以上；v591 及以前在 601 上会因同名静态方法 `OooO00o(o00Ooo)V` 误挂，等于没生效 |
+| 601 上开模拟设备后米家闪退 / 日志有 Boolean 转 ArrayList 之类的类型转换异常 | v591 给标准插件路由加 601 第二条路时，候选出口沿用了老名字 `OooO0oO`，而 601 这个同名方法就是白名单判定本身 `(String,String):Z`；「名字在但形状全变」的兜底会把候选钩子挂上去，命中模拟型号时 `setResult(List)` 覆盖掉 boolean 返回值 | 升到 v594 及以上（601 候选改真名 `OooO0OO` + 严格形状）；日志搜「标准插件路由(候选)」 |
+| 601 上给模拟设备建自动化时选不到设备 / 场景卡片显示设备缺失 | 场景系的 `_m_j.dxe`、`SceneListViewModel`、`SpecSceneConfigRepository` 等在 601 被 R8 合并掉或改成 Flow，挂点全空 | 目前无解（v593 已把可用/不可用点位成表写进 `docs/HOOKS.md` 附二）；不影响已有设备的控制与状态回传 |
 
 ## 九、排错入口：三件套 + 一条命令
 

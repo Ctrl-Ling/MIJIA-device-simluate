@@ -79,6 +79,15 @@ android {
     lint {
         abortOnError false
         checkReleaseBuilds false
+        // v561：默认这一组是关的，结果就是「删了没人用的字符串/布局，lint 一句话不说」，
+        // 残留只会在下次人工体检时再被翻出来。这里显式打开，让自己攒的垃圾每轮都现形。
+        // 只报 warning 不改 exit code（abortOnError false），不会挡住出包。
+        enable 'UnusedResources', 'UnusedNamespace'
+        // UnusedIds 在 ViewBinding 项目里几乎全误报（id 只存在于绑定类里，lint 看不见），
+        // 实测 167 条全是这一种，开着只会把真问题淹掉，故不启用。
+        disable 'UnusedIds'
+        // 图标目录名、构建脚本之类随插件版本变的内容不参与这条判断
+        disable 'IconLocation'
     }
 }
 
@@ -133,7 +142,10 @@ android.applicationVariants.all { variant ->
 // 不引 JUnit 是因为本机与 CI 都离线构建、gradle 缓存里没有该依赖；
 // 测试只覆盖 logic 包里不依赖 Android 的纯函数，失败即非零退出，CI 不出包。
 task compileLogicTest(type: JavaCompile) {
+    // v559：TimeFmt 也进来 —— 它是纯 Java（只依赖 java.text/java.util），
+    // HaTimestamp 的 ISO 解析已收进那边，不带上它就编不过。
     source = files('src/main/java/com/mijia/devicesim/logic',
+                   'src/main/java/com/mijia/devicesim/core/TimeFmt.java',
                    'src/test/java/com/mijia/devicesim/logic')
     classpath = files()
     destinationDirectory = file("${buildDir}/logic-test/classes")

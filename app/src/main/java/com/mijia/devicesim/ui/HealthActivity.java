@@ -40,6 +40,7 @@ import com.mijia.devicesim.R;
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.HaMapCleanup;
+import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Log;
@@ -140,7 +141,7 @@ public class HealthActivity extends SimActivity {
 
         // v549：页面标题交给 ActionBar（带返回箭头），页内不再重复一遍同名大标题
         TextView intro = text("绿=正常，黄=留意，红=点一下直达修复。", 12, false, C_SUB);
-        intro.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
+        intro.setPadding(0, Ui.dp(this, Ui.SPACE_S), 0, Ui.dp(this, Ui.SPACE_XL));
         root.addView(intro);
 
         // v334：体检与实时调试合并到同一页，排障时不用回菜单再找一次入口。
@@ -155,21 +156,21 @@ public class HealthActivity extends SimActivity {
         dumpBtn = button("导出诊断包");
         dumpBtn.setOnClickListener(v -> onExportClick());
         LinearLayout.LayoutParams rp = weight(1f);
-        rp.rightMargin = Ui.dp(this, 4);
+        rp.rightMargin = Ui.dp(this, Ui.SPACE_S);
         bar.addView(run, rp);
         LinearLayout.LayoutParams dp2 = weight(1f);
-        dp2.leftMargin = Ui.dp(this, 4);
-        dp2.rightMargin = Ui.dp(this, 4);
+        dp2.leftMargin = Ui.dp(this, Ui.SPACE_S);
+        dp2.rightMargin = Ui.dp(this, Ui.SPACE_S);
         bar.addView(debug, dp2);
         LinearLayout.LayoutParams bp = weight(1f);
-        bp.leftMargin = Ui.dp(this, 4);
+        bp.leftMargin = Ui.dp(this, Ui.SPACE_S);
         bar.addView(dumpBtn, bp);
         root.addView(bar);
 
         // v422：导出位置一行 —— 显示当前目标 + 自定义目录 + 另存为二级入口。
         LinearLayout dirRow = new LinearLayout(this);
         dirRow.setOrientation(LinearLayout.HORIZONTAL);
-        dirRow.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        dirRow.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, Ui.dp(this, Ui.SPACE_XS));
         dirLabel = text("导出位置：下载/米家设备模拟", 12, false, C_SUB);
         dirLabel.setLayoutParams(weight(1f));
         dirRow.addView(dirLabel);
@@ -184,7 +185,7 @@ public class HealthActivity extends SimActivity {
         updateDirLabel();
 
         summary = text("正在检查…", 13, true, C_TEXT);
-        summary.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 6));
+        summary.setPadding(0, Ui.dp(this, Ui.SPACE_XL), 0, Ui.dp(this, Ui.SPACE_SM));
         root.addView(summary);
 
         checksBox = card();
@@ -193,6 +194,37 @@ public class HealthActivity extends SimActivity {
         root.addView(fixBox);
         driftBox = card();
         root.addView(driftBox);
+
+        // v561：四套诊断入口（本页 / HA 映射总览 / 实时调试 / HA 连接设置里的健康行）以前互不相认，
+        // 排障时只能靠记菜单顺序找。这里一句话说清分工，再给一条直达总览的入口。
+        LinearLayout footer = card();
+        // v583：说明卡以前整块 setPadding(0, 6dp, 0, 0)，把卡片自带的 14dp 横向内边距一起清成 0，
+        // 文字和按钮直接贴着卡片左右边线、右侧顶到圆角，与上面几张卡的内缩对不齐。
+        // 这里只收紧上下，横向沿用 card() 的 14dp，保证所有卡内容边界一致。
+        footer.setPadding(footer.getPaddingLeft(), Ui.dp(this, Ui.SPACE_SM),
+                footer.getPaddingRight(), 0);
+        // v583：card() 给每张卡 10dp bottomMargin 用来分隔相邻卡；最后一张卡下面没有卡，
+        // 再留这 10dp 会让底部空白（26dp）明显大于左右（16dp），底部观感不对称，这里归零。
+        ViewGroup.LayoutParams flp = footer.getLayoutParams();
+        if (flp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) flp).bottomMargin = 0;
+        }
+        TextView role = text("这一页查的是「模块整体还健康吗」：Hook 是否命中、HA 连得上吗、"
+                + "root 可用吗、实时状态跟配置有没有漂移。想看哪台设备漏绑 HA 实体，去「HA 映射总览」；"
+                + "想看每条控制调用的流水，去「实时调试」；诊断包在本页导出。", 12, false, C_SUB);
+        role.setLineSpacing(0, 1.15f);
+        footer.addView(role);
+        Button toOverview = button("打开 HA 映射总览");
+        toOverview.setOnClickListener(v -> startActivity(new Intent(this, HaOverviewActivity.class)));
+        // v584：这颗入口原来是 wrap_content 的小药丸，缩在说明卡左下角，点击热区只有标签那么宽，
+        // 和页面上其他整行宽的按钮也不一致。改成整行宽的药丸：左右靠卡片内边距（14dp）内缩，
+        // 上留 8dp、下留与左右同宽的 14dp，高度沿用 pillButton 的 44dp 最小高。
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(this, Ui.SPACE_M);
+        lp.bottomMargin = footer.getPaddingLeft();   // = 卡片横向内边距 14dp，四边留白成比例
+        footer.addView(toOverview, lp);
+        root.addView(footer);
 
         startCheck();
     }
@@ -205,7 +237,7 @@ public class HealthActivity extends SimActivity {
      */
     private void startCheck() {
         final int seq = checkSeq.incrementAndGet();
-        summary.setText("正在检查…（HA 连接最多 4 秒，root 探测最多 6 秒）");
+        summary.setText(R.string.health_checking);
         checksBox.removeAllViews();
         driftBox.removeAllViews();
         CHECK_EXEC.execute(() -> {
@@ -266,7 +298,7 @@ public class HealthActivity extends SimActivity {
                 Log.w("体检后台执行失败: " + t);
                 ui.post(() -> {
                     if (seq != checkSeq.get() || isFinishing() || isDestroyed()) return;
-                    summary.setText("体检失败：" + t);
+                    summary.setText(Ui.fail(this, R.string.what_health, String.valueOf(t)));
                 });
             }
         });
@@ -274,8 +306,8 @@ public class HealthActivity extends SimActivity {
 
     private void render() {
         if (result == null) return;
-        summary.setText("检查完成：" + result.okCount() + " 项正常 · "
-                + result.warnCount() + " 项提醒 · " + result.failCount() + " 项要修");
+        summary.setText(getString(R.string.health_summary,
+                result.okCount(), result.warnCount(), result.failCount()));
         summary.setTextColor(result.failCount() > 0 ? C_FAIL : (result.warnCount() > 0 ? C_WARN : C_OK));
 
         checksBox.removeAllViews();
@@ -289,19 +321,24 @@ public class HealthActivity extends SimActivity {
         driftBox.removeAllViews();
         driftChecks.clear();
         if (result.drifts.isEmpty()) {
-            TextView none = text("没有疑似 did 漂移的设备。", 13, false, C_SUB);
-            driftBox.addView(none);
+            // v583：空状态以前单独占一张卡（整张卡只装一行字），夹在检查卡和说明卡之间像一颗孤立气泡，
+            // 也破坏了「检查结果都在同一张卡里」的边界。没有漂移时收进检查卡末尾当一条正常结果；
+            // 真检出漂移时仍用独立卡承载勾选列表，避免只读结果和可勾选行混在一起。
+            driftBox.setVisibility(View.GONE);
+            checksBox.addView(checkRow(new HealthCheck.Check(HealthCheck.OK, "did 漂移",
+                    "没有疑似 did 漂移的设备。", null)));
         } else {
+            driftBox.setVisibility(View.VISIBLE);
             driftBox.addView(text("疑似 did 漂移（重建真设备后旧 did 失效）", 14, true, C_SUB));
             TextView hint = text("勾选后把转发目标换成新 did；按型号+房间匹配，请确认。", 12, false, C_SUB);
-            hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 6));
+            hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, Ui.SPACE_SM));
             driftBox.addView(hint);
             for (HealthCheck.Drift d : result.drifts) {
                 CheckBox cb = new CheckBox(this);
                 cb.setText(d.title() + "\n  " + d.sub());
                 Ui.textSize(cb, 12f);
                 cb.setTextColor(C_TEXT);
-                cb.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+                cb.setPadding(Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS), Ui.dp(this, Ui.SPACE_XS));
                 driftChecks.add(cb);
                 driftBox.addView(cb);
             }
@@ -323,7 +360,7 @@ public class HealthActivity extends SimActivity {
         fixBox.addView(text("可一键修复", 15, true, C_TEXT));
         TextView hint = text("删除前会保留上一版；语音口令可在语音页撤销，HA 映射可在配置备份里回滚。",
                 12, false, C_SUB);
-        hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 8));
+        hint.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, Ui.SPACE_M));
         fixBox.addView(hint);
         if (fixVoice > 0) {
             Button b = button("清理 " + fixVoice + " 条失效语音口令");
@@ -342,13 +379,23 @@ public class HealthActivity extends SimActivity {
                 "将摘掉指向已删除设备的本地转发；既没有 HA 目标、又没有本地转发的整条口令会删掉。\n"
                         + "删除前会保留上一版，语音页「撤销上一次改动」可退回。",
                 "清理", null, () -> {
-                    java.util.Set<String> dids = new java.util.HashSet<String>();
-                    if (cfg != null) for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
-                        if (d.did != null) dids.add(d.did);
-                    }
-                    int n = VoiceRuleStore.cleanDead(this, dids, false);
-                    toast(n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的口令");
-                    if (n > 0) startCheck();
+                    // v574：清理 = 跨进程读 + 跨进程写，原来直接跑在 UI 线程上（点一下卡几十毫秒）。
+                    // 语音页那边早就是后台了，这里对齐。
+                    final com.mijia.devicesim.core.SimConfig snapCfg = cfg;
+                    Bg.io("health-clean-voice", () -> {
+                        java.util.Set<String> dids = new java.util.HashSet<String>();
+                        if (snapCfg != null) for (com.mijia.devicesim.core.SimDevice d : snapCfg.devices) {
+                            if (d.did != null) dids.add(d.did);
+                        }
+                        final int n = VoiceRuleStore.cleanDead(this, dids, false);
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toasts.show(this, n > 0
+                                    ? "已清理 " + n + " 处失效引用，重新体检中"
+                                    : "没有可清理的口令");
+                            if (n > 0) startCheck();
+                        });
+                    });
                 }, null);
     }
 
@@ -358,13 +405,30 @@ public class HealthActivity extends SimActivity {
                 "只删结构坏了、或 HA 里已经找不到实体的条目；同一条设备上的其它映射不动。\n"
                         + "保存前会自动留一份上一版配置。",
                 "清理", null, () -> {
-                    int n = HaMapCleanup.cleanDead(cfg.devices, haIds, false);
-                    if (n > 0) {
-                        ConfigRepository.save(this, cfg);
-                        ConfigChannel.notifyConfigChanged(this);
-                    }
-                    toast(n > 0 ? "已清理 " + n + " 条，重新体检中" : "没有可清理的映射");
-                    if (n > 0) startCheck();
+                    // v574：同上一处——结构清理本身很轻，但 save 是一次跨进程整份写配置，
+                    // 放 UI 线程等于点一下卡一帧以上。改完再回主线程提示。
+                    final com.mijia.devicesim.core.SimConfig snapCfg = cfg;
+                    final java.util.Set<String> ids = haIds;
+                    Bg.io("health-clean-ha", () -> {
+                        final int n = HaMapCleanup.cleanDead(snapCfg.devices, ids, false);
+                        boolean ok = false;
+                        if (n > 0) {
+                            ok = ConfigRepository.save(this, snapCfg);
+                            if (ok) ConfigChannel.notifyConfigChanged(this);
+                        }
+                        final boolean saved = ok;
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (n > 0) {
+                                Toasts.show(this, saved
+                                        ? "已清理 " + n + " 处失效映射，重新体检中"
+                                        : "已清理 " + n + " 处，但保存失败（Provider 不可达）");
+                                startCheck();
+                            } else {
+                                Toasts.show(this, "没有可清理的映射");
+                            }
+                        });
+                    });
                 }, null);
     }
 
@@ -381,8 +445,8 @@ public class HealthActivity extends SimActivity {
         TextView tv = new TextView(this);
         tv.setText(s);
         Ui.textSize(tv, 13f);
-        tv.setLineSpacing(Ui.dp(this, 2), 1.2f);
-        tv.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        tv.setLineSpacing(Ui.dp(this, Ui.SPACE_XS), 1.2f);
+        tv.setPadding(0, Ui.dp(this, Ui.SPACE_M), 0, Ui.dp(this, Ui.SPACE_M));
         if (c.action != null) {
             tv.setOnClickListener(v -> jump(c.action));
         }
@@ -392,12 +456,9 @@ public class HealthActivity extends SimActivity {
     private void jump(String action) {
         Intent intent = null;
         if ("ha".equals(action)) {
-            AlertDialog.Builder d = new AlertDialog.Builder(this)
-                    .setTitle("HA 连接设置")
-                    .setMessage("回到主界面 → 底部「更多」→ HA 连接设置，可测试连接。")
-                    .setPositiveButton("回主界面", (dd, w) -> finish())
-                    .setNegativeButton(Ui.cancelText(this), null);
-            d.show();
+            Ui.confirm(this, "HA 连接设置",
+                    "回到主界面 → 底部「更多」→ HA 连接设置，可测试连接。",
+                    "回主界面", this::finish);
             return;
         }
         if ("voice".equals(action)) intent = new Intent(this, MainActivity.class)
@@ -422,7 +483,7 @@ public class HealthActivity extends SimActivity {
             if (driftChecks.get(i).isChecked()) picked.add(result.drifts.get(i));
         }
         if (picked.isEmpty()) {
-            toast("还没勾选设备");
+            Toasts.show(this, "还没勾选设备");
             return;
         }
         StringBuilder sb = new StringBuilder();
@@ -435,7 +496,7 @@ public class HealthActivity extends SimActivity {
     /** v545：确认后执行 did 迁移并重体检（从对话框回调里搬出来）。*/
     private void applyDriftsConfirmed(List<HealthCheck.Drift> picked) {
         int n = HealthCheck.applyDrifts(this, cfg, picked);
-        toast("已迁移 " + n + " 台，重新体检中");
+        Toasts.show(this, "已迁移 " + n + " 台，重新体检中");
         startCheck();
     }
 
@@ -444,7 +505,7 @@ public class HealthActivity extends SimActivity {
     /** 点击「导出诊断包」：记录 t0 / t1，能直存就直存，否则走 SAF 选择器。*/
     private void onExportClick() {
         if (exporting.get()) {
-            toast("正在生成诊断包，请稍候…");
+            Toasts.show(this, "正在生成诊断包，请稍候…");
             return;
         }
         tClick = System.currentTimeMillis();
@@ -477,27 +538,16 @@ public class HealthActivity extends SimActivity {
         long t2 = System.currentTimeMillis();
         CallLog.record(this, CallLog.OP_EVENT, "", "", "PERF_EXPORT_PICK",
                 "t2=" + t2, "saf=" + uri, t2 - tLaunch, "export-pick");
-        new AlertDialog.Builder(this)
-                .setTitle("诊断包要脱敏吗？")
-                .setMessage("脱敏（推荐分享给别人）：令牌打码，方便发群里求助。\n"
-                        + "完整（自己备份）：保留令牌，恢复时不需重新填。")
-                .setPositiveButton("脱敏", (d, w) -> writeDump(uri, true, t2, false))
-                .setNegativeButton("完整", (d, w) -> writeDump(uri, false, t2, false))
-                .setNeutralButton(android.R.string.cancel, null)
-                .show();
+        // v567：与导出配置共用 Ui.redactChoice（按钮顺序、措辞、取消键都一样）
+        Ui.redactChoice(this, "诊断包要脱敏吗？", null,
+                redact -> writeDump(uri, redact, t2, false));
     }
 
     /** 直存路径：t2 = 点击后立即进入生成（无选择器等待）。*/
     private void askRedactAndSave(final String customDir) {
-        new AlertDialog.Builder(this)
-                .setTitle("诊断包要脱敏吗？")
-                .setMessage("脱敏（推荐分享给别人）：令牌打码，方便发群里求助。\n"
-                        + "完整（自己备份）：保留令牌，恢复时不需重新填。\n\n"
-                        + "导出后可直接打开或分享。")
-                .setPositiveButton("脱敏", (d, w) -> directSave(customDir, true))
-                .setNegativeButton("完整", (d, w) -> directSave(customDir, false))
-                .setNeutralButton(android.R.string.cancel, null)
-                .show();
+        // v567：同上，只多一句「导出后可直接打开或分享」
+        Ui.redactChoice(this, "诊断包要脱敏吗？", "导出后可直接打开或分享。",
+                redact -> directSave(customDir, redact));
     }
 
     private void directSave(final String customDir, final boolean redact) {
@@ -560,7 +610,7 @@ public class HealthActivity extends SimActivity {
     /** 6.2 导出全链路后台化：拼装 + 双写（临时文件 → 目标 Uri）都在后台线程。*/
     private void writeDump(final Uri uri, final boolean redact, final long t2, final boolean viaSaf) {
         if (!exporting.compareAndSet(false, true)) {
-            toast("正在生成诊断包，请稍候…");
+            Toasts.show(this, "正在生成诊断包，请稍候…");
             return;
         }
         setExportUi(true);
@@ -594,7 +644,7 @@ public class HealthActivity extends SimActivity {
                     if (done) {
                         offerOpenOrShare(uri);
                     } else {
-                        toast("导出失败");
+                        Toasts.show(this, "导出失败");
                     }
                 });
             }
@@ -648,7 +698,7 @@ public class HealthActivity extends SimActivity {
                         it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         startActivity(it);
                     } catch (Throwable t) {
-                        toast("没有可用的查看器");
+                        Toasts.show(this, "没有可用的查看器");
                     }
                 })
                 .setNegativeButton("分享", (d, w) -> {
@@ -659,7 +709,7 @@ public class HealthActivity extends SimActivity {
                         it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         startActivity(Intent.createChooser(it, "分享诊断包"));
                     } catch (Throwable t) {
-                        toast("分享失败");
+                        Toasts.show(this, "分享失败");
                     }
                 })
                 .setNeutralButton("完成", null)
@@ -685,9 +735,9 @@ public class HealthActivity extends SimActivity {
                     .putString(KEY_DIR_NAME, name)
                     .apply();
             updateDirLabel();
-            toast("导出目录已设为：" + name);
+            Toasts.show(this, "导出目录已设为：" + name);
         } catch (Throwable t) {
-            toast("目录授权失败：" + t);
+            Toasts.show(this, "目录授权失败：" + t);
         }
     }
 
@@ -695,14 +745,15 @@ public class HealthActivity extends SimActivity {
         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .remove(KEY_DIR_URI).remove(KEY_DIR_NAME).apply();
         updateDirLabel();
-        toast("已恢复默认下载目录");
+        Toasts.show(this, "已恢复默认下载目录");
     }
 
     private void updateDirLabel() {
         if (dirLabel == null) return;
         SharedPreferences p = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String name = p.getString(KEY_DIR_NAME, null);
-        dirLabel.setText("导出位置：" + (name == null ? "下载/米家设备模拟" : name));
+        dirLabel.setText(getString(R.string.health_export_dir,
+                name == null ? getString(R.string.health_export_dir_default) : name));
     }
 
     private String displayNameOf(Uri treeUri) {
@@ -738,7 +789,4 @@ public class HealthActivity extends SimActivity {
     }
 
 
-    private void toast(String s) {
-        Toasts.show(this, s);
-    }
 }

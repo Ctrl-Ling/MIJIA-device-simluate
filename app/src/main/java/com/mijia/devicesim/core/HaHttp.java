@@ -10,6 +10,7 @@
  */
 package com.mijia.devicesim.core;
 
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -58,7 +59,39 @@ public final class HaHttp {
         return c;
     }
 
-    /** 统一断开连接：空指针安全、异常吞掉。 */
+    /**
+     * 请求成功、响应体已读完：把连接交回 JDK 的 keep-alive 池，<b>不</b> disconnect。
+     *
+     * <p>v580：此前每条命令都走 {@link #close}，也就是 {@code disconnect()} —— 那会直接关掉
+     * socket，下一次请求只能重新建 TCP、HTTPS 还要再握一次手。局域网里这是每次操作
+     * 100~300ms 的白等；手机上更贵（射频唤醒 + 两次往返）。
+     *
+     * <p>使用条件：响应码是 2xx/3xx，且响应体已经（或即将）被读完。没读完就还回去，
+     * JDK 复用时会自己丢弃这条连接，行为退化成「和以前一样重建」，不会读错数据。
+     */
+    public static void keepAlive(HttpURLConnection c) {
+        if (c == null) return;
+        boolean drained = false;
+        try {
+            InputStream in = c.getInputStream();
+            if (in == null) {
+                drained = true;
+            } else {
+                byte[] buf = new byte[1024];
+                int guard = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (++guard >= 64) break;   // 体量异常大时不硬啃，交给 disconnect
+                }
+                drained = n == -1;
+                in.close();                     // 关流不关连接：连接才能回池子
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!drained) close(c);
+    }
+
+    /** 统一断开连接：空指针安全、异常吞掉。出错路径 / 需要立刻放手时用。 */
     public static void close(HttpURLConnection c) {
         if (c == null) return;
         try {
