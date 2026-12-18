@@ -2231,7 +2231,7 @@ v615 接 601 卡片第二条副标题路径时，用一个 `ThreadLocal<Boolean>
 「设备离线」后缀。
 
 问题在**入口会嵌套调自己**。601 上 `OooO0o0(DeviceInfo,IZZ)View` 的两个调用点分别是
-`createCardRoot$default` 和 `OooO0o`，两者在建一张卡的过程中都可能再走一次这个入口
+`createCardRoot$default` 和 `OooO0o`，v615 当时判断两者在建一张卡的过程中可能再走一次这个入口
 
 - 外层建在线模拟设备的卡 → 标记 TRUE
 - 内层（同一线程）建别的卡 → before 先清、再按内层判定（可能是 FALSE）
@@ -2240,6 +2240,36 @@ v615 接 601 卡片第二条副标题路径时，用一个 `ThreadLocal<Boolean>
 
 表现就是「大部分时候好了，偶尔还会闪一下离线」，而且日志里「卡片副标题已接管」
 只打一次（`sCardSubtitleLogged` 是 CAS 单次），查起来很容易误判成挂点没生效。
+
+> **勘误（v625）**：上面这条「嵌套」推断**经核实不成立**。
+>
+> 把 `createCardRoot$default` 的方法体整个读了一遍（69 行指令），它只调了
+> `getResources()` 和 `OooO0o0`，**没有调 `OooO0o`**；`OooO0o0` 体内也没有调自己、
+> 没调 `createCardRoot$default`。两条路径是并列的两个入口，互不嵌套：
+>
+> ```
+> createCardRoot$default(3 次) ──┐
+>                                ├──→ OooO0o0(2 次) ──→ np3.OooO00o(2 次)
+> OooO0o(4 次) ──────────────────┘
+> ```
+>
+> 所以单值 `ThreadLocal` 在这个结构下**不会丢值**，v618 的栈式改造解决的不是这个问题。
+>
+> 栈式实现仍然保留 —— 它在非嵌套场景下与单值行为完全等价（push/pop 必然配对），
+> 而且万一以后某个版本真的嵌套了也不会出错，代价只是多一个 `ArrayList`。
+> 但「时好时坏」的真正成因还没定位到，候选有两个：
+>
+> 1. `OooO0o0` 体内有 `View.post(Runnable)`（`L_m_j/l83` 三参 lambda）。如果那个
+>    Runnable 在下一个消息里再取副标题，ThreadLocal 早已 pop —— 栈式也救不了，
+>    得换成「按 did 记的 Map」。
+> 2. 云端在线表的时序：`createCardRoot` 补副标题时 `Device.isOnline` 还没翻转（v606 那条说明）。
+>
+> **候选 1 基本可以排除**：读了 `_m_j.l83.run():()V`（classes10 `23cb80`，44 条指令），
+> 它读的是 `DevicePushBindManager` + `JSONObject.optJSONArray("result")` +
+> `notifyFindDevice`，日志串是「getIotDevices【路由器发现】 device size =」——
+> 是路由器发现设备的回调，跟卡片副标题毫无关系。
+>
+> 所以现在只剩候选 2（云端在线表时序），而这个在 623 上没法静态确认。
 
 ### 二、改法：每层自己一份
 
@@ -2707,6 +2737,17 @@ v622 把四道合成一个「4/4」，口径糊了 —— 缺了「加强层」�
   是跨包 API，501 到 601 都没被 R8 动过；`updateSubTitle` 这个名字 601 变成 `OooOOo0`、
   501 变成 `o0000OOo`，但形状没变。
 - `(DeviceInfo, int, boolean, boolean)View` —— 同理。
+
+核心 ② 涉及的四个方法在 601 上的实际调用次数（`count` 实测）：
+
+| 方法 | 被调用 | 说明 |
+|---|---|---|
+| `ControlViewHostService.createCardRoot$default` | 3 次 | 建卡默认参数入口 |
+| `ControlViewHostService.OooO0o` | 4 次 | 带 `Device` 的建卡入口（只有一个分支走 `OooO0o0`） |
+| `ControlViewHostService.OooO0o0` | 2 次 | 上面两个各调一次 |
+| `_m_j.np3.OooO00o` | 2 次 | 一次来自 `OooO0o0`（活），一次来自 `computeSubtitleOutcome`（v610 已判定为内联后的死方法） |
+
+四处全部 > 0，说明核心 ② 的挂点链是活的 —— 这也是 v625 顺手核出来的。
 
 另外还有一层天然保护：`FORCE_CARD_ONLINE` 的 `before` 第一步是
 `if (st == null || !st.topIsSimDevice()) return;`。它的形状
