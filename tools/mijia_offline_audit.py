@@ -49,6 +49,11 @@ SHAPE_PURE_ARGS = "(ZZ%s%s%s%s)" % (STRING, STRING, OBJECT, STRING)  # 副标题
 SHAPE_PROP_GET = "(%s%s)%s" % (STRING, STRING, OBJECT)           # 属性仓库：读一条
 SHAPE_PROP_DEV = "(%s%s)%s" % (DEVICE, STRING, OBJECT)           # 属性仓库：按 Device 读
 
+# 融合面板的 JSON 渲染路径（v627）：云端下发 JSON 自己拼副标题，两条挂点配对才有意义
+FUSION_HOST = "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"
+SHAPE_JSON_CARD_ROOT = "(%s%sIZZ)%s" % (DEVICE_INFO, "Lorg/json/JSONObject;", VIEW)
+SHAPE_JSON_SUBTITLE = "(%s%s)V" % (VIEW, "Lorg/json/JSONObject;")
+
 # 已知的 host（只用来标注「命中在预期位置」，不作为判定条件）
 KNOWN_FUSION_HOSTS = {
     "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;",
@@ -194,6 +199,17 @@ def main(argv):
     # 卡片侧：501 那种「入口本来就有」和 601 那种「建卡 + 纯函数兜底」两条路，占一条就算挡住
     core2 = alive_b > 0 or (alive_c > 0 and alive_d > 0)
 
+    # ---------- 核心 ③ ----------
+    section("核心 ③ 融合面板的 JSON 渲染路径 —— 云端下发 JSON 自己拼副标题")
+    e = scan(index, lambda m, s: s == SHAPE_JSON_CARD_ROOT)
+    print(" 形状 (DeviceInfo, JSONObject, int, boolean, boolean)View   ← JSON 建卡入口")
+    alive_e = report(e, calls, hosts={FUSION_HOST})
+    f = scan(index, lambda m, s: s == SHAPE_JSON_SUBTITLE)
+    print("\n 形状 (View, JSONObject)void   ← JSON 副标题刷新（体内拼「 | 设备离线」）")
+    print("     这个形状不罕见，只有落在融合 host 上的那一个才是目标")
+    alive_f = report([h for h in f if h[0] == FUSION_HOST], calls, hosts={FUSION_HOST})
+    core3 = alive_e > 0 and alive_f > 0
+
     # ---------- 加强 ③④ ----------
     section("加强 ③④ 属性仓库 —— 必须在同一个类里同时有两个读取入口")
     get_hits = scan(index, lambda m, s: s == SHAPE_PROP_GET)
@@ -236,21 +252,21 @@ def main(argv):
 
     # ---------- 体检页预测 ----------
     section("对照：这一版装上去，体检页的「离线防线」大概会显示")
-    core = (1 if core1 else 0) + (1 if core2 else 0)
+    core = (1 if core1 else 0) + (1 if core2 else 0) + (1 if core3 else 0)
     print("  卡片侧走的是：" + ("入口直挡（(DeviceInfo,View)V 命中）" if alive_b > 0
                           else ("建卡 + 纯函数兜底" if core2 else "两条都不通")))
     print()
-    if core == 2 and extra == 2:
-        print("  离线防线已完整就位（核心 2/2 · 加强 2/2）")
-    elif core == 2:
-        print("  卡片副标题防线已就位（核心 2/2）；加强层 %d/2 未命中" % extra)
+    if core == 3 and extra == 2:
+        print("  离线防线已完整就位（核心 3/3 · 加强 2/2）")
+    elif core == 3:
+        print("  卡片副标题防线已就位（核心 3/3）；加强层 %d/2 未命中" % extra)
     else:
         miss = []
         if not core1:
             miss.append("融合面板副标题刷新")
         if not core2:
             miss.append("卡片副标题")
-        print("  核心防线 %d/2（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
+        print("  核心防线 %d/3（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
     print()
     print("  ⚠ 这是静态推断：形状在 ≠ 运行时一定挂得上（类加载时机、ClassLoader、")
     print("    strictOf 名字冲突都可能让 hookOptional 记 SKIP）。真机仍以体检页为准。")

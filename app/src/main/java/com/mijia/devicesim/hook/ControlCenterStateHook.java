@@ -147,6 +147,12 @@ public final class ControlCenterStateHook {
      * String a, String b, Object offline, String suffix) -> qp3}。字节码与 {@code _m_j.s1a.OooO00o}
      * 逐条同构：{@code areEqual(offline, Boolean.FALSE)} 才不拼 {@code " " + suffix}。
      */
+    /** 融合面板 host：它有第三条副标题路径（JSON 渲染），不走 updateSubTitle 也不走纯函数（v627）。 */
+    private static final String CL_FUSION_HOST_601 = "com.xiaomi.smarthome.fusion.MiJiaControlViewHostService";
+    /** 融合面板的 JSON 建卡入口：{@code (DeviceInfo, JSONObject, int, boolean, boolean)View}。 */
+    private static final String M_CARD_ROOT_JSON_601 = "OooO0OO";
+    /** 融合面板的 JSON 副标题刷新：{@code (View, JSONObject)void}，体内自己拼「 | 设备离线」。 */
+    private static final String M_FUSION_SUBTITLE_JSON = "OooOOo";
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
     /** 副标题纯函数的所有已知落点，按版本从新到旧。 */
     private static final String[] CL_SUBTITLE_PURE_CANDIDATES = {
@@ -286,6 +292,43 @@ public final class ControlCenterStateHook {
             }
             cardPure += hit;
         }
+        //
+        // 第三条路径（v627）：融合面板的 JSON 渲染。
+        // updateSubTitle 那条被 SKIP 挡住、纯函数那条被改参挡住，但融合面板还有一支
+        // 「云端下发 JSON → 自己拼副标题」的建卡路径：
+        //   createCardRootFromJson$default ─┐
+        //                                    ├→ OooO0OO(DeviceInfo, JSONObject, I, Z, Z)
+        //   OooO0o0(DeviceInfo, JSONObject, Device, I, Z) ─┘        │
+        //                                    └→ OooOOo(View, JSONObject) → setText(value + " | 设备离线")
+        // 这里判离线的条件是 `!Objects.equals(commonInfo.isOnline, FALSE)`：比 s1a 那套宽松
+        // （null 也不拼），所以只要 JSON 里 isOnline 是 false 就照样写离线。
+        // 副标题那层没有 did 参数，只能靠外层建卡入口在栈上打标记，两层配对才有意义。
+        int cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                new String[]{M_CARD_ROOT_JSON_601},
+                HookSniper.Shape.strictOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                MARK_CARD_BUILDING);
+        if (cardJson == 0) {
+            cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601, new String[0],
+                    HookSniper.Shape.strictOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                    MARK_CARD_BUILDING);
+        }
+        int jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                new String[]{M_FUSION_SUBTITLE_JSON},
+                HookSniper.Shape.strictOf("void", "View", "JSONObject"),
+                FORCE_JSON_ONLINE);
+        if (jsonOnline == 0) {
+            jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601, new String[0],
+                    HookSniper.Shape.strictOf("void", "View", "JSONObject"),
+                    FORCE_JSON_ONLINE);
+        }
+        if (cardJson > 0 && jsonOnline > 0) {
+            HookReport.ok(GROUP, "cardJson",
+                    "融合面板 JSON 渲染的副标题已接管（在线模拟设备不再拼「设备离线」）");
+        } else if (cardJson > 0 || jsonOnline > 0) {
+            HookReport.skip(GROUP, "cardJson",
+                    "JSON 渲染路径只挂到一半（建卡入口 " + cardJson + " 处 / 副标题刷新 " + jsonOnline + " 处），本版不生效");
+        }
+
         if (cardMark > 0 && cardPure > 0) {
             HookReport.ok(GROUP, "cardSubtitle", "控制中心卡片副标题已接管（在线模拟设备不再拼「设备离线」）");
         } else if (cardMark > 0 || cardPure > 0) {
@@ -657,6 +700,32 @@ public final class ControlCenterStateHook {
      * <p>纯函数只认「第 5 个参数严格等于 FALSE 才不加后缀」，所以这一下等于让它拼出
      * 不带「设备离线」的文本，而不必去改卡片 View 树。非模拟设备原样放行。
      */
+    /**
+     * 融合面板 JSON 渲染路径的副标题刷写：把 {@code commonInfo.isOnline} 按成 true。
+     *
+     * <p>不带 did，只能靠外层建卡入口在栈上打的标记判「这是模拟设备」；
+     * 不在建卡栈里（真设备卡片、或别的调用方）直接返回，不动别人的 JSON。
+     */
+    private static final XC_MethodHook FORCE_JSON_ONLINE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            BuildMarkStack st = sCardBuildStack.get();
+            if (st == null || !st.topIsSimDevice()) return;
+            if (param.args.length < 2) return;
+            Object raw = param.args[1];
+            if (!(raw instanceof JSONObject)) return;
+            JSONObject common = ((JSONObject) raw).optJSONObject("commonInfo");
+            // 没有 commonInfo 时 online 取出来就是 null，而这里判离线用的是
+            // `!Objects.equals(online, FALSE)` —— null 本来就不拼「设备离线」，不用管。
+            if (common == null) return;
+            try {
+                common.put("isOnline", true);
+            } catch (Throwable ignored) {
+                // put 失败就当没改，退回那一版本来的行为
+            }
+        }
+    };
+
     private static final XC_MethodHook FORCE_CARD_ONLINE = new XC_MethodHook() {
         @Override
         protected void beforeHookedMethod(MethodHookParam param) {

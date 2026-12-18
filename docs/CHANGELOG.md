@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 18:48:07 +08:00
+  Last Modified At: 2026-12-18 18:53:57 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v627 | 2026-12-18 | 补上第三条副标题路径：融合面板 JSON 渲染（`createCardRootFromJson → OooO0OO → OooOOo(View,JSONObject)`），判离线看 JSON 的 `commonInfo.isOnline`，不经 `updateSubTitle` 也不经纯函数；JSON 建卡入口记栈标记 + 副标题刷写按成 true；审计脚本加第三项核对 |
 | v626 | 2026-12-18 | 离线防线判定修正：核心② 从「只认建卡+改参」改成「入口直挡 或 建卡+改参」，501 不再误报核心 1/2；副标题纯函数加 501 两个内部类候选；新增 `tools/mijia_offline_audit.py` 离线审计脚本 |
 | v625 | 2026-12-18 | 勘误 v618：`OooO0o0` 并不嵌套调自己（`createCardRoot$default` 只调它、不调 `OooO0o`），单值标记不会丢；栈式保留等价更稳；核实核心防线四个方法调用次数全 > 0 |
 | v624 | 2026-12-18 | `mijia_callgraph.py count` 零调用时给方向（漏包名 / 方法名错 / 类不存在三种提示）；补证 501 上 `_m_j.y4f` 整类是死的 |

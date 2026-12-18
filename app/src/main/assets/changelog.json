@@ -1,5 +1,18 @@
 [
   {
+    "version": 627,
+    "versionName": "1.26.12181853-v627-release",
+    "date": "2026-12-18",
+    "label": "补上融合面板第三条副标题路径（JSON 渲染）",
+    "items": [
+      "找到一直漏掉的第三条路径：融合面板有一支「云端下发 JSON → 自己拼副标题」的建卡路，判离线看的是 JSON 里的 commonInfo.isOnline，既不经过 updateSubTitle 也不经过纯函数，前几版全都没拦住",
+      "表格里那支路径「createCardRootFromJson → OooO0OO → OooOOo(View, JSONObject) → setText(值 + \" | \" + 设备离线)」逐条读过字节码，确认是活路（各 2 次调用）",
+      "修法：JSON 建卡入口记建卡栈标记（复用已有栈），JSON 副标题刷写里把 commonInfo.isOnline 按成 true；没在栈里（真设备卡片）一行不动",
+      "体检页新增「融合面板 JSON 渲染的副标题已接管」，两层都挂上才报 OK，只挂一半记 SKIP",
+      "tools/mijia_offline_audit.py 加第三项核对，顺便核出融合 host 上还有同形状的 OooOOoo，按名命中时不会误挂"
+    ]
+  },
+  {
     "version": 626,
     "versionName": "1.26.12181848-v626-release",
     "date": "2026-12-18",

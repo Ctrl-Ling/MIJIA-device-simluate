@@ -2858,3 +2858,246 @@ com.xiaomi.smarthome.fusion.MiJiaControlViewHostService.createCardRoot 2 次  �
 结论：现状安全。但这是**结构性的偶然**——如果哪天米家让融合面板卡片也走
 「建卡 → 拼副标题」，`MiJiaControlViewHostService.createCardRoot` 就会变成一条没覆盖的活路。
 留着这个记录，下次审计看到「非预期位置」命中时能立刻判断是真漏还是像这次一样虚惊。
+
+---
+
+## 附三十五：v627 第三条副标题路径 —— 融合面板的 JSON 渲染
+
+### 一、怎么找到的：绕开「追方法」，改从字符串反查
+
+v606 到 v626 一直是顺着「谁调了 `updateSubTitle`」往后追，这条路已经查到头了。
+v627 换了个方向：**先问「「设备离线」这四个字是从哪取的」，再反查所有取它的地方。**
+
+```bash
+aapt2 dump resources hookapk/mijia-11.11.601.apk | grep 设备离线
+```
+
+拿到 5 个精确等于「设备离线」的 string id（`0x7f0c052d` / `0669` / `066f` / `09d8` / `1111`），
+再去全量 dexdump 里找引用。**第一次 grep `0x7f0c052d` 是 0 命中** ——
+因为 dexdump 把 `const` 里的 int 按浮点显示，真正的 hex 值在行尾注释里、且没有 `0x` 前缀：
+
+```
+4b8dec: 140d 2d05 0c7f   |00ba: const v13, #float 1.86119e+38 // #7f0c052d
+```
+
+按 `#7f0c052d` 重 grep，命中 5 处。这个坑值得记：**dexdump 的 `const` 行要看注释，不要按 `0x` 搜。**
+
+### 二、5 个引用点里 3 个是新路径
+
+| 引用点 | 状态 |
+|---|---|
+| `control.card.ControlViewHostService.OooO0o0(DeviceInfo,IZZ)View` | ✓ v615 已覆盖 |
+| `fusion.MiJiaControlViewHostService.OooOOo0(DeviceInfo,Device,View)V` | ✓ v606 已覆盖 |
+| `fusion.MiJiaControlViewHostService.OooOOo(View,JSONObject)V` | ✗ **新** |
+| `fragment.SingleDeviceFragment$openDevice$1$1$1$2$1.invokeSuspend` | ✗ 详情页（不在卡片线上） |
+| `_m_j.jm0.onClick(View)V` | ✗ 点击态（不在卡片线上） |
+| `control.mico.RemoteSpeakerControlView.OooO0OO(e5a,Z)V` | ✗ 小爱音箱专用卡（另一条产品线） |
+
+后三条都不在「融合设备中心展开卡片」这条线上，先不动。第二条之外真正的缺口是 `OooOOo`。
+
+### 三、`OooOOo(View, JSONObject)` 读懂了
+
+方法体 60 条指令，逻辑是：
+
+```kotlin
+fun OooOOo(root: View, data: JSONObject) {
+    val subs = data.optJSONArray("subTitle") ?: return
+    val tv = root.findViewById<TextView>(0x7f0b1ef5)      // 和 OooOOo0 同一个副标题控件
+    if (subs.length() == 1) {
+        val value  = subs.optJSONObject(0)?.optString("value")
+        val online = data.optJSONObject("commonInfo")?.optBoolean("isOnline")
+        if (!Objects.equals(online, Boolean.FALSE)) tv?.text = value
+        else tv?.text = "$value | ${resources.getString(0x7f0c052d)}"   // ← 就是这里
+    } else if (subs.length() >= 2) { /* 两段拼 " | " */ }
+}
+```
+
+两个关键点：
+
+1. **判离线的条件是 `!Objects.equals(online, Boolean.FALSE)`**，和 `s1a` 那套同构 —— 只有严格 `FALSE` 才拼。
+   但 `online` 来自 **JSON 里的 `commonInfo.isOnline`**，不是 `Device.isOnline`、也不是 `prop.online`。
+   `commonInfo` 不存在时 `online` 是 `null`，`!equals(null, FALSE)` = true，不拼 —— 所以缺字段反而安全。
+2. **它没有 did 参数**。没法在这一层判「是不是模拟设备」。
+
+### 四、调用链：只能靠外层打标记
+
+```bash
+python3 tools/mijia_callgraph.py count /tmp/cg601 com.xiaomi.smarthome.fusion.MiJiaControlViewHostService OooOOo
+#    2   Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;.OooOOo:(Landroid/view/View;Lorg/json/JSONObject;)V
+```
+
+2 个调用点，都在同一个方法体内（`4b65d0` / `4b664e`）：
+
+```
+createCardRootFromJson$default ─┐
+                                 ├→ OooO0OO(DeviceInfo, JSONObject, I, Z, Z)View
+OooO0o0(DeviceInfo, JSONObject, Device, I, Z) ─┘       │
+                                └→ OooOOo(View, JSONObject) ×2
+```
+
+`OooO0OO` **第一个参数就是 `DeviceInfo`**，所以可以复用已有的建卡栈：
+
+- `OooO0OO` 挂 `MARK_CARD_BUILDING`（`didOfInfo(args[0])` 判模拟设备 + 在线，push ；after pop）
+- `OooOOo` 挂 `FORCE_JSON_ONLINE`（栈顶 TRUE 才动 JSON）
+
+注意融合面板的 `OooO0o0` 是 `(DeviceInfo, JSONObject, Device, I, Z)View`（6 参），
+和卡片侧 `ControlViewHostService.OooO0o0(DeviceInfo,IZZ)`（4 参、不同类）**只是重名**，
+`M_CARD_ROOT_601` 挂在 `control.card` 那个类上，不会误挂。
+
+### 五、改法
+
+```java
+// 入口：+JSONObject 版本，同样打栈
+HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+        new String[]{"OooO0OO"},
+        Shape.strictOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+        MARK_CARD_BUILDING);
+
+// 副标题：栈顶是模拟设备才把 JSON 按成在线
+HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+        new String[]{"OooOOo"},
+        Shape.strictOf("void", "View", "JSONObject"),
+        FORCE_JSON_ONLINE);
+```
+
+`FORCE_JSON_ONLINE` 只做一件事：
+
+```java
+BuildMarkStack st = sCardBuildStack.get();
+if (st == null || !st.topIsSimDevice()) return;      // 不在建卡栈里，一行不动
+JSONObject common = ((JSONObject) param.args[1]).optJSONObject("commonInfo");
+if (common == null) return;                          // null 本来就不拼离线
+common.put("isOnline", true);
+```
+
+**为什么用栈而不是直接改 JSON**：这条路径真机也走。不过滤就会把真离线设备的副标题也改成在线 ——
+比不修更糟。「宽松挂、严格用」：挂载点可以模糊，副作用必须在回调里自己把住。
+
+### 六、审计脚本加了第三项
+
+`tools/mijia_offline_audit.py` 现在核三组形状：
+
+| 项 | 形状 | 601 实测 |
+|---|---|---|
+| 核心① | `(DeviceInfo, Device, View)V` | `OooOOo0` 4 次 |
+| 核心② | 卡片入口 / 建卡 + 纯函数 | 建卡 `OooO0o0` 2 次 + `_m_j.np3` 2 次 |
+| 核心③ | `(DeviceInfo, JSONObject, I, Z, Z)View` + `(View, JSONObject)V` | `OooO0OO` 2 次 + `OooOOo` 2 次 |
+
+顺手核出一件事：融合 host 上有**两个** `(View, JSONObject)V` ——
+`OooOOo`（拼副标题）和 `OooOOoo`（不拼，正文里没有 `#7f0c052d`）。
+按名挂 `OooOOo` 时只会命中一个；只有名字全没中、走纯形状扫描时才会两个都挂上。
+那时 `OooOOoo` 也会被改 `commonInfo.isOnline` —— 它不读这个字段，改了没影响，但记在这里。
+
+### 七、体检页
+
+新增 report key `cardJson`，两层都挂上才报：
+
+```
+融合面板 JSON 渲染的副标题已接管（在线模拟设备不再拼「设备离线」）
+```
+
+只挂一半（比如入口改名但副标题没改）记 SKIP 并写明各几处 —— 和 `cardSubtitle` 同样的口径：
+**半套不算生效**，宁可报 SKIP 也不要骗人。
+
+### 八、这条路径什么时候才会走（v627 补证 + v628 勘误）
+
+> **勘误（v628）**：下面最初写的「只有 `onConfigurationChanged` 重建才走」是**错的**。
+> 后来补查 `createView` 与 `_m_j.p1a.onChanged` 才发现，tiny JSON 是**建卡主路径之一**，
+> `onConfigurationChanged` 只是其中一个再入点。原来的判断只覆盖了两个调用者中的一个。
+> 保留原文加更正，是因为「从调用者往上推场景」这个方法本身没错，错在没往上一层看是谁触发 `createView`。
+
+`createCardRootFromJson$default` 被调用 2 次，两个调用者：
+
+| 调用者 | 场景 |
+|---|---|
+| `$createCardDevice$2$2$1$1$1$onCreate$1.invokeSuspend` | tiny JSON 请求回来的回调（协程） |
+| `OooOo0()V` | `onConfigurationChanged` 的重建 |
+
+`OooOo0` 的三道门（`Ooooo00` = tinyJsonMode、缓存的 `Ooooo0o`、`d:` 前缀）确实成立，
+但它只是**再入**路径。真正的首次进入在这里 ——
+
+#### 分流点一：`createView` 按 `d:` 前缀分两条路
+
+```
+4b7866  control.getId()
+4b7872  urf.o000OO00(id, "d:")
+4b7884  if-not-startsWith → 0033
+        0020: log "createView device cardId="   → createCardDevice(control, cardId, cb)
+        0033: log "createView category cardId=" → 判 "c:camera" → AllReadyCallback / createCardCategory
+```
+
+`d:` 开头 = 一台具体设备；否则是品类聚合卡。**模拟设备的 did 就是 `d:`，所以必然走上面那条。**
+
+#### 分流点二：`_m_j.p1a.onChanged` 决定这次建卡走 JSON 还是 native
+
+```
+2f6832  cardId / control / supportRemoteControl
+2f67f2  OooO0o0(specUrn)              // 查 SpecDevice
+2f680c  OooOOO.OooOOo0(model, spec, Platform.Fusion, pid) → Triple(三个 List)
+2f6818  sget-boolean k20.OooOoO        // 全局开关
+2f6842  if (!k20.OooOoO || triple == null) → 走 native
+2f6856~2f688e  三个 List 全空也要走 native（needed: 至少一个非空）
+2f6892  iput-boolean 1 → Ooooo00 = true
+2f6896  log "createView From Tiny Json start cardId=" + " model="
+2f68d2  cg6.OooO(device, OooOO0O(...))   // 发请求，回来就是上面那个 onCreate 协程
+```
+
+**判定条件合起来是三件事**：`specUrn` 能在本地 spec 库查到 `SpecDevice`、
+`OooOOo0` 给出的三个 List 至少一个非空、全局开关 `k20.OooOoO` 为真。
+
+#### 反向证据：native 路径明确把开关关掉
+
+`renderNativeCard$1$1.invokeSuspend` 里两处 `access$setTinyJsonMode$p(host, false)`：
+
+```
+005f  const/4 v13, #0
+0060  if-nez cardPair → 0062   分支 A: 关开关 → createEmptyView → checkViewReady
+00a1  分支 B: 关开关 → createCardRoot$default(...)   // 普通卡片
+```
+
+它的日志是 `"renderNativeCard cardPair null -> empty view"`，也就是说
+**`Ooooo00` 的语义是「这次建卡走 JSON 还是走 native」，不是「折叠态或展开态」**。
+`onDestroy` 里也把它清 0。
+
+#### 所以这条路径到底什么时候走
+
+- 机型在 spec 库里有能力清单（`OooOOo0` 三个 List 非空 + 全局开关开）→ **走 tiny JSON**
+- 机型查不到 spec（`SpecDevice == null`）→ **走 native**，副标题由 `OooOOo0` / `OooO0o0` 那两条（v606 / v615）负责
+
+模拟设备的 model 是用户自己填的，所以同一批虚拟设备里**可能有的走 JSON、有的走 native** ——
+这跟「有的掉离线、有的不掉」的差异是同一个来源，也说明 v627 挂这个点不是修边角。
+
+**v627 的挂法不受影响**：栈式 `MARK_CARD_BUILDING` 挂在 `OooO0OO` 上，JSON 与 native 两条路
+都会经过建卡；`FORCE_JSON_ONLINE` 只在栈顶为 TRUE 时改 `commonInfo.isOnline`，栈空不动。
+换句话说这条路径**冷热都对**：热的时候是主力，冷的时候也不误伤真机。
+
+### 九、「设备离线」全景表：五个引用点各是谁
+
+`#7f0c052d` 就是主界面那四个字。601 上取它的地方一共 5 处，逐条读完方法体后的归属：
+
+| 引用点 | 判什么 | 覆盖状态 |
+|---|---|---|
+| `fusion.MiJiaControlViewHostService.OooOOo0(DeviceInfo,Device,View)` | `s1a` 纯函数：`pid != 6` + `Objects.equals(offline, FALSE)` | ✓ v606 `SKIP_SUBTITLE`（整个方法跳过） |
+| `fusion.MiJiaControlViewHostService.OooOOo(View,JSONObject)` | JSON 里 `commonInfo.isOnline` | ✓ v627（本文上一节） |
+| `control.card.ControlViewHostService.OooO0o0(DeviceInfo,IZZ)` | `np3` 纯函数第 5 参 | ✓ v615 `FORCE_CARD_ONLINE` 改参 |
+| `fragment.SingleDeviceFragment$openDevice$…invokeSuspend` | `y4f.OooOO0(did,"prop.online")` 是 Boolean 就用，否则兜底 `Device.isOnline` | ✓ v619 加强层③（`FILL_PROP_ONLINE`） |
+| `control.mico.RemoteSpeakerControlView.OooO0OO(e5a,Z)` | 小爱音箱专用控制卡 | — 另一条产品线，不涉及模拟设备 |
+
+**详情页那条值得说明**，因为它的判据是这两句：
+
+```java
+Object v = y4f.OooOO0(device.did, "prop.online");   // 属性仓库，key 就是字面量 "prop.online"
+boolean online = v instanceof Boolean ? ((Boolean) v) : device.isOnline;
+```
+
+正好是 v619 那层的靶子 —— 也正好解释了 v623 为什么要把「加强层」单列：
+**加强层缺了，融合卡片看不出来（核心层挡住了），但详情页会写离线。**
+体检页那句「加强层未命中，详情页等处的在线状态可能不同步」不是猜的，指的就是这处。
+
+顺带排除两条看着像、其实不是的：
+
+- `_m_j.jm0.onClick` 里那个 `#7f0c09d8` 是 `MLAlertDialog.Builder.OooOo00(int)` 的消息文案 —— **弹窗**，不是副标题
+- `#7f0c0669` / `066f` / `1111` 是另外几个同名的「设备离线」资源（mico SDK 错误码、路由器提示等），页面上跟卡片无关
+
+这张表可以当**终局核对清单**用：以后换版本跑一遍 `mijia_offline_audit.py`，
+再拿这张表对照「这五处是不是还在原来那几个方法里」，就不用每次从头挖。
