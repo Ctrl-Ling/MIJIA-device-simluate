@@ -44,6 +44,16 @@ public class DeviceLookupNamesTest {
     }
 
     @Test
+    public void 旧版同签名混淆名不能被误放行() {
+        // 501 的 DeviceManagerImpl 上 (String)->Device 共 7 个，这些名字只属于 501，
+        // 语义没有逐个核过，不能因为「看着像按 did 查」就放进来
+        for (String name : new String[]{"o00000oo", "o0000o0O", "o0000OO0",
+                "o0000oOo", "o0000OoO", "OooOO0"}) {
+            assertFalse(name, DeviceLookupNames.isMainLookup(name));
+        }
+    }
+
+    @Test
     public void 空名与null都不放行() {
         assertFalse(DeviceLookupNames.isMainLookup(null));
         assertFalse(DeviceLookupNames.isMainLookup(""));
@@ -51,7 +61,7 @@ public class DeviceLookupNamesTest {
     }
 
     @Test
-    public void 放行表就是两个且不可被外部改() {
+    public void 放行表就是四个且不可被外部改() {
         assertEquals(4, DeviceLookupNames.mainLookups().size());
         try {
             DeviceLookupNames.mainLookups().add("o00Ooo");

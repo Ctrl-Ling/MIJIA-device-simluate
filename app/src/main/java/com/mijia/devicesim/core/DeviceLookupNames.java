@@ -56,6 +56,15 @@ import java.util.Set;
  * <p>注入本身也是窄口的：{@code BY_DID} 只在 did 落在模块保留段（{@link Consts#isSimulatedDid}）
  * 时才 {@code setResult}，真实 did 一律走原逻辑。所以放行一个「参数其实是 mac」的方法也只是
  * 白挂一次 hook，不会改变任何真实行为。
+ *
+ * <p><b>这张表是全版本共用的</b>，所以核对过 501 上的情况：501 的
+ * {@code device.impl.DeviceManagerImpl} 上 {@code (String) -> Device} 一共 7 个，是
+ * {@code getDeviceByDid}、{@code o00000oo}、{@code o0000o0O}、{@code o0000OO0}、
+ * {@code o0000oOo}、{@code o0000OoO}、{@code OooOO0} —— <b>{@code OooOoo} 与 {@code Ooooo00}
+ * 在 501 上不存在</b>，所以这两项对 501 是空转（它们只对 601 有意义）。
+ * 623 没有安装包可核对，但挂载侧还有两道保险：{@code isDeviceLookup} 要求
+ * 「一个 String 参数 + 返回 Device」，{@code isSimulatedDid} 只认保留段 did，
+ * 即便将来某个版本撞上同名，也不会被误改。
  */
 public final class DeviceLookupNames {
 
