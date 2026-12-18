@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 23:40:00 +08:00
+  Last Modified At: 2026-12-18 23:38:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -87,6 +87,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附四十六 | `mijia_online_readers.py`：按「谁在读在线态」分类 | 三条路 `FIELD` / `PROP` / `CLOUD`；601 111·96·20、623 115·102·19；623 属性仓库是真名；CLOUD 独占的是小组件/RN/MIOT 模型 |
 | 附二十 | `mijia_dex_index.py` 的 `--class 'X*'` 与 `--contains`，以及 BrokenPipeError 修复 |
 | 附四十三 | 详情页状态文字要不要接管 / 两个 `(String)Device` 到底查什么 | 详情页读 `prop.online` 与 `Device.isOnline`，两者都已守住；`OoooOo0`/`o0ooOoO` 是 5/7 号缓存取，调用者不在场景链上 |
 | 附一 | 模块侧 hook 类索引（v471） |
@@ -3954,3 +3955,92 @@ OooOOOO.OooOOoo(ArrayList, cont)   → 交给自己另一条批量处理
 `OooOOOO` 是场景侧的静态门面（一堆 `OooOOOo()` 之类的 getter + 十几个 suspend 方法），
 `OooO0oo` / `OooOoo0` 之外还有 `OooOO0` / `OooOOO` 等同形状方法，分别对应配置、模板、设备集合
 这些不同数据源。以后要再看这页，先按「读哪个 DAO / 哪个数据库」分类，比按方法名猜快得多。
+
+---
+
+## 附四十六、`mijia_online_readers.py`：按「谁在读在线态」给整个包分类
+
+前面几节都是逐个入口查（融合卡片、详情页、场景页）。这一节换了方向：
+不问「哪个页面会显示离线」，而是问「整个包里到底有多少地方能拿到在线态，它们各自从哪儿拿」。
+
+### 一、为什么不按文案 id 查
+
+「设备离线」这段文字的 id 每版都在挪（501 `0x7f0c052a`、601 `0x7f0c052d`、623 `0x7f0c051d`），
+而且同一个 id 会被十几处共用；反过来，决定「卡片显不显示离线」的是那段代码**从哪儿读在线态**。
+所以分类轴换成读取方式，只有三条路：
+
+| 标记 | 判据 | 我们的处理 |
+|---|---|---|
+| `FIELD` | `Lcom/xiaomi/smarthome/device/Device;.isOnline:Z` 字段读 | `DeviceBeanFactory.fillCommonFields` 写成 `cfg.online`（默认 true）→ 已兜 |
+| `PROP` | 问属性仓库要在线态 | 属性仓库 `prop.online` 一律回答 `Boolean.TRUE` → 已兜 |
+| `CLOUD` | 读云端下发对象（`DeviceInfo.online` / JSON `"online"`） | 没兜 |
+
+`PROP` 再拆两条互补判据，因为两边各有盲区：
+
+- `PROP_ANCHOR`：类里出现 `"prop.online"` 字面量。**跨版本稳定**，但只覆盖「明确要在线态」的地方。
+- `PROP_STORE`：类里调用属性仓库本身。覆盖所有读属性的地方，但**类名要按版本给**——
+  501 / 623 是真名 `com.xiaomi.smarthome.state.SmartHomePropManager`，601 被 R8 改成 `_m_j.y4f`。
+
+### 二、实测数字（601 / 623）
+
+| | 11.11.601 | 11.10.623 |
+|---|---|---|
+| dex / 方法 | 12 / 1,096,141 | 82 / 6,074,476 |
+| 有在线态读法的类 | 219 | 226 |
+| `FIELD` | 111 | 115 |
+| `PROP` 合计 | 96 | 102 |
+| ├ `PROP_ANCHOR` | 7 | 8 |
+| └ `PROP_STORE` | 94 | 101 |
+| `CLOUD` 独占 | 20 | 19 |
+| 字段与云端都读 | 5 | 5 |
+
+### 三、623 上顺手证到的一件事：属性仓库是**真名**
+
+`SmartHomePropManager$onChanged$1` 的构造函数第一个参数类型就是外部类本身，
+623 上它写着 `Lcom/xiaomi/smarthome/state/SmartHomePropManager;` —— 没有被改名。
+所以「601 的 `_m_j.y4f`」不是版本演进的必然，而是那一版的 R8 恰好动了它。
+这也解释了为什么运行时要用 `PropStoreLocator` 从内部类构造函数反推，而不是硬编码任何一版的名字。
+
+623 上问 `prop.online` 的 8 个类里有几个值得记：
+
+```
+com/xiaomi/smarthome/control/card/ControlViewHostService     Oooo0o
+com/xiaomi/smarthome/widget/ControlDeviceRender              renderCard$lambda$6
+com/xiaomi/smarthome/control/card/ControlDeviceRender        renderCard$lambda$6
+com/xiaomi/smarthome/controls/MiControlsProviderService      updateOnlineState
+com/xiaomi/smarthome/fragment/SingleDeviceFragment           o0000O0, o0000OOo
+com/xiaomi/smarthome/fusion/data/FusionControlDataManager$stateUpdater$2$1  onStateChanged
+com/xiaomi/smarthome/newui/card/OooO0O0                      OooOO0O
+_m_j/ne4                                                     OooO0Oo
+```
+
+即：融合卡片、卡片渲染、快捷控制开关（`MiControlsProviderService` 就是下拉快捷开关的 provider）、
+详情页两处 —— 四条用户可见路径全在 `PROP` 里，也就是全被 `prop.online → TRUE` 兜住。
+
+### 四、`CLOUD` 独占的 20 / 19 个类是什么
+
+601：`_m_j/cy8`、`_m_j/df9`、`_m_j/gie`、`_m_j/gy8`、`_m_j/jn6`、`_m_j/jta`、`_m_j/o`、`_m_j/pvb`、
+`_m_j/r6e`、`com/xiaomi/ai/...`、`com/xiaomi/mico/api/model/Admin$Mico`、
+`DeviceRecord`、`DeviceLauncher2`、`MIOTDeviceModuleCore`、`MiJiaFusionDeviceRender`、
+`SHGetuiIntentService`、`mainpage/env/OooO00o`、`mamlwidget/OooO00o`、`MiniDeviceWidgetContentProvider`。
+
+623 多了 `MainCameraCardModel`、`mamlwidget/TinyMamlUiDataManagerImpl`、`RnCommonProviderImpl`、
+`specscene/manager/SceneManagerV2$OooOo00` 等，少了 601 的 `ffh`。
+
+形态很清楚：**桌面小组件（`MiniDeviceWidgetContentProvider` / mamlwidget / MAML）、
+RN 容器、MIOT 设备模型、推送与三方 SDK**。它们读的是云端下发的那个对象里的 online 字段，
+既不经过 `Device.isOnline` 也不问属性仓库 —— 属于「数据源本身就是云端快照」的一类，
+和附十五 / 附四十四 / 附四十五 是同一个结论：这三条线卡在数据，不在查询。
+
+要不要为桌面小组件单独兜一层（在它读的 MAML 数据里把 online 改掉），是可以做的，
+但它改的是「渲染输入」而不是「仓库回答」，属于另一类改动，先不动。
+
+### 五、怎么用
+
+```
+python3 tools/mijia_online_readers.py hookapk/mijia-11.10.623.apk
+python3 tools/mijia_online_readers.py <apk> --prop-class <本版本属性仓库类名> --json out.json
+```
+
+`CLOUD_ONLY` 只是「静态上没被兜住」，不等于现在会显示离线 —— 它还要被走到才生效。
+判缺口要看「有没有用户能看见的页面走到它」，不能只看分组。
