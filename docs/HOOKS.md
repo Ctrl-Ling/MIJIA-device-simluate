@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 03:35:00 +08:00
+  Last Modified At: 2026-12-19 04:25:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -92,6 +92,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 内容 |
 |---|---|
 | 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
+| 附五十五（工具口径半节） | 新增 `JSON_WRITE`：同方法内同一个 key 寄存器「`opt*` 读 → 值只喂 `if-eq/if-ne` → `put` 写回」= 幂等短路，属写侧，不算云端读（601 `mamlwidget/OooO00o`、623 `TinyMamlUiDataManagerImpl.OooO0o0` 两版同形互证）；CLOUD 9→8 / 8→7，CLOUD_ONLY 601 6→5、623 4→4。同批补 `const-string/jumbo` 漏判（623 +3 个埋点 SDK 类，落 KEY_ONLY） |
 | 附五十三（工具口径半节） | `STRING_CMP` 之前一律升 `CLOUD`，把「本类字符串枚举字段比等值」也算成云端读；补 `ENUM_STRING`（要求字段属本类，跨类比较仍留 CLOUD），两版只有 `Admin$Mico` 换桶 |
 | 附四十九 | `BaseControlCardItem.OooOO0O()Z` 读 `controlCardData.commonInfo.isOnline`，fallback 到 `commonInfoData.isOnline`；13 条入边全在 `fusion/carditem/widget/*CardItem.OooOOoo()` 的离线置灰/隐藏逻辑里 —— 与副标题是同一个键，v631 已覆盖；唯一没兜的是 fallback 分支（`commonInfo` 缺失时副标题正常、按钮变灰），留两个备选兜底点 |
 | 附四十七 | 桌面小组件的在线态其实也走 `Device.isOnline`；`"isOnline"` 字面量要同方法内有 JSONObject 或 `String.equals` 才算云端读。`WidgetDeviceEntity.isOnline` ← `isWidgetDeviceOnline` ← `Device.isOnlineAdvance()` ← `Device.isOnline` 字段，一圈全是同一个字段；`CLOUD_ONLY` 601 20→8、623 19→7，退出的 14 个是 Cursor 列名/序列化名/Intent 写出 |
@@ -4726,3 +4727,71 @@ isOffline:()Z  同形，字面量 "offline"
 可加 `JSON_WRITE`：窗口里同一字面量寄存器还出现在 `JSONObject.put(Ljava/lang/String;Z)` 里 → 写出，不算云端读。
 本轮只记档：改口径会让 601 的 `CLOUD_ONLY` 6→5，但 `mamlwidget` 这条已经有人工结论，
 先不动分类，避免和附五十三 的口径变更叠在同一晚互相干扰。
+
+---
+
+## 附五十五、工具口径补 `JSON_WRITE`：同一个 key「读来判等再写回」是写侧，不是云端来源（601 CLOUD_ONLY 6→5）
+
+附五十四 留了个口径候选：`CLOUD` 只看「字面量附近有 `JSONObject.opt/get/has`」，分不清
+「读来显示」和「读来比值再写回」。本轮实现并两版验证。
+
+**一、判据（三条同时成立才算，少一条不判）**
+
+在一个方法体内，同一个 key 寄存器：
+
+1. 被 `JSONObject.opt*/get*/has*` 读过（字面量后 4 条指令内，且寄存器列表含该 key 寄存器）；
+2. 读出来的值紧接着（后 3 条指令内）被 `if-eq` / `if-ne` 消费 —— **只用来比一下**；
+3. 同一个 key 寄存器随后（后 5 条指令内）出现在 `JSONObject.put(...)` 里写回。
+
+三条齐 = 「值没变就不写」的幂等短路，归 `JSON_WRITE`，不计入 `CLOUD`。
+第 2 条是关键：显示代码不会把 `optBoolean` 的结果喂给条件分支，只有幂等短路会。
+
+**二、字节码证据（两版同形，跨版本互证）**
+
+601 `com/xiaomi/smarthome/mamlwidget/OooO00o.OooOoo(String,Z)V`（classes11，偏移 0x59a304）：
+
+```
+0035: const-string v6, "isOnline"
+0037: invoke-virtual {v5, v6}, JSONObject.optBoolean:(Ljava/lang/String;)Z
+003a: move-result v7
+003b: if-eq v9, v7, 006c        ← v9 是入参 online（registers 10 / ins 2 → p1=v9）
+003d: invoke-virtual {v5, v6, v9}, JSONObject.put:(Ljava/lang/String;Z)   ← 写回入参
+```
+
+623 同类未混淆 `com/xiaomi/smarthome/mamlwidget/TinyMamlUiDataManagerImpl.OooO0o0(String,Z)V`
+（classes30）指令序列逐条对应：`0036 const-string v6,"isOnline"` → `0038 optBoolean(v5,v6)`
+→ `003b move-result v7` → `003c if-eq v10, v7` → `003e put(v5,v6,v10)`。
+连寄存器号都只差一个 —— 同一份源码、同一支 R8 产物形状。
+
+**三、影响（两版复跑，其余身份一个没动）**
+
+| 项 | 601 | 623 |
+|---|---|---|
+| CLOUD | 9 → **8** | 8 → **7** |
+| CLOUD_ONLY | 6 → **5** | 4 → **4** |
+| JSON_WRITE（新增） | 1（`mamlwidget/OooO00o`） | 1（`mamlwidget/TinyMamlUiDataManagerImpl`） |
+| FIELD / FIELD_GETTER / 系 | 163 / 65 / 214 | 169 / 64 / 217 |
+| PROP（锚点 / 仓库） | 115（17 / 109） | 120（16 / 114） |
+| ENTITY / INTENT / ENUM | 42 / 5 / 1 | 42 / 4 / 1 |
+
+623 的 `TinyMamlUiDataManagerImpl` 之前是「字段与云端都读」（FIELD `OoooOO0` + CLOUD `OooO0o0`），
+本来就不在 CLOUD_ONLY 里；本轮它换到 JSON_WRITE 后两版集合形状才对齐
+（601 是 R8 把类改名成 `OooO00o`、方法名 `OooOoo`，623 保留真名）。
+
+**四、同批修掉一个静默漏判：`const-string/jumbo`**
+
+`JSON_KEY_CANDIDATE` 原来只认 `const-string`，字符串索引 > 65535 时 dexdump 输出的是
+`const-string/jumbo v6, "isOnline"`，整行被跳过。补上后 **601 无变化**，
+**623 多出 3 个类**（全在 `com/xiaomi/ai/android/{core,track}`：`onSetTrackData` / `createTrackData` /
+`a`，是把 `online` 当埋点属性名，落 `KEY_ONLY`，不进缺口名单）—— 所以两版安全。
+623 的 KEY_ONLY 因此 29→32、类数 365→368。
+
+**五、CLOUD_ONLY 现状（本口径下）**
+
+- 601（5）：`_m_j/cy8`、`_m_j/gy8`（本地中枢直控通道，附五十）、`MiJiaFusionDeviceRender`（零入边，附四十八）、
+  `BaseControlCardItem`（卡片 item 的 `commonInfo.isOnline`，附四十九）、`mainpage/env/OooO00o`（云端环境测量，附五十一）
+  —— 五处全部有结论。
+- 623（4）：`_m_j/pdf`（附五十二）、`MiJiaFusionDeviceRender`、`BaseControlCardItem`、
+  `HomeEnvChartDataManager$Companion` —— 同样全部有结论。
+
+两版 CLOUD_ONLY 至此没有「待判」项，剩下的都是已定性的「不是缺口」或「已覆盖 / 记档未动手」。

@@ -67,6 +67,17 @@
      仍留在 CLOUD。影响：601 CLOUD 10→9 / CLOUD_ONLY 7→6，623 CLOUD 9→8 / CLOUD_ONLY 5→4；
      其余身份与 FIELD 系 214/217、PROP 115/120 一个没动（无连带误伤）。
 
+2026-12-19 口径修正（夜间自查第 10 轮，字节码证据见 docs/HOOKS.md 附五十五）：
+
+  8. 新增 `JSON_WRITE`：同一个方法里，**同一个 key 寄存器先被 `JSONObject.opt*` 读、
+     读出来的值只喂给 `if-eq/if-ne` 比一下、然后又被 `JSONObject.put` 写回** ——
+     这是「值没变就不写」的**幂等短路**，属写侧，不是云端下发来源，不计入 CLOUD。
+     实证：601 `mamlwidget/OooO00o`（`TinyMamlUiDataManagerImpl`）的
+     `OooOoo(String,Z)`：`const-string v6,"isOnline"` → `optBoolean(v5,v6)` →
+     `move-result v7` → `if-eq v9,v7`（v9 = 入参 online）→ `put(v5,v6,v9)`。
+     三条同时成立才判，避免把「读了显示、顺手也写一遍」的类误判成写侧。
+     影响：601 CLOUD 9→8 / CLOUD_ONLY 6→5，623 不变（8 / 4，该版这一支已归 KEY_ONLY）。
+
 用法：
     python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk
     python3 tools/mijia_online_readers.py <apk> --top 40 --json out.json
@@ -103,7 +114,8 @@ MARKERS = [
 
 # "online" / "isOnline" 只是候选：它们是 JSON key、MatrixCursor 列名、日志文案、
 # Intent 传参名三合一的字面量。要看字面量的**使用点**（前后 3 条指令窗口）才算。
-JSON_KEY_CANDIDATE = re.compile(r'const-string v\d+, "(?:online|isOnline)"')
+# 第 10 轮起捕获寄存器号（写侧判据要比「读的 key 寄存器」和「put 的 key 寄存器」是不是同一个）。
+JSON_KEY_CANDIDATE = re.compile(r'const-string(?:/jumbo)? (v\d+), "(?:online|isOnline)"')
 JSON_OBJECT_REF = re.compile(r"Lorg/json/JSONObject;")
 # 真的在读 JSON：optBoolean/getBoolean/has/opt 之类
 JSON_READ = re.compile(r"Lorg/json/JSONObject;\.(?:opt|get|has)\w*:")
@@ -117,6 +129,13 @@ SELF_STRING_FIELD = re.compile(r"iget-object v\d+, v\d+, (L[^;\s]+;)\.([A-Za-z0-
 # Intent 参数名：`Intent.getBooleanExtra("isOnline", ...)` / `putExtra("isOnline", ...)`
 # 是跨界面传参（桌面小组件跳设备页就是这么传的），不是读设备在线态。
 INTENT_EXTRA = re.compile(r"Landroid/content/Intent;\.(?:get|put)\w*Extra:")
+# 写侧：`JSONObject.put("isOnline", x)` / putOpt —— 同一个 key 寄存器既读又写、
+# 且读值只用来判等，就是「值没变就不写」的幂等短路（见附五十五）。
+JSON_WRITE = re.compile(r"Lorg/json/JSONObject;\.put(?:Opt)?:\(Ljava/lang/String;")
+# 指令行里的寄存器列表 `{v1, v2, v3}`，用来核对「是不是同一个寄存器」。
+REG_LIST = re.compile(r"\{([^}]*)\}")
+# 读出来的值被条件分支消费：`if-eq v7, v9` / `if-ne p1, v0`
+BRANCH_CMP = re.compile(r"if-(?:eq|ne) (?:v|p)\d+, (?:v|p)\d+")
 
 # 别的实体的 isOnline 字段：派生，不是直接读 Device，也不是云端下发对象。
 ENTITY_FIELD = re.compile(r"(?:iget|iput)-boolean v\d+, v\d+, (L[^;\s]+;)\.isOnline:Z")
@@ -139,6 +158,48 @@ RE_METHOD = re.compile(r"^\s{6}name          : '([^']+)'")
 # 于是恰好落在字母偏移上的指令（如 `RnSceneProviderImpl.o00o0oO` 的
 # `Device.isOnlineAdvance()`）被静默漏判 —— 夜间自查第 3 轮实测。
 RE_CODE = re.compile(r"\|[0-9a-f]{4,6}: ")
+
+
+def _regs(line):
+    """取指令行的寄存器列表 `{v1, v2}`；没有就返回空集。"""
+    m = REG_LIST.search(line)
+    if not m:
+        return set()
+    return {t.strip() for t in m.group(1).split(",") if t.strip()}
+
+
+def json_write_key_regs(seq):
+    """返回这个方法里「读来判等再写回」的 key 寄存器集合（写侧幂等短路）。
+
+    三条同时成立才算（少一条都不判，避免误伤「读来显示、顺手写一遍」的类）：
+      ① 同一个 key 寄存器被 `JSONObject.opt*/get*/has*` 读过；
+      ② 读出来的值紧接着被 `if-eq/if-ne` 消费（只用来比一下）；
+      ③ 同一个 key 寄存器随后出现在 `JSONObject.put(...)` 里（写回）。
+    实证：601 mamlwidget/OooO00o.OooOoo —— 附五十五。
+    """
+    out = set()
+    for i, line in enumerate(seq):
+        m = JSON_KEY_CANDIDATE.search(line)
+        if not m:
+            continue
+        tok = m.group(1)
+        read_at = None
+        for j in range(i + 1, min(len(seq), i + 5)):
+            w = seq[j]
+            if JSON_READ.search(w) and tok in _regs(w):
+                read_at = j
+                break
+            if JSON_KEY_CANDIDATE.search(w):
+                break
+        if read_at is None:
+            continue
+        if not any(BRANCH_CMP.search(seq[k])
+                   for k in range(read_at + 1, min(len(seq), read_at + 4))):
+            continue
+        if any(JSON_WRITE.search(seq[k]) and tok in _regs(seq[k])
+               for k in range(read_at + 1, min(len(seq), read_at + 5))):
+            out.add(tok)
+    return out
 
 
 def add_store_markers(extra_classes):
@@ -235,9 +296,19 @@ def main():
                 m = ENTITY_FIELD.search(line)
                 if m and m.group(1) != "Lcom/xiaomi/smarthome/device/Device;":
                     mark(cls, "ENTITY_FIELD", meths[i])
-            # ② 字面量候选：只看同一方法内前后 3 条指令，判它的身份
+            # ② 写侧识别（先算，字面量判定要用）：同方法内「读来判等再写回」的 key 寄存器
+            per_meth = {}
+            for i, name in enumerate(meths):
+                per_meth.setdefault(name, []).append(lines[i])
+            write_regs = {name: json_write_key_regs(v) for name, v in per_meth.items()}
+            # ③ 字面量候选：只看同一方法内前后 3 条指令，判它的身份
             for i, line in enumerate(lines):
-                if not JSON_KEY_CANDIDATE.search(line):
+                m_key = JSON_KEY_CANDIDATE.search(line)
+                if not m_key:
+                    continue
+                if m_key.group(1) in write_regs.get(meths[i], ()):
+                    # 写侧（幂等短路）：读来只比一下、随后 put 写回，不是云端下发来源
+                    mark(cls, "JSON_WRITE", meths[i])
                     continue
                 # 同一个方法里既有「拼请求体 JSON」又有「读响应 JSON」很常见，
                 # 全方法级会互相污染（DeviceLauncher2.OooOOo0 就是这么被误判的）。
@@ -289,7 +360,7 @@ def main():
         groups = {"FIELD": [], "FIELD_GETTER": [], "PROP": [], "PROP_ANCHOR": [], "PROP_STORE": [],
                   "CLOUD": [], "CLOUD_ONLY": [], "FIELD_AND_CLOUD": [],
                   "ENTITY_FIELD": [], "KEY_ONLY": [], "INTENT_EXTRA": [],
-                  "ENUM_STRING": []}
+                  "ENUM_STRING": [], "JSON_WRITE": []}
         field_union = set()
         for cls, slot in readers.items():
             tags = set(slot)
@@ -355,6 +426,8 @@ def main():
              "（跨界面传参，不是读设备在线态）")
         dump("与本类字符串字段比等值", "ENUM_STRING",
              "（模型内部枚举状态，如 Admin$Mico.presence；不是云端下发对象）")
+        dump("读来判等再写回（写侧）", "JSON_WRITE",
+             "（同 key 寄存器 opt→if-eq/ne→put，幂等短路；输入通常就是 Device.isOnline）")
 
         if args.json:
             out = {cls: {t: sorted(v) for t, v in slot.items()} for cls, slot in readers.items()}
@@ -363,6 +436,7 @@ def main():
                        "entity_field": [c for c, _ in groups["ENTITY_FIELD"]],
                        "key_only": [c for c, _ in groups["KEY_ONLY"]],
                        "enum_string": [c for c, _ in groups["ENUM_STRING"]],
+                       "json_write": [c for c, _ in groups["JSON_WRITE"]],
                        "field_union": sorted(field_union)}
             if args.calls:
                 edges = load_calls(args.calls)
@@ -383,7 +457,8 @@ def main():
               "附近有 JSONObject.opt/get/has 或 String.equals 才是云端读；"
               "附近是 Intent.get/putExtra 归 INTENT_EXTRA（跨界面传参）；"
               "附近是与本类字符串字段比等值归 ENUM_STRING（模型内部枚举状态）；"
-              "都不是归 KEY_ONLY（列名/序列化名/写出/日志）。"
+              "都不是归 KEY_ONLY（列名/序列化名/写出/日志）；"
+              "同一个 key 寄存器 opt→if-eq/ne→put 的归 JSON_WRITE（读来判等再写回，写侧）。"
               "\n同批修正：指令行正则改 [0-9a-f]{4,6}（原 \\d{4} 会丢掉所有含 a-f 的偏移，"
               "导致统计少算约四成，旧数字作废）。"
               "\nFIELD 系含 isOnline() 与 isOnlineAdvance()；--calls 可给 CLOUD_ONLY 标入边。")
