@@ -33,7 +33,12 @@
 `--class` 是**精确**匹配类描述符，所以拿不到内部类，也拿不到「别人把这个类当参数」的行；
 这两种分别用 `--class 'X*'` 和 `--contains X`。管道接 `head` 不会再抛 BrokenPipeError。
 
-tsv 列：类描述符、static(1/0)、方法名、描述符、dex 文件名。
+tsv 列：类描述符、**static(1/0)**、方法名、描述符、dex 文件名。
+
+⚠ 第 2 列是 `access & ACC_STATIC` 的标志位，**不是入边数**（601 全库只有 0/434,314 与 1/111,786 两个取值，
+当计数用会得出「所有实例方法都零入边」的荒谬结论；反例：`Device.isOnline()Z` 该列是 0，实际被调 67 次）。
+要「有没有人调用 / 是不是死方法 / 调用几次」，用 `mijia_callgraph.py build` 出的 `calls.tsv`（`次数\t签名`），
+或 `mijia_offline_audit.py` 建的 `<workdir>/calls.tsv`。本索引只回答「这个方法在哪、什么形状、静不静态」。
 
 三个必须踩过的坑（写进解析器里了，改的时候别踩回去）：
   1. string_ids 里的偏移指向的是 **uleb128 的 utf16 长度**，字符串本体在长度之后；

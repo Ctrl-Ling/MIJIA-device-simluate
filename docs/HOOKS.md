@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 05:35:00 +08:00
+  Last Modified At: 2026-12-19 06:25:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,7 +68,8 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
-| 附五十八 | 601 到底有没有 `renderCardFromJson`；旧线自己读不读在线态；`commonInfo` 为 null 会怎样 | 有，就在 `MiJiaFusionDeviceRender`（classes11，PUBLIC FINAL，302 code unit，入边 2 处全在 `MiJiaControlViewHostService`）；它整段没有 `isOnline`，只做 `getLayoutData` → `buildLine` → `attachItemSideEffects`（纯埋点 + `item.OooOOoo()` 刷新），所以旧线在线态仍只在 item 层（`BaseControlCardItem.OooOO0O()`），`getOnline(JSONObject)` 依旧零入边；且形参 `commonInfoData` 被 `Intrinsics.checkNotNullParameter` 钉死非空，而两处调用点传的都是可空 `optJSONObject("commonInfo")` → `commonInfo` 缺失时会在第 0 条指令 NPE，**「换旧扁平 schema 渲染」这条路实际跑不通**，`FORCE_JSON_ONLINE` 的 `common == null → continue` 不是缺口、不用补 |
+| 附五十九 | `renderCardFromJson` 到底几处入边；第三处会不会也踩非空形参；623 是不是同构 | **3 处**（不是 2 处），第三处是渲染类自己的 `updateCardFromJson` 在 `applyOps` 抛错时的整卡重建兜底；但这条自己判空——`commonInfo` 为 null 就新造空 `JSONObject` 顶上去，所以「旧 schema 跑不通」只对首次建卡两条路成立。顺手纠正工具口径：`index.tsv` 第 2 列是 static 标志位，不是入边数 |
+| 附五十八 | 601 到底有没有 `renderCardFromJson`；旧线自己读不读在线态；`commonInfo` 为 null 会怎样 | 有，就在 `MiJiaFusionDeviceRender`（classes11，PUBLIC FINAL，302 code unit，入边 3 处：2 处在 `MiJiaControlViewHostService`、第 3 处在 `updateCardFromJson`，见附五十九）；它整段没有 `isOnline`，只做 `getLayoutData` → `buildLine` → `attachItemSideEffects`（纯埋点 + `item.OooOOoo()` 刷新），所以旧线在线态仍只在 item 层（`BaseControlCardItem.OooOO0O()`），`getOnline(JSONObject)` 依旧零入边；且形参 `commonInfoData` 被 `Intrinsics.checkNotNullParameter` 钉死非空，而两处调用点传的都是可空 `optJSONObject("commonInfo")` → `commonInfo` 缺失时会在第 0 条指令 NPE，**「换旧扁平 schema 渲染」这条路实际跑不通**，`FORCE_JSON_ONLINE` 的 `common == null → continue` 不是缺口、不用补 |
 | 附五十七 | 「`commonInfo` 缺失换渲染路线」是不是只有配置变更一种场景 | 不是。主建卡协程 `createCardDevice$…$onCreate$1.invokeSuspend` 的 `0037 if-nez $commonInfoData, 0056` 就在同一个分流：非空走 `createEmptyViewFromJsom`，为空走 `createCardRootFromJson` + `renderCardFromJson`。旁证：`tinyJsonMode` 两版都有 true 写点（601 `_m_j/p1a.onChanged` 00d5、623 `OoooO0` 007c，日志 `createView From Tiny Json start`），所以附五十六 的分流运行期可达、不是死代码；兜底要放更上游的 JSON 建卡入口，别只改 `OooOo0` |
 | 附五十六 | `FORCE_JSON_ONLINE` 里 `commonInfo` 为 null 时跳过，算不算漏 | `MiJiaControlViewHostService.OooOo0()`（= `rebuildTinyFromCacheOnConfigChanged`）在 `0086` 按 `json.optJSONObject("commonInfo")` 分流：非空走 `OooO0o0`→`OooO0OO`（v631 两处挂点覆盖的那条），为空走 `createCardRootFromJson` + `renderCardFromJson(View,int,Device,topComponent,commonInfoData,titleAndChild,Resources)` 旧扁平 schema，在线态取 `commonInfoData.isOnline`。所以跳过不是漏判；要兜旧 schema 就改顶层 `commonInfoData`，**别造 `commonInfo`**（会让宿主换渲染器） |
 | 附二十四 | 列表里正常、点开就写「设备离线」是为什么 | 副标题自己算了一遍：短路条件看 `DeviceInfo.mijiaParams`，模拟设备没有这份云端数据，短路失效 → `pid != 6` 把非蓝牙设备判成离线 |
@@ -5005,3 +5006,83 @@ fallback 那半边只在 `commonInfo` 缺失时才会被读到——而下面这
 4. 遗留可写的疑问（不影响上面三条）：`$commonInfoData` 字段是可空的、被塞进声明非空的形参，
    这在 Kotlin 里本该编译不过——推测 `access$getCommonInfoData` 作为 Java 风格 synthetic 返回的是平台类型，
    让编译器放行了。若真机上偶尔见到融合卡片「一点开就崩」，第一个怀疑点就是这里。
+
+> 修正（见附五十九）：本节「入边 2 处」是漏数，实际 **3 处**；第三处 `updateCardFromJson` 自己判空并补了个空
+> `JSONObject`，所以「旧扁平 schema 路线跑不通」只对**首次建卡**那两条路成立，增量更新兜底是安全的。
+
+## 附五十九、`renderCardFromJson` 的入边其实是 3 处：第三方是增量更新兜底、且它自己判空补空对象（附五十八 结论收窄）
+
+起因是一次工具口径事故：`index.tsv` 里 `renderCardFromJson` 那行的第 2 列是 `0`，前几轮一直把这个 `0`
+读成「入边数」，于是每次都说它「零入边」。本轮拿 `calls.tsv` 交叉核对，两版都记 **3** 次调用，对不上。
+
+### 一、先纠正口径：`index.tsv` 第 2 列是 static 标志位，不是入边数
+
+`mijia_dex_index.py` 写出的五列是 **类描述符 / static(1/0) / 方法名 / 描述符 / dex 文件名**。第 2 列来自
+`access & ACC_STATIC`，`mijia_offline_audit.py` 的 `load_index()` 也是把它当 `access` 用（形状判定时看静态/实例）。
+
+三条反证：
+
+| 反证 | 实据 |
+|---|---|
+| 该列只有两个取值 | 601 全库 546,100 个方法里：`0` 434,314 个、`1` 111,786 个 —— 不可能是计数 |
+| 实例方法正常也是 0 | `Device.isOnline()Z` 该列 `0`（实例方法），但 `calls.tsv` 里被调用 **67** 次 |
+| 同列是 0 却有 3 次调用 | `MiJiaFusionDeviceRender.renderCardFromJson` 两版都是 `0` / 3 次 |
+
+所以「有没有人调用 / 是不是死方法」**只能读 `calls.tsv`**（`mijia_callgraph.py` 产出，格式 `次数\t签名`）。
+以前用第 2 列下过的「零入边」结论要逐个回 `calls.tsv` 复核 —— 已复核的两条都还站得住：
+`MiJiaFusionDeviceRender.getOnline(JSONObject)Z` 在 601/623 的 `calls.tsv` 里都是 0（真死方法）。
+
+### 二、3 处入边分别是谁
+
+| 版本 | offset | 所在方法 | 备注 |
+|---|---|---|---|
+| 601 | `@0085` | `MiJiaControlViewHostService$createCardDevice$2$2$1$1$1$onCreate$1.invokeSuspend` | 主建卡协程，附五十七 那个 |
+| 601 | `@00b7` | `MiJiaControlViewHostService.OooOo0()V`（`rebuildTinyFromCacheOnConfigChanged`） | 附五十六 那个 |
+| 601 | `@00c4` | `MiJiaFusionDeviceRender.updateCardFromJson(JSONObject,JSONObject,JSONArray)V` | **本轮新增，之前漏掉** |
+| 623 | `@0082` | 同名续体 `invokeSuspend` | 同形 |
+| 623 | `@00a5` | `MiJiaControlViewHostService.o0ooOOo(DeviceInfo,int,_m_j/ewa)Z` | 同形 |
+| 623 | `@00b3` | `MiJiaFusionDeviceRender.updateCardFromJson` | 同形 |
+
+第三处属于**增量更新的整卡重建兜底**。`updateCardFromJson` 的流程（两版同形）：
+`getLayoutData(titleAndChild)` → `computeRowComponentNames` → `isTopButtonRow` → `diffRows(旧 fusionLayoutItem, 新 layoutData, …)`
+→ `applyOps(ops, rootView, cardId, device, topComponent, commonInfo, titleAndChild, layoutData, resources)`；
+`applyOps` 抛异常时打 `updateCardFromJson diff failed, fallback to full rebuild`，再退回 `renderCardFromJson` 整卡重建。
+
+### 三、关键：这条路自己判空，不踩非空形参
+
+形参序是 `#4 topComponent` / `#5 commonInfoData` / `#6 titleAndChild`，只有 `#6` 做
+`checkNotNullParameter`（两版都在 `0008`，用的是 `"titleAndChild"` 这个名字）。`#5` 是可空入参：
+
+```
+601 005b if-nez v25, 0065   →  005d new-instance JSONObject / 0062 move-object/from16 v16, v2
+                             →  0065 move-object/from16 v16, v25（非空就直接用）
+    0090/0095 → applyOps(…, v16, …)     00bf/00c4 → renderCardFromJson(…, v6=v16, …)
+623 0045 if-nez v22, 004f   →  0047 new-instance JSONObject / 004c move-object/from16 v16, v1
+    007b/0088 → applyOps(…, v16, …)     00ad/00b3 → renderCardFromJson(…, v6=v16, …)
+```
+
+也就是 `commonInfo` 为 null 时会**新造一个空 `JSONObject` 顶上去**，第 5 实参永远非空。
+
+于是附五十八 那句「旧扁平 schema 渲染跑不通」需要收窄：**只对两条首次建卡路径成立**
+（`onCreate$1` 与 `OooOo0`／`o0ooOOo` 都是把裸 `optJSONObject("commonInfo")` 直接塞进第 5 形参），
+**增量更新兜底这条路是安全的**。对修复点的意义不变：`FORCE_JSON_ONLINE` 里 `common == null → continue`
+仍然不是缺口，造 `commonInfo` 仍然收益为负。
+
+### 四、623 侧跨版本互证（接手第 13 轮的遗留问题）
+
+- `renderCardFromJson` 的 prologue 与 601 逐条同形：`rootView`/`device`/`commonInfoData`/`titleAndChild`/`resources`
+  五连 `checkNotNullParameter`，第 5 形参名 `commonInfoData`（`const-string "commonInfoData"` string@2fe3 +
+  `invoke-static {v14,v1}, L_m_j/n1e;.OooOOOo:(Ljava/lang/Object;Ljava/lang/String;)V`，`_m_j/n1e` = 623 的 `Intrinsics`）。
+- `o0ooOOo` 旧线：`004a optJSONObject("commonInfo")` → `004d move-result-object v16` → `0068 if-nez v16, 007f`
+  → `009f move-object/from16 v6, v16` 直接当第 5 实参。→ 附五十八 的 NPE 判定在 623 上成立，不是 601 独有。
+- **623 独有的一道门**：分流之前先查 did 前缀 —— `0015 DeviceInfo.getId()` → `001d
+  _m_j/ras.oOO00O(String,String,Z,I,Object)Z`（实参 `"d:"`）→ `0021 if-nez v2, 0024`，不满足直接 `return 0`。
+  即 623 只在 did 以 `d:` 开头时才做这次缓存重建。模拟设备的 did 正是 `d:` 前缀，所以这条 NPE 风险
+  **对模拟设备在 623 上同样活着**，不能按「分支不可达」放过。
+
+### 五、顺带记一笔（无缺口）
+
+623 的新建卡包装 `MiJiaControlViewHostService.Ooooo0o(DeviceInfo,JSONObject,Device,IZ)View`（= `createEmptyViewFromJsom`）
+内部先 `0006` 调 `OoooOOo(DeviceInfo,JSONObject,IZZ)View`（模块挂的 JSON 建卡入口）拿到壳，再
+`003e Device.isOnline()Z` 决定角标：离线盖 `grid_offline_unable`、在线但设了 PIN 盖 `grid_lock_unable`。
+走的是 `Device` 字段，属 FIELD 系，已由字段填充覆盖 —— 这是「占位壳自带离线角标」的第三个读点，不是新缺口。
