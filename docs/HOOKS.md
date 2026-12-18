@@ -3328,3 +3328,117 @@ python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.623.apk --workdir /tmp/
 
 看「六处挂点在 v628 宽松规则下还认不认」那一节：全是 ✓ 就是纯保险；出现 `~` 就照它打印的
 实际签名把 `looseOf` 改回 `strictOf`；出现 `✗` 才需要重新定锚。
+
+---
+
+## 附三十八、v629：体检页那条永远红的 FAIL，其实是 601 上本来就没有这个类
+
+### 一、怎么发现的
+
+给审计脚本补「在线态另外三个入口」这一节时才撞上：按代码里写死的
+`com.xiaomi.smarthome.control.ControlDataUtils` 去 601 的索引里找，**一条都没有**。
+不是「方法名变了」，是整个 descriptor 不在。
+
+```
+cut -f1 /tmp/aud601/index.tsv | grep -i ControlDataUtils
+  Lcom/xiaomi/smarthome/control/ControlDataUtils$atomicInsertDeviceByCategory$1;
+  Lcom/xiaomi/smarthome/control/ControlDataUtils$buildMore$1;
+  Lcom/xiaomi/smarthome/control/ControlDataUtils$updateChangeDevice$1$1;
+  …（全是内部类，没有一个是不带 $ 的外层类）
+```
+
+再拿 zipfile 直接扫 apk 里所有 `classes*.dex` 的二进制，`Lcom/xiaomi/smarthome/control/ControlDataUtils;`
+同样零命中 —— 排除「索引漏建」。而 501 里它是齐的：
+
+| | 501 | 601 |
+|---|---|---|
+| 外层类 `ControlDataUtils` | 在 | **不在**（R8 改名，内部类名没跟着改） |
+| `OoooOOo(Context,List,Map,Map)V` | 在，3 次调用 | 不存在 |
+| `DeviceApi.getDeviceOnline` | 在，3 次调用 | 在，3 次调用 |
+| `MijiaStateRequest.call(String,Bundle)Bundle` | 在，2 次调用 | 在，2 次调用 |
+
+### 二、这意味着什么
+
+「加强层」里那条**控制中心在线表**（`PATCH`：把在线 Map 里补上假 did）在 601 上从来没挂上过。
+601 的在线态一直是**云端批量查在线**那条（`DeviceApi.getDeviceOnline` 的入参回调）在兜 ——
+它在 601 上名字、形状都没动，反而比类名可靠的这一条更稳。
+
+代码里 `CL_DATA_UTILS` 的注释原来写的是「名字未混淆，Os4 也在这个类里」，这句话只对 501 成立。
+
+注释错了不要紧，要紧的是它的后果 —— 但**后果不是红 FAIL**，是一条更隐蔽的 SKIP。
+`HookSniper.hook(loader, group, className, ...)` 发现类取不到时走的是这段：
+
+```java
+Class<?> clazz = HookUtil.findClassQuiet(className, loader);
+if (clazz == null) {
+    HookScout.await(className, c -> { … });          // 登记一次侦察，等这个类名出现
+    HookReport.skip(group, className, "类尚未加载，已交侦察兵等待（加载后自动挂）");
+    return 0;
+}
+```
+
+也就是说体检页上写的是「类尚未加载，等它加载后自动挂」—— 而 601 上这个类名**永远不会出现**
+（R8 已经把它改掉了）。每个进程都登记一次侦察、每条都写一句不会兑现的承诺。
+一条永远灰着的「马上就好」，比红 FAIL 更容易骗过人。
+
+所以 v629 改的是这件事：
+
+```java
+int patched = 0;
+if (HookUtil.findClassQuiet(CL_DATA_UTILS, cl) == null) {
+    HookReport.skip(GROUP, "ctrlOnlineTable",
+            "这一版没有 " + CL_DATA_UTILS + "（601 起被 R8 改名，只剩内部类带原前缀），"
+          + "控制中心在线表这一层不参与，在线态由云端批量查在线接口接管");
+} else {
+    patched = HookSniper.hook(cl, GROUP, CL_DATA_UTILS, new String[]{M_UPDATE_DEVICE},
+            HookSniper.Shape.of(null, "Context", "List", "Map", "Map"), PATCH);
+}
+```
+
+只改报告口径，不改行为：类在就照旧挂（501 走这条），不在就记 SKIP 并把原因写在体检页上，
+而且**不再登记侦察兵** —— 等一个不存在的类名没有意义。
+
+### 三、为什么不是直接用 hookOptional
+
+`hookOptional` 也会在类缺失时记 SKIP，文案是「可选挂点跳过：找不到类 …」，
+看不出「这一版本来就没有」还是「这一版把名字改了」；而且它同样会登记侦察兵。
+先探一次类、自己写 SKIP 文案，才能把「601 起被 R8 改名」这句结论留在体检页上。
+
+### 三之二、顺手扫了全仓 143 处非可选挂点
+
+一个脚本把 `app/src/main/java` 里所有 `HookSniper.hook / hookOnClass / hookDeferred /
+hookResolved` 的类名参数（常量、候选数组都解析）拿去 501/601 的索引里对：
+
+| 结论 | 数量 | 说明 |
+|---|---|---|
+| 两版类都在 | 108 | 正常 |
+| 只在一版存在 | ~20 | 场景/插件那几条为主（`SceneOperationManager`、`CommonRoomRepository`、`LocalDataResource`、`MIUI10CardActivity$OooOO0`、`_m_j.nyr`、`PluginRNActivity$OooOOO` 等），一版真名、另一版混淆名 |
+| 两版都没有 | 6 | 全是 `hookDeferred` 的插件 dex 类（`_m_j.lhr$OooO0O0`、`_m_j.a38$OooO00o`），设计如此，主 dex 里本来就取不到 |
+| 解析不出类名（循环变量/拼接） | 45 | 未纳入统计 |
+
+这 ~20 处每一处都会在「不属于自己的那一版」上留一条同样的「类尚未加载」SKIP。
+本版不处理它们：那些挂点本身成对存在（一版真名、一版混淆名），两条一起试是**正确写法**，
+只是报告口径没区分「等得到」和「等不到」。要彻底干净的话，得给这类成对挂点加一个
+「本版另有同名目标」的标记 —— 那是另一件事，等真有人被这堆灰字烦到再说。
+
+### 四、离线防线判定没受影响
+
+这条不在 `offlineGuard` 的核心 2/2 里，也不在加强 2/2 里（加强层只算属性仓库那两个读取入口），
+所以 `核心 2/2 · 加强 2/2` 那行文案不变；它只影响报告里的 `online` 那句走哪个分支
+（`guard > upstream > patched`，`guard` 在就永远走第一句）。
+
+### 五、脚本同步
+
+`tools/mijia_offline_audit.py` 第 ⑥ 节现在核三条：云端批量查在线 / 控制中心在线表 /
+控制中心取数打点，并把结论分成四种 —— `✓ 命中` / `~ 名字在形状变了` / `- 类整个不在（允许）`
+/ `✗ 类在但方法没有`。501 实测 3/3，601 是 2/3，缺的那条会明说「属已知」。
+
+顺带修掉一处口径错误：本附节初稿写的是「这条会报 FAIL」——实际 `hook()` 遇到类缺失是
+SKIP + 侦察兵（见第二节源码），FAIL 只发生在「类在、但方法形状对不上」。
+
+### 六、还没解释的一点
+
+601 的内部类仍然叫 `ControlDataUtils$updateChangeDevice$1$1`，外层却找不到同名前缀的类。
+正常 R8 会连内部类一起改名，这里只改外层，比较反常。可能是旧版遗留的 class 残留，
+也可能是本包 dex 被拆分后的索引问题 —— 两种都不影响上面的结论（外层类确实取不到，
+`findClassQuiet` 会返回 null），但如果以后要重新靠类名找它，别指望 `$` 前缀能定位。

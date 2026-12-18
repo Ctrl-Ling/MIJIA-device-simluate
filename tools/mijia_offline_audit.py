@@ -183,6 +183,33 @@ def pretty(desc):
     return desc[1:-1].replace("/", ".")
 
 
+def sig_params(sig):
+    """'(LA;LB;)V' → ['LA;','LB;']，只看参数不看返回。"""
+    body = sig[1:sig.rindex(")")]
+    out, i = [], 0
+    while i < len(body):
+        c = body[i]
+        if c == "L":
+            j = body.index(";", i)
+            out.append(body[i:j + 1])
+            i = j + 1
+        elif c == "[":
+            j = i
+            while body[j] == "[":
+                j += 1
+            if body[j] == "L":
+                k = body.index(";", j)
+                out.append(body[i:k + 1])
+                i = k + 1
+            else:
+                out.append(body[i:j + 1])
+                i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return out
+
+
 def n_calls(calls, desc, method, sig):
     return calls.get(desc + "." + method + ":" + sig, 0)
 
@@ -427,6 +454,61 @@ def main(argv):
         else:
             print("  ⚠ 方法在、但一次调用都没数到 —— 调用方可能在别处或已内联，"
                   "挂钩子本身仍然有效（挂的是方法定义），这条只影响「会不会被调用」的判断")
+
+    # ---------- ⑥ 在线态另外三个入口 ----------
+    section("⑥ 在线态另外三个入口（名字多半没混淆，但 601 上已经死了一条）")
+    print("  这三条和 toggleOnline 是同一层：管的不是副标题文案，而是「这个设备到底在不在线」。")
+    print("  代码里它们是 hook（非 optional），消失会在体检页红着报，不会静默降级。")
+    print()
+    online_points = [
+        # (标签, 类, 方法名, 期望返回或 None, 期望参数, 是否允许整类不存在)
+        ("云端批量查在线", "Lcom/xiaomi/smarthome/device/api/DeviceApi;", "getDeviceOnline",
+         None, ["Landroid/content/Context;", "Ljava/util/Collection;", None], False),
+        ("控制中心在线表", "Lcom/xiaomi/smarthome/control/ControlDataUtils;", "OoooOOo",
+         None, ["Landroid/content/Context;", "Ljava/util/List;", "Ljava/util/Map;",
+                "Ljava/util/Map;"], True),
+        ("控制中心取数打点", "Lcom/xiaomi/smarthome/control/MijiaStateRequest;", "call",
+         "Landroid/os/Bundle;", ["Ljava/lang/String;", "Landroid/os/Bundle;"], False),
+    ]
+    online_alive = 0
+    for label, desc, want_name, want_ret, want_params, may_absent in online_points:
+        cls_methods = index.get(desc, [])
+        if not cls_methods:
+            if may_absent:
+                print("  - %-16s 类 %s 整个不在（R8 改名）—— 这条必然挂不上，" % (label, pretty(desc)))
+                print("      601 就是这样：只剩内部类还带着 ControlDataUtils$ 前缀。靠上面那条云端接口兜住即可")
+            else:
+                print("  ✗ %-16s 类 %s 不在 —— 这条彻底失效" % (label, pretty(desc)))
+            continue
+        cands = [(m, sg) for (m, sg, _a) in cls_methods if m == want_name]
+        if not cands:
+            names = sorted({m for m, _s in cls_methods if not m.startswith("<")})
+            print("  ✗ %-16s 类在、但没有 %s；同类方法：%s"
+                  % (label, want_name, ", ".join(names[:8])))
+            continue
+        exact = []
+        for m, sg in cands:
+            if want_ret is not None and sg[sg.rindex(")") + 1:] != want_ret:
+                continue
+            ps = sig_params(sg)
+            if len(ps) == len(want_params) and all(
+                    w is None or p == w for p, w in zip(ps, want_params)):
+                exact.append((m, sg))
+        if exact:
+            hit = 0
+            for m, sg in exact:
+                n = n_calls(calls, desc, m, sg)
+                hit += 1 if n > 0 else 0
+                print("  ✓ %-16s %s%s  %s"
+                      % (label, pretty(desc) + ".", sg, ("%d 次调用" % n) if n else "0 次调用"))
+            online_alive += 1 if hit else 0
+            if not hit:
+                print("      方法在但没数到调用 —— 可能被内联或在别处调用，挂方法定义仍然有效")
+        else:
+            print("  ~ %-16s 名字在、形状变了：%s" % (label, "; ".join(sg for _m, sg in cands[:3])))
+            print("      这条会挂不上，需要在代码里改 Shape")
+    print()
+    print("  小计：%d/3 个入口在形状上还认得到（601 上缺的是「控制中心在线表」，属已知）" % online_alive)
 
     # ---------- 先确认脚本自己没过期 ----------
     shape_sync_section()

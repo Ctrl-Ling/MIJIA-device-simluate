@@ -66,7 +66,17 @@ public final class ControlCenterStateHook {
 
     private static final String GROUP = "control-center";
 
-    /** 控制中心/融合面板的卡片模型工具类（名字未混淆，Os4 也在这个类里）。*/
+    /**
+     * 控制中心/融合面板的卡片模型工具类（Os4 也在这个类里）。
+     *
+     * <p>v629 勘误：这里原来写的是「名字未混淆」，只对 501 成立。601 上整个类被 R8 改了名 ——
+     * 反编译 601 的 classes10 里找不到 {@code ControlDataUtils} 这个 descriptor，只剩
+     * {@code ControlDataUtils$updateChangeDevice$1$1} 这类内部类还带着原前缀（内部类名没跟着改）。
+     * 所以这一层在 601 上从来没挂上过，是 {@link #CL_DEVICE_API 云端批量查在线} 那条在兜。
+     *
+     * <p>处理办法：先探类在不在，不在就记一条 SKIP 说明原因，别再报 FAIL ——
+     * 一条永远红的「钩子命中」只会教人忽略红点。
+     */
     private static final String CL_DATA_UTILS = "com.xiaomi.smarthome.control.ControlDataUtils";
     /**
      * 在线态刷新口：{@code updateChangeDevice(Context, List<DeviceInfo>, Map<did,Integer>, Map<did,String>)}。
@@ -209,8 +219,17 @@ public final class ControlCenterStateHook {
         // 换版本时这一行是唯一能看出「签名漂移了但还挂着」的地方
         int looseBefore = HookSniper.looseHits();
 
-        int patched = HookSniper.hook(cl, GROUP, CL_DATA_UTILS, new String[]{M_UPDATE_DEVICE},
-                HookSniper.Shape.of(null, "Context", "List", "Map", "Map"), PATCH);
+        // 601 上这个类被整体改过名（见 CL_DATA_UTILS 的注释），先探一下再挂：
+        // 不在就明说原因，别让体检页常年挂一条无法处理的 FAIL。
+        int patched = 0;
+        if (HookUtil.findClassQuiet(CL_DATA_UTILS, cl) == null) {
+            HookReport.skip(GROUP, "ctrlOnlineTable",
+                    "这一版没有 " + CL_DATA_UTILS + "（601 起被 R8 改名，只剩内部类带原前缀），"
+                            + "控制中心在线表这一层不参与，在线态由云端批量查在线接口接管");
+        } else {
+            patched = HookSniper.hook(cl, GROUP, CL_DATA_UTILS, new String[]{M_UPDATE_DEVICE},
+                    HookSniper.Shape.of(null, "Context", "List", "Map", "Map"), PATCH);
+        }
         int upstream = HookSniper.hook(cl, GROUP, CL_DEVICE_API, new String[]{M_GET_ONLINE},
                 HookSniper.Shape.of(null, "Context", "Collection", null), CLOUD_ONLINE);
         int guard = HookSniper.hook(cl, GROUP, CL_DEVICE, new String[]{M_TOGGLE_ONLINE},
