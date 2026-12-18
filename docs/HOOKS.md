@@ -3262,10 +3262,55 @@ OooOOoo(View, JSONObject)V     ← 纯形状扫描会连带挂上
 所以 v628 的纯形状扫描把两个都挂上，属于「多挂一个无害的」，
 不需要为它单独加排除条件 —— 加排除反而会在别的版本上漏掉真正的那一个。
 
-### 五、这条结论的边界
+### 五、旁支：小爱音箱卡片自己拼离线，我们不覆盖
+
+`com.xiaomi.smarthome.control.mico.RemoteSpeakerControlView.OooO0OO(L_m_j/e5a; Z)V`
+（classes10 `4d106c`）里也有同一句 `getString(#7f0c052d)`：
+
+```
+4d10aa  iget-boolean v13, v12, L_m_j/e5a;.OooO0o0:Z   ← 判据是 bean 上的 boolean 字段
+4d10ae  if-eqz v13, 0029                              ← 为 false 走拼离线
+4d10e0  iget-object v3, e5a.OooOOoo:String            ← 设备名/副标题
+4d10ee  append(" | ")
+4d110a  getString(#7f0c052d) → append → setText(Oooo0O0)
+```
+
+三个和上面几节不同的地方：
+
+1. 判据是 **`e5a` 这个 bean 上的 `OooO0o0` 字段**，不是 `prop.online` —— v619 的属性总闸管不到。
+2. 目标也不是融合面板的副标题 TextView，而是 `RemoteSpeakerControlView` 自己的 `Oooo0O0`。
+3. 类不在融合 host 里，六个挂点一个都不沾。
+
+所以：**只有把模拟设备做成小爱音箱这类（走 RemoteSpeaker 卡片）才会看到这条**。
+用户的空调/净化器/除醛仪都不走它，本版不覆盖，也不建议顺手挂 —— 挂它需要先确认
+`e5a` 里哪个 String 是 did，而小爱音箱又是另一条产品线，收益不明、误伤面却更大。
+真要处理，记下判据是 `e5a.OooO0o0`，别去找属性仓库。
+
+### 六、这条结论的边界
 
 - 只核了 601。501 上没有 `(View, JSONObject)V` 这一对（JSON 建卡这一套是 601 才有的），
   501 走的是入口直挡 + 属性仓库，别拿这节的结论往 501 上套。
 - 623 未知。拿到包后先跑审计脚本，若「JSON 副标题刷新」一栏又出现 ≥2 处，
   照本节的办法在 dexdump 里看谁读 `commonInfo`、谁只读 `title`，就能分出主次。
 - 静态结论，真机仍以体检页的「离线防线」为准。
+
+### 七、要彻底结案，缺的只是 623 那个包
+
+本机 `hookapk/` 只有 501 和 601。623 的包拿不到，六处挂点在 623 上的真实形状就永远是推断。
+取包三条路（按省事排序）：
+
+1. **手机上有 root**：`adb shell su -c 'cp "$(pm path com.xiaomi.smarthome | cut -d: -f2)" /sdcard/Download/mijia623.apk'`
+   再 `adb pull /sdcard/Download/mijia623.apk`。
+2. **不想开 adb**：手机上用 MT 管理器 / MiXplorer 进 `/data/app/~~…/com.xiaomi.smarthome-…/`，
+   把 `base.apk` 复制到 `Download/`，再传到电脑。
+3. **用系统备份**：小米备份 / 「应用管理 → 米家 → 分享」也能导出一份，但导出的可能是
+   split 过的多个 apk，脚本只认单文件。
+
+拿到之后放 `hookapk/mijia-11.11.623.apk`，跑：
+
+```bash
+python3 tools/mijia_offline_audit.py hookapk/mijia-11.11.623.apk --workdir /tmp/aud623
+```
+
+看「六处挂点在 v628 宽松规则下还认不认」那一节：全是 ✓ 就是纯保险；出现 `~` 就照它打印的
+实际签名把 `looseOf` 改回 `strictOf`；出现 `✗` 才需要重新定锚。
