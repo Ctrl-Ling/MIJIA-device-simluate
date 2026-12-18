@@ -130,6 +130,21 @@ public final class LogicSelfTest {
         st.pop();
         check("13f 出到栈空且不再残留", st.isEmpty() && !st.topIsSimDevice());
 
+        // 14. 模拟设备的 prop.online 由模块直接回答在线（v619）
+        //   601 的 y4f.OooOO0(did,key) 查本地状态仓库，模拟 did 永远查不到 → null，
+        //   卡片副标题就把 null 当「不是 FALSE」照拼「设备离线」。
+        check("14a 在线模拟设备读在线属性 → 接管",
+                PropOnlineFill.shouldClaim(true, PropOnlineFill.KEY_ONLINE));
+        check("14b 离线模拟设备不接管", !PropOnlineFill.shouldClaim(false, PropOnlineFill.KEY_ONLINE));
+        check("14c 别的属性不接管", !PropOnlineFill.shouldClaim(true, "prop.power"));
+        check("14d 空键 / null 不接管",
+                !PropOnlineFill.shouldClaim(true, null) && !PropOnlineFill.shouldClaim(true, ""));
+        check("14e 键必须严格相等（带空格不算）",
+                !PropOnlineFill.shouldClaim(true, "prop.online ")
+                        && !PropOnlineFill.shouldClaim(true, "prop.Online"));
+        check("14f 非字符串键不接管", !PropOnlineFill.shouldClaim(true, Integer.valueOf(1)));
+        eq("14g 键常量与 601 字节码一致", PropOnlineFill.KEY_ONLINE, "prop.online");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

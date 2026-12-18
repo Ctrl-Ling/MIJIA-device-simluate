@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-18 17:55:00 +08:00
+ * Last Modified At: 2026-12-18 18:01:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -14,6 +14,7 @@ import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.logic.BuildMarkStack;
 import com.mijia.devicesim.logic.DeviceIds;
+import com.mijia.devicesim.logic.PropOnlineFill;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -145,6 +146,9 @@ public final class ControlCenterStateHook {
      * 逐条同构：{@code areEqual(offline, Boolean.FALSE)} 才不拼 {@code " " + suffix}。
      */
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
+    /** 设备属性仓库：{@code OooOO0(did, key)} 就是「读一条属性」。 */
+    private static final String CL_PROP_STORE_601 = "_m_j.y4f";
+    private static final String M_PROP_GET = "OooOO0";
     private static final String M_SUBTITLE_PURE = "OooO00o";
 
     private static final AtomicBoolean sLogged = new AtomicBoolean();
@@ -170,6 +174,9 @@ public final class ControlCenterStateHook {
      * 不把值留给线程池里的下一次调用。
      */
     private static final ThreadLocal<BuildMarkStack> sCardBuildStack = new ThreadLocal<>();
+    /** 「prop.online 已接管」只打一次，避免每台设备每次读属性都刷一行。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean sPropOnlineLogged =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private ControlCenterStateHook() {
     }
@@ -246,6 +253,21 @@ public final class ControlCenterStateHook {
             HookReport.skip(GROUP, "cardSubtitle",
                     "卡片副标题只挂到一半（建卡入口 " + cardMark + " 处 / 拼接函数 " + cardPure + " 处），本版不生效");
         }
+        // 最根本的一层（v619）：模拟设备的 prop.online 直接由模块回答「在线」。
+        // 上面那两条（副标题刷新跳过 / 卡片纯函数改参）都是按入口逐个堵，改名就失效；
+        // 这里是所有属性读取的总闸，23 处 const-string "prop.online" 全走它。
+        int propOnline = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601,
+                new String[]{M_PROP_GET},
+                HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
+        if (propOnline == 0) {
+            // _m_j.y4f 上 (String, String)Object 只此一个，名字换了也还能命中
+            propOnline = HookSniper.hookOptional(cl, GROUP, CL_PROP_STORE_601, new String[0],
+                    HookSniper.Shape.strictOf("Object", "String", "String"), FILL_PROP_ONLINE);
+        }
+        if (propOnline > 0) {
+            HookReport.ok(GROUP, "propOnline", "模拟设备的在线属性由模块直接回答（离线副标题的根上已断）");
+        }
+
         if (guard > 0) {
             HookReport.ok(GROUP, "online", "展开卡片不再把模拟设备改成离线（toggleOnline 已守住）");
         } else if (upstream > 0) {
@@ -365,6 +387,40 @@ public final class ControlCenterStateHook {
                 }
             } catch (Throwable ignored) {
                 // 读不到 id 就放行，别影响真机
+            }
+        }
+    };
+
+    /**
+     * 601 的属性读取总闸：{@code _m_j.y4f#OooOO0(did, key)}。
+     *
+     * <p>原方法体只有 11 条指令：查 {@code ValueEntry}，查到返回它的 {@code OooOo} 字段，
+     * 查不到返回 null。模拟设备的 did 米家从没跟云端同步过、仓库里永远没有条目，
+     * 所以读 {@code prop.online} 永远是 null，卡片副标题就照拼「设备离线」。
+     *
+     * <p>命中条件（{@link PropOnlineFill#shouldClaim}）：did 是「配置里启用且在线的模拟设备」
+     * 且 key 严格等于 {@code "prop.online"}。命中就跳过原查询直接返回 {@code Boolean.TRUE} ——
+     * 等价于原方法返回 null 之后再填值，只是省掉一次必然失败的查表。
+     * 填 {@code TRUE} 不是猜的：真机在同一位置拿到的就是 {@code Boolean.TRUE}，
+     * 这条路径真机天天跑，所以 {@code TRUE} 是安全上界。别的 key、别的设备一律原样放行。
+     */
+    private static final XC_MethodHook FILL_PROP_ONLINE = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args.length < 2) return;
+                Object key = param.args[1];
+                if (!PropOnlineFill.KEY_ONLINE.equals(key)) return;
+                Object didArg = param.args[0];
+                if (!(didArg instanceof String)) return;
+                SimDevice d = findDevice((String) didArg);
+                if (!PropOnlineFill.shouldClaim(d != null && d.enabled && d.online, key)) return;
+                param.setResult(Boolean.TRUE);
+                if (sPropOnlineLogged.compareAndSet(false, true)) {
+                    Log.d(GROUP + " 属性 prop.online 已接管（模拟设备按在线回答）：" + didArg);
+                }
+            } catch (Throwable ignored) {
+                // 任何异常都放行，宁可少补一处也不影响真机
             }
         }
     };
