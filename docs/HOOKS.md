@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 07:05:00 +08:00
+  Last Modified At: 2026-12-19 07:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十二 | 那个 `replaceFirst` 是正则版还是字面版；`_m_j/ras` 能不能整体当「字面工具」；与模块 `stripDidPrefix` 语义是否一致 | **字面版**（`kotlin.text`）：`ras.o00` → `yas.o00OOO`(indexOf$default) → `yas.o00OOO00`(indexOf) + `replaceRange`，全链零 `java/util/regex`；Java 正则版签名是 `(String,String)String`，623 全包仅 1 处（`0x254d38`），可据签名分流。`ras` 自己带 `o00O0OO0`/`oo0o0O0` 两个 `toRegex`，不是纯字面门面。与模块 `stripDidPrefix`（`substring`，只剥一处）在现实输入上等价，唯 `"d:"` 独存时模块 null / 宿主 `""`，不可达 |
 | 附六十一 | `ControlDataUtils.Oooo00O` 会不会把 `d:` 前缀带进 `getDeviceByDid`；623 配置变更重建对模拟设备是否空转 | **不空转**。它就是 `getId().replaceFirst("d:", "")`（`_m_j/ras.o0O0ooO`=`replaceFirst$default` → `ras.o00`，42 code unit，单次 `indexOf`+`replaceRange`）；601 无此类，故该剥前缀只 623 有。顺带钉住陷阱：`replace$default`（`o000oooO`）与它同签名，区别在 `replace` 有 StringBuilder+循环+OOM |
 | 附六十 | 623 那道 `"d:"` 门到底是什么判断；模拟设备会不会被它挡住 | 就是 `info.getId().startsWith("d:")`（`_m_j/ras.oOO00O` = Kotlin `startsWith$default`，`$mask=2` → `ignoreCase=false` → 原生 `String.startsWith`，不是 commons-lang3）。**门判的是 `getId()`（`d:<did>` 复合串）而不是裸 did**：模块自造 did 是 `9` 开头，若把门误读成判裸 did，会得出「模拟设备被挡住、NPE 风险为零」的相反结论；实际 `d:9xxxxxxxxx` 命中门，重建路径可达、附五十九 的风险仍活着。同批把历史「零入边」结论全部回 `calls.tsv` 复核（`getOnline`、`computeSubtitleOutcome` 两版仍 0） |
 | 附五十九 | `renderCardFromJson` 到底几处入边；第三处会不会也踩非空形参；623 是不是同构 | **3 处**（不是 2 处），第三处是渲染类自己的 `updateCardFromJson` 在 `applyOps` 抛错时的整卡重建兜底；但这条自己判空——`commonInfo` 为 null 就新造空 `JSONObject` 顶上去，所以「旧 schema 跑不通」只对首次建卡两条路成立。顺手纠正工具口径：`index.tsv` 第 2 列是 static 标志位，不是入边数 |
@@ -5278,3 +5279,65 @@ Kotlin `replaceFirst(oldValue,newValue,ignoreCase)`，与 stdlib 实现逐条同
 - 「`d:` 前缀 ≠ 裸 did」这条仍然成立（附六十 的陷阱表不动），只是 623 在这一跳自己把前缀剥了，
   模块侧 `DeviceIds.stripDidPrefix` 面对的是**已剥过**的裸 did —— 两者不冲突，因为模块挂的是 `getDeviceByDid(String)` 本身，
   拿到什么就按什么查。附带说明：`stripDidPrefix` 对已经是裸 did 的入参是幂等的（不含 `d:` 直接原样返回）。
+
+## 附六十二、那个 `replaceFirst` 是 `kotlin.text` 的字面版，不是 `java.lang.String.replaceFirst`（正则）；`_m_j/ras` 也不是纯字面门面
+
+附六十一 说 `ControlDataUtils.Oooo00O` = `getId().replaceFirst("d:", "")`。同一个方法名在 Android 上有两套完全不同的语义：
+`java.lang.String.replaceFirst(String regex, String replacement)` 走 **正则**，`kotlin.text.replaceFirst(oldValue, newValue, ignoreCase)`
+走 **字面匹配**。本轮把这一跳钉死：**是后者**。同时钉住一个反向陷阱 —— `_m_j/ras` 里也有正则成员，不能当成「一律字面」的门面。
+
+### 1. 字面版的证据：整条链零 `java/util/regex`
+
+`ras.o00(String,String,String,Z)String`（classes57 `0x21bb28`，42 code unit）→ `_m_j/yas.o00OOO(CharSequence,String,I,Z,I,Object)I`
+（classes57 `0x21cc2c`，16 code unit，`$mask` bit2 补 `startIndex=0`、bit4 补 `ignoreCase=false`）→ `_m_j/yas.o00OOO00(CharSequence,String,I,Z)I`
+（`indexOf(CharSequence,String,startIndex,ignoreCase)`，体内 **0 处** `java/util/regex`）→ 命中后 `_m_j/yas.o00o0o0o(CharSequence,I,I,CharSequence)CharSequence`（`replaceRange`）。
+
+若是 Java 的正则版，字节码里必然出现 `Ljava/util/regex/Pattern;.compile` + `Ljava/util/regex/Matcher;.replaceFirst`；这条链一处都没有。
+`_m_j/yas` = 混淆的 `kotlin.text.StringsKt`（`indexOf$default` / `replaceRange` 两法自证），与 601 侧 `_m_j/v48`=`Intrinsics` 同类套路。
+
+### 2. 反向陷阱：`_m_j/ras` 自己就带着正则成员
+
+同一个类里有：
+
+| 方法 | 签名 | 体内 |
+|---|---|---|
+| `o00O0OO0`（`0x21be16` 附近） | `(String,I)Ljava/util/regex/Pattern;` | `invoke-static Pattern.compile(String,I)` —— Kotlin `toRegex(option)` |
+| `oo0o0O0`（`0x21bde8` 附近） | `(String,I,I,Object)Pattern` | 同上，`toRegex$default` |
+
+所以「名字短 + 调用多 ⇒ 通用字符串字面量工具」这个直觉只对 `o00`/`o000ooo0`/`oOO00O` 这一批成立，**同一 facade 里混着字面语义与正则语义**，
+要判某一个方法只能读它自己的方法体（或至少看它调的是 `yas.*` 字面系还是 `Pattern.compile`）。
+
+### 3. 全包正则可区分性：623 只有 1 处 Java 正则版 `replaceFirst`
+
+`grep "Ljava/lang/String;.replaceFirst:"` 在 classes57 命中 **1** 处（`0x254d38`，`invoke-virtual {v1,v7,v8}`
+三参 `(String,String)String`）。签名形状不同即可分流：
+
+- Java 正则版：`(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;`，2 个 String，receiver 是 String；
+- Kotlin 字面版：实体 `(String,String,String,Z)`（4 参，第一个是 receiver 扩展）、`$default` 桥 `(String,String,String,Z,I,Object)`（6 参）。
+
+即「查 `replaceFirst` 有没有走正则」不必读调用方，看它落在哪个签名上就能判。
+
+### 4. 与模块自己的 `stripDidPrefix` 对齐（附六十一 §5 的断言已验证）
+
+`app/src/main/java/com/mijia/devicesim/logic/DeviceIds.java`：
+
+```java
+String s = id.startsWith(DID_PREFIX) ? id.substring(DID_PREFIX.length()) : id;
+return s.isEmpty() ? null : s;
+```
+
+用 `substring`（**只剥开头一处**），不是 `replace`/`replaceFirst`。`LogicSelfTest` 已覆盖的关键三点：
+`12a` 剥前缀、`12b` **无前缀原样返回（幂等）**、`12g` **`"d:d:9"` → `"d:9"`（只剥一处）**。
+
+与宿主 623 的 `replaceFirst("d:", "")` 逐项对比：
+
+| 输入 | 模块 `stripDidPrefix` | 宿主 `Oooo00O` | 是否影响结论 |
+|---|---|---|---|
+| `"d:9123456789"` | `"9123456789"` | `"9123456789"` | 一致 |
+| `"9123456789"`（裸 did） | 原样 | 原样 | 一致（幂等，`12b` 已覆盖） |
+| `"d:d:9"` | `"d:9"` | `"d:9"` | 一致（都只剥一处，`12g` 已覆盖） |
+| `"c:env"` | 原样 | 原样 | 一致（`12f` 已覆盖） |
+| `"d:"`（只剩前缀） | `null` → 调用方放行 | `""` → `getDeviceByDid("")` 查不到 → 返 0 | **不一致但不可达**：623 那侧 `startsWith("d:")` 门先放行，而真实 `DeviceInfo.getId()` 不会只给一个前缀 |
+
+结论：模块与宿主两套剥前缀在现实输入上完全等价，模块多一步「空值归一为 null 以便放行」的防御；
+`getDeviceByDid` 的 hook 拿到什么就按什么查，两套语义不冲突。
