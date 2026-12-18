@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v611**（`1.26.12181715-v611-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v612**（`1.26.12181724-v612-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -172,11 +172,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v612 | 2026-12-18 | 文档勘误。之前把 `updateSubTitle` 里最后一条 `v6.Oooo(model)` 当成「在线判定」，实际字节码是 `model.split(".", limit=6)[1] == "car"`，判的是车类设备，跟 did、在线状态都无关。更正后能看清整串判定是蓝牙卡片专用分支：第一条 `pid != 6` 就把所有非蓝牙设备（模拟设备 pid=0）判成离线，后面几条轮不到 —— 所以「整体跳过副标题」不是偷懒，是那串判定对非蓝牙设备本来就没有「在线」这个出口 |
 | v611 | 2026-12-18 | 补齐调用链证据。前几版一直挂 `OooOOo0` 却没验证它自己会被调用，万一也是死代码就全空转。classes11 里共 4 处调用点，其中两处就在 `createCardRoot(DeviceInfo, int, boolean, boolean)View` —— 点开卡片建视图那一步，链路是 `createCardRoot → OooOOo0 → _m_j.s1a.OooO00o → 拼「 | 设备离线」 → setText`，正好解释「列表正常、点开才离线」。另查实 501 的 `o0000OOo` 在 classes20 零调用，501 上活的是卡片侧 `o00000oO(DeviceInfo, View)` |
 | v610 | 2026-12-18 | 副标题四个挂载点全部改成可选。v608 前两条用的是会报错的写法，某个 host 缺对应形状就记 FAIL，而四个组合本来就是「有的有、有的没有」（601 融合面板有 `(DeviceInfo, Device, View)` 没有 `(DeviceInfo, View)`，501 正好相反），结果每次体检都稳定冒红条。另查清 601 的卡片 host 为什么一条没挂：`computeSubtitleOutcome` 在 classes10 里零调用点，是编译器内联后留下的死代码，601 卡片根本没有副标题刷新这条路径 |
 | v609 | 2026-12-18 | 取设备标识改成两路兜底。原来只认 `DeviceInfo.getId()`，它虽然就是 `return this.id`（云端下发的卡片 Parcelable），但万一某版 `id` 不是 did，修复会静默失效 —— 不报错、只是永远不命中。现在优先从入参的 `Device` 取 did（先读字段、再试 `getDid()`），取不到才退回 `getId()`；两路都没有就放行，不拿猜的 id 去动真机。控制中心卡片的 `(DeviceInfo, View)` 没有 `Device` 参数，行为不变 |
 | v608 | 2026-12-18 | 挂点从「认名字」改成「认形状」。v607 仍然依赖三个硬编码混淆名，换一版就可能全落空；这版在按名字挂完之后，再各补一次「空名字 + 纯形状」兜底 —— 名字一个都不中时按形状扫全类。实测 501 与 601 的融合面板上 `(DeviceInfo, Device, View)` 各只有 1 个方法、控制中心卡片上 `(DeviceInfo, View)` 最多 1 个，所以按形状扫不会误挂；返回类型同时收紧成 `void`（原本传 `null` 是「不看返回值」，可能挂到带返回值的方法上）。601 的卡片 host 没有 `(DeviceInfo, View)`，走可选挂点记 SKIP 而不是 FAIL |
-| v607 | 2026-12-18 | 上一版的副标题修复只认 601 的 `OooOOo0`，在 501 上完全没命中。501 的融合面板入口叫 `o0000OOo(DeviceInfo, Device, View)`（签名与 601 逐字一致），控制中心卡片入口叫 `o00000oO(DeviceInfo, View)`（少了 `Device` 参数，是另一个形状）。v607 把两个形状一起接上，仍强制按形状严格匹配；601 上 `o0000OOo` 只落在 `_m_j/*` 等无关类、两个 host 上都没有，不会误伤。顺带查清 501 的副标题纯函数在 host 的两个内部类里（`MiJiaControlViewHostService$OooO0O0`、`ControlViewHostService$OooO00o`），601 则是独立的 `_m_j/s1a`，两边签名同为 `(ZZ String String Object String)` 但不带 did，所以挂点只能留在 host 入口 |
 
 ## 环境与兼容性
 

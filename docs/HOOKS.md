@@ -390,7 +390,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 
 ### 场景仓库 `specscene.manager.OooOOOO`（原 `SpecSceneConfigRepository`）
 
-整身方法表扫完：**没有任何同步的「取配置列表」出口**，全是 `(…,ContinuationImpl)` 的 suspend 方法，返回 `Object`/`Serializable`。唯一的同步静态方法 `OooOo0o(Home, Set): ArrayList` 反编译后确认是**把 did 集合按类型分类计数**（`_m_j.v6.Oooo`/`o000oOoO`/`OoooOOO` 三个判定 + `split(".")` 取 `insight`），不是设备列表出口。
+整身方法表扫完：**没有任何同步的「取配置列表」出口**，全是 `(…,ContinuationImpl)` 的 suspend 方法，返回 `Object`/`Serializable`。唯一的同步静态方法 `OooOo0o(Home, Set): ArrayList` 反编译后确认是**把 did 集合按类型分类计数**（`_m_j.v6.Oooo`/`o000oOoO`/`OoooOOO` 三个判定 + `split(".")` 取 `insight`），不是设备列表出口。其中 `Oooo(String)` 就是 `model.split(".")[1] == "car"`，判车类设备 —— 见附二十四的勘误。
 
 同理 `specscene.manager.o00oO0o`（原 `TcaDetailSelectViewModel`）里那个同步的 `OooOO0o(List, je6): ArrayList` 是**把 `List<t14>` 按 `wzf.OooO0o` 分组、用 `je6.invoke(key, name, wrapper)` 转成选项**的纯映射函数：
 
@@ -1690,11 +1690,25 @@ if (device == null)                     v0 = null
 else if (!device.isOnlineAdvance())     v0 = true
 else if (device.pid != 6)               v0 = true    ← pid 6 = PID_BLUETOOTH
 else if (spec != null && card.xxx()==0) v0 = true
-else if (v6.Oooo(model) != 0)           v0 = true
+else if (v6.Oooo(model) != 0)           v0 = true    ← model 第二段 == "car"
 else                                    v0 = false（在线）
 ```
 
 再交给 `s1a` 时 `offline = Boolean.valueOf(v0)`，`v0=true` → 不等于 `Boolean.FALSE` → **拼上「 | 离线」**。
+
+**`v6.Oooo(String)Z` 不是在线判定**（v612 勘误）。之前的文档把它当成「最后一个在线判定」，实际字节码是：
+
+```
+const-string "model" → Intrinsics.checkNotNullParameter(param, "model")   // 参数名就是 model
+split(model, ".", 0, 6)                                                    // 按点最多切 6 段
+getOrNull(1, parts)                                                        // 取 parts[1]
+areEqual(parts[1], "car")                                                  // 判断是不是 "car"
+```
+
+即 `model.split(".")[1] == "car"` —— 判这设备是不是车类的。跟 did、在线状态都没有关系。
+
+**这也说明整串判定是蓝牙卡片专用的分支。** 第一条 `pid != 6` 就把所有非蓝牙设备（模拟设备 pid=0）判成离线，
+后面几条根本轮不到。所以「整体跳过副标题刷新」不是偷懒，是这串判定对非蓝牙设备本来就没有「在线」这个出口。
 
 ### 两个容易走偏的点
 
