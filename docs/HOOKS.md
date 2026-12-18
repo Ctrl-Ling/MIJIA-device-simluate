@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 18:40:00 +08:00
+  Last Modified At: 2026-12-18 20:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -55,7 +55,30 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
 | 附七 | `isPlainInstance` 反射挑方法时的两条静默坑 |
 | 附四 | `scene.bridge.OooO00o` 的三条出口 |
-| 附二十四 | 融合设备中心「一点开就离线」：副标题靠 `DeviceInfo.mijiaParams` 短路，模拟设备没有这份数据 |
+
+### E. 融合卡片「一点开就离线」（v606–v630，当前主线）
+
+按「先在真机上看到什么 → 再一层层往回挖」的顺序排：
+
+| 附 | 回答的问题 | 一句话结论 |
+|---|---|---|
+| 附二十四 | 列表里正常、点开就写「设备离线」是为什么 | 副标题自己算了一遍：短路条件看 `DeviceInfo.mijiaParams`，模拟设备没有这份云端数据，短路失效 → `pid != 6` 把非蓝牙设备判成离线 |
+| 附二十五 | 挂上去的钩子到底会不会被调到 | `tools/mijia_callgraph.py` dump 全部 dex 数每个方法的直接调用次数；175 处挂点 43 处有调用，27 处零调用逐个查明是间接调用 |
+| 附二十六 | 501 的调用图和被截断的 dump | 单 dex dump 被截断到 36MB 会得出反向结论；501 其实与 601 同构（`createCardRoot` 里调 `o0000OOo`） |
+| 附二十七 | 601 卡片还有第二条副标题路径 | `OooO0o0(DeviceInfo,I,Z,Z)` 体内直接调 `_m_j.np3` 拼副标题；同版查出 `DeviceInfo.getId()` 返回值带 `d:` 前缀 |
+| 附二十八 | 形状兜底什么时候才该跑 | 按名挂上了就不扫形状，否则每轮刷一堆重复 SKIP（v617） |
+| 附二十九 | 建卡标记为什么必须是栈 | 入口会嵌套调自己，单值 `ThreadLocal` 会被内层清掉，表现为「时好时坏」（v618） |
+| 附三十 | 真正让副标题拼离线的总闸在哪 | 属性仓库里读 `prop.online` 恒为 null（模拟 did 没同步过），所以在读取入口直接回答 TRUE（v619） |
+| 附三十一 | 在线属性有几个读取入口 | 两个：`(String,String)` 与 `(Device,String)`，后者要多一步取 did（v620） |
+| 附三十二 | 属性仓库类名能不能硬编码 | 不能：501 是真名 `SmartHomePropManager`、601 是 `_m_j.y4f`；靠「外部类改名、内部类名保留」从构造参数反推（v621） |
+| 附三十三 | 下拉控制中心的磁贴为什么不用管 | 磁贴读的是 `DeviceShadowEntity` 构造时的 `Device.isOnline` 字段，不走 `prop.online` |
+| 附三十四 | 501 的体检页为什么会误报「核心 1/2」 | 判定只认「建卡+改参」这一条路；改成两条路占一条即算，判定抽成 `logic/OfflineGuardLevel`（v626） |
+| 附三十五 | 还有没有第三条副标题路径 | 有：融合面板的 JSON 渲染。改用「从字符串反查」而不是「顺着方法追」，查出 `OooOOo(View,JSONObject)`（v627） |
+| 附三十六 | JSON 建卡什么时候走、要不要放宽形状 | `createView` 按 did 是否 `d:` 前缀分流，模拟设备全走 JSON；六个挂点改「严格优先 + 宽松兜底」（v628） |
+| 附三十七 | JSON 建卡里两个同形状方法谁写离线 | `OooOOo` 才是副标题（读 `commonInfo.isOnline`），`OooOOoo` 是标题；两者由同一入口相邻调用 |
+| 附三十八 | 体检页那条「类尚未加载」是怎么回事 | 601 把 `ControlDataUtils` 整个改名，这一层从没挂上、一直靠 `DeviceApi.getDeviceOnline` 兜；改成显式 SKIP 且不登记侦察兵（v629） |
+| 附三十九 | 501 的 JSON 建卡为什么一直没被覆盖 | 参数顺序和 601 相反（`o0000Oo0(JSONObject,View)`），形状一条都不命中，且这一支不走入口直挡（v630） |
+| 附四十 | 「设备离线」到底有几处会写 | 501 走 R 类静态字段、601 走内联字面量，两套机制都要扫；501 的 UI 写入只有融合 host 两处，均已挂钩（v630 附） |
 
 ### D. 工具与早期记录
 
