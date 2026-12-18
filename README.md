@@ -172,7 +172,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
-| v630 | 2026-12-18 | 501 的 JSON 建卡一直在漏：601 的副标题是 `OooOOo(View, JSONObject)`、501 是 `o0000Oo0(JSONObject, View)`，**参数顺序相反**，v627/v628 那条形状在 501 上一条都不命中。501 的 JSON 支路不走 `o00000oO` 入口，是 `OoooOoO → o0000OOO(图)/o0000Oo(标题)/o0000Oo0(副标题)` 自己刷，入口直挡救不了。采取措施：守卫改成在入参里找带 `commonInfo` 的 JSONObject（不写死下标），501 的入口与副标题各补一条按名挂点；601 无 `(JSONObject,View)V`，只在 501 生效 |
+| v630 | 2026-12-18 | 501 的 JSON 建卡一直在漏：601 的副标题是 `OooOOo(View, JSONObject)`、501 是 `o0000Oo0(JSONObject, View)`，**参数顺序相反**，v627/v628 那条形状在 501 上一条都不命中。501 的 JSON 支路不走 `o00000oO` 入口，是 `OoooOoO → o0000OOO(图)/o0000Oo(标题)/o0000Oo0(副标题)` 自己刷，入口直挡救不了。采取措施：守卫改成在入参里找带 `commonInfo` 的 JSONObject（不写死下标），501 的入口与副标题各补一条按名挂点；601 无 `(JSONObject,View)V`，只在 501 生效；新增 `tools/mijia_string_refs.py`：给 apk + 资源 id 一次扫全「谁会写这段文案」，501 的静态字段与 601 的字面量两套机制都认 |
 | v629 | 2026-12-18 | 体检页那条「类尚未加载，稍后自动挂」在 601 上是永不兑现的承诺：`ControlDataUtils` 被 R8 整体改名（只剩 `$updateChangeDevice$1$1` 这类内部类带原前缀），这层从来没挂上过，在线态一直靠 `DeviceApi.getDeviceOnline` 兜。改成挂前先探类、不在就显式 SKIP 写清原因且不再登记侦察兵；顺带扫了全仓 143 处非可选挂点，约 20 处引用的类只在一版存在（已知特征，本版不处理） |
 | v628 | 2026-12-18 | 离线防线六个挂点改成「严格优先 + 宽松兜底」：返回类型必须一致，允许方法中途插参数（最多 2）。起因是实际跑的是 11.10.623 而手里只有 501/601 的包，严格模式一旦遇到签名漂移就整条不挂、卡片照样写「设备离线」。体检页单独标出「其中 N 处靠宽松形状兜底」；判定抽成 `logic/ShapeLoose`，第 17 组 14 条单测 |
 | v627 | 2026-12-18 | 补上一直漏掉的第三条路径：融合面板「云端下发 JSON → 自己拼副标题」的建卡路（`createCardRootFromJson → OooO0OO → OooOOo(View,JSONObject)`），判离线看 JSON 里的 `commonInfo.isOnline`，前几版都没拦住。JSON 建卡入口记栈标记、副标题刷写把 `isOnline` 按成 true，栈里没有就一行不动 |

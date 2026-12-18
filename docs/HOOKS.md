@@ -3527,3 +3527,111 @@ for (Object raw : param.args) {
   （对齐产品 `cardJson` 那条 ok/skip），不再当成「核心 ③」。早先的口径会把 501 预测成
   「核心 2/3 · 仍可能写设备离线」，而产品的实际输出是「核心 2/2 · 加强 2/2」——
   这正是 v626 在产品里修掉的同一个误报，不能在工具里重犯。
+
+---
+
+## 附四十、v630 附：「设备离线」到底有哪几处会写 —— 两个版本两套机制，一次扫全
+
+### 一、为什么以前一查 501 就是 0 命中
+
+601 是 R8 之后的产物，资源 id 被**内联成 32 位字面量**：
+
+```
+const v9, #int 2131627309 // #7f0c052d
+invoke-virtual {v7, v9}, L...Fragment;.getString:(I)Ljava/lang/String;
+```
+
+所以 v627 只要 `grep '#7f0c052d'` 就能把 5 处全捞出来。
+
+501 不是。它走 R 类的**静态字段**：
+
+```
+sget v3, Lcom/xiaomi/smarthome/fusion/OooO0OO$o00Ooo;.oO0oo00o:I
+invoke-virtual {v2, v3}, Landroid/content/res/Resources;.getString:(I)Ljava/lang/String;
+```
+
+字面量压根不在字节码里 —— 资源 id 藏在 dex 的 `static_values`（编码数组）里，字段名还是混淆过的
+`oO0oo00o`。所以「按字面量 grep」在 501 上必然 0 命中，而 0 命中很容易被当成「这一版没有这个功能」。
+附三十八末尾那次「501 没有这一对方法」的错判，根子就在这里。
+
+### 二、工具：tools/mijia_string_refs.py
+
+两套机制都实现了，给 apk + 资源 id 就出清单：
+
+```
+aapt2 dump resources <apk> > /tmp/res.txt
+grep -n "设备离线" /tmp/res.txt          # 拿行号
+sed -n '1,<行号>p' /tmp/res.txt | grep -o "resource 0x7f[0-9a-f]* string/[a-z0-9_]*" | tail -1
+
+python3 tools/mijia_string_refs.py hookapk/mijia-11.11.501.apk 0x7f0c052a
+python3 tools/mijia_string_refs.py hookapk/mijia-11.11.601.apk 0x7f0c052d
+```
+
+实现要点：
+
+- 静态字段那条：自己解析 dex（class_def → class_data → static_values），把
+  「字段值 == 目标 id」的 (类, 字段) 找出来，再去 dexdump 输出里找 `sget` 引用它的指令。
+- 字面量那条：直接 grep dexdump 的 `// #7f0cxxxx`，和 v627 手工做法一致。
+- 只有「静态值里出现过目标 id」或「dex 里含有该 id 字面量」的 dex 才真的跑 dexdump，
+  501 的 80+ 个 dex 跑一遍不到两分钟。
+
+### 三、501 的结果（0x7f0c052a = string/a75，静态字段机制）
+
+| 类 | 方法 | 签名 | 是否已覆盖 |
+|---|---|---|---|
+| `fusion.MiJiaControlViewHostService` | `o0000OOo` | `(DeviceInfo, Device, View)V` | ✓ 融合面板副标题（subtitleDev） |
+| `fusion.MiJiaControlViewHostService` | `o0000Oo0` | `(JSONObject, View)V` | ✓ JSON 副标题（v630 刚补） |
+
+**501 上会往 UI 写「设备离线」的只有这两处，都在融合 host，都已挂钩。**
+
+同一个中文文案还有第二个 id（`0x7f0c110e`），另 2 处：`_m_j.c0b.OooO0oO(String,Device,DeviceInfo,Map)`
+与 `_m_j.xou.o00oO0o(xou$OooO0OO,I)`。前者是融合面板埋点（体内 `put("page", "device_management")`、
+`put("page_show", …)` 的那一套 FusionTrack），后者同样是上报；都不写 TextView，不用管。
+
+### 四、601 的结果（0x7f0c052d = string/y6，字面量机制）
+
+| 类 | 方法 | 签名 | 是否已覆盖 |
+|---|---|---|---|
+| `fusion.MiJiaControlViewHostService` | `OooOOo0` | `(DeviceInfo, Device, View)V` | ✓ 融合面板副标题 |
+| `fusion.MiJiaControlViewHostService` | `OooOOo` | `(View, JSONObject)V` | ✓ JSON 副标题 |
+| `control.card.ControlViewHostService` | `OooO0o0` | `(DeviceInfo, I, Z, Z)View` | ✓ 卡片建卡入口（cardMark） |
+| `control.mico.RemoteSpeakerControlView` | `OooO0OO` | `(e5a, Z)V` | ✗ 小爱音箱旁支，已知不覆盖（附三十七第五节） |
+| `fragment.SingleDeviceFragment$openDevice$1$1$1$2$1` | `invokeSuspend` | `(Object)Object` | ✗ **未覆盖**（见下） |
+
+合计 5 处，与 v627 手工 grep 的结论一致 —— 说明 601 那边当时没漏。
+
+### 五、新发现：详情页那段「设备离线」不在防线里
+
+`SingleDeviceFragment$openDevice$1$1$1$2$1.invokeSuspend` 里是这么写的：
+
+```
+const v9, #int …          // #7f0c052d
+invoke-virtual {v7, v9}, Landroidx/fragment/app/Fragment;.getString:(I)String
+...
+invoke-virtual {v5, v12}, Landroid/widget/TextView;.setText:(CharSequence)V
+invoke-virtual {v8, v9}, Resources;.getColor:(I)I
+invoke-virtual {v3, v9}, TextView;.setTextColor:(I)V
+```
+
+即：打开设备（`openDevice`）时，把某个 TextView 的文字设成「设备离线」并改颜色。它判的**不是**
+`prop.online`、也不经过 `updateSubTitle`，所以六处副标题挂点、属性仓库两处、`toggleOnline` 都够不到。
+
+为什么暂时不动：它是否出现取决于取到的 `Device` 的 `isOnline` 字段；而模拟设备的 `Device` 是模块
+自己拼的，`toggleOnline` 已经守住「云端回包把在线改回离线」这一路，详情页这次实测也没报这个问题
+（用户报的一直是融合卡片）。真机上如果出现「点进详情页顶部写设备离线」，第一个要看的就是这里。
+
+### 六、顺带扫到的其它「设备离线」（0x7f0c0669 / 0x7f0c066f / 0x7f0c09d8 / 0x7f0c1111 / 0x7f0c0fc8）
+
+601 上这五个 id 一共 43 处，集中在首页卡片模型（`_m_j.u04.OooOOO0`、`_m_j.qf9.OooO0O0`）、
+列表绑定（`_m_j.yp2.onBindViewHolder`、`_m_j.my6.onBindViewHolder`）、桌面小组件
+（`_m_j.jw4`、`MiniDeviceWidgetContentProvider`、`_m_j.ffh`）、房间分类标题（`_m_j.j07`）等。
+这些走的是 `Device.isOnline` 读数与云端模型字段，不在「副标题」这条线上，也没法靠挂副标题解决 ——
+它们属于加强层「别处不同步」的范围，文案本身不一定显示给用户（很多是统计上报的取值）。
+需要时再按上表逐个查，不必现在动。
+
+### 七、这条线的边界
+
+- 工具只覆盖「静态 final int 字段」和「32 位字面量」两种取值。资源 id 若经
+  `R.styleable` 数组、或从 `Resources.getIdentifier` 动态取，查不到。
+- `getString(id)` 只是「取到文案」，不代表一定显示（可能拼进上报串）。要不要管，得看它后面
+  接的是 `setText` 还是 `put`，这一点得逐个读字节码确认。
