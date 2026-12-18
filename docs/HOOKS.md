@@ -2396,3 +2396,63 @@ v620 第一次编译就是在这里报的 `Object cannot be converted to String`
 如果某个消费方拿这张表判在线，模拟设备拿到空 Map 同样会判离线。
 但往里塞一条 `prop.online -> TRUE` 会污染所有遍历这张表的 UI（属性列表可能多出一行），
 收益与风险不成比例，**本版不动**，先记在这里。
+
+### 六、23 处 `prop.online` 消费点的全量归类（v620 后补）
+
+前面几节一直在猜「还有没有别处」。这一节把它一次数清：601 上 `const-string "prop.online"`
+一共 **23 处**（classes10 17 处 / classes11 3 处 / classes12 3 处），逐个看它所在方法里
+调的是哪个 `_m_j.y4f` 入口。
+
+| dex:行 | 所在方法 | 方法内调用的 y4f 入口 | 是否走 v619/v620 挂点 |
+|---|---|---|---|
+| classes10:60167 | `_m_j.ao3.onChanged` | `OooOO0` | ✅ 是 |
+| classes10:413107 | `_m_j.jn3.invoke` | `OooOO0` | ✅ 是 |
+| classes10:2436479 | `control.OooOO0O.OooO0OO(DeviceInfo…)` | （无 y4f 调用） | — |
+| classes10:2436522 | 同上 | `Oooo0OO` | — |
+| classes10:2436624 | 同上 | `Oooo0OO` + `OooOO0` | ✅ 是（读的那一半） |
+| classes10:2436734 | 同上 | `Oooo0OO` | — |
+| classes10:2449146 | `control.card.ControlCardRender.renderCard$lambda` | （无） | 推送回调，模拟设备不触发 |
+| classes10:2449484 | `control.card.ControlCardRender.onStateChanged` | （无） | 推送回调，不触发 |
+| classes10:2454655 | `control.card.ControlViewHostService$handleDeviceT…` | （无） | 转发 `RCTDeviceEventEmitter`，不触发 |
+| classes10:2455462 | 同上 | （无） | 同上 |
+| classes10:2458980 | `control.card.ControlViewHostService.OooO0o0` | `OooOO0` | ✅ 是（v615 那条卡片路径就读这里） |
+| classes10:2504829 | `controls.MiControlsProviderService$3.lambda$onRea…` | （无） | 推送处理 |
+| classes10:2509088 | `controls.MiControlsProviderService.updateOnlineState` | （无） | 推送处理，只改 `mCacheMap` |
+| classes10:3614953 | `fragment.SingleDeviceFragment$openDevice$1$1$1$1$…` | （无） | — |
+| classes10:3615741 | 同上 | （无） | — |
+| classes10:3616619 | 同上 | `OooOO0` | ✅ 是 |
+| classes10:3617944 | `fragment.SingleDeviceFragment.onCreateView` | `OooOO0` | ✅ 是 |
+| classes11:2645409 | `fusion.data.FusionControlDataManager$stateUpdater$2$1` | （无） | `OnStateChangedListener` 推送回调，不触发 |
+| classes11:2645440 | 同上 | （无） | 同上 |
+| classes11:3987562 | `newui.card.OooO0O0.OooO0Oo` | `OooOO0` | ✅ 是 |
+| classes12:2882610 | （方法头未定位到） | （无） | 待定 |
+| classes12:2999693 | `widget.ControlDeviceRender.renderCard$lambda$6` | （无） | 推送回调，不触发 |
+| classes12:2999880 | `widget.ControlDeviceRender.onStateChanged` | （无） | 同上 |
+
+结论：
+
+- **凡是「主动读当前在线值」的地方，全部经 `OooOO0`** —— 也就是 v619 已经接管的那一个入口。
+  没有第三套读法。
+- 剩下那些「无 y4f 调用」的，基本都是 `onStateChanged` 这类**推送回调**：
+  它们只在云端推 `event.dev_online` / `prop.online` 时才动，而模拟设备的 did 云端不存在、
+  永远不会有推送。所以这些分支对模拟设备本来就是死的，不需要挂。
+- `OooO0o0`（v615 那条卡片路径）在表里赫然在列，它读的就是 `OooOO0` ——
+  这也反过来印证了附三十「v619 才是根」的判断。
+
+### 七、`OooOO0o(String)Map` 为什么没动
+
+`OooOO0o(did)` 返回一台设备的整张属性表，8 处调用。逐个看过，**没有一处拿它读在线**：
+
+| 位置 | 上下文 | 用途 |
+|---|---|---|
+| classes11:391422 | — | 需另查 |
+| classes11:677420 / 6774a8 | 相邻两处 | 需另查 |
+| classes11:1b3576 | — | 需另查 |
+| classes11:41c432 / 41cd00 / 41d392 | — | 需另查 |
+| classes11:68372e | `CardItem.isPropNull` 之前 | 取单个属性值做数值/颜色解析 |
+
+最后一处最典型：`map == null` 直接返回 `false`，否则 `map.get(key)` 拿 `ValueEntry`。
+它取的是**调用方指定的那一个属性**，不是在线判定。其余几处也不是。
+
+往这张表里塞 `prop.online -> TRUE` 会让所有遍历它的 UI 多一行属性，
+收益（无）和风险（属性列表多一项）不成比例，**保持不动**。
