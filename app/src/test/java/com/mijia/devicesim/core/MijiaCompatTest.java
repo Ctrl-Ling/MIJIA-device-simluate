@@ -108,6 +108,16 @@ public class MijiaCompatTest {
     }
 
     @Test
+    public void 实验性提示要交代编辑延时页列不出模拟设备() {
+        // v605 收尾：「编辑延时」页按 did 查 Tplv2Provider 的云端模板缓存后再筛一遍，
+        // 模拟 did 不在云端模板里，补写也会被丢掉 —— 结构性限制，得提前说明
+        String note = MijiaCompat.sceneEditorNote("11.11.601");
+        assertNotNull(note);
+        assertTrue(note.contains("延时"));
+        assertTrue(note.contains("云端模板"));
+    }
+
+    @Test
     public void 提示文案要给出这一版上的替代做法() {
         // v602：只说「接不上」用户还是不知道怎么办，文案里得点明改走 HA 自动化或语音指令表
         String note = MijiaCompat.sceneEditorNote("11.11.601");

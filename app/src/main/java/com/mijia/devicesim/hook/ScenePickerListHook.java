@@ -155,16 +155,21 @@ public final class ScenePickerListHook {
                 if (!CL_ITEM_601.equals(itemClass.getName())) {
                     // v605：同一个房间分组类被两个页面共用 —— 新建自动化选设备页装的是
                     // DeviceInfo（_m_j.pcf），「编辑延时」页装的是 7 参的 _m_j.ocf。
-                    // 后者语义没扒清，不能硬塞，所以只跳过；它靠 v604 放行的 o00Oo0
-                    // 就能看到模拟设备（宿主会按 did 反查一次，返回非 null 就保留）。
-                    // 这里留一条日志，真机上「有分组但没补写」时能立刻分清是哪一种。
+                    // v605 收尾已经把 ocf 也扒清了（OooO00o=did、OooO0O0=model，与 pcf 同构），
+                    // 但仍然不能补写 —— 这一页拿到分组后还会再筛一道：
+                    //   ocf.OooO00o(did) → o0OOO0o(=Tplv2Provider).OooOO0.get(did)
+                    //   → 查空、或列表里没有 r0g.OooOo0O=true 的项，这条就被丢掉。
+                    // 而 OooOO0 全应用只有一个写入点 EntranceDisplayDataSource$updateData$1，
+                    // 数据来自云端返回的 JSON（JSONObject.optString → put(did, 模板列表)）。
+                    // 模拟 did 永远不在云端模板里，补进去也会被筛掉，所以补写等于白做。
+                    // 这里留一条日志，真机上「有分组但没写」时能立刻分清是哪一页。
                     int s = sSkip601.incrementAndGet();
                     if (s <= 3) {
                         // 全 12 个 dex 里 new fff 只有两处：Oooo000#OooO0o0（选设备页，
                         // 元素 pcf）和 EditDurationDeviceList（编辑延时页，元素 ocf）。
                         // 所以走到这里基本就是延时页。
                         Log.d("601 房间分组元素是 " + itemClass.getSimpleName()
-                                + "（不是选设备页的 DeviceInfo；多半是编辑延时页），跳过补写");
+                                + "（编辑延时页；该页按云端模板缓存筛选，补写会被丢弃），跳过");
                     }
                     return;
                 }

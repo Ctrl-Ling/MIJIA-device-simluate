@@ -1089,3 +1089,77 @@ v604 往里加了 `o00Oo0`，v605 又加了 `OooOoo`、`Ooooo00` —— 这三�
 所以最坏情况也只是「白挂一次 hook、从不生效」，不会改变真实设备的行为。
 真正需要警惕的是另一种错法 —— 把「参数其实是 mac」的方法放进来（601 的
 `OooO0o0(String)` 就是按 mac 遍历，放行无意义），这也是它一直没进放行表的原因。
+
+---
+
+## 附十五 · 编辑延时页为什么补不进去（`_m_j.ocf` 结案）
+
+v603 起给 601 的房间分组补写模拟设备，命中处是 `_m_j.fff` 的构造器。全 12 个 dex 里
+`new-instance L_m_j/fff;` 只有 4 处，其中两处真的在造「按房间分组的设备列表」：
+
+| 构造点 | 页面 | `List` 元素类型 |
+|---|---|---|
+| `Oooo000#OooO0o0`（两处调用） | 新建自动化 → 选设备 | `_m_j.pcf` |
+| `EditDurationDeviceList#initPageByMode$default` | 编辑延时 | `_m_j.ocf` |
+
+v605 的补写只认 `pcf`，遇到 `ocf` 直接跳过，当时记的是「7 参语义没扒清，不敢硬塞」。
+这一节把它扒完，结论是：**不是不敢，是不该 —— 补了也会被筛掉。**
+
+### `_m_j.ocf` 的真实结构
+
+构造 `(String, String, String, String, String, int, boolean)`，字段在 `<init>` 里一一落位：
+
+| 字段 | 类型 | 来源 | 证据 |
+|---|---|---|---|
+| `OooO00o` | String | 参数 1 | `Preconditions.checkNotNull(v, "did")` |
+| `OooO0O0` | String | 参数 2 | `checkNotNull(v, "model")` |
+| `OooO0OO` | String | 参数 3 | 无校验 |
+| `OooO0Oo` | String | 参数 4 | 无校验 |
+| `OooO0o` | String | 参数 5 | `checkNotNull(v, "state")`；`flags & 32 != 0` 时强制为空串 |
+| `OooO0o0` | boolean | 参数 7 | `flags & 16 != 0` 时强制 true |
+| `OooO0oO` | String | 恒 `""` | 构造器里写死 |
+| `OooO0oo` | String | 恒 `""` | 构造器里写死 |
+
+所以形状上 `ocf` 和 `pcf` 并不冲突：第一个字段也是 did，第二个也是 model。
+**硬塞一个 `ocf` 在字段层面是合法的** —— 这也是当时不敢下结论的原因。
+
+### 但这一页拿到分组后还会再筛一道
+
+`EditDurationDeviceList` 遍历 `fff.OooO0OO`（`List<ocf>`），对每一条：
+
+```
+ocf.OooO00o (did)
+  → o0OOO0o.OooOO0.get(did)            // 静态 ConcurrentHashMap<did, List<r0g>>
+  → 查空 / 列表为空        → 丢掉这一条
+  → 列表里无 r0g.OooOo0O==true → 丢掉这一条
+  → 全通过                → 保留
+```
+
+也就是说这一页**只列「云端模板里确认有可用动作模板」的设备**，不是「当前首页有的设备」。
+
+### `OooOO0` 到底谁在写
+
+`o0OOO0o` 是 `Tplv2Provider`（`OooO0O0(homeId)` 里 `new Tplv2Provider$getTplv2InJava$1` 可证）。
+它是个静态缓存持有者（单例 + 10 个 `ConcurrentHashMap`：`OooO0O0`/`OooO0OO`/`OooO0Oo`/`OooO0o0`/
+`OooO0o`/`OooO0oO`/`OooO0oo`/`OooO`/`OooOO0`/`OooOO0O`）。
+
+全 dex 里 `OooOO0` 被碰到的 17 处，逐个归类后只有一处是**写**：
+
+| 位置 | 动作 |
+|---|---|
+| `EntranceDisplayDataSource$updateData$1#invokeSuspend` | `JSONObject.optString(...)` 解析云端返回 → `OooOO0.put(did, 模板列表)` ← **唯一写入点** |
+| `SceneListViewModel$3#invokeSuspend` | `clear()`（登出/刷新清缓存） |
+| `_m_j.n95#invoke` | `size()`，诊断日志 |
+| `EditDurationDeviceList` 内 5 处 | 读 |
+| `o0OOO0o.<clinit>` | 初始化空表 |
+
+数据源是云端模板接口，模拟 did 永远不会出现在里面。**补写 `ocf` 之后这道筛子会把条目全部丢掉，
+用户看到的是「什么都没变」，反而更难排查。** 所以 v605 的跳过是对的，现在有了依据而不是猜想。
+
+### 顺带得到的结论
+
+这一页和 v605 那条「能力列表需要本地有 TCA 配置」同源：都卡在「米家只认云端下发的型号」。
+区别是能力列表还有本地配置兜底，延时页连兜底都没有 —— 唯一的数据入口是云端 JSON。
+
+要给延时项加动作，只能在已选模拟设备的那一步上挂动作，不要去延时页挑设备。
+这条已经写进 `MijiaCompat.sceneEditorNote` 的 601 文案。
