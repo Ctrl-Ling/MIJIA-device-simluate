@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 15:46:00 +08:00
+  Last Modified At: 2026-12-18 15:58:00 +08:00
 -->
 
 # 版本历史
@@ -14,6 +14,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v608 | 2026-12-18 | 挂点改为形状兜底。按名字挂完再补「空名字 + 形状」一遍（`resolve()` 在名字全不中时按形状扫全类），把「换一版混淆名就全落空」的问题从根上堵住；返回类型收紧为 `void`，601 缺失的那个形状记 SKIP 不记 FAIL |
 | v607 | 2026-12-18 | 离线修复覆盖 501。v606 只挂了 601 的 `OooOOo0`，501 上同一入口叫 `o0000OOo(DeviceInfo, Device, View)`、控制中心卡片叫 `o00000oO(DeviceInfo, View)`，现在三个名字两种形状一起挂；并确认 501 的副标题纯函数在 host 内部类、601 在独立 `_m_j/s1a`，两者签名一致但都不带 did |
 | v606 | 2026-12-18 | 展开卡片误报离线。副标题 `updateSubTitle` 依赖 `DeviceInfo` 里的云端 `mijiaParams` 短路，模拟设备没有这份数据，于是 `pid != 6`（蓝牙）把非蓝牙模拟设备判成离线；改为对在线模拟设备跳过副标题刷新，挂点用形状严格匹配避开 `OooOOo0` 在别处的同名不同义方法 |
 | v605 | 2026-12-18 | 601 兼容收尾，重点是「能碰的接上、碰不了的说清」。补挂三处：仓库三段回落里的 `OooOoo`（`device.module.OooO.OooO0o0` → `OooO.OooO` → `BleManager`）与它的别名 `Ooooo00` 放行，解「选进去了但回看场景卡片显示设备缺失」；能力列表的过期判定挪到 `scene.dao.OooO#OooO`、ViewModel 补型号挪到 `o00oO0o#OooOO0O`（601 把 `SpecSceneConfigRepository`/`LocalDataResource`/`TcaDetailSelectViewModel` 三个类名全改了，原挂点全空）。三条结论写进体检文案：场景执行走 `scene.api` 云端接口、模拟设备云端不存在所以点执行不下发；编辑延时页按 `did` 查 `Tplv2Provider.OooOO0`（唯一写入点是 `EntranceDisplayDataSource$updateData$1` 解析云端 JSON）所以补写必然被筛掉；自己造能力条目得逆出 `_m_j.t14` + 14 参 `wzf` 一整套 UI 数据模型，造错会崩，风险不对等不挂。另核对三件事：501 的选设备出口/仓库三路/VM 字段都在（`M_COLLECT` 写 `OooOOO` 但 501 只有 `OooOOo0`，靠兜底正则命中）、放行表跨版本回归（501 无 `OooOoo`/`Ooooo00`，空转）、`pcf` 四字段顺序用宿主的构造点实证 |

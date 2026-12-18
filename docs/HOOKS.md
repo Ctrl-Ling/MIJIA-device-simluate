@@ -1765,3 +1765,36 @@ if (d != null && d.enabled && d.online) param.setResult(null);   // 跳过这次
 501 是 host 的两个内部类（`MiJiaControlViewHostService$OooO0O0.OooO00o`、
 `ControlViewHostService$OooO00o.OooO00o`），签名都是 `(ZZ String String Object String)` 返回内部结果类。
 它们不带 did，做不了按设备过滤，所以挂点还是只能在 host 的副标题入口。
+
+### 别认名字，认形状（v608）
+
+v607 那三个名字是逐版本挖出来的，下一版再改一次就全落空 —— 623 没拿到包，这个风险是实的。
+所以按名字挂完之后各再补一次「**空名字 + 纯形状**」：
+
+```java
+HookSniper.hookOptional(cl, GROUP, host, new String[0],   // 名字列表留空
+        Shape.strictOf("void", "DeviceInfo", "Device", "View"), SKIP_SUBTITLE);
+HookSniper.hookOptional(cl, GROUP, host, new String[0],
+        Shape.strictOf("void", "DeviceInfo", "View"), SKIP_SUBTITLE);
+```
+
+`resolve()` 里名字一个都不中时会直接走 `else if (shape != null)` 分支，用 `allDeclared(clazz)`
+逐个比形状。也就是说名字列表为空 = 纯按形状扫全类。
+
+**为什么敢按形状扫**（这是关键证据，不能省）：
+
+| 版本 | 融合面板 `(DeviceInfo, Device, View)V` | 卡片 host `(DeviceInfo, View)V` |
+|---|---|---|
+| 11.11.601 | 1 个（`OooOOo0`） | 0 个 |
+| 11.11.501 | 1 个（`o0000OOo`） | 1 个（`o00000oO`） |
+
+两个形状在每个 host 上最多只有 1 个方法，扫出来就是副标题入口本身，不存在误挂。
+501 融合面板上还有个 `o00000oO(DeviceInfo, I, LogFrameLayout)V`，多了个 int 和 `LogFrameLayout`，
+形状不匹配、自动排除。
+
+**返回类型必须写 `"void"`，不能写 `null`。** `Shape` 里 `ret == null` 的语义是「不看返回值」，
+`strictOf(null, ...)` 会把任何 `(DeviceInfo, Device, View)Xxx` 都算命中，再看 `setResult(null)`
+就可能把有返回值的方法搞出 NPE。副标题就是设文本，必然是 void。
+
+**最后一条走 `hookOptional`**：601 的卡片 host 压根没有 `(DeviceInfo, View)` 这个方法，
+用 `hook` 会在体检页记一条 FAIL，用 `hookOptional` 只记 SKIP。
