@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 06:25:00 +08:00
+  Last Modified At: 2026-12-19 06:45:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -68,6 +68,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十 | 623 那道 `"d:"` 门到底是什么判断；模拟设备会不会被它挡住 | 就是 `info.getId().startsWith("d:")`（`_m_j/ras.oOO00O` = Kotlin `startsWith$default`，`$mask=2` → `ignoreCase=false` → 原生 `String.startsWith`，不是 commons-lang3）。**门判的是 `getId()`（`d:<did>` 复合串）而不是裸 did**：模块自造 did 是 `9` 开头，若把门误读成判裸 did，会得出「模拟设备被挡住、NPE 风险为零」的相反结论；实际 `d:9xxxxxxxxx` 命中门，重建路径可达、附五十九 的风险仍活着。同批把历史「零入边」结论全部回 `calls.tsv` 复核（`getOnline`、`computeSubtitleOutcome` 两版仍 0） |
 | 附五十九 | `renderCardFromJson` 到底几处入边；第三处会不会也踩非空形参；623 是不是同构 | **3 处**（不是 2 处），第三处是渲染类自己的 `updateCardFromJson` 在 `applyOps` 抛错时的整卡重建兜底；但这条自己判空——`commonInfo` 为 null 就新造空 `JSONObject` 顶上去，所以「旧 schema 跑不通」只对首次建卡两条路成立。顺手纠正工具口径：`index.tsv` 第 2 列是 static 标志位，不是入边数 |
 | 附五十八 | 601 到底有没有 `renderCardFromJson`；旧线自己读不读在线态；`commonInfo` 为 null 会怎样 | 有，就在 `MiJiaFusionDeviceRender`（classes11，PUBLIC FINAL，302 code unit，入边 3 处：2 处在 `MiJiaControlViewHostService`、第 3 处在 `updateCardFromJson`，见附五十九）；它整段没有 `isOnline`，只做 `getLayoutData` → `buildLine` → `attachItemSideEffects`（纯埋点 + `item.OooOOoo()` 刷新），所以旧线在线态仍只在 item 层（`BaseControlCardItem.OooOO0O()`），`getOnline(JSONObject)` 依旧零入边；且形参 `commonInfoData` 被 `Intrinsics.checkNotNullParameter` 钉死非空，而两处调用点传的都是可空 `optJSONObject("commonInfo")` → `commonInfo` 缺失时会在第 0 条指令 NPE，**「换旧扁平 schema 渲染」这条路实际跑不通**，`FORCE_JSON_ONLINE` 的 `common == null → continue` 不是缺口、不用补 |
 | 附五十七 | 「`commonInfo` 缺失换渲染路线」是不是只有配置变更一种场景 | 不是。主建卡协程 `createCardDevice$…$onCreate$1.invokeSuspend` 的 `0037 if-nez $commonInfoData, 0056` 就在同一个分流：非空走 `createEmptyViewFromJsom`，为空走 `createCardRootFromJson` + `renderCardFromJson`。旁证：`tinyJsonMode` 两版都有 true 写点（601 `_m_j/p1a.onChanged` 00d5、623 `OoooO0` 007c，日志 `createView From Tiny Json start`），所以附五十六 的分流运行期可达、不是死代码；兜底要放更上游的 JSON 建卡入口，别只改 `OooOo0` |
@@ -95,6 +96,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附五十九 / 附六十（工具口径） | **「零入边 / 死方法 / 调用几次」只能读 `calls.tsv`（`次数\t签名`），不能用 `index.tsv` 第 2 列** —— 那列是 `access & ACC_STATIC` 的 1/0 标志位（601 全库 546,100 个方法里只有 434,314 个 `0` 与 111,786 个 `1`；反证 `Device.isOnline()Z` 该列是 `0` 却被调 67 次）。已把历史结论回验：`MiJiaFusionDeviceRender.getOnline(JSONObject)Z`、`computeSubtitleOutcome$control_cards_release` 两版 `calls.tsv` 都仍是 0，真死方法；501 的 `o0000OOo` 零调用未复验（无 501 `calls.tsv`），且该结论附二十六 已自我推翻 |
 | 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
 | 附五十五（工具口径半节） | 新增 `JSON_WRITE`：同方法内同一个 key 寄存器「`opt*` 读 → 值只喂 `if-eq/if-ne` → `put` 写回」= 幂等短路，属写侧，不算云端读（601 `mamlwidget/OooO00o`、623 `TinyMamlUiDataManagerImpl.OooO0o0` 两版同形互证）；CLOUD 9→8 / 8→7，CLOUD_ONLY 601 6→5、623 4→4。同批补 `const-string/jumbo` 漏判（623 +3 个埋点 SDK 类，落 KEY_ONLY） |
 | 附五十三（工具口径半节） | `STRING_CMP` 之前一律升 `CLOUD`，把「本类字符串枚举字段比等值」也算成云端读；补 `ENUM_STRING`（要求字段属本类，跨类比较仍留 CLOUD），两版只有 `Admin$Mico` 换桶 |
@@ -5086,3 +5088,102 @@ fallback 那半边只在 `commonInfo` 缺失时才会被读到——而下面这
 内部先 `0006` 调 `OoooOOo(DeviceInfo,JSONObject,IZZ)View`（模块挂的 JSON 建卡入口）拿到壳，再
 `003e Device.isOnline()Z` 决定角标：离线盖 `grid_offline_unable`、在线但设了 PIN 盖 `grid_lock_unable`。
 走的是 `Device` 字段，属 FIELD 系，已由字段填充覆盖 —— 这是「占位壳自带离线角标」的第三个读点，不是新缺口。
+
+## 附六十、623 那道 `"d:"` 门就是 `startsWith(…, ignoreCase=false)`：`_m_j/ras.oOO00O` 是 Kotlin `$default` 桥，判的是 `getId()` 不是裸 did
+
+附五十九 留了个尾巴：「623 `_m_j/ras.oOO00O(String,String,Z,I,Object)Z` 是不是 `startsWith$default`，两版对应关系未核」。
+本轮把它读穿，顺带把一个**很容易反推成相反结论**的陷阱钉住。
+
+### 一、身份：`startsWith` 的 `$default` 桥，不是别的
+
+`_m_j/ras.oOO00O(String,String,Z,I,Object)Z`，classes57.dex，偏移 `0x21ac28`，PUBLIC STATIC SYNTHETIC，
+`registers=5 / ins=5 / outs=3`，**10 条 code unit**：
+
+```
+21ac38: dd03 0302   |0000: and-int/lit8 v3, v3, #int 2      ← $mask & 2
+21ac3c: 3803 0300   |0002: if-eqz v3, 0005                 ← mask 位没置就保留实参
+21ac40: 1202        |0004: const/4 v2, #int 0              ← 置了就强制 ignoreCase=false
+21ac42: 7130 f428 1002 |0005: invoke-static {v0, v1, v2}, L_m_j/ras;.o00O00:(Ljava/lang/String;Ljava/lang/String;Z)Z
+21ac4a: 0f00        |0009: return v0
+```
+
+`$mask & 2` 对应第 3 个形参（`ignoreCase`）的默认值位 —— 这就是 Kotlin 编译 `fun startsWith(s: String, p: String, ignoreCase: Boolean = false)`
+时生成的 `startsWith$default` 形状，`v4`（第 5 形参 `Ljava/lang/Object;`）只是 marker、不参与运算。
+
+再往下 `o00O00(String,String,Z)Z`（偏移 `0x21ac70`，31 code unit）才是真实现：
+
+```
+21ac80: const-string v0, "<this>"   → 21ac84 invoke-static n1e.OooOOOo(Object,String)V   ← Intrinsics 参数名
+21ac8a: const-string v0, "prefix"   → 21ac8e 同上
+21ac94: 3908 0700  |000a: if-nez v8, 0011        ← ignoreCase == false 就走原生 String
+21ac98: 6e20 2755 7600 |000c: invoke-virtual {v6, v7}, Ljava/lang/String;.startsWith:(Ljava/lang/String;)Z
+21aca0: 0f06       |0010: return v6
+      （ignoreCase == true 时）21acb4 invoke-static/range {v0,v1,v2,v3,v4,v5}, _m_j/ras;.o000oo0o:(Ljava/lang/String;ILjava/lang/String;IIZ)Z
+```
+
+所以「大小写敏感前缀判断」这一格是**直接调 JDK `String.startsWith(String)`**，不是 `org.apache.commons.lang3.StringUtils`
+（后者自己带 null 容错和 `CharSequence` 重载，字节码里不会出现原生 `startsWith` 调用）。
+顺带说明 `_m_j/ras` 是 623 的**通用字符串门面**、不是 DID 专用：`o000oooO`（三参 `replace$default`）144 处调用、
+`o000o00`（`equals$default`）68 处、`oOO00O` 本身 317 处 —— 拿「名字短、调用多」当特异性线索会走偏。
+
+### 二、调用点：`(getId(), "d:", false, 2, null)`
+
+`MiJiaControlViewHostService.o0ooOOo(DeviceInfo,int,ewa)Z`（classes21，偏移 `0x125450`，201 code unit）：
+
+```
+12545c: const-string v11, "MiJiaControlViewHostService"
+125460: const-string v1, "onConfigurationChanged rebuild tiny from cache cardId="   ← 自证方法身份
+125464: iget-boolean v2, v9, MiJiaControlViewHostService;.o0Oo0O00:Z   → 000d if-nez → 000f return 0
+125470: iget-object  v3, v9, MiJiaControlViewHostService;.o0Oo0O0:JSONObject → 0012 if-nez → 0014 return 0
+12547a: 7401 2217 1300 |0015: invoke-virtual/range {v19}, Landroid…DeviceInfo;.getId:()Ljava/lang/String;
+125482: const-string v4, "d:"                        |0019
+125486: 1225          |001b: const/4 v5, #int 2       ← $mask = 2
+125488: 1206          |001c: const/4 v6, #int 0       ← marker = null
+12548a: 7156 eb0b 425c |001d: invoke-static {v2, v4, v12, v5, v6}, _m_j/ras;.oOO00O:(…)
+125492: 3902 0300     |0021: if-nez v2, 0024          ← 不满足直接 return 0
+```
+
+`$mask = 2` → 上面那段 `and-int/lit8 … #2` 命中 → `ignoreCase` 被强制 `false`（同一寄存器 `v12` 既是这里的 false，
+也是后面 `return 0` 的返回常量）。所以这一句就是：
+
+```java
+if (!info.getId().startsWith("d:")) return false;
+```
+
+### 三、陷阱：门判的是 `getId()`，不是裸 did —— 误读会得出相反结论
+
+`DeviceInfo.getId()` 返回的是 **`d:<did>` 复合串**，不是裸 did。两条独立证据：
+
+1. 本仓库 v616 的 `logic/DeviceIds.stripDidPrefix`（`ControlCenterStateHook.didOfInfo` 在用）注释写明：
+   「601 的建卡字节码自己也要 `removePrefix("d:")` 才拿去 `getDeviceByDid`」，且 `c:env` 是另一类前缀；
+2. 623 自己这条链：`0015 getId()` 的门之后，`002f` 把**同一个** `DeviceInfo` 交给
+   `ControlDataUtils.Oooo00O(DeviceInfo)Ljava/lang/String;` 取 did，`0037` 再 `getDeviceByDid` —— 即 id 与 did 是两个不同层级的串。
+
+而模块自造的 did 是 `9` 开头的 10 位数字（`Consts.SIM_DID_PREFIX = "9"`、`SIM_DID_LENGTH = 10`）。
+于是有两种读法，结论完全相反：
+
+| 读法 | 推论 | 对错 |
+|---|---|---|
+| 门判的是**裸 did** | 模拟设备 did 以 `9` 开头 → 被门挡住 → 重建路径不可达 → 附五十九 的 NPE 风险为零 | **错** |
+| 门判的是 **`getId()`**（`d:` + did） | 模拟设备是 `d:9xxxxxxxxx` → 命中门 → 重建路径可达 → NPE 风险仍活着 | **对** |
+
+所以附五十九 里「模拟设备正是 `d:`、NPE 风险对模拟设备在 623 上活着」这句话成立，但成立的理由要改：
+不是「did 本身带 `d:`」，而是「`getId()` 给 did 加了类型前缀」。**下一轮别拿 `SIM_DID_PREFIX="9"` 去否它。**
+
+### 四、顺带：历史「零入边」结论回 `calls.tsv` 复核（工具口径收尾）
+
+附五十九 说「以前用 `index.tsv` 第 2 列下过的零入边结论要逐个复核」，本轮把能查的都查了（`/tmp/aud601|calls.tsv`、
+`/tmp/aud623/calls.tsv`）：
+
+| 被断言零入边的方法 | 601 `calls.tsv` | 623 `calls.tsv` | 结论 |
+|---|---|---|---|
+| `MiJiaFusionDeviceRender.getOnline(JSONObject)Z` | 不在表中（0） | 不在表中（0） | 仍成立，真死方法 |
+| `computeSubtitleOutcome$control_cards_release` | 不在表中（0） | 不在表中（0） | 仍成立，v610 的「内联孤儿」判断没错 |
+| `MiJiaControlViewHostService.o0000OOo`（501 侧） | 未复验（本轮没建 501 的 `calls.tsv`） | — | 该结论已在附二十六 自我推翻，不影响现行实现 |
+
+### 五、留给下一轮的**最值得读的一处**
+
+`ControlDataUtils.Oooo00O(DeviceInfo)Ljava/lang/String;` 到底剥不剥 `d:` —— 本轮没读它的字节码。
+若它只是把 `getId()` 原样返回（或原样返回 id 而不剥前缀），那条 `getDeviceByDid("d:9xxx")` 必然查不到 →
+`003b if-nez v13 → 003d return 0`，**重建路径对模拟设备静默空转**：不报错、不影响在线态，但「配置变更（旋转/深浅色）后重建融合卡片」
+对模拟设备实际不生效。这是同一条链上唯一还没证伪的一环，比读别的悬案更值。
