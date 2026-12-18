@@ -1163,3 +1163,72 @@ ocf.OooO00o (did)
 
 要给延时项加动作，只能在已选模拟设备的那一步上挂动作，不要去延时页挑设备。
 这条已经写进 `MijiaCompat.sceneEditorNote` 的 601 文案。
+
+---
+
+## 附十六 · 601 的条目类体系（为什么三路造数据不挂）
+
+v605 一直记着「601 上三路造数据（`synthesize`）不挂，因为条目类型没核对」。
+这轮核对完了，结论是**不能挂**，而且理由比「没查过」硬得多。
+
+### 623 那套名字在 601 上全被重分配
+
+`SceneTcaDataHook` 的构造链靠这批名字：`aps`（触发详情）、`x38`（触发项）、
+`u2`/`oa7`（动作侧）、`oOO00000`（动作详情）、`a94`（包装）、`und`（列表包装）、`gxo`（结果包装）。
+逐个在 601 的 84+ dex 索引里查：
+
+| 名字 | 623 的用途 | 601 实际是什么 | 判据 |
+|---|---|---|---|
+| `_m_j.aps` | 触发详情 | **不存在** | 索引 0 条 |
+| `_m_j.x38` | 触发项包装 | 文件过滤器 | `accept(File)Z`、`onAnimationEnd` |
+| `_m_j.a94` | 动作项包装 | 动画监听 | `<init>(ViewGroup,View,boolean,Fragment,Fragment)` |
+| `_m_j.oOO00000` | 动作详情 | 数值包装 | `<init>(BigInteger)` |
+| `_m_j.und` | 列表包装 | 缓冲/编解码 | `<init>(long,int,byte[])` |
+| `_m_j.gxo` | 结果包装 | **整个类族不存在** | 索引 0 条 |
+| `_m_j.x38`/`a94`/`oOO00000`/`und` | — | 名字还在但语义全变 | 见上 |
+
+这不是「找不到」，是「找到了但完全不是一回事」。按名字硬造，等于把对象塞进一个
+文件过滤器或动画回调 —— 后果不是不生效，是类型校验失败。
+
+### 601 的真实条目类型
+
+`o00oO0o#OooOO0o(List, je6)` 是把仓库裸列表转成 UI 条目的地方，第一段就能看出形状：
+
+```
+for (t14 item : list)            // check-cast L_m_j/t14;
+    wzf d = item.OooO0O0;        // iget-object
+    if (d == null) continue;     // 为 null 直接跳过
+    int x = d.OooO0o;            // iget，后续按它排序/分组
+```
+
+- **`_m_j.t14`**：普通 POJO（`extends Object`），`<init>(String)` 一键构造。
+  字段：`OooO`/`OooO00o`/`OooO0O0(wzf)`/`OooO0OO(rbf)`/`OooO0Oo`,`OooO0o`,`OooO0o0`(ArrayList)/
+  `OooO0oO(Z)`/`OooO0oo(String)`/`OooOO0(xd6)`/`OooOO0O(zhb)`/`OooOO0o`,`OooOOO0`(I)。
+- **`_m_j.wzf`**：条目详情，15 个字段，构造
+  `(String,String,String,int,Integer,int,String,m60,String,boolean,int,int,Integer,Integer)`
+  —— 14 个参数，其中 `m60` 又是另一个对象。它带着 `isSameTcaItem(wzf)`、
+  `OooO0o0(SpecDevice,String,String)` 这类**语义判定**方法，说明造出来的对象还要能通过匹配判定。
+
+### 为什么不做
+
+要自己造，得同时满足：
+
+1. `wzf` 14 个参数的语义全部弄清（哪个是 sc_id、哪个是展示名、哪个是图标、哪个决定分组）；
+2. `t14` 的 `rbf`/`xd6`/`zhb` 三个对象字段也造对（否则后续消费 NPE）；
+3. 造出来的对象能过 `isSameTcaItem`、`OooO0o0(SpecDevice,...)` 的判定；
+4. 过了 UI 转换后还要能被点击、被序列化回场景配置。
+
+**这是重做一套 UI 数据模型，不是补一个挂点。** 而且没有真机可验（本机无 adb，VM 无设备）：
+造错的后果是场景编辑页崩溃，比现在「列表为空、但设备能选能存」严重得多。风险不对等，
+所以 601 明确不挂，能力列表只走米家自己的数据。
+
+### 那 601 上怎么让能力列表有内容
+
+唯一可行的路：**模拟设备的型号，选米家里已经配过 TCA 配置的真实型号**。
+
+因为 `OooOOOO#OooOO0`（缓存版 `getActionListCacheBy`）的取数就是
+`getDeviceByDid(did).model` → 按 model 查本地 `device_config_v3_tca_simple` 表。
+模拟设备的 model 是模块配置里填的，填一个米家自己认识的型号，这一页就有内容；
+填一个米家没见过的型号，就只能是空列表 —— 模块无法代劳。
+
+这条已经写进 `MijiaCompat#sceneEditorNote` 和 skill 的排错表。

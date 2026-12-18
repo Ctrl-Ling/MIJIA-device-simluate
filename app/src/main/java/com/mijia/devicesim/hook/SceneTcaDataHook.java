@@ -117,6 +117,32 @@ public final class SceneTcaDataHook {
     private static final String CL_GXO_LIST = "_m_j.gxo$OooOO0O";
     private static final String F_ITEM_DETAIL = "OooO0O0";
 
+    /*
+     * ---- 601 为什么没有对应的构造链（v605 收尾核对，结论：不挂） ----
+     *
+     * 上面这批 623 的名字，在 601 里全被 R8 重新分配给了毫不相干的类：
+     *   _m_j.aps        整个类不存在（触发详情消失了）
+     *   _m_j.x38        accept(File) + onAnimationEnd —— 文件过滤器/动画回调
+     *   _m_j.a94        <init>(ViewGroup,View,boolean,Fragment,Fragment) —— 动画监听
+     *   _m_j.oOO00000   <init>(BigInteger) —— 数值包装
+     *   _m_j.und        <init>(long,int,byte[]) —— 缓冲/编解码
+     * 所以 601 既不能复用这批类名，也不能沿用「造条目再套 gxo/und」的写法。
+     *
+     * 601 的真实条目类型是 _m_j.t14（POJO，extends Object），详见
+     * o00oO0o#OooOO0o(List, je6) 的第一段：check-cast t14 → 读 t14.OooO0O0(wzf)
+     * → 读 wzf.OooO0o(int) → 为 null 就跳过这条。t14 还挂着 rbf / xd6 / zhb
+     * 三个对象字段，wzf 的构造器有 14 个参数。
+     *
+     * 想「自己造能力列表」就得把 wzf 那 14 个参数、t14 那三个对象字段的语义全部逆出来，
+     * 并且保证造出来的对象能通过后续所有消费（isSameTcaItem、OooO0o0(SpecDevice,...)
+     * 的匹配判定、OooO00o(SpecItem,g0g,SpecDevice) 的标题生成）。这不是补一个挂点，
+     * 是重做一套 UI 数据模型；而且没有真机可验，造错的后果是场景编辑页崩溃，
+     * 比现在「列表为空」更糟。所以 601 这条明确不挂，能力列表只走米家自己的数据。
+     *
+     * 因此 601 上让能力列表有内容的唯一办法是：模拟设备的型号，选米家里已经配过
+     * TCA 配置的真实型号（见 MijiaCompat#sceneEditorNote 的 601 文案）。
+     */
+
     /** 从 TCA 库里读到的型号行：model -> {scIds JSON, saIds JSON}。只缓存成功读到的那一份。*/
     private static volatile Map<String, String[]> sCatalog;
     /** 米家的 ClassLoader：{@code _m_j.cif} 这类混淆类只在这个 loader 里找得到。*/
