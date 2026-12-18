@@ -163,6 +163,21 @@ public final class ControlCenterStateHook {
     private static final String M_CARD_ROOT_JSON_601 = "OooO0OO";
     /** 融合面板的 JSON 副标题刷新：{@code (View, JSONObject)void}，体内自己拼「 | 设备离线」。 */
     private static final String M_FUSION_SUBTITLE_JSON = "OooOOo";
+    /**
+     * 501 的同一对方法（v630 补）：{@code OoooOoO(DeviceInfo, JSONObject, int, boolean, boolean)View}
+     * 是建卡入口，副标题刷写叫 {@code o0000Oo0(JSONObject, View)} —— <b>参数顺序和 601 正好相反</b>
+     * （601 是 {@code (View, JSONObject)}），所以 v627/v628 那条形状在 501 上一个都不命中。
+     *
+     * <p>为什么非补不可：501 的 JSON 建卡不走 {@code o00000oO(DeviceInfo, View)} 那个入口，
+     * 而是 {@code OoooOoO → o0000OOO(图) / o0000Oo(标题) / o0000Oo0(副标题)} 自己刷，
+     * 所以「入口直挡」在这一支上救不了它。
+     *
+     * <p>501 的 {@code o0000Oo} 是标题（读 {@code title.value}），{@code o0000Oo0} 才是副标题
+     * （读 {@code subTitle} 数组、" | " 串起来，再读 {@code commonInfo.isOnline}）—— 由
+     * classes20 的字节码逐条核过，不是按名字猜的。
+     */
+    private static final String M_CARD_ROOT_JSON_501 = "OoooOoO";
+    private static final String M_FUSION_SUBTITLE_JSON_501 = "o0000Oo0";
     private static final String CL_SUBTITLE_PURE_601 = "_m_j.np3";
     /** 副标题纯函数的所有已知落点，按版本从新到旧。 */
     private static final String[] CL_SUBTITLE_PURE_CANDIDATES = {
@@ -334,6 +349,13 @@ public final class ControlCenterStateHook {
                     HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
                     MARK_CARD_BUILDING);
         }
+        // 501 的入口名字不同（OoooOoO），形状与 601 完全一致（DeviceInfo, JSONObject, int, boolean, boolean）
+        if (cardJson == 0) {
+            cardJson = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                    new String[]{M_CARD_ROOT_JSON_501},
+                    HookSniper.Shape.looseOf("View", "DeviceInfo", "JSONObject", "int", "boolean", "boolean"),
+                    MARK_CARD_BUILDING);
+        }
         int jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
                 new String[]{M_FUSION_SUBTITLE_JSON},
                 HookSniper.Shape.looseOf("void", "View", "JSONObject"),
@@ -343,9 +365,23 @@ public final class ControlCenterStateHook {
                     HookSniper.Shape.looseOf("void", "View", "JSONObject"),
                     FORCE_JSON_ONLINE);
         }
+        // v630：501 这一对方法参数顺序相反（(JSONObject, View)），上面的形状一个都不命中。
+        // 601 的 host 里没有 (JSONObject, View)V（classes11 核过），所以不会重复挂。
+        if (jsonOnline == 0) {
+            jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601,
+                    new String[]{M_FUSION_SUBTITLE_JSON_501},
+                    HookSniper.Shape.looseOf("void", "JSONObject", "View"),
+                    FORCE_JSON_ONLINE);
+        }
+        if (jsonOnline == 0) {
+            jsonOnline = HookSniper.hookOptional(cl, GROUP, CL_FUSION_HOST_601, new String[0],
+                    HookSniper.Shape.looseOf("void", "JSONObject", "View"),
+                    FORCE_JSON_ONLINE);
+        }
         if (cardJson > 0 && jsonOnline > 0) {
             HookReport.ok(GROUP, "cardJson",
-                    "融合面板 JSON 渲染的副标题已接管（在线模拟设备不再拼「设备离线」）");
+                    "融合面板 JSON 渲染的副标题已接管（在线模拟设备不再拼「设备离线」，"
+                            + "建卡入口 " + cardJson + " 处 / 副标题刷新 " + jsonOnline + " 处）");
         } else if (cardJson > 0 || jsonOnline > 0) {
             HookReport.skip(GROUP, "cardJson",
                     "JSON 渲染路径只挂到一半（建卡入口 " + cardJson + " 处 / 副标题刷新 " + jsonOnline + " 处），本版不生效");
@@ -737,17 +773,19 @@ public final class ControlCenterStateHook {
         protected void beforeHookedMethod(MethodHookParam param) {
             BuildMarkStack st = sCardBuildStack.get();
             if (st == null || !st.topIsSimDevice()) return;
-            if (param.args.length < 2) return;
-            Object raw = param.args[1];
-            if (!(raw instanceof JSONObject)) return;
-            JSONObject common = ((JSONObject) raw).optJSONObject("commonInfo");
-            // 没有 commonInfo 时 online 取出来就是 null，而这里判离线用的是
-            // `!Objects.equals(online, FALSE)` —— null 本来就不拼「设备离线」，不用管。
-            if (common == null) return;
-            try {
-                common.put("isOnline", true);
-            } catch (Throwable ignored) {
-                // put 失败就当没改，退回那一版本来的行为
+            // 601 是 (View, JSONObject)、501 是 (JSONObject, View)，参数顺序相反，
+            // 所以按「哪个参数是带 commonInfo 的 JSONObject」找，不写死下标。
+            for (Object raw : param.args) {
+                if (!(raw instanceof JSONObject)) continue;
+                JSONObject common = ((JSONObject) raw).optJSONObject("commonInfo");
+                // 没有 commonInfo 时 online 取出来就是 null，而这里判离线用的是
+                // `!Objects.equals(online, FALSE)` —— null 本来就不拼「设备离线」，不用管。
+                if (common == null) continue;
+                try {
+                    common.put("isOnline", true);
+                } catch (Throwable ignored) {
+                    // put 失败就当没改，退回那一版本来的行为
+                }
             }
         }
     };

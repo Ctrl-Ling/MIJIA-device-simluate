@@ -3442,3 +3442,88 @@ SKIP + 侦察兵（见第二节源码），FAIL 只发生在「类在、但方�
 正常 R8 会连内部类一起改名，这里只改外层，比较反常。可能是旧版遗留的 class 残留，
 也可能是本包 dex 被拆分后的索引问题 —— 两种都不影响上面的结论（外层类确实取不到，
 `findClassQuiet` 会返回 null），但如果以后要重新靠类名找它，别指望 `$` 前缀能定位。
+
+---
+
+## 附三十九、v630：501 的 JSON 建卡是漏的 —— 那一对方法参数顺序和 601 相反
+
+### 一、怎么发现的
+
+上一节把审计脚本的「体检页预测」口径对齐产品时，注意到 501 的 JSON 路径被算成
+「建卡入口 ✓、副标题刷新 ✗」。当时按「501 没有这一对方法」写进结论，接着去核一件事：
+501 那一支到底有没有自己的副标题刷写？于是 dump 501 的 classes20（融合 host 所在 dex），
+按 `OoooOoO` 的字节码往下读。
+
+### 二、501 的建卡入口里调了谁
+
+`MiJiaControlViewHostService.OoooOoO(DeviceInfo, JSONObject, I, Z, Z)View` 的 reuse-shell 分支：
+
+```
+const-string "createCardRootFromJson reuse shell cardId="
+findViewById(#7f0b0c24) → o0000OOO(JSONObject, SimpleDraweeView)   // 图
+                         → o0000Oo (JSONObject, View)             // 标题
+                         → o0000Oo0(JSONObject, View)             // 副标题
+findViewById(#7f0b15af) → setVisibility
+```
+
+两个方法形状完全一样，靠体内内容才分得清：
+
+| 方法 | 体里读了什么 | 结论 |
+|---|---|---|
+| `o0000Oo` | `json.optJSONObject("title")` → `.optString("value")` → `findViewById().setText` | 标题；日志串是 `MiJiaControlViewHostService->updateTitleFromJson` |
+| `o0000Oo0` | `json.optJSONArray("subTitle")` → 按竖线分隔符串起来 → `json.optJSONObject("commonInfo")` → `optBoolean("isOnline")` → `Boolean.valueOf` | 副标题，且**判的还是 `commonInfo.isOnline`** |
+
+和 601 的 `OooOOo(View, JSONObject)` 是同一段逻辑，**只是参数顺序反过来**：
+601 是 `(View, JSONObject)`，501 是 `(JSONObject, View)`。
+
+### 三、为什么这是个真漏洞
+
+v627/v628 挂的 JSON 副标题刷新，形状写的是 `(View, JSONObject)`（严格或宽松都一样：
+宽松只允许「实参比期望多」，不允许顺序变）。501 上这条形状一个都不命中 —— 而
+**501 的 JSON 支路也不经过 `o00000oO(DeviceInfo, View)` 那个已被入口直挡的入口**，
+它是 `OoooOoO` 自己调 `o0000Oo0` 刷的。
+
+所以 501 上「入口直挡」在 JSON 这一支救不了：JSON 建卡的卡片仍旧会自己拼
+「 | 设备离线」。体检页当时显示「JSON 渲染路径只挂到一半」，说的是实话。
+
+### 四、v630 改了什么
+
+1. 守卫不再假设 JSONObject 是第 2 个参数：
+
+```java
+for (Object raw : param.args) {
+    if (!(raw instanceof JSONObject)) continue;
+    JSONObject common = ((JSONObject) raw).optJSONObject("commonInfo");
+    if (common == null) continue;
+    try { common.put("isOnline", true); } catch (Throwable ignored) { }
+}
+```
+
+改参数本身是幂等的（把 `isOnline` 写成 true），所以顺序无关、多挂一次也无害。
+
+2. 每个版本各自补一对按名挂点，空名形状兜底只在前面的都没命中时才跑：
+
+| 版本 | 建卡入口 | 副标题刷新 |
+|---|---|---|
+| 601 | `OooO0OO(DeviceInfo,JSONObject,I,Z,Z)View` | `OooOOo(View,JSONObject)V` |
+| 501 | `OoooOoO(DeviceInfo,JSONObject,I,Z,Z)View` | `o0000Oo0(JSONObject,View)V` |
+
+601 的 host 里没有 `(JSONObject, View)V`（classes11 核过），501 的 host 里没有
+`(View, JSONObject)V`，两边的形状互不重叠，不会互相误挂。
+
+3. 报告口径：`cardJson` 那条 ok 文案补上「建卡入口 N 处 / 副标题刷新 M 处」。
+
+### 五、顺带纠正上一节的一个说法
+
+附三十八末尾写过「501 的 JSON 路径没有这一对方法」，那是**没 dump 就下的结论**，是错的。
+正确说法是：方法在，名字是 `o0000Oo`（标题）/ `o0000Oo0`（副标题），形状反着。
+教训和 v611 那次一样 —— 单 dex dump 截断、或者干脆没 dump，得出的「不存在」都不可信。
+
+### 六、审计脚本同步
+
+- 核心 ③ 的副标题形状从一种变两种：`(View,JSONObject)V` 与 `(JSONObject,View)V`，
+  两个都算「落在融合 host 上的副标题刷新」。
+- 体检页预测口径改成和产品一致：**核心 2/2**（副标题刷新 + 卡片侧），JSON 建卡路径单列一行
+  （对齐产品 `cardJson` 那条 ok/skip），不再当成「核心 ③」。早先的口径会把 501 预测成
+  「核心 2/3 · 仍可能写设备离线」，而产品的实际输出是「核心 2/2 · 加强 2/2」——
+  这正是 v626 在产品里修掉的同一个误报，不能在工具里重犯。

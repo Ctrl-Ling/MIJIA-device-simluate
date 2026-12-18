@@ -54,6 +54,8 @@ SHAPE_PROP_DEV = "(%s%s)%s" % (DEVICE, STRING, OBJECT)           # 属性仓库�
 FUSION_HOST = "Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;"
 SHAPE_JSON_CARD_ROOT = "(%s%sIZZ)%s" % (DEVICE_INFO, "Lorg/json/JSONObject;", VIEW)
 SHAPE_JSON_SUBTITLE = "(%s%s)V" % (VIEW, "Lorg/json/JSONObject;")
+# v630：501 的同一对方法参数顺序相反（(JSONObject, View)），两个都要认
+SHAPE_JSON_SUBTITLE_REV = "(Lorg/json/JSONObject;%s)V" % VIEW
 
 # ---- v628 的宽松规则（与 app 里 logic/ShapeLoose 对齐）----
 #   返回类型必须一致；期望参数按顺序在实参里都能找到；实参最多比期望多 2 个
@@ -380,10 +382,12 @@ def main(argv):
 
     # ---------- 核心 ③ ----------
     section("核心 ③ 融合面板的 JSON 渲染路径 —— 云端下发 JSON 自己拼副标题")
+    print("  两版的方法参数顺序相反：601 是 OooOOo(View, JSONObject)，")
+    print("  501 是 o0000Oo0(JSONObject, View)（o0000Oo 是标题，不是副标题）。")
     e = scan(index, lambda m, s: s == SHAPE_JSON_CARD_ROOT)
     print(" 形状 (DeviceInfo, JSONObject, int, boolean, boolean)View   ← JSON 建卡入口")
     alive_e = report(e, calls, hosts={FUSION_HOST})
-    f = scan(index, lambda m, s: s == SHAPE_JSON_SUBTITLE)
+    f = scan(index, lambda m, s: s in (SHAPE_JSON_SUBTITLE, SHAPE_JSON_SUBTITLE_REV))
     print("\n 形状 (View, JSONObject)void   ← JSON 副标题刷新（体内拼「 | 设备离线」）")
     print("     这个形状不罕见，只有落在融合 host 上的那一个才是目标")
     alive_f = report([h for h in f if h[0] == FUSION_HOST], calls, hosts={FUSION_HOST})
@@ -434,7 +438,7 @@ def main(argv):
     print("  用户最初报的「原本没检测到离线，一点开卡片就提示离线」，直接修复点在这里：")
     print("  云端在线结果回来后会对 Device 调 toggleOnline，展开卡片正是触发它的一次时机。")
     print("  模块在 Device#toggleOnline(Z)V 上直接拦住（非 optional 挂点），所以换版本若要报错，")
-    print("  会在体检页的「钩子命中」里红着出现，不会静默。")
+    print("  会在体检页的「钩子命中」里以灰字 SKIP 出现（类缺失）或红字 FAIL（形状不符），不会静默。")
     print()
     toggle_alive = 0
     dev_desc = "Lcom/xiaomi/smarthome/device/Device;"
@@ -458,7 +462,8 @@ def main(argv):
     # ---------- ⑥ 在线态另外三个入口 ----------
     section("⑥ 在线态另外三个入口（名字多半没混淆，但 601 上已经死了一条）")
     print("  这三条和 toggleOnline 是同一层：管的不是副标题文案，而是「这个设备到底在不在线」。")
-    print("  代码里它们是 hook（非 optional），消失会在体检页红着报，不会静默降级。")
+    print("  代码里它们是 hook（非 optional）：类缺失记一条灰字 SKIP（附侦察兵），")
+    print("  只有「类在、但方法形状对不上」才报红 FAIL。")
     print()
     online_points = [
         # (标签, 类, 方法名, 期望返回或 None, 期望参数, 是否允许整类不存在)
@@ -554,25 +559,41 @@ def main(argv):
                   % (len(strict_other), pretty(strict_other[0][0])))
 
     # ---------- 体检页预测 ----------
+    #
+    # 口径必须和产品一致（ControlCenterStateHook 末尾那段 + logic/OfflineGuardLevel）：
+    #   核心 = 2 项 —— ① 副标题刷新跳过、② 卡片侧（入口直挡 或 建卡+改参，占一条即算）；
+    #   JSON 建卡路径**不在核心分母里**，它是独立的一条 `cardJson` 报告行；
+    #   加强 = 2 项（属性仓库两个读取入口）。
+    # 早先这里把 JSON 路径当成「核心 ③」，于是 501（本来就没有这一对方法）会被预测成
+    # 「核心 2/3 · 仍可能写设备离线」，而产品的实际输出是「核心 2/2 · 加强 2/2」—— 这正是
+    # v626 在产品里修掉的同一个误报，不能在工具里重犯。
     section("对照：这一版装上去，体检页的「离线防线」大概会显示")
-    core = (1 if core1 else 0) + (1 if core2 else 0) + (1 if core3 else 0)
+    core = (1 if core1 else 0) + (1 if core2 else 0)
     print("  卡片侧走的是：" + ("入口直挡（(DeviceInfo,View)V 命中）" if alive_b > 0
                           else ("建卡 + 纯函数兜底" if core2 else "两条都不通")))
     print()
-    if core == 3 and extra == 2:
-        print("  离线防线已完整就位（核心 3/3 · 加强 2/2）")
-    elif core == 3:
-        print("  卡片副标题防线已就位（核心 3/3）；加强层 %d/2 未命中" % extra)
+    if core == 2 and extra == 2:
+        print("  离线防线已完整就位（核心 2/2 · 加强 2/2）")
+    elif core == 2:
+        print("  卡片副标题防线已就位（核心 2/2）；加强层 %d/2 未命中"
+              "（详情页等处的在线状态可能不同步）" % extra)
     else:
         miss = []
         if not core1:
             miss.append("融合面板副标题刷新")
         if not core2:
             miss.append("卡片副标题")
-        if not core3:
-            miss.append("JSON 建卡路径副标题" + ("" if alive_e else "（建卡入口没认到）")
-                        + ("" if alive_f else "（副标题刷新没认到）"))
-        print("  核心防线 %d/3（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
+        print("  核心防线 %d/2（缺 %s）—— 卡片仍可能写「设备离线」" % (core, "、".join(miss)))
+    print()
+    # JSON 建卡路径单列，和产品的 cardJson 那条 ok/skip 对齐
+    if alive_e > 0 and alive_f > 0:
+        print("  JSON 建卡路径：建卡入口 ✓ / 副标题刷新 ✓ —— 体检页「JSON 渲染路径已接管」")
+    elif core3:
+        print("  JSON 建卡路径：只挂到一半 —— 体检页会显示「JSON 渲染路径只挂到一半」")
+    else:
+        print("  JSON 建卡路径：这一版没有这一对方法（%s）—— 体检页不会为它报缺"
+              % ("建卡入口没认到、副标题刷新没认到" if not alive_e and not alive_f
+                 else ("建卡入口 ✓、副标题刷新没认到" if alive_e else "建卡入口没认到、副标题刷新 ✓")))
     print()
     print("  在线态挂点：toggleOnline %s" % ("✓（应显示「toggleOnline 已守住」）" if toggle_alive
                                               else "✗（这一版会显示「没找到在线态挂点」）"))

@@ -1,5 +1,20 @@
 [
   {
+    "version": 630,
+    "versionName": "1.26.12182007-v630-release",
+    "date": "2026-12-18",
+    "label": "501 的 JSON 建卡一直在漏：那一对方法参数顺序和 601 正好相反",
+    "items": [
+      "601 的 JSON 副标题是 OooOOo(View, JSONObject)，501 是 o0000Oo0(JSONObject, View) —— 参数顺序相反，v627/v628 那条形状在 501 上一个都不命中",
+      "501 上这一对是现成的：OoooOoO 是建卡入口（形状与 601 的 OooO0OO 完全一致），o0000Oo0 才是副标题，o0000Oo 是标题（读 title.value）—— classes20 字节码逐条核过，不是按名字猜",
+      "为什么非补不可：501 的 JSON 建卡不走 o00000oO(DeviceInfo, View) 那个入口，而是 OoooOoO → o0000OOO(图) / o0000Oo(标题) / o0000Oo0(副标题) 自己刷，入口直挡在这一支上救不了",
+      "改法：副标题刷新的守卫不再假设 JSONObject 是第 2 个参数，改成在入参里找带 commonInfo 的那个；501 的建卡入口与副标题各自补一条按名挂点，空名形状兜底放在后面",
+      "601 的 host 里没有 (JSONObject, View)V（classes11 核过），所以这两条只在 501 生效，不会重复挂",
+      "离线审计脚本的核心 ③ 同步认两种参数顺序，501 从「副标题刷新没认到」变成 ✓；体检页预测口径也改成和产品一致：核心 2/2（JSON 路径单列一行）",
+      "附件也没白读：501 的 o0000Oo0 里能看到 subTitle 数组按 \" | \" 串起来、再读 commonInfo.isOnline，跟 601 的分支同构，只是顺序换了"
+    ]
+  },
+  {
     "version": 629,
     "versionName": "1.26.12181956-v629-release",
     "date": "2026-12-18",
