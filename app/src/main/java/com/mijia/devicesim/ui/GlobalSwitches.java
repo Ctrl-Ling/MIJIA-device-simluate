@@ -1,16 +1,14 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 10:20:00 +08:00
+ * Last Modified At: 2026-12-18 02:48:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
 import android.app.Activity;
 import androidx.appcompat.app.AlertDialog;
-import android.util.DisplayMetrics;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -122,20 +120,11 @@ public final class GlobalSwitches {
                 if (ok && onSaved != null) onSaved.run();
             });
         });
-        dlg.setOnShowListener(d -> {
-            Ui.applyGlassWindow(dlg);
-            // 8 行全展开会顶出屏幕：内容不超过屏幕高 55% 就原样铺开，超了只让列表内部滚
-            DisplayMetrics dm = act.getResources().getDisplayMetrics();
-            int maxH = Math.round(dm.heightPixels * 0.55f);
-            int width = dm.widthPixels - Ui.dp(act, 40);
-            list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            ViewGroup.LayoutParams slp = scroll.getLayoutParams();
-            slp.height = Math.min(list.getMeasuredHeight(), maxH);
-            scroll.setLayoutParams(slp);
-            // 首帧后把列表钉回顶部：设高度会触发重新布局，个别机器上会带着滚动位置跑偏
-            scroll.post(() -> scroll.scrollTo(0, 0));
-        });
+        // v600：窗口参数和滚动区封顶都在 show() 之前定好。
+        // 以前挂在 OnShowListener 里，入场动画跑起来才改高度，整窗二次 relayout 造成掉帧。
+        // 8 行全展开会顶出屏幕：内容不超过屏幕高 55% 就原样铺开，超了只让列表内部滚。
+        Ui.capScrollHeight(act, view, R.id.switch_scroll, R.id.switch_list, 0.55f, 84);
+        Ui.applyGlassWindow(dlg);
         dlg.show();
     }
 }

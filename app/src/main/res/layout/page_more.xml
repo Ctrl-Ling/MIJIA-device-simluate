@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 02:37:30 +08:00
+  Last Modified At: 2026-12-18 03:05:00 +08:00
 -->
 <!--
   v567：从 activity_main.xml 拆出来的独立页面。
@@ -172,9 +172,13 @@
             <View
                 style="@style/MenuDivider" />
 
+            <!-- v600：这两行点一下立刻弹窗，按压反馈用静态药丸高亮（bg_pill_pressed）替换
+                 MenuRow 默认的 ripple —— ripple 在弹窗打开后还会继续逐帧重绘主窗口，
+                 与弹窗入场动画抢资源造成偶发掉帧 -->
             <LinearLayout
                 android:id="@+id/row_ha_settings"
-                style="@style/MenuRow">
+                style="@style/MenuRow"
+                android:background="@drawable/bg_pill_pressed">
 
                 <TextView
                     style="@style/MenuRowLabel"
@@ -259,7 +263,8 @@
 
             <LinearLayout
                 android:id="@+id/row_more_switches"
-                style="@style/MenuRow">
+                style="@style/MenuRow"
+                android:background="@drawable/bg_pill_pressed">
 
                 <TextView
                     style="@style/MenuRowLabel"

@@ -1,6 +1,7 @@
 /*
  * Author: WorkBuddy
- * Last Modified At: 2026-12-12
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-18 02:48:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -177,7 +178,7 @@ public final class DeviceHistoryDialog {
         TextView close = shell.findViewById(R.id.settings_cancel);
         close.setText("关闭");
         close.setOnClickListener(v -> dlg.dismiss());
-        Ui.styleGlassDialog(act, dlg);
+        Ui.styleGlassDialog(act, dlg, shell);
         dlg.show();
     }
 

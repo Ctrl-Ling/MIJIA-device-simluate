@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-18 03:05:00 +08:00
+-->
+<!--
+  v600：给「点一下立刻开弹窗」的两行（HA 连接设置 / 更多开关）用的按压反馈。
+  和 bg_pill_ripple 同样是 99dp 圆角的药丸、同一个按压色，但不带 ripple 动画：
+  ripple 在手指抬起后还会继续跑，弹窗盖上来之后主窗口仍会被它每帧拉着重绘
+  （实测 0.5 秒到 2 秒、120Hz 不停），和弹窗入场动画抢 CPU/GPU 造成偶发掉帧。
+  改成静态按压态：按下显示一层药丸高亮，抬起即消失，不产生后续动画帧。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="99dp" />
+            <solid android:color="@color/pill_pressed" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="99dp" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+</selector>

@@ -1,3 +1,8 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-18 02:48:00 +08:00
+ */
 package com.mijia.devicesim.ui;
 
 import android.content.Context;
@@ -437,13 +442,17 @@ public final class Ui {
         return best;
     }
 
-    /** 统一玻璃弹窗窗口：透明底、横向铺满、纵向按内容。*/
+    /**
+     * 统一玻璃弹窗窗口：透明底、横向铺满、纵向按内容。
+     *
+     * <p>v600：直接改窗口参数，不再等 {@code OnShowListener}。以前 show 之后才改宽高，
+     * 入场动画刚起步窗口就被要求重新布局，第一帧动画容易掉一帧。
+     */
     public static void glassWindow(androidx.appcompat.app.AlertDialog dlg) {
-        if (dlg == null) return;
-        dlg.setOnShowListener(d -> applyGlassWindow(dlg));
+        applyGlassWindow(dlg);
     }
 
-    /** 在已有的 OnShowListener 内套用同一套窗口参数。*/
+    /** 套用玻璃弹窗窗口参数；show() 之前调，窗口创建时就按这套参数量第一帧。*/
     public static void applyGlassWindow(androidx.appcompat.app.AlertDialog dlg) {
         if (dlg == null) return;
         android.view.Window w = dlg.getWindow();
@@ -457,31 +466,52 @@ public final class Ui {
     }
 
     /**
+     * 弹窗滚动区封顶（show() 之前调）。
+     *
+     * <p>按滚动区实际可用宽度把内容量一遍：内容没超过上限就原样铺开；
+     * 超了就把滚动区钉在上限高度，卡片内部滚，底部按钮始终留在可见区。
+     *
+     * <p>宽度要扣掉外壳吃掉的横向空间（外框 20dp×2 + 卡片内边距 22dp×2），
+     * 以前按外框算少了 44dp，文字折行估少，首帧实际排出来比量出来的高，又得重排一次。
+     *
+     * @param shell 弹窗外壳根视图（已 inflate、还没挂到窗口）
+     */
+    public static void capScrollHeight(android.app.Activity act, android.view.View shell,
+                                       int scrollId, int contentId,
+                                       float maxRatio, int horizontalChromeDp) {
+        if (act == null || shell == null) return;
+        android.view.View scroll = shell.findViewById(scrollId);
+        android.view.View content = shell.findViewById(contentId);
+        if (scroll == null || content == null) return;
+        android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
+        int width = dm.widthPixels - dp(act, horizontalChromeDp);
+        content.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                        width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                        0, android.view.View.MeasureSpec.UNSPECIFIED));
+        int maxH = Math.round(dm.heightPixels * maxRatio);
+        android.view.ViewGroup.LayoutParams lp = scroll.getLayoutParams();
+        if (lp != null) lp.height = Math.min(content.getMeasuredHeight(), maxH);
+    }
+
+    /**
      * v555：白玻璃设置壳的窗口样式 —— 去掉系统 AlertDialog 的圆角白底，让壳自己的
      * 28dp 卡片贴边；宽度交给壳两侧 20dp 的 padding，高度按内容。
+     *
+     * <p>v600：量高封顶从 {@code OnShowListener} 挪到 show() 之前。以前弹窗已经开始
+     * 做入场动画才 setLayoutParams，整窗再排一遍，动画第二帧 CPU 直接超标。
      */
     public static void styleGlassDialog(android.app.Activity act,
-                                        androidx.appcompat.app.AlertDialog dlg) {
+                                        androidx.appcompat.app.AlertDialog dlg,
+                                        android.view.View shell) {
         if (act == null || dlg == null) return;
-        dlg.setOnShowListener(d -> {
-            applyGlassWindow(dlg);
-            // 内容比屏幕高时只让卡片内部滚：壳的 NestedScrollView 先按实际内容量一遍，
-            // 超过屏幕 66% 就钉在这个高度，底部按钮始终留在可见区。
-            android.view.View scroll = dlg.findViewById(
-                    com.mijia.devicesim.R.id.settings_scroll);
-            if (scroll != null) {
-                android.util.DisplayMetrics dm = act.getResources().getDisplayMetrics();
-                int maxH = Math.round(dm.heightPixels * 0.66f);
-                scroll.measure(android.view.View.MeasureSpec.makeMeasureSpec(
-                                dm.widthPixels - dp(act, 40),
-                                android.view.View.MeasureSpec.EXACTLY),
-                        android.view.View.MeasureSpec.makeMeasureSpec(
-                                0, android.view.View.MeasureSpec.UNSPECIFIED));
-                android.view.ViewGroup.LayoutParams slp = scroll.getLayoutParams();
-                slp.height = Math.min(scroll.getMeasuredHeight(), maxH);
-                scroll.setLayoutParams(slp);
-            }
-        });
+        applyGlassWindow(dlg);
+        // 内容比屏幕高时只让卡片内部滚：壳的 NestedScrollView 先按实际内容量一遍，
+        // 超过屏幕 66% 就钉在这个高度，底部按钮始终留在可见区。
+        capScrollHeight(act, shell,
+                com.mijia.devicesim.R.id.settings_scroll,
+                com.mijia.devicesim.R.id.settings_content, 0.66f, 84);
     }
 
     /**

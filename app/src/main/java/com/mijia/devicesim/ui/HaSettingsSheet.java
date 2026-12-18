@@ -1,3 +1,8 @@
+/*
+ * Author: Ctrl-Ling
+ * Last Modified By: Ctrl-Ling
+ * Last Modified At: 2026-12-18 02:48:00 +08:00
+ */
 package com.mijia.devicesim.ui;
 
 import android.app.Activity;
@@ -186,7 +191,7 @@ public final class HaSettingsSheet {
             persist.run();
             dlg.dismiss();
         });
-        Ui.styleGlassDialog(act, dlg);
+        Ui.styleGlassDialog(act, dlg, shell);
         dlg.show();
     }
 
