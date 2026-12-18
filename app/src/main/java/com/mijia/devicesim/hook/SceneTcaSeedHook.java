@@ -108,6 +108,52 @@ public final class SceneTcaSeedHook {
     /** 形状兜底时的混淆名模式：6~9 位、只由 o/O/0 组成（11.10.623 的仓库方法全这个长相）。*/
     private static final String RE_OBFUSCATED = "[oO0]{6,9}";
 
+    /* ---------- 601：外层类全被改名，老三个类名 find 不到，整条链在 601 上是挂空的 ---------- */
+
+    /**
+     * 601 的类名映射，全部用「未混淆的内层 lambda 类名」反推，不是按长相猜的：
+     *
+     * <pre>
+     *   SpecSceneConfigRepository          → specscene.manager.OooOOOO
+     *   TcaDetailSelectViewModel           → specscene.manager.o00oO0o
+     *   LocalDataResource                  → scene.dao.OooO（整个类合过来）
+     *   isConfigExpired(String, Cont)      → scene.dao.OooO#OooO
+     *   启动加载 loadData()                 → o00oO0o#OooOO0O
+     *   ViewModel 字段 did / model          → OooOo / OooOooo（后者初值是空串）
+     * </pre>
+     *
+     * <p>反推依据：{@code LocalDataResource$isConfigExpired$1} 这类内层类名原样保留，
+     * 而它的 {@code <init>} 第一个参数类型就是宿主 —— 查 {@code new-instance} 落在哪个类的
+     * 哪个方法里，就得到 {@code isConfigExpired} 在 601 的真名。ViewModel 同理：
+     * {@code TcaDetailSelectViewModel$loadTriggerData$1} 的 {@code <init>} 首参是 {@code o00oO0o}。
+     */
+    private static final String CL_LDR_601 = "com.xiaomi.smarthome.scene.dao.OooO";
+    private static final String M_LDR_EXPIRE_601 = "OooO";
+    private static final String CL_VM_601 = "com.xiaomi.smarthome.specscene.manager.o00oO0o";
+    private static final String M_VM_LOAD_601 = "OooOO0O";
+    private static final String F_VM_DID_601 = "OooOo";
+    private static final String F_VM_MODEL_601 = "OooOooo";
+
+    /**
+     * 601 仓库（{@code specscene.manager.OooOOOO}）上的三路名字，v605 已核对但<b>暂不挂</b>，
+     * 记下来省得下次重挖：
+     *
+     * <pre>
+     *   缓存  getActionListCacheBy      → OooOO0(String, Cont)
+     *         getConditionListCacheBy  → OooOOO(String, Cont)
+     *   远端  getActionListRemote       → OooOO0O(String, String, Cont)
+     *         getConditionListRemote   → OooOOOO(String, String, Cont)
+     *         getTriggerListRemote     → OooOoo(String, String, Cont)
+     *   触发缓存 getTriggerListCacheBy  → 未定位到（(String,Cont) 只数出两个）
+     * </pre>
+     *
+     * <p>不挂的原因是「造数据」这一步风险不对称：{@code SceneTcaDataHook.synthesize} 的结果要
+     * 包成宿主的 {@code gxo$OooOO0O}（{@code und}），601 这两个类是否还在、构造签名是否还一样
+     * 都没核对；{@code setResult} 塞错类型会在宿主的 {@code check-cast} 上抛异常，直接把米家
+     * 带崩。而只要过期判定 + VM 型号到位，缓存版内部走的是已放行的 {@code getDeviceByDid}
+     * 取型号、再按型号查 simple 表，本地有这个型号的配置就能正常出列表 —— 不用现造。
+     */
+
     /** simple 表里 {@code l} 非空的型号（本地就有能力配置），读库时整份刷新。*/
     private static volatile Set<String> sConfigured;
     private static final Set<String> sLogged = new HashSet<>();
@@ -127,8 +173,10 @@ public final class SceneTcaSeedHook {
                 new String[]{M_LDR_EXPIRE}, SHAPE_CACHE, null, EXPIRED);
         int nVm = HookSniper.hook(lpparam.classLoader, GROUP, CL_VM,
                 new String[]{M_VM_LOAD}, SHAPE_NOARG, null, SEED_VM);
+        int n601 = install601(lpparam.classLoader);
         HookReport.ok(GROUP, "install", "TCA 三路缓存/远端共挂 " + n + " 个方法，过期判定 " + nExp
-                + "，ViewModel 补型号 " + nVm + "（侦察待挂 " + HookScout.pendingCount() + "）");
+                + "，ViewModel 补型号 " + nVm + "，601 补 " + n601 + " 个"
+                + "（侦察待挂 " + HookScout.pendingCount() + "）");
         Log.d("TCA 补数据安装: 进程=" + lpparam.processName + " 仓库挂点=" + n
                 + " 过期判定=" + nExp + " VM 挂点=" + nVm);
     }
@@ -248,6 +296,55 @@ public final class SceneTcaSeedHook {
                 logOnce("fresh:" + did, "TCA 过期判定改未过期 did=" + did + " model=" + dev.model);
             } catch (Throwable t) {
                 Log.e("TCA 过期判定异常", t);
+            }
+        }
+    };
+
+    /**
+     * 601 的两处补挂。两处都只改「判定 / 补值」，不参与数据构造，所以不存在类型不匹配的风险。
+     *
+     * @return 实际挂上的个数（0 表示这个版本没这两个类，属于正常）
+     */
+    private static int install601(ClassLoader cl) {
+        // ① 过期判定：LocalDataResource#OooOoo0 → scene.dao.OooO#OooO
+        int nExp = HookSniper.hook(cl, GROUP, CL_LDR_601, new String[]{M_LDR_EXPIRE_601},
+                SHAPE_CACHE, null, EXPIRED);
+        // ② ViewModel 补型号：TcaDetailSelectViewModel#OoooOO0 → o00oO0o#OooOO0O
+        int nVm = HookSniper.hook(cl, GROUP, CL_VM_601, new String[]{M_VM_LOAD_601},
+                SHAPE_NOARG, null, SEED_VM_601);
+        if (nExp > 0 || nVm > 0) {
+            Log.d("TCA 补数据 601 挂点: 过期判定=" + nExp + " VM=" + nVm);
+        }
+        return nExp + nVm;
+    }
+
+    /** 601 的 ViewModel 补型号（字段名与 501/623 都不同，所以单独一个实例）。*/
+    private static final XC_MethodHook SEED_VM_601 = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            try {
+                Object vm = param.thisObject;
+                if (vm == null) return;
+                String did = asString(HookUtil.readFieldQuiet(vm, F_VM_DID_601));
+                if (did == null || did.isEmpty()) return;
+                SimConfig cfg = ConfigRepository.current();
+                if (cfg == null || !cfg.injectEnabled) return;
+                SimDevice dev = cfg.findEnabledByDid(did);
+                if (dev == null) return;
+
+                String model = asString(HookUtil.readFieldQuiet(vm, F_VM_MODEL_601));
+                if (model == null || model.isEmpty()) {
+                    // 601 的 OooOooo 初值是空串；空串会让 loadData 第一句直接发空状态，
+                    // 三路查询一次都不会被调用。
+                    if (HookUtil.setFieldQuiet(vm, F_VM_MODEL_601, dev.model)) {
+                        Log.d("TCA VM 型号为空，补成自身型号(601) did=" + did + " model=" + dev.model);
+                    }
+                    return;
+                }
+                logOnce("vm601:" + did, "TCA VM(601) did=" + did + " model=" + model
+                        + " 本地配置=" + hasLocalConfig(model));
+            } catch (Throwable t) {
+                Log.e("TCA VM 预置异常(601)", t);
             }
         }
     };

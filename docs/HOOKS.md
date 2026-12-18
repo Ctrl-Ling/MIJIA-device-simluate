@@ -852,3 +852,94 @@ return v0
 
 `OooOoo` 里没有一个调用点是「隐藏成员表」语义，全是从 did 拿设备对象做展示或后续动作，
 所以放行不会引入附九里担心的那个副作用。
+
+## 附十二：601 的能力列表链（TCA 三路查询）整条挂空
+
+「选设备页能选到模拟设备」之后还有一关：点进**触发 / 条件 / 执行动作**详情页，要列出这台设备
+能干哪些事。这条链由 `SceneTcaSeedHook` 管，它在 601 上**三个挂点全部挂空**。
+
+### 为什么全挂空
+
+`SceneTcaSeedHook` 写死了 501/623 的三个类名：
+
+| 常量 | 501/623 的类名 | 601 是否存在 |
+|---|---|---|
+| `CL_REPO` | `specscene.manager.SpecSceneConfigRepository` | 不存在（→ `OooOOOO`） |
+| `CL_LDR` | `scene.dao.LocalDataResource` | 不存在（→ `scene.dao.OooO`） |
+| `CL_VM` | `specscene.manager.TcaDetailSelectViewModel` | 不存在（→ `o00oO0o`） |
+
+`HookSniper.hook` 的兜底只在**类已找到**的前提下换方法名，类找不到就只记一条 skip
+（交给侦察兵等类加载，但那个类名永远不会有东西加载）。所以三个挂点全是空的，
+`RE_OBFUSCATED` 的形状兜底一点用都没有。
+
+### 反推 601 类名的两步
+
+第一步是老办法：**内层 lambda 类名保留原名，它的 `<init>` 第一个参数类型就是宿主**。
+
+```
+TcaDetailSelectViewModel$loadTriggerData$1.<init>(Lcom/xiaomi/smarthome/specscene/manager/o00oO0o;L_m_j/sm3;)V
+                                                    └─ 宿主 = TcaDetailSelectViewModel  在 601 的真名
+```
+
+`o00oO0o` 里 5 个静态挂起方法各对应一个 load：
+
+| 601 名字 | 原名 |
+|---|---|
+| `OooO0oo` | loadTriggerData |
+| `OooO0o` | loadConditionData |
+| `OooO0o0` | loadActionData |
+| `OooO0oO` | loadConditionDelayData |
+| `OooO` | loadTriggerDelayData |
+| `OooOO0O()` | 构造尾部启动的 loadData |
+
+第二步是这次新用的：**反查 `new-instance X$foo$1` 落在哪个类的哪个方法里**，那个方法就是
+`foo` 在 601 的真名。
+
+```
+scene.dao.OooO#OooO(String, Continuation)  里 new-instance 了 LocalDataResource$isConfigExpired$1
+  → isConfigExpired 在 601 = scene.dao.OooO#OooO
+```
+
+顺带也就确认了 `LocalDataResource` 这个类整体并进了 `scene.dao.OooO`（`$clearAllConfigs$1`、
+`$getLastTsRequest$1`、`$updateTCADetails$1` 的内层类名都还在，但 `<init>` 首参已经是 `OooO`）。
+
+### 601 仓库方法的对应关系
+
+用「内层 lambda 类名 → 它 invoke 了仓库哪个方法」扫 `classes12.dex` 得到，不需要猜顺序：
+
+| 601 名字 | 原名 | 形状 |
+|---|---|---|
+| `OooOO0` | getActionListCacheBy | `(String, Cont)` |
+| `OooOOO` | getConditionListCacheBy | `(String, Cont)` |
+| `OooOO0O` | getActionListRemote | `(String, String, Cont)` |
+| `OooOOOO` | getConditionListRemote | `(String, String, Cont)` |
+| `OooOoo` | getTriggerListRemote | `(String, String, Cont)` |
+
+`getTriggerListCacheBy` 没定位到 —— `OooOOOO` 上 `(String, Cont)` 形状只数出两个。
+（注意 `OooOoo` 与 `DeviceManagerImpl` 上那个按 did 查设备的方法**同名不同类**，见附九。）
+
+### 这一版只补两处，第三处故意不挂
+
+| 挂点 | 601 位置 | 改什么 | 为什么安全 |
+|---|---|---|---|
+| 过期判定 | `scene.dao.OooO#OooO(String, Cont)` | 假 did 且本地确有该型号配置 → 直接回 `false` | 只改返回值（Boolean），不构造宿主对象 |
+| VM 补型号 | `o00oO0o#OooOO0O()` 之前 | 型号字段 `OooOooo`（初值空串）补成设备自己的型号 | 只是写一个 String 字段 |
+| 三路缓存/远端 | `OooOOOO` 上表的 5 个 | **不挂** | 见下 |
+
+**不挂三路的原因**：`SceneTcaDataHook.synthesize` 造出来的结果必须包成宿主认的
+`gxo$OooOO0O`（`und`）。601 上这两个类是否还在、构造签名是否还一样都没核对；
+`setResult` 塞错类型会在宿主的 `check-cast` 上抛 `ClassCastException`，直接把米家带崩。
+风险不对称 —— 而只要上面两处到位，缓存版内部走的是**已放行的 `getDeviceByDid`** 取型号、
+再按型号查 `device_config_v3_tca_simple`，本地有这个型号的配置就能正常出列表，压根不需要现造。
+
+### 601 ViewModel 的字段
+
+```
+o00oO0o.<init>(String did, OooOOOO repo, e29 ???)：
+  OooOo    ← 第 1 个 String 参数（前面 const-string "did"），是 did
+  OooOoO0  ← 仓库
+  OooOoOO  ← "TcaDetailSelectViewModel"（TAG）
+  OooOooo  ← ""（初值空串）→ 这就是 model
+```
+
+空串会让 `loadData` 第一句直接发空状态，三路查询一次都不会被调用 —— 补型号是必须的。
