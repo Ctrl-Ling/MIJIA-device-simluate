@@ -142,6 +142,7 @@ description: 米家设备模拟模块（MIJIA-device-simluate 深度定制 fork�
 | 601 上房间 tab 看不到模拟设备 | `HomeManager` 合并成 `homeroom.OooOo00`，房间出口变成 `(Room,mq3)->List` | 升到 v591 及以上（扫描放宽到 1–2 参并能识别合并后的宿主）；日志搜「home-room」 |
 | 米家 11.11.6xx（601 等）上详情页数值不跟随、开关回弹 | 601 做了激进 R8 合并，外层 `DeviceCardApi` 的类型描述符都被消掉，v588 的读挂点 `DeviceCardApi.OooOO0o` 挂空 | 升到 v589 及以上（新增 `SpecStateUpdater#updateState` 读路线）；日志里搜「spec 卡片读闸口」看「汇总」个数是否 &gt;0 |
 | 601 上「全屋」tab / 分享页看不到模拟设备 | 601 的频次仓库与 `_m_j.tv6` 都没了，落点换成 `homeroom.o00Ooo#OooO0Oo(String)`（家庭设备缓存） | 升到 v592 及以上；v591 及以前在 601 上会因同名静态方法 `OooO00o(o00Ooo)V` 误挂，等于没生效 |
+| 601 上开模拟设备后米家闪退 / 日志有 Boolean 转 ArrayList 之类的类型转换异常 | v591 给标准插件路由加 601 第二条路时，候选出口沿用了老名字 `OooO0oO`，而 601 这个同名方法就是白名单判定本身 `(String,String):Z`；「名字在但形状全变」的兜底会把候选钩子挂上去，命中模拟型号时 `setResult(List)` 覆盖掉 boolean 返回值 | 升到 v594 及以上（601 候选改真名 `OooO0OO` + 严格形状）；日志搜「标准插件路由(候选)」 |
 | 601 上给模拟设备建自动化时选不到设备 / 场景卡片显示设备缺失 | 场景系的 `_m_j.dxe`、`SceneListViewModel`、`SpecSceneConfigRepository` 等在 601 被 R8 合并掉或改成 Flow，挂点全空 | 目前无解（v593 已把可用/不可用点位成表写进 `docs/HOOKS.md` 附二）；不影响已有设备的控制与状态回传 |
 
 ## 九、排错入口：三件套 + 一条命令

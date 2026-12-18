@@ -231,7 +231,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 - **SpecCardWriteStub** — spec 卡片的写闸口（v588）：`DeviceCardApi$SpecPropertyApi#setDeviceSpecProp` / `$SpecActionApi#setDeviceSpecAction`，融合面板与首页卡片的开关、模式键落本地状态机
 - **SpecSubscribeStub** — 设备控制页（RN 插件页）的订阅应答层：`PluginHostApiImpl.subscribeDeviceV2`
 - **SpecOverBleStub** — BLE 直连设备的「spec over BLE」本地应答层（小米智能门锁 4 Pro 这类新协议设备）
-- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上。11.11.601 把 `StdPluginConfig` 整个类合并进 `standard.OooO0o`、方法名全部重排，所以 601 这条按形状 + 名字模式挂：候选 `(String,String)->ArrayList`、型号 `(String,String)->String`、白名单两个 `(String,String)->boolean`；老版本的三处挂法保留
+- **StdPluginRouteHook** — 标准插件路由兜底：让「没有专属 RN 插件的模拟型号」也能落到标准插件上。11.11.601 把 `StdPluginConfig` 整个类合并进 `standard.OooO0o`、方法名全部重排，所以 601 这条按形状 + 名字模式挂：候选 `(String,String)->ArrayList`、型号 `(String,String)->String`、白名单两个 `(String,String)->boolean`；老版本的三处挂法保留。**候选这一支必须用 601 的真名 `OooO0OO` + `strictOf`**：601 的白名单方法名恰好是老候选名 `OooO0oO`，若沿用老名字会触发「名字命中但形状不符 → 按名全挂」的兜底，候选钩子挂到白名单上并 `setResult(List)` 覆盖 boolean 返回值，米家侧转 Boolean 抛异常
 - **RnPropInfoHook** — RN 详情页初始状态：用状态机的值重写 `Device.doGetConstants` 里的 `propInfo`
 - **RnSpecHook** — RN 插件页（`PluginRNActivity`）的数据闸口：`MIOTSpec` 这个 NativeModule
 
@@ -292,7 +292,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 | 设备管理器 | `device.DeviceManagerImpl` | `device.impl.OooO0O0` | `KNOWN_MANAGERS` 第 4 位即命中，含 `getDeviceByDid` |
 | spec 读汇总入口 | `SpecStateUpdater#updateState` | 同名未混淆 | v589 新增读路线，v590 修 specUrn 与订阅登记 |
 | spec 卡写闸口 | `DeviceCardApi$SpecPropertyApi/ActionApi` | 同签名保留 | v588 已接管 |
-| 标准插件路由 | `framework.plugin.standard.StdPluginConfig` | `standard.OooO0o`（整个类被合并，方法名全重排） | v591 按形状 + 名字模式挂 |
+| 标准插件路由 | `framework.plugin.standard.StdPluginConfig` | `standard.OooO0o`（整个类被合并，方法名全重排） | v591 按形状 + 名字模式挂；v594 候选改真名 `OooO0OO` + 严格形状（老候选名被白名单占用，会误挂） |
 | 家庭 / 房间 | `homeroom.HomeManager` | `homeroom.OooOo00`；房间出口 `o0000O0O(Room,mq3):List` 多一参 | v591 扫描放宽到 1–2 参 |
 | 全屋设备表 | `CommonRoomRepository` 字段持有的频次仓库 | `homeroom.o00Ooo#OooO0Oo(String)`（按 homeId 取缓存） | v592 重接；出口识别必须「名字 + 形状」双校验 |
 | 场景 TCA 数据层 | `scene.dao.LocalDataResource` / `OooOO0` | 同名保留，`OooO(String,Continuation)`、`OooO00o(ArrayList,Continuation)` 形状完全一致 | 无需改动 |

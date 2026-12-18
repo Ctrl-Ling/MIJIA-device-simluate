@@ -72,6 +72,13 @@ public final class StdPluginRouteHook {
     private static final String M_WHITELIST = "OooOOO";
     private static final String M_BY_CATEGORY = "OooOOOO";
     private static final String M_NYR_MODEL = "OooO0o0";
+    /**
+     * 601 里候选出口的真名。别拿老的 {@code M_CANDIDATES="OooO0oO"} 去 601 上找 ——
+     * 那个名字在 601 被白名单用掉了（{@code OooO0oO(String,String):Z}），
+     * 名字命中而形状不符时会按名兜底，结果是候选钩子挂到白名单方法上，
+     * {@code setResult(List)} 把 boolean 返回值覆盖掉，米家那边直接类型转换崩。
+     */
+    private static final String M_CANDIDATES_601 = "OooO0OO";
     private static final String CACHE_DIR = "std_plugin_config_cache";
     private static final String META_SUFFIX = "_std_plugin_meta_config_";
 
@@ -103,8 +110,8 @@ public final class StdPluginRouteHook {
                 NAME_RE, WHITELIST);
         // 11.11.601 起：同一个逻辑换了类和混淆方法名，按形状再挂一遍（老的挂不上会自动跳过）
         int c601 = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG_601,
-                new String[]{M_CANDIDATES},
-                HookSniper.Shape.of("ArrayList", "String", "String"),
+                new String[]{M_CANDIDATES_601},
+                HookSniper.Shape.strictOf("ArrayList", "String", "String"),
                 NAME_RE, CANDIDATES);
         int m601 = HookSniper.hook(lpparam.classLoader, GROUP, CL_CONFIG_601,
                 new String[]{M_MODEL},
