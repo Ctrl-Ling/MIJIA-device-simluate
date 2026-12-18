@@ -276,9 +276,9 @@ public final class ControlCenterStateHook {
         protected void beforeHookedMethod(MethodHookParam param) {
             try {
                 if (param.args.length < 1 || param.args[0] == null) return;
-                Object did = XposedHelpers.callMethod(param.args[0], "getId");
-                if (!(did instanceof String)) return;
-                SimDevice d = findDevice((String) did);
+                String did = subtitleDid(param.args);
+                if (did == null) return;
+                SimDevice d = findDevice(did);
                 if (d == null || !d.enabled || !d.online) return;
                 param.setResult(null);
                 if (sSubtitleLogged.compareAndSet(false, true)) {
@@ -290,8 +290,38 @@ public final class ControlCenterStateHook {
         }
     };
 
+    /**
+     * 从副标题入口的入参里取 did，两路兜底。
+     *
+     * <p>融合面板的签名是 {@code (DeviceInfo, Device, View)}（601 与 501 都是），
+     * {@link com.xiaomi.smarthome.device.Device} 上的 {@code did} 字段最可信，优先用它 ——
+     * {@code readDid} 本来就是给这个 bean 写的。
+     *
+     * <p>控制中心卡片只有 {@code (DeviceInfo, View)}，没有 Device，退回 {@code DeviceInfo.getId()}。
+     * 这个方法体只有 {@code return this.id}，而 {@code DeviceInfo} 是云端下发的卡片数据
+     * （Parcelable，{@code createFromParcel} 逐字段 readString），{@code id} 就是设备 did。
+     *
+     * <p>两路都取不到就返回 null 直接放行 —— 宁可不动，也不拿错 id 去误伤真机。
+     */
+    private static String subtitleDid(Object[] args) {
+        for (int i = 1; i < args.length; i++) {
+            Object a = args[i];
+            if (a == null || !"Device".equals(a.getClass().getSimpleName())) continue;
+            Object d = readDid(a);
+            if (d instanceof String && !((String) d).isEmpty()) return (String) d;
+        }
+        try {
+            Object id = XposedHelpers.callMethod(args[0], "getId");
+            if (id instanceof String && !((String) id).isEmpty()) return (String) id;
+        } catch (Throwable ignored) {
+            // 没有 getId 就走空
+        }
+        return null;
+    }
+
     /** 守住 DeviceBean 的在线标记：模拟设备一律保持模块里的在线开关。*/
-    private static final XC_MethodHook GUARD_ONLINE = new XC_MethodHook() {        @Override
+    private static final XC_MethodHook GUARD_ONLINE = new XC_MethodHook() {
+        @Override
         protected void beforeHookedMethod(MethodHookParam param) {
             try {
                 if (param.thisObject == null || param.args.length < 1) return;

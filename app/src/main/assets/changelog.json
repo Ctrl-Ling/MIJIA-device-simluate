@@ -1,5 +1,17 @@
 [
   {
+    "version": "v609",
+    "versionName": "1.26.12181613-v609-release",
+    "date": "2026-12-18",
+    "label": "取设备标识改成两路兜底",
+    "items": [
+      "之前判断「这台是不是模拟设备」只认 DeviceInfo.getId()。它确实就是 return this.id（DeviceInfo 是云端下发的卡片 Parcelable，逐字段 readString），但万一某版 id 不是 did，整个修复会静默失效——不报错，只是永远不命中，这种问题最难查。",
+      "现在优先从入参里的 Device 对象取 did（融合面板的签名是 (DeviceInfo, Device, View)，601 和 501 都是），读字段 did、失败再试 getDid()；取不到才退回 DeviceInfo.getId()。",
+      "控制中心卡片的 (DeviceInfo, View) 没有 Device 参数，仍然只能走 getId()，行为不变。",
+      "两路都取不到就直接放行，不拿猜出来的 id 去动真机。"
+    ]
+  },
+  {
     "version": "v608",
     "versionName": "1.26.12181558-v608-release",
     "date": "2026-12-18",

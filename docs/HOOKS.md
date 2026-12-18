@@ -1798,3 +1798,28 @@ HookSniper.hookOptional(cl, GROUP, host, new String[0],
 
 **最后一条走 `hookOptional`**：601 的卡片 host 压根没有 `(DeviceInfo, View)` 这个方法，
 用 `hook` 会在体检页记一条 FAIL，用 `hookOptional` 只记 SKIP。
+
+### did 从哪儿取（v609）
+
+回调里要判断「这台是不是模拟设备」，需要一个 did 去查模块配置。原来的写法只认 `DeviceInfo.getId()`：
+
+```java
+Object did = XposedHelpers.callMethod(param.args[0], "getId");   // 只有这一路
+```
+
+`getId()` 的方法体只有三条指令 `iget-object v0, v1, DeviceInfo.id; return-object v0`，
+而 `DeviceInfo` 是云端下发的卡片数据（Parcelable，`_m_j.qj4.createFromParcel` 里逐字段 readString），
+`id` 就是设备 did —— 逻辑上必然如此，米家自己也得靠它把卡片和设备对上。
+
+**但这是「必然」不是「已证」**。万一某版 `id` 语义变了，这条判断会静默失效：不报错、不崩溃，
+就是永远不命中，用户看到的现象和没修一模一样 —— 这种 bug 最难查。所以改成两路：
+
+```java
+// 1. 融合面板 (DeviceInfo, Device, View) 有 Device，直接读它的 did（先字段、再 getDid()）
+// 2. 卡片变体 (DeviceInfo, View) 没有 Device，退回 DeviceInfo.getId()
+// 3. 两路都没有 → 返回 null → 放行
+```
+
+`Device` 上的 did 是模块全程在用的那个（`findDevice` 就按它查），比 `DeviceInfo.id` 更可信，
+所以排在第一位。两路都取不到时宁可不动作 —— 拿个猜出来的 id 去 `setResult(null)`，
+万一撞上真机就是「真机卡片没副标题」，比不修更糟。
