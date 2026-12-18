@@ -1,5 +1,15 @@
 [
   {
+    "version": "v596",
+    "versionName": "1.26.12181002-v596-release",
+    "date": "2026-12-18",
+    "changes": [
+      "修 CI 上 TimeFmtTest 三例 parseIso 用例失败（本地一直是绿的）：用例用 JVM 默认时区拼期望值，CI runner 是 UTC，带时区的 ISO 串解出来是绝对时刻、at() 却按 UTC 拼，两者打架",
+      "测试类在 @BeforeClass 把默认时区钉到 Asia/Shanghai、@AfterClass 还原，任何机器与 CI 上结果一致；生产代码 parseIso 行为不变",
+      "全量单测在 UTC 下复跑 429 例 0 失败"
+    ]
+  },
+  {
     "version": "v595",
     "versionName": "1.26.12180953-v595-release",
     "date": "2026-12-18",
