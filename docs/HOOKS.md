@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 03:12:00 +08:00
+  Last Modified At: 2026-12-20 03:33:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -126,6 +126,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十九 | 623 上 `data` 包那条老路径到底活不活 | 活。它是**子类覆写 + 父类引用虚调**：`data.HouseNormalRoomRepository extends feature.vm.repository.NormalRoomRepository` 覆写 `getMemoryLatest`，真实调用点是 `feature/vm/NormalRoomViewModel$1$state$1` 与 `$2` 两个协程（2 条入边全记在父类签名上），实例由 `HouseNormalRoomFragment` / `MultiDeviceFragmentV2` → `data.HouseNormalRoomViewModel$Companion$obtain` → `Repository$Companion.get` 建出来后当父类引用传进 VM。子类签名那 1 条入边只是协程自身重入 |
 | 附九十 | 夜检提速：审计产物挪出 `/tmp` 做软链接缓存 | `/tmp` 每轮被清 ⇒ 每轮重跑两版离线审计。新增 `tools/mijia_audit_cache.py`，把审计目录放 `~/.cache/mijia-audit/aud<ver>`（stamp = apk 路径+大小+mtime），`/tmp/aud<ver>` 只留软链接；命中缓存 0.07s，重建 601 35s / 623 61s，产物与直跑逐字节一致 |
 | 附九十一 | 「入口重复」还剩多少，能不能机器查 | 新增 `tools/mijia_entry_audit.py`：把每个 `setOnClickListener` 与它第一句真活对上号。37 个 ui 源 / 130 个入口 / 117 种动作，重复 9 组**全部良性**（一双开关共用一个方法、两页跳同一页）；导出/导入/回退/诊断包在监听器形式下已无残留重复 |
+| 附九十二 | 「动态按钮看不见」这句话是错的 —— 入口审计口径修正 | 按 `.setOnClickListener` 定位、holder 回看 `R.id`，补 `arr[i].method()` 与两条噪声；入口 130→**142**、动作 117→124、重复 9→**12 组**（新增 3 组全良性）；复合按钮用「↳ 后续动作」区分，撤回附九十一 §三 的错误盲区表 |
 
 ### D. 工具与早期记录
 
@@ -6820,7 +6821,9 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 
 ### 三、工具的盲区（必须写清，否则会得出过强的结论）
 
-脚本只认 `setOnClickListener`。**动态拼的操作栏按钮它看不见**，当前这些是：
+> **更正（2026-12-20 第 49 轮）**：本节原写「动态拼的操作栏按钮它看不见」——**这句是错的**。`run` / `debug` / `dumpBtn` / `pickDir` / `resetDir` 都有 `.setOnClickListener`，第 49 轮实测全部被认出（`python3 tools/mijia_entry_audit.py HealthActivity --verbose` 能打出全部 10 个入口），详见附九十二。下面这张表保留，只当「动态按钮清单」用，**不当盲区**。
+
+真正的盲区是 holder 写成调用表达式的那一批（`view.findViewById(R.id.xxx)` / `dlg.getButton(...)`），第 49 轮已补，见附九十二。动态按钮当前这些是：
 
 | 页面 | 动态按钮 | 位置 |
 |---|---|---|
@@ -6838,3 +6841,82 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 2. 「更多」页的「实时调试」（`rowShellCommand` → `ShellCommandActivity`）与体检页的「调试」（`debug` → `DebugActivity`）：**不是同一个页面**，只是名字像，用户观感上会当成重复。
 
 这两条都不在这轮的改动范围里，等用户定。
+
+## 附九十二：入口审计口径修正 —— 「动态按钮看不见」是错的
+
+**起因**：第 48 轮把「动态 `addView` 操作栏看不见」写进了附九十一 §三。这轮先自己验一遍再谈别的：`HealthActivity` 那三颗按钮是 `Button run = button("重新体检"); run.setOnClickListener(v -> startCheck());`（源码 150–153 行），**它们有 `.setOnClickListener`**，按第 48 轮的正则本该被认出。实测 `--verbose` 打出 10 个入口，`run` / `debug` / `dumpBtn` / `pickDir` / `resetDir` 全在 —— 所谓「看不见」纯属我上一轮没跑就写。
+
+工具本身的错确实有一处，但不在那儿。
+
+### 一、真正的漏认：146 处点击，只认出 130
+
+逐文件对齐 `grep -o "\.setOnClickListener" | wc -l` 与脚本认出的条数，四类写法全部漏：
+
+1. **holder 是调用表达式**。旧正则要求 `.setOnClickListener` 前面紧跟一个标识符，于是
+   `view.findViewById(R.id.about_close).setOnClickListener(…)`（AboutSheet 3 处、GlobalSwitches 2 处、HaSettingsSheet 2 处）、
+   `dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(…)`（DeviceEditActivity 911/936）、
+   `chips.get(i).setOnClickListener(…)`（DeviceEditActivity 2261）、
+   `i.getRoot().setOnClickListener(…)`（DeviceLibraryPage 1571、MainActivity 3642）全被跳过。
+   修法：不再拿 holder 当匹配条件，改为扫每一处 `.setOnClickListener(`，再**回头看前缀**：
+   前缀以 `)` 结尾就取最近的 `R.id.xxx`，没有就退化成最后一个标识符（`getButton(...BUTTON_POSITIVE)` → `BUTTON_POSITIVE`、
+   `i.getRoot()` → `getRoot`）。标识符 holder 的行为与旧版逐字一致。
+2. **数组调用不在动作表里**。设备编辑页领域 chips 的处理体是 `picked[0] = d; render[0].run();`，
+   `render[0].run()` 既不匹配 `Xxx.yyy(` 也不匹配本类方法，整条入口被判「无动作」。
+   补 `ARRAY_CALL`（`name[...].method(` → `name.method`）。
+3. **噪声表少两条**：`isChecked`（`if (sw.isChecked())` 是条件不是动作）、`setTextColor`（只改颜色）。
+   不加它们，`GlobalSwitches.row` 的动作会记成 `sw.isChecked`、`HaSettingsSheet.btnTest` 记成 `testResult.setTextColor`。
+
+### 二、修完的数字
+
+| 指标 | 第 48 轮（有漏） | 第 49 轮（修后） |
+|---|---|---|
+| 认出的入口 | 130 | **142**（总 146 处点击） |
+| 动作种数 | 117 | 124 |
+| 重复组 | 9 | **12** |
+
+新增三组，逐条看过全是该有的：
+
+- `dlg.dismiss` × 4（AboutSheet `about_close`、DeviceHistoryDialog `close`、GlobalSwitches `switch_cancel`、HaSettingsSheet `settings_cancel`）—— 各弹窗自己的取消/关闭；
+- `openUrl` × 2（AboutSheet `about_repo_row` / `about_upstream_row`）—— 关于页两行分别开仓库和上游；
+- `applyFields` × 2（HaSettingsSheet `btnSync` / `settings_save`）—— 见下一节，**复合按钮，不是重复**。
+
+### 三、复合按钮：只取第一个动作会误报
+
+`HaSettingsSheet` 里「立即同步 HA 设备状态」和「保存」都先调 `applyFields(on, url, token, poll)`，
+按「最早动作」口径必然判成重复。看处理体就清楚不是一回事（154–170 行）：`btnSync` 落盘后还要
+`saveQuiet.run()` → `ConfigRepository.requestHaSync(act)` → `refresh.run()` → `awaitHaSyncResult`，
+而 `settings_save` 只有 `applyFields` + `persist.run` + `dlg.dismiss`。
+
+所以加了 `action_seq()`：处理体里所有动作按位置排序（同名去重保序），重复组里把每个入口的**后续动作**打成
+`↳ 后续: …` 一行。现在 `applyFields` 那组长这样，一眼能分：
+
+```
+  applyFields    ← 2 个入口
+      btnSync                      HaSettingsSheet.java
+                                     ↳ 后续: saveQuiet.run, ConfigRepository.requestHaSync, refresh.run
+      settings_save                HaSettingsSheet.java
+```
+
+**判读规则**：组里只有一方带 `↳ 后续` ⇒ 复合按钮，不是重复入口；双方后续也相同 ⇒ 才需要人工看一眼。
+
+### 四、剩下 4 个「无动作」入口，逐条核过是应该的
+
+| 入口 | 处理体实际做的事 | 判定 |
+|---|---|---|
+| DeviceEditActivity `i`（2261，领域 chips） | `picked[0]=d; render[0].run()` | 已由 `ARRAY_CALL` 归位成 `render.run` |
+| MainActivity `undoClose` | `undoBar.setVisibility(GONE)` | 纯收条，无动作正确 |
+| Ui `clear`（搜索框清空） | `box.setText("")` | 纯清空，无动作正确 |
+| VoiceRulesPage `head`（状态块折叠头） | 切 `mStatusExpanded` + 三个 view 可见性/文字 | 纯折叠，无动作正确 |
+
+### 五、仍然不覆盖的部分（如实记）
+
+- `setOnLongClickListener` 没扫（长按菜单入口不在统计里；MainActivity 的长按菜单是 `showRowMenu`，走的是长按，不在这 142 里面）；
+- 只扫 `app/.../ui/*.java`，`hook/`、`core/` 下的点击不扫（那里本来没有界面）；
+- RecyclerView 里的 `i.getRoot().setOnClickListener` 会以 `getRoot` 为入口 id，两个 adapter 都这么写就会并成一组 —— 目前只有 1 组，未误报；
+- 只认源码文本，不做 AST：注释里写 `xxx.setOnClickListener(` 也会被算一个（现无此情况，`grep` 已核）。
+
+### 六、口径固定后的结论
+
+修完仍是那句：**v637 之后 12 组重复里没有一组是「同一件事挂了两处入口」**——三组是开关/范围的正反两面，
+四组是两页跳同一页的快捷方式，两组是各弹窗自己的关闭/复制，`editThis` 是详情页三个状态块跳同一编辑页，
+`applyFields` 是复合按钮。导出 / 导入 / 回退 / 诊断包依旧零重复。

@@ -11,19 +11,31 @@
 
 ## 口径（很粗，只看源码文本，不做 AST）
 
-1. 入口 = `xxx.setOnClickListener(v -> …)` 或 `xxx.setOnClickListener(this::method)`；
-   `xxx` 最后一段当作入口 id（`b.pageMore.rowExportConfig` → `rowExportConfig`）。
-2. 动作 = 处理体里**第一个**能认出来的「干活」标记，按优先级：
+1. 入口 = 每一处 `.setOnClickListener(`。holder 的名字**回头看**，因为 holder 不一定是个标识符：
+   - `b.pageMore.rowExportConfig.setOnClickListener` → `rowExportConfig`（取最后一段）；
+   - `view.findViewById(R.id.about_close).setOnClickListener` → `about_close`（前缀以 `)` 结尾时取最近的 `R.id.xxx`）；
+   - `dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener` → `BUTTON_POSITIVE`，
+     `i.getRoot()` → `getRoot`（没有 `R.id` 就退化成最后一个标识符）。
+2. 动作 = 处理体里的「干活」标记，按出现位置排，去重保序，取最早的一个：
    - `startActivity(new Intent(this, Xxx.class))` → `打开 Xxx`
    - `Xxx.show(` / `Xxx.open(` → `Xxx.show`
+   - `arr[i].run(` → `arr.run`（`chips` 点完重渲染就是这种）
    - `Xxx.yyy(` → `Xxx.yyy`
    - `yyy(`（本类方法）→ `yyy`
    - `Ui.list(this, "标题"` → `Ui.list:标题`
    - `Ui.redactChoice(this, "标题"` → `Ui.redactChoice:标题`
-3. 只把**同一动作**出现在 **≥2 个不同入口 id** 上记成「重复」。
-4. 只扫 `addActionBar`/动态 new Button 那类手工拼的按钮**不认**（脚本认不出它们的 id），
-   所以本脚本报「没有重复」只能说「没有 setOnClickListener 形式的重复」，不代表绝对没有重复入口。
-   手工按钮那部分靠人肉看 + 文档里的清单。
+3. 噪声（不算动作，往后找）：`Toasts.show`；`setText/getText/setVisibility/setEnabled/setChecked/setTextColor/`
+   `setImageResource/setAlpha/setSelected/setTag/addView/removeAllViews/invalidate/requestFocus/setClickable`；
+   `isChecked`（条件不是动作）；`startActivity`（目标交给「打开 Xxx」那条）。
+4. 只把**同一动作**出现在 **≥2 个不同入口 id** 上记成「重复」。
+5. **重复组里会打「↳ 后续动作」**：只取第一个动作会把「保存 + 触发同步」这种复合按钮报成
+   跟「保存」重复（`HaSettingsSheet.btnSync` 与 `settings_save` 都调 `applyFields`，
+   但前者后面还有 `saveQuiet.run` / `requestHaSync` / `refresh.run`）。看到 ↳ 就是复合按钮，不算重复入口。
+6. **动态拼的按钮照样认得出**：`Button debug = button("实时调试"); debug.setOnClickListener(…)`
+   一样有 `.setOnClickListener`，入口 id 就是变量名（`run` / `debug` / `dumpBtn`）。
+   2026-12-20 第 48 轮曾在这里写「动态 addView 操作栏看不见」——**那是错的**，第 49 轮实测推翻。
+   真正认不出的是「处理体里只有外观/状态操作」的入口（`undoClose` 只 `setVisibility`、搜索框 `clear` 只
+   `setText("")`、语音页折叠头 `head` 只切换可见性），这类按口径本来就该报「无动作」，不是漏判。
 
 ## 用法
 
@@ -31,7 +43,9 @@
     python3 tools/mijia_entry_audit.py MainActivity   # 只扫一个文件
     python3 tools/mijia_entry_audit.py --verbose      # 连「一个入口独占一个动作」也打出来
 
-2026-12-20 夜检第 48 轮新增。纯只读分析脚本，不参与构建、不影响版本号。
+2026-12-20 夜检第 48 轮新增；第 49 轮改口径（holder 回看 `R.id`、`arr[i].method()` 算动作、
+噪声补 `isChecked`/`setTextColor`、重复组打「后续动作」区分复合按钮，并撤回第 48 轮「动态按钮看不见」的错误结论）。
+纯只读分析脚本，不参与构建、不影响版本号。
 """
 
 from __future__ import print_function
@@ -45,11 +59,19 @@ from collections import OrderedDict
 UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "app", "src", "main", "java", "com", "mijia", "devicesim", "ui")
 
-CLICK = re.compile(r"([A-Za-z_][\w.]*)\.setOnClickListener\s*\(\s*(?:[A-Za-z_]\w*\s*->|this\s*::\s*([A-Za-z_]\w*))")
+# 只认「.setOnClickListener(」这个位置，holder 名字回头看 —— 因为 holder 不一定是标识符，
+# 常见写法是 `view.findViewById(R.id.xxx).setOnClickListener(…)`、`dlg.getButton(…).setOnClickListener(…)`。
+CLICK_CALL = re.compile(r"\.setOnClickListener\s*\(")
+# 处理体开头：`v ->` / `(v) ->` / `this::method`
+CLICK_REF = re.compile(r"\s*\(?\s*(?:[A-Za-z_]\w*\s*\)?\s*->|this\s*::\s*([A-Za-z_]\w*))")
+RID = re.compile(r"R\.id\.([A-Za-z_]\w*)")
+TAIL_ID = re.compile(r"([A-Za-z_]\w*)\s*$")
 INTENT = re.compile(r"new\s+Intent\s*\(\s*[^,]+,\s*([A-Za-z_]\w*)\.class")
 STATIC_OPEN = re.compile(r"\b([A-Z]\w*)\.(show|open|openFor|launch)\s*\(")
 QUAL_CALL = re.compile(r"\b([A-Za-z_]\w*\.[A-Za-z_]\w*)\s*\(")
 LOCAL_CALL = re.compile(r"(?<![\w.])([a-z][A-Za-z_]\w*)\s*\(")
+# `render[0].run()` 这种「数组/列表取一个再调」也当动作（`chips` 点击后重渲染就是这种写法）
+ARRAY_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\[[^\]]{0,24}\]\s*\.\s*([A-Za-z_]\w*)\s*\(")
 UI_LIST = re.compile(r"Ui\.(list|redactChoice|confirm)\s*\(\s*this\s*,\s*\"([^\"]{0,30})")
 SKIP_LOCAL = {
     "if", "for", "while", "switch", "return", "new", "else", "try", "catch", "synchronized",
@@ -65,17 +87,19 @@ NOISE_METHOD = {
     "setVisibility", "setText", "getText", "setEnabled", "setChecked", "setAlpha",
     "setImageResource", "setSelected", "addView", "requestFocus", "setClickable",
     "removeAllViews", "invalidate", "setTag",
+    "isChecked",       # `if (sw.isChecked())` 是条件，不是这个入口要做的事
+    "setTextColor",    # 只改颜色，属于外观
     "startActivity",   # 具体目标由「打开 XxxActivity」那条接管
 }
 
 
-def handler_span(text, click_match):
+def handler_span(text, pos):
     """返回 `holder.setOnClickListener( … )` 这一整个调用的结尾下标。
 
-    按括号配对，不按花括号 —— 表达式 lambda（`v -> doIt()`）没有花括号，
-    只按花括号截会一路吃到下一段代码，把别人的动作记到本入口头上。
+    `pos` 是 `.setOnClickListener` 的起点。按括号配对，不按花括号 —— 表达式 lambda
+    （`v -> doIt()`）没有花括号，只按花括号截会一路吃到下一段代码，把别人的动作记到本入口头上。
     """
-    open_idx = text.find("(", click_match.start())
+    open_idx = text.find("(", pos)
     if open_idx < 0:
         return None
     depth = 0
@@ -102,13 +126,33 @@ def handler_span(text, click_match):
     return None
 
 
-def entry_id(expr):
-    tail = expr.split(".")[-1]
-    return tail
+def entry_id(prefix):
+    """从 `.setOnClickListener` 之前那段源码里猜这个入口叫什么。
+
+    - holder 是标识符（`btnSave`、`b.pageMore.rowExportConfig`）→ 取最后一段，与旧口径一致；
+    - holder 是调用表达式（前缀以 `)` 结尾）→ 取最近的 `R.id.xxx`（`findViewById(R.id.about_close)`
+      → `about_close`）；没有 `R.id` 时退化成最后一个标识符
+      （`dlg.getButton(AlertDialog.BUTTON_POSITIVE)` → `BUTTON_POSITIVE`、`i.getRoot()` → `getRoot`）。
+    """
+    tail = prefix.rstrip()
+    if tail.endswith(")"):
+        near = RID.findall(tail[-240:])
+        if near:
+            return near[-1]
+        while tail and tail[-1] in ")(":
+            tail = tail[:-1].rstrip()
+    m = TAIL_ID.search(tail)
+    return m.group(1) if m else "?"
 
 
-def first_action(body):
-    """从处理体里取最早的一个「真干活」标记；提示类 / 摆样子类的调用跳过。"""
+def action_seq(body):
+    """处理体里所有「真干活」标记，按出现位置排序（同名去重，保序）。
+
+    `first_action` 只取第一个；但这种取法会把「保存 + 触发同步」这类复合按钮
+    报成跟「保存」重复（例：HaSettingsSheet 的 `btnSync` 与 `settings_save` 共用
+    `applyFields`）。所以重复组里额外把每个入口的**后续动作**打出来，
+    是同一个动作还是只共用第一步，一眼能分。
+    """
     cands = []
     for m in INTENT.finditer(body):
         cands.append((m.start(), "打开 %s" % m.group(1)))
@@ -117,6 +161,8 @@ def first_action(body):
     for m in STATIC_OPEN.finditer(body):
         if m.group(1) in ("Toasts",):
             continue
+        cands.append((m.start(), "%s.%s" % (m.group(1), m.group(2))))
+    for m in ARRAY_CALL.finditer(body):
         cands.append((m.start(), "%s.%s" % (m.group(1), m.group(2))))
     for m in QUAL_CALL.finditer(body):
         act = m.group(1)
@@ -128,25 +174,36 @@ def first_action(body):
         if name in SKIP_LOCAL or name in NOISE_METHOD:
             continue
         cands.append((m.start(), name))
-    if not cands:
-        return None
     cands.sort(key=lambda x: x[0])
-    return cands[0][1]
+    seq = []
+    for _, act in cands:
+        if act not in seq:
+            seq.append(act)
+    return seq
+
+
+def first_action(body):
+    """最早的一个「真干活」标记；提示类 / 摆样子类的调用跳过。没有就 None。"""
+    seq = action_seq(body)
+    return seq[0] if seq else None
 
 
 def scan_file(path):
     text = io.open(path, encoding="utf-8", errors="replace").read()
     out = []
-    for m in CLICK.finditer(text):
-        holder = entry_id(m.group(1))
-        ref = m.group(2)
-        end = handler_span(text, m)
+    for m in CLICK_CALL.finditer(text):
+        holder = entry_id(text[:m.start()])
+        end = handler_span(text, m.start())
         if end is None:
             continue
-        body = text[m.end():end]
-        action = ref if ref else first_action(body)
-        if action:
-            out.append((holder, action, os.path.basename(path)))
+        body = text[m.end() - 1:end]
+        ref = CLICK_REF.match(body)
+        if ref and ref.group(1):
+            seq = [ref.group(1)]
+        else:
+            seq = action_seq(body)
+        if seq:
+            out.append((holder, seq[0], seq, os.path.basename(path)))
     return out
 
 
@@ -161,10 +218,10 @@ def main(argv):
 
     groups = OrderedDict()
     for f in files:
-        for holder, action, fname in scan_file(f):
-            groups.setdefault(action, []).append((holder, fname))
+        for holder, action, seq, fname in scan_file(f):
+            groups.setdefault(action, []).append((holder, fname, seq))
 
-    dup = OrderedDict((k, v) for k, v in groups.items() if len({h for h, _ in v}) >= 2)
+    dup = OrderedDict((k, v) for k, v in groups.items() if len({h for h, _, _ in v}) >= 2)
     print("扫了 %d 个 ui 源文件，认出 %d 个 setOnClickListener 入口、%d 种动作"
           % (len(files), sum(len(v) for v in groups.values()), len(groups)))
     print()
@@ -172,16 +229,19 @@ def main(argv):
         print("== 同一动作挂在多个入口上（%d 组）==" % len(dup))
         for action, hits in sorted(dup.items(), key=lambda kv: -len(kv[1])):
             print("  %s    ← %d 个入口" % (action, len(hits)))
-            for holder, fname in hits:
+            for holder, fname, seq in hits:
                 print("      %-28s %s" % (holder, fname))
+                if len(seq) > 1:
+                    print("      %-28s   ↳ 后续: %s" % ("", ", ".join(seq[1:4])))
     else:
         print("== 没有 setOnClickListener 形式的重复入口 ==")
     if verbose:
         print()
         print("== 全部入口 ==")
         for action, hits in sorted(groups.items()):
-            for holder, fname in hits:
-                print("  %-28s %-32s %s" % (holder, action, fname))
+            for holder, fname, seq in hits:
+                more = ("  +%d" % (len(seq) - 1)) if len(seq) > 1 else ""
+                print("  %-28s %-32s %s%s" % (holder, action, fname, more))
     return 0
 
 
