@@ -11,9 +11,10 @@
 
 ## 口径（很粗，只看源码文本，不做 AST）
 
-1. 入口 = 五种注册面（第 51 轮补后三种）：`.setOnClickListener`（点击）、`.setOnLongClickListener`（长按）、
-   `.setOnItemClickListener`（列表项）、`.setOnItemLongClickListener`（列表项长按）、
-   `.setOnCheckedChangeListener`（勾选/开关）。输出里「点击 / 长按 / 列表项 / 列表项长按 / 勾选」分行标出。
+1. 入口 = 六种注册面（第 51 轮补列表项/勾选，第 52 轮补下拉）：`.setOnClickListener`（点击）、
+   `.setOnLongClickListener`（长按）、`.setOnItemClickListener`（列表项）、`.setOnItemLongClickListener`（列表项长按）、
+   `.setOnCheckedChangeListener`（勾选/开关）、`.setOnItemSelectedListener`（下拉选中，Spinner）。
+   输出里「点击 / 长按 / 列表项 / 列表项长按 / 勾选 / 下拉」分行标出。
    `setOnCheckedChangeListener(null)` 是复用 holder 前解绑，不是入口，直接跳过。holder 的名字**回头看**，因为 holder 不一定是个标识符：
    - `b.pageMore.rowExportConfig.setOnClickListener` → `rowExportConfig`（取最后一段）；
    - `view.findViewById(R.id.about_close).setOnClickListener` → `about_close`（前缀以 `)` 结尾时取最近的 `R.id.xxx`）；
@@ -36,8 +37,9 @@
 5. **重复组里会打「↳ 后续动作」**：只取第一个动作会把「保存 + 触发同步」这种复合按钮报成
    跟「保存」重复（`HaSettingsSheet.btnSync` 与 `settings_save` 都调 `applyFields`，
    但前者后面还有 `saveQuiet.run` / `requestHaSync` / `refresh.run`）。看到 ↳ 就是复合按钮，不算重复入口。
-6. **按钮与长按做同一件事会单列**：`== 同一个动作：按钮点了能到，长按也能到 ==` 一节，
-   这种「一个菜单两个手势入口」是用户抱怨重复的典型形态（首页行：长按与 `deviceMore` 都进 `showRowMenu`）。
+6. **两种交互方式做同一件事会单列**：`== 同一个动作，两种交互方式都能到 ==` 一节。
+   这种「一件事两个入口」是用户抱怨重复的典型形态：首页行长按与 `deviceMore` 都进 `showRowMenu`（两个手势），
+   属性行布尔项用 `Switch`、枚举项用 `Spinner`，但最终都走 `commit.onCommit`（两种控件一种写入口）。
 7. **本地接收者带「类.所属方法」**：`dlg.dismiss()` 这种接收者是小写标识符的是本地变量，
    4 个界面类的方法里都有个 `dlg`，不带限定就会被并成「5 个入口共用 dlg.dismiss」的假重复。
    加上「类.方法」前缀（`AboutSheet.show.dlg.dismiss`）后分开。
@@ -60,7 +62,7 @@
 第 50 轮补 `setOnLongClickListener`（6 处）、本类动作带类名、`Ui.*` 接收者放宽到 `act|ctx|getActivity()`；
 第 51 轮补 `setOnItemClickListener` / `setOnItemLongClickListener` / `setOnCheckedChangeListener`（9 处）、
 跳过 `setOnCheckedChangeListener(null)` 解绑、取值噪声（`size/get/getString/findViewById` 等）、
-本地接收者加「类.所属方法」前缀。
+本地接收者加「类.所属方法」前缀；第 52 轮补 `setOnItemSelectedListener`（Spinner 下拉选中，8 处有效 + 1 处 `(null)` 解绑）。
 纯只读分析脚本，不参与构建、不影响版本号。
 """
 
@@ -79,7 +81,7 @@ UI_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 # 常见写法是 `view.findViewById(R.id.xxx).setOnClickListener(…)`、`dlg.getButton(…).setOnClickListener(…)`。
 CLICK_CALL = re.compile(r"\.set(OnClickListener|OnLongClickListener|"
                         r"OnItemClickListener|OnItemLongClickListener|"
-                        r"OnCheckedChangeListener)\s*\(")
+                        r"OnCheckedChangeListener|OnItemSelectedListener)\s*\(")
 # 处理体开头：`v ->` / `(v) ->` / `this::method`
 CLICK_REF = re.compile(r"\s*\(?\s*(?:[A-Za-z_]\w*\s*\)?\s*->|this\s*::\s*([A-Za-z_]\w*))")
 RID = re.compile(r"R\.id\.([A-Za-z_]\w*)")
@@ -212,6 +214,9 @@ def action_seq(body, cls="", scope=""):
         cands.append((m.start(), "%s.%s" % (m.group(1), m.group(2))))
     for m in QUAL_CALL.finditer(body):
         act = m.group(1)
+        # `new AdapterView.OnItemSelectedListener() {…}` 是构造匿名类，不是调用
+        if body[:m.start()].endswith("new "):
+            continue
         if act in NOISE_QUAL or act.split(".")[-1] in NOISE_METHOD:
             continue
         # 接收者是小写标识符（`dlg`/`lv`/`saveQuiet`）说明是本地变量，不是类；
@@ -222,6 +227,9 @@ def action_seq(body, cls="", scope=""):
     for m in LOCAL_CALL.finditer(body):
         name = m.group(1)
         if name in SKIP_LOCAL or name in NOISE_METHOD:
+            continue
+        # `public void onItemSelected(...)` 是匿名类里重写方法**声明**，不是调用
+        if re.search(r"\bvoid\s+$", body[:m.start()]):
             continue
         # 本类方法带上类名：不同界面的同名方法（`showRowMenu`）不是同一个入口，
         # 不带类名会把「首页行更多按钮」和「设备库型号行长按」误并成一组。
@@ -246,6 +254,7 @@ KIND = {
     "OnItemClickListener": "列表项",
     "OnItemLongClickListener": "列表项长按",
     "OnCheckedChangeListener": "勾选",
+    "OnItemSelectedListener": "下拉",
 }
 
 
@@ -307,7 +316,7 @@ def main(argv):
         print("== 没有 setOnClickListener 形式的重复入口 ==")
     if cross:
         print()
-        print("== 同一个动作：按钮点了能到，长按也能到（%d 组）==" % len(cross))
+        print("== 同一个动作，两种交互方式都能到（%d 组）==" % len(cross))
         for action, hits in sorted(cross.items(), key=lambda kv: -len(kv[1])):
             print("  %s" % action)
             for holder, kind, fname, seq in hits:

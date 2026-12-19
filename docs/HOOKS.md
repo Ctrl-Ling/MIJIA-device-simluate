@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 04:52:00 +08:00
+  Last Modified At: 2026-12-20 05:34:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -129,6 +129,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十二 | 「动态按钮看不见」这句话是错的 —— 入口审计口径修正 | 按 `.setOnClickListener` 定位、holder 回看 `R.id`，补 `arr[i].method()` 与两条噪声；入口 130→**142**、动作 117→124、重复 9→**12 组**（新增 3 组全良性）；复合按钮用「↳ 后续动作」区分，撤回附九十一 §三 的错误盲区表 |
 | 附九十三 | 长按也算入口 —— 6 处长按补进来，动作带类名 | 补 `setOnLongClickListener`（6 处）、本类动作带类名、`Ui.*` 接收者放宽；148 入口 / 130 动作 / 13 组重复；发现首页行「长按」与 `deviceMore` 都进 `showRowMenu`（同菜单两个手势入口），选中态下点与长按都 `toggleSelect` |
 | 附九十四 | 入口审计补「列表项 / 勾选」两种注册面 | 补 `setOnItemClickListener`×3、`setOnCheckedChangeListener`×6，跳过 `(null)` 解绑 2 处；取值噪声（`size/get/getString`）收进 NOISE；本地接收者（`dlg`）加「类.方法」前缀拆掉 `dlg.dismiss`×5 假重复；157 入口 / 141 动作 / 13 组 |
+| 附九十五 | 入口审计补下拉（Spinner）并修匿名类两处误判 | `setOnItemSelectedListener` 8 处进统计（1 处 `(null)` 解绑跳过）；跳过 `new XxxListener()` 构造与 `void onItemSelected(...)` 声明；165 入口 / 148 动作 / 14 组；并记一条「字段写入侧无重复、重复都在面板层」的实测 |
 
 ### D. 工具与早期记录
 
@@ -7038,3 +7039,72 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 ### 六、结论
 
 入口清单从「按钮 + 长按」扩到「按钮 + 长按 + 列表项 + 勾选」共 **157 个**，重复仍然只有 13 组且全部良性；这一轮新增的唯一一组是 HA 实体选择器的「点/长按都勾选」，属正确设计。审计口径到这儿已经覆盖 `ui/` 里所有「点一下会干活」的注册面（Spinner 选中除外）。
+
+## 附九十五：入口审计补下拉（Spinner）—— 165 入口 / 148 动作 / 14 组，顺手修两处匿名类误判
+
+**起因**：附九十四留的「`setOnItemSelectedListener` 9 处要不要算入口」。答案是**要算** —— 下拉选中就立即生效（改类型、改卡片大小、改属性值、切设备/函数），跟点一下按钮没有区别，只是触发方式不同。不收进来，入口清单会漏掉一整类「改值」入口。
+
+### 一、9 处 Spinner，8 处有效
+
+| 位置 | holder | 选中后干的事 |
+|---|---|---|
+| DeviceEditActivity 374 | `spinnerType` | `Labels.typeFromIndex` → 改设备类型，再 `updateParentRowVisibility` |
+| DeviceEditActivity 404 | `spinnerCardSize` | `Labels.cardSizeFromIndex` → 改 `dev.cardSize` |
+| DeviceHistoryDialog 161 | `spinner` | `rebuild.run()` 重建属性列表 |
+| IrShellCommandActivity 93 | `spCap` | `showSelected()`（`if (!filling)` 守卫） |
+| PropRows 90 | `propSpinner` | `commit.onCommit(prop, spec.coerce(...))` → 写回这条属性 |
+| ShellCommandActivity 172 | `spDevice` | `fillDevice(d)` |
+| ShellCommandActivity 181 | `spKey` | `fillFunction(f)` |
+| ShellCommandActivity 192 | `spValue` | `refreshOutput()`（`if (!filling)` 守卫） |
+| PropRows 69 | `propSpinner` | **`(null)` 解绑**，不算入口（holder 复用时先摘监听） |
+
+注意这 8 处全是**匿名内部类**（`new AdapterView.OnItemSelectedListener() { public void onItemSelected(...) {…} }`）而不是 lambda，所以顺带暴露了工具的两处误判。
+
+### 二、两处误判（已修）
+
+1. **`new XxxListener()` 被当成调用**：处理体第一行 `new AdapterView.OnItemSelectedListener()` 里的 `AdapterView.OnItemSelectedListener(` 命中 `QUAL_CALL`，于是 5 个下拉入口的第一动作都算成 `AdapterView.OnItemSelectedListener`，冒出一组「5 个入口共用」的假重复。修法：`QUAL_CALL` 命中处前面是 `new ` 就跳过（构造不是动作）。
+2. **重写方法声明被当成调用**：`public void onItemSelected(AdapterView<?> parent, …)` 命中 `LOCAL_CALL`，动作变成 `ShellCommandActivity.onItemSelected`，三个下拉变一组假重复；同理 `onNothingSelected`。修法：`LOCAL_CALL` 命中处前面是 `void ` 就跳过（声明不是调用）。
+
+修完这两处，8 个下拉入口各自落到自己的真实动作（`Labels.cardSizeFromIndex` / `rebuild.run` / `fillDevice` / `fillFunction` / `refreshOutput` / `commit.onCommit` / `Labels.typeFromIndex` / `showSelected`）。
+
+### 三、数字
+
+| 指标 | 第 50 轮 | 第 51 轮 | 第 52 轮 |
+|---|---|---|---|
+| 入口 | 148 | 157 | **165** |
+| 动作种数 | 130 | 141 | **148** |
+| 重复组 | 13 | 13 | **14** |
+| 两种交互方式同动作 | 1 组 | 2 组 | **3 组** |
+
+新增的 1 组只有一条，且是**正确设计**：
+
+```
+  commit.onCommit    ← 2 个入口（PropRows 一行属性）
+      propSwitch   勾选   ↳ 后续: spec.coerce
+      propSpinner  下拉   ↳ 后续: spec.coerce
+```
+
+属性行同一个位置，布尔属性摆 `Switch`、枚举属性摆 `Spinner`，两个控件的选中/切换最后都调 `commit.onCommit(prop, coerce(...))` —— **一种写入口、两种控件形态**，正是该有的样子（写回逻辑没有分叉）。`↳ 后续` 两边完全一致，一眼可判是「同一条写入口」。
+
+### 四、顺带实测一条口径：字段写入侧没有重复
+
+既然用户抱怨的是「一件事好几处入口」，这轮先试一条粗口径探针：把每个入口处理体里的 `对象.字段 = …` 赋值抽出来，按字段名分组看有没有「同一个字段被 2 个以上入口直接写」。结果：**166 个注册点里只有 28 处直接赋值、涉及 23 个字段，全部是单入口**（`online`→`switchOnline`、`type`→`spinnerType`、`cardSize`→`spinnerCardSize`、`propValue`→`lv` 等）。也就是说：
+
+- **底层写入是收敛的**，每个字段只有一处直接赋值点在入口处理体里；
+- **重复发生在面板/菜单层**，不是赋值层 —— 例如「首页卡片大小」既能从编辑页下拉（`spinnerCardSize` → `dev.cardSize`）改，也能从首页设备行长按菜单（`MainActivity.showCardSizeMenu` → `Ui.list` 三选一 → 保存 → `adapter.reload`）改；「在线态」在编辑页 `switchOnline`、首页行 `deviceSwitch`、详情页 `statusEnable`（走 `setEnabled`）、批量栏 `batchOn`/`batchOff` 共 5 个入口。
+
+工具按「动作」分组抓不到这种重复，因为一处直接赋值、一处走「弹菜单 → 确认 → 保存」两个不同动作。这条**只记账不改口径**：按「同一目标状态」分组需要语义理解，静态串名不可靠，硬做会出大量误判，等真机验收有明确诉求再说。
+
+### 五、入口面清点（收口）
+
+| 注册面 | 处数 | 是否算入口 |
+|---|---|---|
+| `setOnClickListener` | 142 | 算 |
+| `setOnLongClickListener` | 6 | 算（附九十三） |
+| `setOnItemClickListener` / `...LongClick` | 3 + 1 | 算（附九十四） |
+| `setOnCheckedChangeListener` | 11（2 处 `(null)` 解绑） | 算（附九十四） |
+| `setOnItemSelectedListener` | 9（1 处 `(null)` 解绑） | 算（本节） |
+| `setOnTouchListener` | 2 | 不算（拖拽手势，不是「点一下就干活」） |
+| `registerForContextMenu` | 0 | — |
+
+`ui/` 里的交互注册面到此**全部进清单**：165 个入口 / 148 种动作 / 14 组重复，其中 3 组是「两种交互方式同动作」，全部良性。
