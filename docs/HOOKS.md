@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 03:33:00 +08:00
+  Last Modified At: 2026-12-20 04:06:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -127,6 +127,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十 | 夜检提速：审计产物挪出 `/tmp` 做软链接缓存 | `/tmp` 每轮被清 ⇒ 每轮重跑两版离线审计。新增 `tools/mijia_audit_cache.py`，把审计目录放 `~/.cache/mijia-audit/aud<ver>`（stamp = apk 路径+大小+mtime），`/tmp/aud<ver>` 只留软链接；命中缓存 0.07s，重建 601 35s / 623 61s，产物与直跑逐字节一致 |
 | 附九十一 | 「入口重复」还剩多少，能不能机器查 | 新增 `tools/mijia_entry_audit.py`：把每个 `setOnClickListener` 与它第一句真活对上号。37 个 ui 源 / 130 个入口 / 117 种动作，重复 9 组**全部良性**（一双开关共用一个方法、两页跳同一页）；导出/导入/回退/诊断包在监听器形式下已无残留重复 |
 | 附九十二 | 「动态按钮看不见」这句话是错的 —— 入口审计口径修正 | 按 `.setOnClickListener` 定位、holder 回看 `R.id`，补 `arr[i].method()` 与两条噪声；入口 130→**142**、动作 117→124、重复 9→**12 组**（新增 3 组全良性）；复合按钮用「↳ 后续动作」区分，撤回附九十一 §三 的错误盲区表 |
+| 附九十三 | 长按也算入口 —— 6 处长按补进来，动作带类名 | 补 `setOnLongClickListener`（6 处）、本类动作带类名、`Ui.*` 接收者放宽；148 入口 / 130 动作 / 13 组重复；发现首页行「长按」与 `deviceMore` 都进 `showRowMenu`（同菜单两个手势入口），选中态下点与长按都 `toggleSelect` |
 
 ### D. 工具与早期记录
 
@@ -6920,3 +6921,57 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 修完仍是那句：**v637 之后 12 组重复里没有一组是「同一件事挂了两处入口」**——三组是开关/范围的正反两面，
 四组是两页跳同一页的快捷方式，两组是各弹窗自己的关闭/复制，`editThis` 是详情页三个状态块跳同一编辑页，
 `applyFields` 是复合按钮。导出 / 导入 / 回退 / 诊断包依旧零重复。
+
+## 附九十三：长按也是入口 —— 6 处长按补进来，动作开始带类名
+
+**起因**：附九十二末尾留的下一步。用户嫌「入口重复」，但长按菜单一直是统计外的：`MainActivity` 的 `showRowMenu`（导出此设备 / 卡片大小 / 删除…）就是长按弹出来的，跟按钮里的同名动作天然是两条路。不把它算进来，任何「重复入口」结论都不完整。
+
+### 一、口径三处扩展
+
+1. **长按进统计**：`PRESS_CALL` 从 `\.setOnClickListener(` 放宽成 `\.set(OnClickListener|OnLongClickListener)(`，输出里多一列 `点击 / 长按`。全 `ui/` 目录一共 6 处长按（`grep -rn setOnLongClickListener` 可核）：
+
+| 文件 | 位置 | 处理体第一句 |
+|---|---|---|
+| MainActivity | 3617（房间头 `t`） | `MainActivity.renameRoom` |
+| MainActivity | 3649（设备行 root） | `MainActivity.toggleSelect`（选中态）/ `showRowMenu`（普通态） |
+| DeviceDetailActivity | 819、854（用法行 root） | `DeviceDetailActivity.copyValue` |
+| DeviceHistoryDialog | 121（属性行） | `Ui.confirm:写回这台设备？` |
+| DeviceLibraryPage | 1574（型号行 root） | `DeviceLibraryPage.showRowMenu` |
+
+2. **本类动作带类名**：原来 `yyy(` 只记方法名，于是 `MainActivity.showRowMenu` 与 `DeviceLibraryPage.showRowMenu` 被并成一组「重复」——其实一个是首页设备行菜单、一个是型号库行菜单，八竿子打不着。改成 `类名.yyy` 后这一组自动消失，`IrShellCommandActivity.copy` 与 `ShellCommandActivity.copy` 也正确分开（跨页同名不再合并，与附九十一那条「跨页同名不跨页重复」的结论终于由工具自己保证）。
+3. **`Ui.*` 接收者放宽**：`UI_LIST` 原来只认 `Ui.confirm(this, "标题"`。属性历史行长按走的是 `Ui.confirm(act, "写回这台设备？"…)`，接收者是 `act`，于是掉到 `QUAL_CALL` 变成光秃秃的 `Ui.confirm`，和语音页那颗 `fix` 按钮的确认框混成一组假重复。接收者改成 `this|act|ctx|getActivity()` 后，动作是 `Ui.confirm:写回这台设备？`，假重复消失。
+
+### 二、数字
+
+| 指标 | 第 49 轮 | 第 50 轮 |
+|---|---|---|
+| 入口 | 142 | **148**（+6 长按） |
+| 动作种数 | 124 | 130 |
+| 重复组 | 12 | **13** |
+| 按钮↔长按同动作 | 未统计 | **1 组** |
+
+13 组重复里 12 组与上一轮同性质（开关两向 / 两页跳同一页 / 各弹窗自己的关闭），新增的一组就是长按带来的：
+
+```
+  MainActivity.toggleSelect    ← 2 个入口
+      getRoot    点击   ↳ 后续: MainActivity.openEditor
+      getRoot    长按   ↳ 后续: MainActivity.showRowMenu
+```
+
+同一行、同一 `getRoot`：选中态下点一下和长按都调 `toggleSelect`（长按兜底，怕误触），普通态下点进编辑页、长按弹菜单。**良性**，`↳ 后续` 里两边的分叉一眼可见。
+
+### 三、长按带出来的真实观察（不进代码，记账）
+
+- **首页设备行：`showRowMenu` 有两条入口** —— 长按整行、点右侧 `deviceMore`。功能完全等价，前者是快捷、后者是可发现性。这是用户「入口重复」抱怨里最典型的一种形态：**一个菜单两个手势入口**。要收只能收掉一个（去掉长按会丢快捷，去掉 ⋮ 会让菜单不可发现），属产品取舍，**这轮不动**。
+- **设备库型号行不同**：长按进 `DeviceLibraryPage.showRowMenu`（建/刷/匹配/删），右侧 `modelMore` 进 `showQuickMenu`（另一个方法、另一套项）。两个名字像但不是同一个菜单，别再当成重复。
+- **详情页属性行**：点 = `UiKit.copy`（复制这一项），长按 = `Ui.confirm`（写回这台设备）。两条路动作不同，正确。
+- **首页房间头**：点 = `selectRoom`，长按 = `renameRoom`。正确。
+- **拖拽手势不在统计内**：`MainActivity.i.dragHandle.setOnTouchListener`（3636）与设备库分页条 `bar.setOnTouchListener`（1099）是手势面，不是入口；`registerForContextMenu` 全仓 0 处。
+
+### 四、仍然不覆盖
+
+`setOnTouchListener`（拖拽，两个 `ACTION_DOWN` 起手）、`registerForContextMenu`（0 处）、非 `ui/` 目录（`hook/`、`core/` 无界面）；注释里写的 `.setOnClickListener(` 也会被算一个（当前 0 处，`grep` 已核）。
+
+### 五、结论
+
+把长按算进来之后，**「一个动作挂两处入口」的清单仍是 13 组、仍然无一需要合并**，唯一值得注意的是首页行那个「长按 + ⋮ 同开一个菜单」的产品取舍，已单列。入口审计这把尺子到此**口径稳定**：点击 + 长按都算、动作带类名、复合按钮看 `↳ 后续`。
