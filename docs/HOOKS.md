@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 06:22:00 +08:00
+  Last Modified At: 2026-12-20 06:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -133,10 +133,18 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十六 | 在线态「别的 key 写法」全集核查：`is_online` 等 9 种写法逐条落到背屏相机 / 控制中心 / 音箱 / 统计，首页链路**没有**第二套 key，读取器口径不需扩 | `is_online` 三条实质用途（`_m_j/vo2` 两个方法 = 背屏相机专用、`control` 两个 `onSuccess` = 控制中心在线表、`wn3` 13 参模型由 `bie.Oooooo` 建、唯一消费方 `control.OooOO0O`）；`online_status` 是统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名 |
 | 附九十七 | 11.10.623 上同一件事：在线态「别的 key 写法」是否同构，首页链路有没有多一套 | **完全同构**。623 上 `is_online` / `online_status` 收敛到 `const-string` 后只有 8 个方法，落点仍是背屏相机（`_m_j/fo1.OooO0O0` → `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`，与 601 `vo2.Oooo0oo` 逐条同构）、控制中心（`MijiaStateRequest` / `ControlViewHostService` / `_m_j/tlt` 返回 `ControlDataUtils$OooO00o` / `MiJiaControlViewHostService`）、音箱 widget（`SpeakerDeviceInfoEntity.parseFromJson`）、统计上报（`_m_j/fsr.Oooo0o`、RN `report.OooO0OO`）。`deviceOnline`/`onlineStatus` const-string 0 处。`JSON_KEY_CANDIDATE` 两版都不扩，这条线收口 |
 
+### G. UI 收口（v635–v637）
+
+| 附 | 回答的问题 | 一句话结论 |
+|---|---|---|
+| 附八十三 | 设备编辑页底部「取消 / 保存」两颗药丸为什么像黏在一起 | 不是没设间距，是 `space_8` 在 3x 屏只有 24px、深绿底上两个半透白药丸看不出缝；v635 改 `space_12`、v636 加到 `space_16`，字号/高度/圆角/底色一律不动。同页「HA 映射设置 / 再次应用映射到同型号」那对创建时 `topMargin=0`，v636 补 10dp；其余药丸本来就带 `SPACE_L`/`SPACE_M` |
+| 附八十四 | 语音指令表页顶部那三颗（导出/导入/回退）与「更多」页重复，怎么收 | 只动入口不动数据：语音页撤掉三颗、只留「刷新」「生成语音指令表」，原位置留一行指路；「更多 → 导入 / 恢复上一版」先选范围（全部设备配置 / 语音指令表），转调 `VoiceRulesPage.importFromCenter()` / `rollbackFromCenter()`。导出/导入/回退各只剩一套实现 |
+
 ### D. 工具与早期记录
 
 | 附 | 内容 |
 |---|---|
+| 附四十一 | 每版发布前的两步自检：`check_version_consistency.py`（七件事：版本文件、changelog 首条、README 最近 5 版表、CHANGELOG 首行、两处文件头时间、repowiki 版本行、以及 `--apk` 时包内 `versionCode`）+ 离线防线跑一遍；写完在真机上验之前先过这两步 |
 | 附六十四 | **六处挂点现在自带 `calls.tsv` 入边数**，零入边打 `⚠` 并在段末汇总「入边总账」，专治附二十六 那种「形状命中 ✓ 但没人调用」的假安全；601 六点入边 4/—/2/1/2/2+2（零入边 0），623 3/1/2/2/2/2+2（零入边 0）。顺记 623 卡片侧直挡 `o00000OO` 只有 1 条入边，是全表最薄一环 |
 | 附五十九 / 附六十（工具口径） | **「零入边 / 死方法 / 调用几次」只能读 `calls.tsv`（`次数\t签名`），不能用 `index.tsv` 第 2 列** —— 那列是 `access & ACC_STATIC` 的 1/0 标志位（601 全库 546,100 个方法里只有 434,314 个 `0` 与 111,786 个 `1`；反证 `Device.isOnline()Z` 该列是 `0` 却被调 67 次）。已把历史结论回验：`MiJiaFusionDeviceRender.getOnline(JSONObject)Z`、`computeSubtitleOutcome$control_cards_release` 两版 `calls.tsv` 都仍是 0，真死方法；501 的 `o0000OOo` 零调用未复验（无 501 `calls.tsv`），且该结论附二十六 已自我推翻 |
 | 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
@@ -150,6 +158,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附四十三 | 详情页状态文字要不要接管 / 两个 `(String)Device` 到底查什么 | 详情页读 `prop.online` 与 `Device.isOnline`，两者都已守住；`OoooOo0`/`o0ooOoO` 是 5/7 号缓存取，调用者不在场景链上 |
 | 附一 | 模块侧 hook 类索引（v471） |
 | 附二 / 附三 | 601 适配现状实测汇总（v593）、`_m_j` 锚点静态排查（v595） |
+| 附九十八 | `docs/HOOKS.md` 顶部索引与正文附节会不会悄悄漂移 —— **会**。本轮机器核对发现 3 节「正文有、索引里一个字没有」（附四十一、附八十三、附八十四），另有 `## 附：模块侧 hook 类索引` 与索引行的「附一」对不上号；新增 `tools/check_hooks_index.py`（中文数字回读、一行多编号、断号只提示、退出码可挂 CI），本次已补齐索引并新开 G 组 |
 
 ---
 
@@ -324,7 +333,7 @@ null 就丢弃这条目、只记原因，绝不塞进去。字段类型改名/�
 任何一处注入异常都在自己的 try/catch 里吃掉（`Log.e`），绝不冒到米家；
 挂不上的类一律保留真实行为，不影响真机设备。
 
-## 附：模块侧 hook 类索引（v471）
+## 附一：模块侧 hook 类索引（v471）
 
 上面各节记的是「米家侧被钩的点和形状」，这一节是「模块自己有哪些 hook 类、各自管什么」，
 按职责分组，方便按功能找代码。类名都在 `app/src/main/java/com/mijia/devicesim/hook/`。
@@ -7237,3 +7246,42 @@ L_m_j/bie;.Oooooo:(Lorg/json/JSONObject;)L_m_j/wn3;
 
 - **`dexdump` 别落盘**。623 有 82 个 dex，全量落盘要几 GB。本轮改成 `dexdump -d x.dex | python3 探针.py -`，按 `|<偏移>: <opcode>` 切指令行流式扫，峰值磁盘 0，14 个候选 dex 并行 8 路两分钟内扫完。
 - **管道进 Python 必须先 `sys.stdin.reconfigure(errors='replace')`**。dex 里 MUTF-8 的代理对会被 `dexdump` 吐成非法 UTF-8，默认严格解码会在半路抛 `UnicodeDecodeError`，整条流白跑（本轮 `classes2`、`classes67` 因此重跑了一次）。同理，只认 `^\s*[0-9a-f]{6}:` 行还要再匹配 `|0000: opcode` 段，光抓 `|` 后面的第一个 token 会把 `0000:` 当成 opcode，`const-string` 一个都认不出来（第一版探针就是这么 0 命中的）。
+
+## 附九十八：`docs/HOOKS.md` 的索引一直在悄悄漂移 —— 三节正文没有索引行，附一 还和标题对不上号
+
+**起因**：这份文档的写法是「正文末尾追加 `## 附X：…`，再回顶部索引表补一行」，两件事分开做。十三轮夜检连着往末尾追加，从没人回顶部核过「是不是每节都补了行」。本轮拿脚本对了一遍，发现有漏。
+
+### 一、漏了什么
+
+| 附 | 正文位置 | 现状 |
+|---|---|---|
+| 附四十一 | `附四十一、发布前两步自检：版本一致性 + 离线防线` | 正文有、索引里**一个字都没有**；正是现在每版发布前都要走的那两步 |
+| 附八十三 | `附八十三：设备编辑页底部两颗按钮为什么看着黏在一起（v635）` | 同上。这节解释了 v635/v636 的药丸间距，用户问过两次的点，索引里查不到 |
+| 附八十四 | `附八十四：语音页与「更多」页重复的三个入口（v637）` | 同上。v637 入口收敛的完整记录 |
+
+另外一处不是漏行，是**标题与索引对不上号**：索引行写 `| 附一 | 模块侧 hook 类索引（v471） |`，正文标题却是 `## 附：模块侧 hook 类索引（v471）` —— 标题里没有编号。按标题搜「附一」搜不到，按正文搜「附：」会撞上一堆。本轮把标题改成 `## 附一：…`。
+
+处理：三节索引行补齐（附八十三/附八十四 归新开的 **G. UI 收口（v635–v637）** 组，附四十一 归 D. 工具与早期记录），附一 标题带上编号。
+
+### 二、为什么要做成脚本，而不是「以后记得」
+
+手工核对的坑很具体：
+
+- **编号不是纯数字**，是「附三十七」「附八十三」这种中文数字，`sort`/`diff` 直接比字符串会把 `附三十` 和 `附三十（工具口径半节）` 当成两回事；
+- **一行索引可以挂多个编号**（`| 附二 / 附三 |`、`| 附五十三（工具口径半节） / 附五十五（工具口径半节） |`），只认第一列第一个编号会误报「附三 没有索引」；
+- **正文顺序不等于编号顺序**（正文按时间追加，索引按主题分组），所以只能查「有没有」，不能查「先后对不对」；
+- 断号是**正常**的（`附七十三`～`附七十九` 这几号根本没用过），不能当缺陷报。
+
+新增 `tools/check_hooks_index.py`：
+
+```
+python3 tools/check_hooks_index.py             # 查 docs/HOOKS.md
+python3 tools/check_hooks_index.py --strict-gaps   # 连断号也报错
+```
+
+口径写在脚本 docstring 里：`## / ###` 开头、带中文数字的才算附节（`## 附录索引`、`## 附：…` 跳过）；索引行取行内**所有**编号的并集；中文数字回读成整数比较；断号默认只提示。退出码 1 表示「正文有节没索引行」「索引有行没正文」「同号两节」任一成立，可以直接挂进 CI。
+
+### 三、这条线到此为止的部分与没解决的部分
+
+- **解决了**：索引与正文的「有无」对齐，一条命令可查，本轮已清零（97 节 / 98 个索引编号，多出来的 1 个是 `附二 / 附三` 这种一行两号）。
+- **没解决**：索引行的**结论摘要**和正文内容会不会脱节 —— 这个机器判不了（摘要是一句话人话，不是可从正文推导的字段）。历史上真出过一次：附八十 断言「写入口是 `CardScaleApi`」，与附八十五 冲突（第 42 轮发现并在附八十 尾部加了更正节）。所以「结论级矛盾」仍靠人读，工具只能保证你找得到那一节。
