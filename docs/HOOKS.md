@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 07:35:00 +08:00
+  Last Modified At: 2026-12-19 08:08:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -49,6 +49,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附十七 | 「支持 501」支持到哪一步：选设备 / 三路缓存 / VM 字段都在，但「按 spec 现造」这条链在 501 不成立 |
 | 附二十二 | 601 里 16 个未混淆类名已不存在，逐个说明影响；结论是静默失效只有一处 |
 | 附二十三 | 「601 起」只核过 601 一个点：700/703 同走一档但没包，文案已按 `v[2]` 分开写；623 不落这一档 |
+| 附六十三 | 副标题刷新入口的入边数三版齐了：501 `o0000OOo` 3 条 / 601 `OooOOo0` 4 条 / 623 `o0000O` 3 条，**没有一版是死方法**；501 的两处就在 `createCardRoot` 里，第三处是 `refreshSubTitle`。参见 E 组同号附节 |
 
 ### C. 其他入口
 
@@ -68,6 +69,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十三 | 501 的副标题刷新入口是不是死方法（附二十六 留下的「零调用」没复验过） | **不是**。`calls.tsv` 记 501 `o0000OOo(DeviceInfo,Device,View)V` **3 条入边**、601 `OooOOo0` 4 条、623 `o0000O` 3 条，三版都真被调用。501 的两处就在 `createCardRoot` 里（`0d1eba`/`0d1fac`，标题 setText 之后与副标题文本为空的分支），第三处是 `o000000o()`=`refreshSubTitle`（`0d688a`）。顺记两个坑：`StringsKt` 501=`_m_j/gis`、623=`_m_j/yas`；501 的 `c:env` 判「环境设备隐藏副标题」与 623 的 `d:` 门无关；601 第 4 条入边来自 `AbsMainGridItemHolder` 的 R8 合并 lambda 分发属正常 |
 | 附六十二 | 那个 `replaceFirst` 是正则版还是字面版；`_m_j/ras` 能不能整体当「字面工具」；与模块 `stripDidPrefix` 语义是否一致 | **字面版**（`kotlin.text`）：`ras.o00` → `yas.o00OOO`(indexOf$default) → `yas.o00OOO00`(indexOf) + `replaceRange`，全链零 `java/util/regex`；Java 正则版签名是 `(String,String)String`，623 全包仅 1 处（`0x254d38`），可据签名分流。`ras` 自己带 `o00O0OO0`/`oo0o0O0` 两个 `toRegex`，不是纯字面门面。与模块 `stripDidPrefix`（`substring`，只剥一处）在现实输入上等价，唯 `"d:"` 独存时模块 null / 宿主 `""`，不可达 |
 | 附六十一 | `ControlDataUtils.Oooo00O` 会不会把 `d:` 前缀带进 `getDeviceByDid`；623 配置变更重建对模拟设备是否空转 | **不空转**。它就是 `getId().replaceFirst("d:", "")`（`_m_j/ras.o0O0ooO`=`replaceFirst$default` → `ras.o00`，42 code unit，单次 `indexOf`+`replaceRange`）；601 无此类，故该剥前缀只 623 有。顺带钉住陷阱：`replace$default`（`o000oooO`）与它同签名，区别在 `replace` 有 StringBuilder+循环+OOM |
 | 附六十 | 623 那道 `"d:"` 门到底是什么判断；模拟设备会不会被它挡住 | 就是 `info.getId().startsWith("d:")`（`_m_j/ras.oOO00O` = Kotlin `startsWith$default`，`$mask=2` → `ignoreCase=false` → 原生 `String.startsWith`，不是 commons-lang3）。**门判的是 `getId()`（`d:<did>` 复合串）而不是裸 did**：模块自造 did 是 `9` 开头，若把门误读成判裸 did，会得出「模拟设备被挡住、NPE 风险为零」的相反结论；实际 `d:9xxxxxxxxx` 命中门，重建路径可达、附五十九 的风险仍活着。同批把历史「零入边」结论全部回 `calls.tsv` 复核（`getOnline`、`computeSubtitleOutcome` 两版仍 0） |
@@ -5341,3 +5343,62 @@ return s.isEmpty() ? null : s;
 
 结论：模块与宿主两套剥前缀在现实输入上完全等价，模块多一步「空值归一为 null 以便放行」的防御；
 `getDeviceByDid` 的 hook 拿到什么就按什么查，两套语义不冲突。
+
+## 附六十三、501 的「副标题刷新入口零调用」是工具误读：三版都有真实调用者，501 两处就在 `createCardRoot` 里
+
+附二十六 曾自我推翻过「501 `o0000OOo` 零调用」，但一直没复验（501 从没建过 `calls.tsv`）。本轮补齐，结论是：
+**三版的副标题刷新入口都不是死方法**，核心① 那个挂点每版都会真的被调用到。
+
+### 1. 三版入边对照（全部来自 `calls.tsv`，不是 `index.tsv` 第 2 列）
+
+| 版本 | 方法 | 入边数 |
+|---|---|---|
+| 501 | `MiJiaControlViewHostService.o0000OOo(DeviceInfo,Device,View)V` | **3** |
+| 601 | `MiJiaControlViewHostService.OooOOo0(DeviceInfo,Device,View)V` | **4** |
+| 623 | `MiJiaControlViewHostService.o0000O(DeviceInfo,Device,View)V` | **3** |
+
+（501 索引规模：134,251 类 / 861,892 方法 / 504,740 条调用记录，classes20.dex 承载融合服务。）
+
+### 2. 501 的三个调用点
+
+| 调用点偏移 | 所属方法 | 位置含义 |
+|---|---|---|
+| `classes20 0d1eba`（`00f1`） | `MiJiaControlViewHostService.createCardRoot:(DeviceInfo,IZZ)View` | 标题 TextView（`OooO0OO$OooOo00.lP`）`setText` 之后紧接着刷副标题 |
+| `classes20 0d1fac`（`016a`） | 同上 `createCardRoot` | 另一分支：副标题 TextView（`.DS`）文本为非空且 View 非空时自己 setText 并 goto，**文本为空才落下来调 `o0000OOo`** |
+| `classes20 0d688a`（`002d`） | `MiJiaControlViewHostService.o000000o:()V` | 就是 `refreshSubTitle`（见下） |
+
+即首次建卡的**两条分支都会走到刷副标题**，与 601 `createCardRoot` 的两处（`4b604c`/`4b61a4`）同形。
+
+### 3. `o000000o()V` = `refreshSubTitle`
+
+17 条指令 + 慢方法埋点，日志串自证 `"com.xiaomi.smarthome.fusion.MiJiaControlViewHostService->refreshSubTitle"`：
+读 `o0OOoO:DeviceInfo` → null 直接 `return-void`；读 `o0Oo00oo:Device` → null 直接返回；读 `o0OOoo0o:LogFrameLayout` → null 直接返回；
+三者齐了才 `o0000OOo(DeviceInfo, Device, View)`。601 侧对应 `access$refreshSubTitle`（4 条入边），623 侧是外壳里的同形分支。
+
+### 4. `o0000OOo` 自己算在线态的写法（被 hook 整方法替换后不再生效）
+
+日志串 `"updateSubTitle deviceNull="` / `" onLine="` / `"->updateSubTitle"`，主体：
+
+```
+if-eqz device → 结果 null
+else isOnlineAdvance() != 0            → TRUE（goto 003e）
+else pid != 6                          → TRUE
+else Card.OooO0OO() / model 判定        → 布尔
+```
+
+再 `getId()` + `const-string "c:env"` + `_m_j/gis.oOO00O(getId(),"c:env",false,2,null)`（`startsWith$default`，`$mask=2` → 大小写敏感）
+→ 环境设备走 `TextView.setVisibility(8)` 隐藏副标题并打 `"env and has device subtitle gone"`；
+其余交给 `Companion.OooO00o(Z,Z,String,String,Object,String)`（= 601 `_m_j/np3.OooO00o` 的 `computeSubtitleOutcome`）算完 `setText`。
+模块在核心① 挂的是「命中就别让它跑」，所以上面这段 `isOnlineAdvance()` 实际不会被读到。
+
+### 5. 两个跨版本坑
+
+- **同一件东西三版三个名**：Kotlin `StringsKt` 在 501 是 `_m_j/gis`、623 是 `_m_j/yas`；`Intrinsics` 601 是 `_m_j/v48`、623 是 `_m_j/n1e`。按混淆名背版本会串。
+- **`c:env` 与 `d:` 不是同一层**：501 这里的 `c:env` 判「环境设备不显示副标题」；623 附六十 那道 `d:` 门判「`getId()` 是否 `d:` 开头才允许配置变更重建」。两者字面相似、语义无关，别互相类推。
+- **陌生类名调用 fusion 服务是正常的**：601 第 4 条入边来自 `newui/mainpage/devicepage/view/AbsMainGridItemHolder.OooOo0o(String,MainPageDeviceModel,CheckBox,View,I,o000O0O0)V`
+  （`classes11 2f1c4a`）。那是 R8 合并 lambda 的 `packed-switch` 分发，本分支干的正是「三段字段判空 → `OooOOo0` → 查 `Ooooo00:Z`（tinyJsonMode）」，与 `refreshSubTitle` 等价。看到 `mainpage/**` 里出现 fusion 服务调用不该判为误配。
+
+### 6. 口径
+
+「零入边 / 死方法」只能读 `calls.tsv`（`次数\t签名`），`index.tsv` 第 2 列是 `access & ACC_STATIC` 标志位。
+本附节的三个数字全部来自 `calls.tsv`，与 `dexdump` 逐调用点反查一致（501 3 处全在 classes20；601 4 处全在 classes11）。
