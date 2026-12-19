@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 13:52:00 +08:00
+  Last Modified At: 2026-12-19 14:06:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -47,6 +47,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附五 | 501 与 601 的锚点对账（同名同义 / 同名不同义 / 只在一边有） |
 | 附七十三 | `Device` 在线态成员面：两版同为 7 个成员、`isOnline()` 全包无覆写；`isOnlineAdvance()` 三处覆写只会变宽不会变严（`BleDevice` 恒 true / `BleMeshDevice` 读同一字段 / `MiioDeviceV2` 先查 registry 再回落 super）⇒ 模块填字段对 `Device`/`MiioDeviceV2`/`BleDevice` 都成立，无「子类绕过」缺口 |
 | 附七十四 | `MiioDeviceV2.isOnlineAdvance()` 的 registry 分支判的是「插件设备类型 18」，不是云端在线：key `key.com.xiaomi.smarthome.device.impl` → 31 进制哈希 base36 = `seo7id` → `ServiceInit_seo7id.getImpl()` 得 `_m_j/xi4`（601）/ `_m_j/wf7`（623），逻辑都是「`PluginDeviceInfo` 非空且类型字段 == 18」；兜底单例 `_m_j/z54` 是四个常量（false/false/true/""）⇒ 这条分支只增不减，`isOnlineAdvance` 不需要单独 hook 参见附七十三 |
+| 附七十五 | `pickDeviceClass` 三候选类的差异面（两版同数）：`Device` 261/263 成员、`MiioDeviceV2` 9/9、`BleDevice` 32/32、`BleMeshDevice` 5/5；`MiioDeviceV2` 只是多一个 `mIsFactory` 字段 + `getDid`/`getName` 直读字段 + 附七十四 的 19 cu，全类无 IO ⇒ 选它代价≈0；`BleDevice` 的 `equals` 在 `Device.equals`（纯 did 驱动）之上再叠 `mac.equals`（接收者直调，null 即 NPE）与 `TextUtils.equals(model)`，`hashCode` = `super.hashCode()*31 + mac.hashCode() + model.hashCode()`（两个直调，null 即 NPE）⇒ **新增 BLE 造实例路径必须同时写 mac**；模块现有 12 处路径都有 `newMac()` 兜底，判等契约成立 |
 | 附十四 | 放行表回归：`OooOoo` / `Ooooo00` 在 501 上**不存在**，对 501 空转 |
 | 附十七 | 「支持 501」支持到哪一步：选设备 / 三路缓存 / VM 字段都在，但「按 spec 现造」这条链在 501 不成立 |
 | 附二十二 | 601 里 16 个未混淆类名已不存在，逐个说明影响；结论是静默失效只有一处 |
@@ -6074,3 +6075,56 @@ else Card.OooO0OO() / model 判定        → 布尔
 - 方向仍然是单向的：模拟设备 model 不是分类 18 → 返回 false → `invoke-super` 读字段 → 我们的填充生效；万一是分类 18 → 直接 true。**两条路都不会返回 false**，与附七十三 的结论一致，且现在连「万一」都定性了。
 - 至此 `MiioDeviceV2`/`BleDevice`/`Device` 三种具体类的在线判定全部落到「同一个 `Device.isOnline` 字段」或「恒 true」，模块只填字段是充分且必要的；不需要为在线态额外 hook `isOnlineAdvance`。
 - 记录点：`isPluginDevice(model)` 这类调用在设备侧只有这一处（`MiioDeviceV2`），若将来要按型号做行为分叉，这里是唯一现成的「型号→插件设备」判定入口。
+
+## 附七十五：`pickDeviceClass` 三个候选类的真实差异面 —— `MiioDeviceV2` 极薄，`BleDevice` 重且把判等键从 did 扩到 did+mac+model
+
+附七十三 只定了「字段填充对三种具体类都成立」，还剩一个问题没答：模块 `DeviceBeanFactory.pickDeviceClass` 把 `TYPE_WIFI` 造成 `MiioDeviceV2`、`TYPE_BLE` 造成 `BleDevice`，**这两种选择各自的代价**是什么 —— 会不会因为挂了某个具体类而引入「字段没填就崩」或「同一台设备被列表判成两台」。
+
+方法：`dexdump -d` 单类块抽取（601 `/tmp/aud601/dex/classes10.dex`，623 `/tmp/aud623/dex/classes16.dex`），按 dexdump 的 `Class descriptor` 切块后逐方法读。
+
+### 1. 成员面（两版同数，跨版本没漂）
+
+| 类 | 601 成员数 | 623 成员数 | 模块用途 |
+|---|---|---|---|
+| `com.xiaomi.smarthome.device.Device` | 261 | 263 | 基类（`TYPE_*` 其余类型直接用） |
+| `...device.MiioDeviceV2` | 9 | 9 | `TYPE_WIFI` |
+| `...device.BleDevice` | 32 | 32 | `TYPE_BLE` |
+| `...device.BleMeshDevice` | 5 | 5 | 未使用 |
+
+### 2. `MiioDeviceV2` 只多一层壳（601 `@528d00–528e04`）
+
+静态字段 `CREATOR`（`<clinit>` 里 `new-instance _m_j/jk9` + `const/16 #19`）；实例字段 `mIsFactory:Z`（三个构造函数各写一次 `const/4 0`）；三个构造函数：
+
+- `<init>()`（7 cu）：`invoke-direct Device.<init>()` + `iput mIsFactory=0`
+- `<init>(Parcel)`：`super(Parcel)`
+- `<init>(String,String)`（11 cu）：只 `iput Device.did`、`iput Device.token`、`mIsFactory=0`
+
+覆写只有三个：`getDid()` = `iget Device.did`（3 cu）、`getName()` = `iget Device.name`（3 cu）、`isOnlineAdvance()` = registry 判 18 否则 `invoke-super`（19 cu，附七十四）。**全类没有任何方法读 `mIsFactory`**，也不做 IO、不碰 DB。
+
+⇒ 选 `MiioDeviceV2` 的代价 ≈ 0：唯一额外行为是那 19 cu，而它只可能把 false 变 true。
+
+### 3. `BleDevice` 才是重子类（601 `@51a7xx–51abxx`）
+
+32 个成员：字段 `isMatter:Z`、`isNetGateConnected:Z`、`mMatterPacket`、`mPacket`、`mScanRecord:[B`、`CREATOR`；方法 `cloneTo`、`equals`、`hashCode`、`toString()`、`toString(List)`、`writeToParcel`、`getPacket`/`setPacket`、`getScanRecord`/`setScanRecord`、`isMatter`/`setMatter`、`getmMatterPacket`/`setMatterPacket`、`isNetGateConnected`/`setNetGateConnected`、`isBeaconOnly`、`isMiioDevice`、`hasShortcut`、`setDid`、`setIsNew`、`getName`、`isOnlineAdvance`。
+
+### 4. 关键契约：判等键被扩到 did+mac+model
+
+- `Device.equals(Object)`（601 `@524008`）：`other instanceof Device` 后只比 `this.did != null && this.did.equals(other.did)`，**纯 did 驱动，不调 super**。
+- `Device.hashCode()`（601 `@52491c`）：`TextUtils.isEmpty(did)` → `invoke-super Object.hashCode()`（身份哈希）；否则 `did.hashCode()`。
+- `BleDevice.equals`（601 `@51a824` / 623 `@10932e`）：先 `super.equals`（= did），**通过后**再 `this.mac.equals(other.mac)`（接收者直调 `String.equals`，**mac 为 null 就 NPE**）+ `TextUtils.equals(model, model)`（null 安全）。
+- `BleDevice.hashCode`（601 `@51a99c` / 623 `@1094a0`）：`super.hashCode()*31 + mac.hashCode() + model.hashCode()`，两个 `String.hashCode()` 都是直调，**任一为 null 就 NPE**。
+- `BleDevice.toString()`（601 `@51aa28`，147 cu）：`name`/`model` 用 `if-eqz` 兜 `""`，`mac` 先 `TextUtils.isEmpty` 再判 `length()>2` 决定是否只打 `, mac=...` ⇒ 日志侧安全，不会因为 mac 空崩。
+
+⇒ 同一 did 的两个 `BleDevice` **只有 mac 也相等才判等**；一旦放进 `HashSet`/`HashMap`/`List.contains`/diff，就要求 mac 与 model 非 null。
+
+### 5. 模块侧核对（只核不改）
+
+- mac 非空有兜底：`DeviceAcceptor.accept` 第 226 行 `if (d.mac == null || d.mac.isEmpty()) d.mac = SimDevice.newMac();`；另有 11 处显式 `newMac()`（`DeviceClone:59`、`RequestedModel:87`、`BleScanPageHook:322/504`、`ScanPageHook:309/488`、`DeviceEditActivity:3062`、`DeviceLibraryPage:1513`、`MainActivity:1189/2190`）。
+- `SimDevice` 的 `did`/`model`/`name`/`mac` 默认值是**空串不是 null**（34–58 行），所以「没填」也走不到 NPE 分支。
+- 同一台模拟设备会在多个 hook 里各自 `deviceFor(...)` 造**独立实例**（`DeviceListHook`、`FreqDeviceHook`、`HomeRoomDeviceHook`、`NormalRoomDeviceHook`…），但 did/mac/model 都读同一份 `SimConfig` ⇒ `equals`/`hashCode` 一致，列表 diff 与去重不会把一台模拟设备当成两台。
+
+### 6. 结论与口径
+
+- `pickDeviceClass` 那处注释可各补一句：附七十三 说的是「子类型在线判定更**宽**」，本节说的是「`BleDevice` 比 `MiioDeviceV2` 重**得多**，且把判等键从 did 扩到了 did+mac+model」。
+- 由此得到一条硬约束：**今后新增 BLE 造实例路径必须同时写 mac**（否则同 did 两对象判不等，或 null 时 `hashCode` 抛 NPE）；WiFi 与其余类型没有这条约束。
+- 本轮纯静态核对，未改 Java，也未改工具口径。
