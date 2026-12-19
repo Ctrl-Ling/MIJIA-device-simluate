@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 09:04:00 +08:00
+  Last Modified At: 2026-12-19 09:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -69,6 +69,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十六 | 601 `createCardRoot` 两处副标题刷新分别在哪条路上、第二处的门判什么 | **第一道门是 `getId().startsWith("d:")`**（`urf.o000OO00`）：`d:`→复用分支（标题空回落 `Device.name`，`00dc` 带真 Device 刷副标题）；非 `d:`→`c:<type>.<id>` 融合卡（`vb8.OooooOo` 解类型 → sparse-switch 选布局），**门是 `TextUtils.isEmpty(getTitle())` 且刻意传 `Device=null`**（`0188`）。附六十三 的「副标题文本为空」措辞按此修正；模拟设备 id 恒 `d:` → `4b61a4` 不可达，623 缺这一支不构成落差 |
 | 附六十五 | 623 卡片侧直挡只有 1 条入边，是不是「最薄一环」、要不要担心它 | **不用担心**。唯一入边在 `createCardRoot` `|0040`（`0ddbd8`，标题 setText 完紧接刷副标题，三版同构）；方法体内已串 `prop.online`（加强③）+ 副标题纯函数 + 自身直挡 **三重**，模块四个挂点里 3 个在这条链上。顺带排除：`createCardRoot` 里 `yxl$o00Ooo.XB` = `0x7f0c145a` = `string/d0c`「Turn on remote control」，不是副标题也不是离线文案 |
 | 附六十三 | 501 的副标题刷新入口是不是死方法（附二十六 留下的「零调用」没复验过） | **不是**。`calls.tsv` 记 501 `o0000OOo(DeviceInfo,Device,View)V` **3 条入边**、601 `OooOOo0` 4 条、623 `o0000O` 3 条，三版都真被调用。501 的两处就在 `createCardRoot` 里（`0d1eba`/`0d1fac`，标题 setText 之后与副标题文本为空的分支），第三处是 `o000000o()`=`refreshSubTitle`（`0d688a`）。顺记两个坑：`StringsKt` 501=`_m_j/gis`、623=`_m_j/yas`；501 的 `c:env` 判「环境设备隐藏副标题」与 623 的 `d:` 门无关；601 第 4 条入边来自 `AbsMainGridItemHolder` 的 R8 合并 lambda 分发属正常 |
 | 附六十二 | 那个 `replaceFirst` 是正则版还是字面版；`_m_j/ras` 能不能整体当「字面工具」；与模块 `stripDidPrefix` 语义是否一致 | **字面版**（`kotlin.text`）：`ras.o00` → `yas.o00OOO`(indexOf$default) → `yas.o00OOO00`(indexOf) + `replaceRange`，全链零 `java/util/regex`；Java 正则版签名是 `(String,String)String`，623 全包仅 1 处（`0x254d38`），可据签名分流。`ras` 自己带 `o00O0OO0`/`oo0o0O0` 两个 `toRegex`，不是纯字面门面。与模块 `stripDidPrefix`（`substring`，只剥一处）在现实输入上等价，唯 `"d:"` 独存时模块 null / 宿主 `""`，不可达 |
@@ -5493,3 +5494,63 @@ else Card.OooO0OO() / model 判定        → 布尔
   **必须按完整类描述符 + 数值双匹配**，只按字段名查会串到别的 R 分组的 id。
 - 找某方法的调用者：`calls.tsv` 只有聚合次数没 caller → 先按 `index.tsv` 找承载 dex，`dexdump -d` 后
   `grep "invoke.*<类>;\.<方法名>:"`，再用「最近的 `[xxxxx] 完整签名` 行」回推所属方法。
+
+## 附六十六、601 `createCardRoot` 的第一道门是 `getId().startsWith("d:")`：第二处副标题刷新的门是「标题为空」且刻意传 `Device=null`
+
+附六十三 记了 601 `createCardRoot` 有两处入边（`4b604c` / `4b61a4`），但把第二处描述成「副标题 TextView 文本为空的分支」。
+本轮逐条读 `fusion/MiJiaControlViewHostService.createCardRoot`（601 classes11，头 `4b5e84`，770 cu，`regs=21` / `ins=5`）后修正。
+
+### 1. 方法骨架（偏移按方法内指令序号）
+
+| 偏移 | 指令 | 作用 |
+|---|---|---|
+| `000c–0018` | `ActivityUtils.isPad()` → `iput Oooo0OO:Z` | 记「是否平板」，同一值后面用来改图标尺寸 |
+| `0029` | `if-eqz ooOO(缓存壳 View), 0060` | 有缓存壳且 `o00O0O` 标志匹配 → 复用；否则往下 inflate |
+| `0060–0070` | `inflate(7f030b7d / 7f030b7c)` | 平板/手机两套布局 |
+| `007a–0083` | `getId()` + `const-string "d:"` + `urf.o000OO00(...)` | **第一道门：id 是否 `d:` 开头** |
+| `0087` | `if-eqz v12, 00e1` | 非 `d:` → 跳创建分支；`d:` → 走 0089 复用分支 |
+
+### 2. `d:` 分支（`0089–00df`）＝真实设备/模拟设备走的那条
+
+```
+008b getId() → 0091 urf.o000O(getId(),"d:","")   // = replaceFirst("d:","")
+0095-009a o00oO0o.OooO0O0.getDeviceByDid(did)
+009b-00bd 图标：DeviceInfo.getIcon() 非空优先，否则 hrf.OooOo00(Device.getIcon())
+00c0-00d1 标题：TextUtils.isEmpty(getTitle()) ? Device.name : getTitle()
+00d3-00d9 findViewById(7f0b1e10) → TextView.setText(title)
+00dc      OooOOo0(DeviceInfo, Device, View)   ← 第一处副标题刷新（带真 Device）
+00df      goto 018b
+```
+
+### 3. 非 `d:` 分支（`00e1` 起）＝融合/云端 `c:` 卡
+
+```
+00e5 vb8.OooooOo(getId())        // 剥 "c:" 再截第一个 ":" 之前 → 类型串
+011b sparse-switch 类型串        // curtain→7f0c1587 / light→7f0c1589 / env→7f0c1588 / camera→7f0c043d
+015d-0166 checkNotNull + findViewById(7f0b1e10).setText(类型串或该类型资源)
+0169-0174 getTitle() → findViewById(7f0b1ef5) 标题 TextView
+0176-017a TextUtils.isEmpty(title) → if-nez ⇒ 0188（标题非空继续，为空跳 0188）
+017c      if-eqz 标题 View ⇒ 0188（View 为 null 也跳）
+017e-0184 setMaxWidth(0x7fffffff) + setText(title) → 0187 goto 018b（自己写完，跳过刷新）
+0188      OooOOo0(DeviceInfo, v11=null, View)  ← 第二处副标题刷新，Device 传 null
+```
+
+`v11` 在本方法 `0028` 处就是 `const/4 v11, #0`（null 占位寄存器），`0188` 用的是同一个 `v11` ——
+与 `OooOOo0` 体内 device 为空时打 `"env or no device show "` 的那条分支对上。
+
+### 4. 修正与结论
+
+- **附六十三 的「副标题 TextView 文本为空才落下来」不准确**：601 第二处的门是 **`TextUtils.isEmpty(DeviceInfo.getTitle())`**（外加「标题 View 为 null」），
+  判的是**标题**不是副标题；命中后**刻意传 `Device = null`**，靠 `OooOOo0` 自己的空 device 分支刷副标题。
+  501 的对应分支（`0d1fac` / `016a`）上一轮记的是「`.DS` TextView 文本为空」，`.DS` 很可能就是标题 TextView，措辞同样存疑，需要时复验 501 再改。
+- **对模拟设备不可达**：模块的 `DeviceInfo.getId()` 恒为 `d:<did>` → 601 永远走 `0089` 复用分支、只经过 `4b604c` 这处刷新（带真 `Device`），`4b61a4` 那条对模拟设备走不到。
+- **623 缺这一支不构成落差**：623 `control/card/ControlViewHostService.createCardRoot`（`0ddb48`，373 cu）根本没有 `d:` 分叉，
+  `0039–003d` 直接 `getTitle()` → `setText`（无 `isEmpty` 兜底、不回落 `Device.name`），`0040` 无条件刷副标题一次。
+  两版差别是「601 有标题空兜底与类型标签，623 没有」，属文案差异，不是在线态差异。
+
+### 5. 口径备忘（新增门面名）
+
+- 601 的 `kotlin.text.StringsKt` 门面 = **`_m_j/urf`**：`o000OO00(String,String)Z` = `String.startsWith`（原生）；`o000O(String,String,String)String` = `replaceFirst` **字面版**（`nrf.o000Ooo0` indexOf → `nrf.o000o0OO` replaceRange）。
+  三版门面名各不同：501 = `_m_j/gis`、601 = `_m_j/urf`、623 = `_m_j/ras`（薄壳）+ `_m_j/yas`（本体）。
+- `_m_j/vb8` 是**反射工具类**（静态字段类型是 `java.lang.reflect.Method`），`OooooOo(String fusionId)` 参数名就叫 `fusionId`：
+  剥 `"c:"` 再取第一个 `":"` 前的一段 —— 反证非 `d:` 卡的 id 形态是 `c:<type>.<id>`。
