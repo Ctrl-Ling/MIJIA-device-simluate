@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 02:40:00 +08:00
+  Last Modified At: 2026-12-20 03:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -125,6 +125,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十八 | 623 上 `Companion` 那两个同形方法是什么关系，钩子为什么必须挂两个 | 不是重载也不是委托，是两条**并行入口**：`OooO0O0`（23 处入边，调用方全在 `feature.vm.repository` 五个仓库 + 编辑菜单/`EditOperations` + `_m_j/w31$OooO00o`/`_m_j/aag`/`_m_j/n1f`）走「先看 cardSize 整数再上卡门」；`OooO0oo`（1 处入边，唯一调用方 `data.HouseNormalRoomRepository$getMemoryLatest$uiModels$1`）是「门驱动版」，**函数体第一条指令就把 Integer 形参覆盖掉、全程不读**，且 device 为 null 直接给 `Max(false)`。601 只有 `OooO00o` 一个，且 `data` 包那个仓库在 601 上只调日志函数、不解析 scale |
 | 附八十九 | 623 上 `data` 包那条老路径到底活不活 | 活。它是**子类覆写 + 父类引用虚调**：`data.HouseNormalRoomRepository extends feature.vm.repository.NormalRoomRepository` 覆写 `getMemoryLatest`，真实调用点是 `feature/vm/NormalRoomViewModel$1$state$1` 与 `$2` 两个协程（2 条入边全记在父类签名上），实例由 `HouseNormalRoomFragment` / `MultiDeviceFragmentV2` → `data.HouseNormalRoomViewModel$Companion$obtain` → `Repository$Companion.get` 建出来后当父类引用传进 VM。子类签名那 1 条入边只是协程自身重入 |
 | 附九十 | 夜检提速：审计产物挪出 `/tmp` 做软链接缓存 | `/tmp` 每轮被清 ⇒ 每轮重跑两版离线审计。新增 `tools/mijia_audit_cache.py`，把审计目录放 `~/.cache/mijia-audit/aud<ver>`（stamp = apk 路径+大小+mtime），`/tmp/aud<ver>` 只留软链接；命中缓存 0.07s，重建 601 35s / 623 61s，产物与直跑逐字节一致 |
+| 附九十一 | 「入口重复」还剩多少，能不能机器查 | 新增 `tools/mijia_entry_audit.py`：把每个 `setOnClickListener` 与它第一句真活对上号。37 个 ui 源 / 130 个入口 / 117 种动作，重复 9 组**全部良性**（一双开关共用一个方法、两页跳同一页）；导出/导入/回退/诊断包在监听器形式下已无残留重复 |
 
 ### D. 工具与早期记录
 
@@ -6779,3 +6780,61 @@ python3 tools/mijia_audit_cache.py clean          # 换 apk 后手动清
 - `check_version_consistency.py`（秒级）；
 - 两版在线态读取器本身（601 ~20s、623 ~40s）—— 它读 `calls.tsv`，缓存只省掉上面的重建；
 - 数字与基准逐字比对，CLOUD_ONLY 新增要逐条看读取路径。
+
+## 附九十一：入口重复能不能机器查 —— 130 个入口的对号结果
+
+**起因**：用户反复说「按钮太多、入口重复」。v637 收掉了语音页那三颗（导出/导入/回退收进「更多」页），但「还有没有」这种问题靠肉眼看 4000 行的 `MainActivity` 不现实，看着像没有、实际还藏着，或者反过来把一对正常开关误当重复。所以这轮不做新功能，做一把**能反复用的尺子**。
+
+### 一、工具：`tools/mijia_entry_audit.py`
+
+```
+python3 tools/mijia_entry_audit.py                 # 扫全部 ui/*.java
+python3 tools/mijia_entry_audit.py MainActivity    # 只看一个文件
+python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
+```
+
+口径（很粗，只看源码文本）：
+
+1. 入口 = `xxx.setOnClickListener(v -> …)` / `…(this::method)`，`xxx` 最后一段当入口 id（`b.pageMore.rowExportConfig` → `rowExportConfig`）；
+2. 动作 = 处理体里**最早**一个「真干活」标记，按位置取，不看先后优先级；
+3. **提示类不算活**：`Toasts.show`、`setText/getText/setVisibility/setEnabled/addView/…`、`startActivity`（具体目标交给「打开 XxxActivity」那条接管）都在噪声表里；
+4. 同一动作出现在 ≥2 个不同入口 id 上才记一条重复。
+
+**括号配对而不是花括号配对**是这轮踩到的坑：表达式 lambda（`v -> doIt()`）没有花括号，按花括号截会把下一段代码吃进来。第一版正是这么错的 —— 结果 `Toasts.show` 被算成 18 个入口共用的动作、`打开 ShellCommandActivity` 冒出来 6 个入口，全是假的。改成「从 `setOnClickListener(` 起按圆括号配对（跳过字符串字面量）」之后噪声消失，`Toasts.show` 那 18 个入口降到 8 个、再去噪归零。
+
+### 二、结果：37 个源文件 / 130 个入口 / 117 种动作 / 重复 9 组
+
+| 动作 | 入口 | 判定 |
+|---|---|---|
+| `editThis` | 详情页 `statusHa` / `statusInitial` / `detailRoom` | 良性：三处都是「跳到编辑页」，只是从不同状态块点进去 |
+| `setScope` | 设备库 `btnScopeAll` / `btnScopeFav` / `btnScopeRecent` | 良性：范围三选一，共用一个 setter |
+| `copy` | 红外 `btnCopy` / 命令行 `btnCopyCall` / `btnCopyAm` | 良性：三页各自的「复制这条命令」，跨页同名不跨页重复 |
+| `setSortField` | 设备库 `btnSortName` / `btnSortTime` | 良性：排序键二选一 |
+| `toggleSort` | 首页 `btnSortName` / `btnSortTime` | 良性：同上（方向切换） |
+| `batchEnable` | 批量栏 `batchOn` / `batchOff` | 良性：一个方法两个方向 |
+| `refreshChips` | HA 总览 `t` / `reset` | 良性：改完筛选或重置后都要刷 chips |
+| `打开 HealthActivity` | HA 总览 `toHealth` / 更多页 `rowHealth` | 良性：跨页快捷方式 |
+| `打开 HaOverviewActivity` | 体检页 `toOverview` / 更多页 `rowHaOverview` | 良性：同上，互跳 |
+
+**一句结论**：v637 收完之后，**导出 / 导入 / 回退 / 诊断包这四类「同一件事」在 `setOnClickListener` 形式下已经没有残留重复**。9 组重复全是一双开关共用方法、或者两页跳同一页，属于该有的。
+
+### 三、工具的盲区（必须写清，否则会得出过强的结论）
+
+脚本只认 `setOnClickListener`。**动态拼的操作栏按钮它看不见**，当前这些是：
+
+| 页面 | 动态按钮 | 位置 |
+|---|---|---|
+| 体检页 | 运行体检 / 调试 / 导出诊断包 | `bar.addView(run|debug|dumpBtn)` HealthActivity:160/164/167 |
+| 语音页 | 刷新 / 生成语音指令表（v637 后只剩这两颗） | VoiceRulesPage:295/296 |
+| HA 总览 | 复制 / 撤销 / 筛选 chips | HaOverviewActivity:147/154/242 |
+| 设备库 | 分页 tab | DeviceLibraryPage:1097 |
+| 编辑页 | 批量栏（文本框 + 一个动作按钮） | DeviceEditActivity:1488/1517 |
+
+也就是说「导出诊断包」在体检页只有一颗（`dumpBtn` → `onExportClick`），`HealthActivity:613` 那句「正在生成诊断包，请稍候…」是 `writeDump` 里的并发守卫（`exporting.compareAndSet` 失败时提示），**不是第二个入口**。之前记的「更多页 vs 体检页同名入口」在 更多页里其实只有 `rowHealth` 这一行跳转，没有第二个生成入口。
+
+### 四、仍属「范围决策」的两处（脚本判不了，要用户拍板）
+
+1. 行菜单「导出此设备配置」vs 批量栏「导出」：范围不同（单台 / 选中若干台），技术上都是 `Ui.redactChoice` → `Ui.list("导出到哪里")`，但**合并会让单台导出多两步**，不合并就一直是两套入口；
+2. 「更多」页的「实时调试」（`rowShellCommand` → `ShellCommandActivity`）与体检页的「调试」（`debug` → `DebugActivity`）：**不是同一个页面**，只是名字像，用户观感上会当成重复。
+
+这两条都不在这轮的改动范围里，等用户定。
