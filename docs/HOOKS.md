@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 15:12:00 +08:00
+  Last Modified At: 2026-12-19 15:52:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -62,6 +62,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附五十四 | 桌面小组件（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）的 `isOnline` 是**写侧**：`OooOoo(did, online)` 把值 `put` 进组件缓存 JSON 再写 MMKV + 发 `action.tiny.generator.device.info.change`，`optBoolean` 只是「值没变就跳过」的短路；唯一入边是合成 lambda `_m_j/q3g.run`，它 `iget-boolean Device;.isOnline:Z` 直接传进来（`blt.`/`miwifi.` 跳过）—— 与附四十七 读侧结论闭环，不是缺口 —— **写侧入口数见附七十六 订正（实为 3 处，其中 2 处写事件常量）** |
 | 附七十六 | 订正附五十四：小组件缓存 `isOnline` 写侧共 3 个入口（两版同构）—— 601 侧字段驱动那条被 `blt.`/`miwifi.` 串成 AND 而恒不执行；`TinyGeneratorViewHolder.onStateChanged` 的 `event.dev_online`/`dev_offline` 两份支传 **常量 1/0**，与 `toggleOnline` 不同源，钩子守不住该缓存；模拟设备不产事件 ⇒ 非现行缺口 |
 | 附七十七 | **结案 C 组最后两处 `env` CLOUD_ONLY**：环境测量设备卡的 `online` 是**纯云端 JSON 直读** —— 601 链路 `_m_j/jg4.parse`（2506 cu，method-id 分发器，先 `getString("content")` 再 `kotlinx.serialization` 解码，tag `EightPointZeroApi`，常量池含 `result`/`state_code`/`room_devices`/`devices`/`wifi`/`local`）→ 5 次 `env/OooO00o.OooO0o(key,json)`（`pm25`/`temp`/`hum`/`hcho`/`co2`，classes10 `@25d7fe/25d80c/25d818/25d824/25d830`）→ `OooO(json)`（65 cu）→ `optBoolean("online")` → `SelDevice.online:Boolean`；623 同构（`Companion.OoooOoo` 65 cu、`OoooO0` 87 cu、5 键 `@1097c0…@1097f0`、装 `EnvDevices(List×5)`）。`SelDevice.online` 只在构造器 `iput-object`（601 `@57ad38/@57ad3e/@57ad9e`）、之后只读 ⇒ 无第二写点、不经 Device 字段/属性仓库；模拟设备不在服务端名单 ⇒ **非缺口，不挂兜底**。残余风险：`online` 是可空 `Boolean`，消费侧若按 null 判离线，但当前无写 null 的路径 |
+| 附七十八 | **E 组悬案结案：`_m_j/s1a.OooO00o`（6 参、返回 `_m_j/v1a`）全包只有 2 个 invoke 点，且都在 `fusion/MiJiaControlViewHostService`** —— ① `OooOOo0` |00cc（活路径）；② `computeSubtitleOutcome$fusion_control_service_release`（`4b5d0c`，首条 `4b5d26`）。`calls.tsv` 里 `computeSubtitle…` **一条都没有 = 0 调用者**，且 ① 体内已有同一调用的内联副本 ⇒ 纯函数**只有一条活入口**，不存在第三条未兜的渲染路径。同时发现平行兄弟 `control/card/ControlViewHostService.computeSubtitleOutcome$control_cards_release`（classes10 `4cbea8`）签名逐字相同但返回 `L_m_j/qp3` ⇒ 卡片侧是另一套结果包装、不与融合侧共用 s1a；卡片侧入口 `(DeviceInfo,View)V` 已被模块直挡，故其自算不影响结果。623 名字面同样只见于 classes14（卡片 host）/classes21（融合），calls.tsv 亦无条目 |
 | 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` | —— **写侧见附七十七 结案（云端 content 直读，非缺口）** |
@@ -6209,3 +6210,27 @@ iget-boolean Device;.isOnline:Z → OooOoo / OooO0o0(did, isOnline)
 3. 反向用法：若哪天真机看到环境测量卡里出现模拟设备、且文字被压到 0.3 alpha，兜点应加在 `OooO`/`OoooOoo` 构造 `SelDevice` 之前（把 `online` 参数改 true），**不要**去 hook `Device.isOnline` 或属性仓库 —— 那条路根本不经过。
 4. 残余风险记录：`SelDevice.online` 是**可空** `Boolean`，消费侧（`_m_j/ljd.onBindViewHolder`）若以 null 判离线就会出现「云端没给字段 = 离线」；但当前无写 null 的路径（构造参数直接来自 `optBoolean`，恒非 null），静态上不作为缺口。
 5. 工具口径未变：`mijia_online_readers.py` 把这两个类归 `CLOUD_ONLY` 是正确分类（它们只读云端下发对象），本轮不改脚本。
+
+## 附七十八：`s1a.OooO00o` 的第二处调用方是死副本 —— E 组「另一处调用方」结案
+
+附七十 之后一直挂着一条 E 组未结项：`_m_j/s1a.OooO00o` 的「其余调用点未点清」，怀疑还有别的入口在算在线态、而模块只兜了 `OooOOo0`。本轮把它点清了，结论是**没有第二条活路径**。
+
+**方法面**：`_m_j/s1a`、`_m_j/t1a`、`_m_j/u1a` 三个类都只在 601 classes11 定义；`_m_j/v1a` 在 index.tsv 里**没有定义行**（应是接口或已被 R8 内联掉，只作为返回类型出现）。`L_m_j/s1a;` 的引用方 dex 是 classes10 / classes11 / classes12 三个。
+
+**调用面（按 dex 逐个 dexdump 再抓 invoke，`calls.tsv` 只给次数）**：`calls.tsv` 里 `L_m_j/s1a;.OooO00o:(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)L_m_j/v1a;` 记 **2 次**。两个点都在同一个类里：
+
+- `Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;.OooOOo0(DeviceInfo,Device,View)V` @ `4b8e10` 的 `|00cc: invoke-static/range {v4..v9}` —— 就是附七十 那条已知活路径（`OooOOo0` 的在线真值链末端）。
+- `Lcom/xiaomi/smarthome/fusion/MiJiaControlViewHostService;.computeSubtitleOutcome$fusion_control_service_release:(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)L_m_j/v1a;` @ `4b5d26` 的 `|0005: invoke-static/range {v1..v6}`；方法头 `4b5d0c`。
+
+**第二处是死副本**，两条证据：① `calls.tsv` 里 `computeSubtitle` 前缀**没有任何条目**（对照 `_m_j/s1a.OooO00o` 有 2 次记录）⇒ 这个 helper 的调用数 = 0；② 它的方法体与 `OooOOo0` |00cc 处的内联片段同形（同一 6 参、同一返回 `v1a`），是 kotlin 私有 helper 被 R8/编译器在唯一调用点内联后留下的残体。`grep -la computeSubtitleOutcome` 命中 classes10/classes11 只是命中了**方法名字符串**（方法表里的 `name : '…'` 行），不是 invoke。
+
+**顺带清出一个平行兄弟**：601 classes10 `4cbea8` 有 `com.xiaomi.smarthome.control.card.ControlViewHostService.computeSubtitleOutcome$control_cards_release:(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)L_m_j/qp3;` —— 六个形参逐字相同，**返回类型却是 `L_m_j/qp3;` 而不是 `v1a`**。说明卡片侧（`ControlViewHostService`）有一套自己的结果包装与自己的纯函数，不与融合侧共用 `s1a`。这不构成缺口：`offline_audit` 对 601 报「卡片侧走的是：建卡 + 纯函数兜底」、对 623 报「入口直挡（(DeviceInfo,View)V 命中）」，卡片侧入口本身已在钩子后面，它内部再算一遍在线态也改不了最终画面。
+
+**623 侧**：`computeSubtitleOutcome` 名字面只出现在 classes14（卡片 host）与 classes21（融合 host），与已知的 dex 归属一致；`calls.tsv`（623）里 `computeSubtitle` 同样**无条目** ⇒ 两版这两个 helper 都是 0 调用者，内联模式一致。
+
+### 结论
+
+1. `_m_j/s1a.OooO00o` **只有 `OooOOo0` 一条活入口**；附七十 的「纯函数兜底」覆盖面已经完整，E 组「另一处调用方未点清」结案，不需要加挂点。
+2. 卡片侧另有一套 `…$control_cards_release → _m_j/qp3` 的同参异返回实现，属**平行而非共用**；因为卡片侧入口已直挡，忽略它不会留洞。反向提醒：将来若把卡片侧钩子从「入口直挡」改成「只改参」，需要重新确认 `qp3` 这条路 —— 那时它才会暴露。
+3. `_m_j/v1a` 无定义行属于正常（接口/返回值包装被内联），不作为异常记录。
+4. 工具口径未变：本轮判定用的是「`calls.tsv` 次数 + 逐 dex dexdump 抓 invoke」，`mijia_online_readers.py` / `mijia_offline_audit.py` 都不需要改。
