@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 00:42:00 +08:00
+  Last Modified At: 2026-12-20 01:08:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -121,6 +121,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
 | 附八十五 | 601 上 `CardScaleApi` 为什么永远 SKIP | 601 dex 里没有这个类（index.tsv 零行），只剩 `$setCardScale$1` / `$setCategoryCardScale$1` 两个孤儿 continuation；真写入口是匿名实现 `support.OooO00o.OooO00o`（7 入边，`OooO0O0` 2 入边），先过 `Home.getPermitLevel() >= 9`，不足直接 `return FALSE`，通过才由 `_m_j/jg2` 组 `/v2/home/card_scale_set`。623 才是 `support.CardScaleApi` 本尊（`OooOO0` 8 入边） |
 | 附八十六 | v634 的 `UIModel$DeviceModel.<init>` 钩子覆盖全了吗 | 两版各有 3 个 `<init>` 形状，钩子只挂到 4 参与 6 参带 mask 两个；第 3 个是 kotlinx 序列化构造器 `(int, MainPageDeviceModel, List, CardScale, SerializationConstructorMarker)`，体内直接 `iput-object scale`，绕开被挂的那个 → 从 JSON 还原的模型不会被改写档位。当前首页刷新与 `copy()`（11 入边）都走已覆盖形状，故与「大小能改」不矛盾；真机若出现「还原后个别卡回中卡」先查这里 |
+| 附八十七 | 卡大小钩子的 5 个形状能落到两版的真实方法上吗 | 能。`Device.getCardSize:()I` 两版都在（601 classes10、623 classes16）；601 的 `CardScale$Companion` 只有 `OooO00o(Integer,Device,Z)` 一个同形方法（名字直接命中），623 改成 `OooO0O0` / `OooO0oo` 两个，靠 `[oO0]{6,9}` 兜底且 `hookHits` 挂全部命中，不会漏；623 的 `CardScaleApi` 三条形状分别命中 `OooOO0`/`OooOOOO`、`OooO0Oo`/`OooOO0o`、`OooO0O0`/`OooOOo`/`OooO0o`/`OooOOo0` 共 8 个方法。601 唯一 SKIP 仍是本版本不存在的 `CardScaleApi`（附八十五） |
 
 ### D. 工具与早期记录
 
@@ -6550,3 +6551,53 @@ HookSniper.hookOptional(cl, GROUP, CL_UI_DEVICE_MODEL, new String[]{"<init>"},
 ```
 
 本轮只记账不改代码：现有证据不足以证明这条路在跑，夜间时段不为了一个未证实的路径进位版本号。
+
+## 附八十七：卡大小钩子五个形状 × 两版真实签名对照
+
+**问题**：`CardSizeHook` 一共声明了 5 条形状（getCardSize 1 条、CardScale.Companion 1 条 + 兜底 1 条、CardScaleApi 3 条）。前两轮只查了 `UIModel$DeviceModel` 那条，剩下几条能不能落到真实方法上没系统对过。这一节把 5 条 × 两版列全。
+
+### 一、`Device.getCardSize:()I`（`HookSniper.hook`，非可选）
+
+| 版本 | 签名 | dex |
+|---|---|---|
+| 601 | `Lcom/xiaomi/smarthome/device/Device;.getCardSize:()I` | classes10.dex |
+| 623 | 同上 | classes16.dex |
+
+两版都在，`hook` 非可选也不会抛。
+
+### 二、`CardScale$Companion` 的解析函数
+
+601 的 Companion 一共只有 4 个方法，同形方法就一个：
+
+```
+OooO00o (Ljava/lang/Integer;Lcom/xiaomi/smarthome/device/Device;Z)Lcom/xiaomi/smarthome/newui/v10/CardScale;   ← 名字直接命中
+OooO0O0 (Ljava/lang/String;Ljava/lang/String;)V
+serializer ()Lkotlinx/serialization/KSerializer;  <init> ()V
+```
+
+623 没有 `OooO00o` 这个名字了，同形方法变成**两个**：
+
+```
+OooO0O0 (Integer,Device,Z)CardScale
+OooO0oo (Integer,Device,Z)CardScale
+```
+
+两条都 7 个字符，落在兜底正则 `[oO0]{6,9}` 里；`mountOptional → resolve → hookHits` 的语义是「命中几个挂几个」，所以这两条会同时挂上，不存在「只挂到其中一个、另一条照样算错」的漏洞。
+
+### 三、`support.CardScaleApi`（623 独有）
+
+623 的这个类有 22 个方法，钩子三条形状的实际落点：
+
+| 钩子形状 | 623 命中的真实方法 |
+|---|---|
+| `(Object, Home, List, int, Continuation)` | `OooOO0`、`OooOOOO`（`(Home,List,int,cy5)Object`，协程式） |
+| `(Unit, Home, int, List, *)` | `OooO0Oo`、`OooOO0o`（`(Home,int,List,hkn)Unit`） |
+| `(Unit, Home, int, List, List, *)` | `OooO0O0`、`OooOOo`、`OooO0o`、`OooOOo0`（带两个 List 的四个） |
+
+合计 8 个写方法有钩子。601 侧这个类整个不存在（附八十五），三条形状全部 SKIP，属预期，不是漏挂。
+
+### 四、结论与口径补充
+
+1. 静态上 5 条形状在两版都能落到真实方法；601 上唯一的 SKIP 是 `CardScaleApi`，已知且已归因。
+2. `UIModel$DeviceModel` 第 3 个构造器形状仍未挂（附八十六），那条不属于本节这 5 条，仍挂着「待真机证实是否在跑」。
+3. **判定口径补充**：`newui.v10.OooO0o`（`UIModel` 的 `KSerializer` 实现）的 serialize / deserialize 在 `calls.tsv` 里是**零行**，因为它们走 `KSerializer` 接口分派，静态调用图看不到。以后遇到「序列化器方法 0 入边」不要直接判死代码；同理，一个方法的入边若只来自同类的序列化器（如附八十六 里那 1 条），也只说明「序列化解码会用到它」，不代表业务主路径在调它。
