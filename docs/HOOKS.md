@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 06:04:00 +08:00
+  Last Modified At: 2026-12-20 06:22:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -131,6 +131,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十四 | 入口审计补「列表项 / 勾选」两种注册面 | 补 `setOnItemClickListener`×3、`setOnCheckedChangeListener`×6，跳过 `(null)` 解绑 2 处；取值噪声（`size/get/getString`）收进 NOISE；本地接收者（`dlg`）加「类.方法」前缀拆掉 `dlg.dismiss`×5 假重复；157 入口 / 141 动作 / 13 组 |
 | 附九十五 | 入口审计补下拉（Spinner）并修匿名类两处误判 | `setOnItemSelectedListener` 8 处进统计（1 处 `(null)` 解绑跳过）；跳过 `new XxxListener()` 构造与 `void onItemSelected(...)` 声明；165 入口 / 148 动作 / 14 组；并记一条「字段写入侧无重复、重复都在面板层」的实测 |
 | 附九十六 | 在线态「别的 key 写法」全集核查：`is_online` 等 9 种写法逐条落到背屏相机 / 控制中心 / 音箱 / 统计，首页链路**没有**第二套 key，读取器口径不需扩 | `is_online` 三条实质用途（`_m_j/vo2` 两个方法 = 背屏相机专用、`control` 两个 `onSuccess` = 控制中心在线表、`wn3` 13 参模型由 `bie.Oooooo` 建、唯一消费方 `control.OooOO0O`）；`online_status` 是统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名 |
+| 附九十七 | 11.10.623 上同一件事：在线态「别的 key 写法」是否同构，首页链路有没有多一套 | **完全同构**。623 上 `is_online` / `online_status` 收敛到 `const-string` 后只有 8 个方法，落点仍是背屏相机（`_m_j/fo1.OooO0O0` → `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`，与 601 `vo2.Oooo0oo` 逐条同构）、控制中心（`MijiaStateRequest` / `ControlViewHostService` / `_m_j/tlt` 返回 `ControlDataUtils$OooO00o` / `MiJiaControlViewHostService`）、音箱 widget（`SpeakerDeviceInfoEntity.parseFromJson`）、统计上报（`_m_j/fsr.Oooo0o`、RN `report.OooO0OO`）。`deviceOnline`/`onlineStatus` const-string 0 处。`JSON_KEY_CANDIDATE` 两版都不扩，这条线收口 |
 
 ### D. 工具与早期记录
 
@@ -7181,3 +7182,58 @@ L_m_j/bie;.Oooooo:(Lorg/json/JSONObject;)L_m_j/wn3;
 ### 四、顺手记一条反查手法（这轮踩过）
 
 想反查「谁调了 `Lx/y;.Oooo`」，**不能拿 `"Lx/y;.Oooo"` 去做 dex 字节级预筛**：dex 字符串表里类描述符、方法名、签名是三份独立字符串，拼起来的串根本不存在，预筛会 0 命中（第一次跑就是这么空手回来的）。正确做法是先用**类描述符** `"Lx/y;"` 筛出候选 dex，再 `dexdump -d` 里匹配 `Lx/y;.Oooo:`（`dexdump` 用 `;.` 连接）。另注意 R8 会把大量不相关小方法合并进同一个类（`_m_j/vo2`、`_m_j/bie` 都是几十个无关方法的垃圾场），**类级共现完全没有意义，只能按方法看**。
+
+## 附九十七：11.10.623 的同一件事 —— 四种拼法全部同构，首页链路同样没有第二套 key
+
+**起因**：附九十六 只在 601 上做了全集核查，623 没验。如果 623 在首页/卡片链路上多出一套 key，那 623 的 CLOUD 数字就是系统性偏小的（623 CLOUD 是 7，比 601 的 8 少 1，本来就该问一句为什么少）。本轮把 623 按同样口径重扫一遍，收口这条线。
+
+### 一、字节层：先把可能写法找全（623，82 dex）
+
+| 字面量 | 命中 dex 数 | 收敛到 `const-string` 后 |
+|---|---|---|
+| `is_online` | 7 | 7 处 / 7 个方法，见 §二 |
+| `online_status` | 10 | 3 处 / 3 个方法，见 §二 |
+| `deviceOnline` | 2 | **0 处**（只是 `BackScreenCameraPlayActivity$checkDeviceOnlineStatus$1` 这类更长类名的子串） |
+| `onlineStatus` | 1 | **0 处**（`ThreadOnlineStatus`、`UpdatePresenter$OnlineStatus` 等类名子串） |
+| `online_state` / `is_device_online` / `online_flag` / `onlineFlag` | 0 | 不存在 |
+
+**口径提醒**：`grep -l '<literal>' *.dex` 是**子串**匹配，dex 字符串表里类名/方法名/签名与 `const-string` 字面量共用一个池，所以「命中 dex 数」只能当上界（`deviceOnline` 命中 2 个 dex 却 0 处 `const-string`，全是类名子串）。判定必须回 `dexdump -d` 看 `const-string` 的实际用法 —— 这条在附九十六 说过一次，本轮在 623 上又被复现了一次。
+
+### 二、收敛后只有 8 个方法，四类归属，没有一条在首页
+
+**① 背屏相机（与 601 `_m_j/vo2.Oooo0oo` 逐条同构，只是类名换了）**
+
+`_m_j/fo1.OooO0O0:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/device/Device;` —— `optBoolean("is_online")` 之后直写 `Device` 字段（前一条是 `iput … showMode`），**2 条入边**：`_m_j/fo1.OooO00o`（同类里按 did 塞 map 的版本）与 `com.xiaomi.smarthome.feature.backscreen.BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`。两个调用点与 601 的两个调用方（`vo2.Oooo0oO` / `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`）严格对应。
+
+**② 控制中心（4 处）**
+
+| 方法 | 形态 |
+|---|---|
+| `control.MijiaStateRequest$OooO0O0.onSuccess` | `optInt("is_online")`（601 对应 `control/OooOo00.onSuccess`） |
+| `control.card.ControlViewHostService$onCreateViewByDeviceInfo$2$2$1.onSuccess` | `optInt("is_online")`（601 对应 `control/card/OooO.onSuccess`） |
+| `_m_j/tlt.OooO0o:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/control/ControlDataUtils$OooO00o;` | 1 条入边，返回控制中心在线表的项类型 —— 601 上这一层因 `ControlDataUtils` 改名永远挂不上（附三十八），623 名字在，但这仍是控制中心而非首页 |
+| `fusion.MiJiaControlViewHostService$o000oOoO.onSuccess` | 控制中心 `optInt("is_online")` |
+
+**③ 音箱 widget（623 新增一处，601 没有）**
+
+`com.xiaomi.smarthome.assistant.model.SpeakerDeviceInfoEntity.parseFromJson` —— `optBoolean("is_online")` 写实体字段。音箱卡片，与首页设备网格无关。
+
+**④ 统计上报 / 日志**
+
+| 方法 | 形态 |
+|---|---|
+| `_m_j/fsr.Oooo0o:(Ljava/lang/String;ZZILjava/lang/String;)V` | 2 条入边，组上报 JSON（`device_model` / `source` / `online_status` / `pid` 一起塞） |
+| `framework.plugin.rn.report.OooO0OO.OooO0oO` | `HashMap.put("online_status", DeviceStat.isOnline)`，RN 上报（601 对应 `_m_j/vka.accept`） |
+| `_m_j/zrr.o00o0O0` | **0 条入边**（`calls.tsv`），上报残留死方法，与在线态无关 |
+| `_m_j/vfo.OooO0OO:(IZ)V` | 1 条入边，`filled-new-array {"model_quantity", …, "is_online", "0"}` 纯日志占位，不读数据 |
+
+### 三、结论
+
+- **623 与 601 完全同构**：背屏相机 / 控制中心 / 音箱 / 统计上报四类，首页网格与卡片渲染**都不读**这些拼法。
+- 623 的 CLOUD 是 7 而 601 是 8，**与在线 key 无关**：差在 CLOUD_ONLY 名单本身（601 有 `_m_j/cy8`、`_m_j/gy8`，623 换成 `_m_j/pdf`、`mainpage/env/HomeEnvChartDataManager$Companion`），这两版名单附五十 一带已逐条结案。
+- 所以 `JSON_KEY_CANDIDATE` **两版都不扩**。这条线到此**收口**：两版、四种拼法全查过，首页链路都没有第二套 key，不再作为待查缺口。
+
+### 四、顺手记两条工具手法
+
+- **`dexdump` 别落盘**。623 有 82 个 dex，全量落盘要几 GB。本轮改成 `dexdump -d x.dex | python3 探针.py -`，按 `|<偏移>: <opcode>` 切指令行流式扫，峰值磁盘 0，14 个候选 dex 并行 8 路两分钟内扫完。
+- **管道进 Python 必须先 `sys.stdin.reconfigure(errors='replace')`**。dex 里 MUTF-8 的代理对会被 `dexdump` 吐成非法 UTF-8，默认严格解码会在半路抛 `UnicodeDecodeError`，整条流白跑（本轮 `classes2`、`classes67` 因此重跑了一次）。同理，只认 `^\s*[0-9a-f]{6}:` 行还要再匹配 `|0000: opcode` 段，光抓 `|` 后面的第一个 token 会把 `0000:` 当成 opcode，`const-string` 一个都认不出来（第一版探针就是这么 0 命中的）。

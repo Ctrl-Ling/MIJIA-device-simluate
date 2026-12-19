@@ -128,6 +128,12 @@ MARKERS = [
 #   deviceOnline / onlineStatus → 只是日志文案和更长的类名/标识符，没有 const-string 用它们。
 #   online_state / is_device_online / online_flag / onlineFlag → 全包不存在。
 # 所以加了只会把背屏相机和控制中心一堆类塞进 CLOUD、数字虚增，还会把人引去无关链。
+#   **623 同构**（附九十七，2026-12-20 06:22 复核）：`is_online` 收敛到 const-string 后 7 处
+#   7 个方法，落点 = `_m_j/fo1.OooO0O0`（→ BackScreenCameraPlayActivity）/ MijiaStateRequest /
+#   ControlViewHostService / `_m_j/tlt`（返回 ControlDataUtils$OooO00o）/ MiJiaControlViewHostService /
+#   SpeakerDeviceInfoEntity.parseFromJson / `_m_j/vfo`（日志占位）；`online_status` 3 处是上报；
+#   `deviceOnline`、`onlineStatus` const-string 0 处（只是类名子串，`grep *.dex` 会虚报）。
+#   两版四类拼法全查过 ⇒ 这条线收口，不扩 Candidate 是有据的决定，不是没查。
 # 第 10 轮起捕获寄存器号（写侧判据要比「读的 key 寄存器」和「put 的 key 寄存器」是不是同一个）。
 JSON_KEY_CANDIDATE = re.compile(r'const-string(?:/jumbo)? (v\d+), "(?:online|isOnline)"')
 JSON_OBJECT_REF = re.compile(r"Lorg/json/JSONObject;")
