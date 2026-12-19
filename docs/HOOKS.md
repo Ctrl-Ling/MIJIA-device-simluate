@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 13:08:00 +08:00
+  Last Modified At: 2026-12-19 13:52:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -46,6 +46,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 |---|---|
 | 附五 | 501 与 601 的锚点对账（同名同义 / 同名不同义 / 只在一边有） |
 | 附七十三 | `Device` 在线态成员面：两版同为 7 个成员、`isOnline()` 全包无覆写；`isOnlineAdvance()` 三处覆写只会变宽不会变严（`BleDevice` 恒 true / `BleMeshDevice` 读同一字段 / `MiioDeviceV2` 先查 registry 再回落 super）⇒ 模块填字段对 `Device`/`MiioDeviceV2`/`BleDevice` 都成立，无「子类绕过」缺口 |
+| 附七十四 | `MiioDeviceV2.isOnlineAdvance()` 的 registry 分支判的是「插件设备类型 18」，不是云端在线：key `key.com.xiaomi.smarthome.device.impl` → 31 进制哈希 base36 = `seo7id` → `ServiceInit_seo7id.getImpl()` 得 `_m_j/xi4`（601）/ `_m_j/wf7`（623），逻辑都是「`PluginDeviceInfo` 非空且类型字段 == 18」；兜底单例 `_m_j/z54` 是四个常量（false/false/true/""）⇒ 这条分支只增不减，`isOnlineAdvance` 不需要单独 hook 参见附七十三 |
 | 附十四 | 放行表回归：`OooOoo` / `Ooooo00` 在 501 上**不存在**，对 501 空转 |
 | 附十七 | 「支持 501」支持到哪一步：选设备 / 三路缓存 / VM 字段都在，但「按 spec 现造」这条链在 501 不成立 |
 | 附二十二 | 601 里 16 个未混淆类名已不存在，逐个说明影响；结论是静默失效只有一处 |
@@ -6027,3 +6028,49 @@ else Card.OooO0OO() / model 判定        → 布尔
 - 顺带订正 `DeviceBeanFactory.pickDeviceClass` 那句注释的方向：所谓「子类型自带更严格的 isOnline 逻辑」实际是**更宽**（BLE 恒 true），严格化只发生在 `isOnlineAdvance` 且不会判假。挂错类型的真实代价在别的方法面（miio / ble 各自的连接与能力字段、`SpecDevice` 匹配），不在在线判定上。
 - 旧记「`isOnlineAdvance` 在 `pid != 6` 时直接返回 true」里的**恒 true 属于 `BleDevice`**，不是基类 `Device`；基类那 3 cu 就是一条 `iget` + `return`。
 - 工具侧无需改动：`FIELD_GETTER` 已覆盖两版全部访问器名，`FIELD` 只认 `Device;.isOnline:Z` 也不会因为子类而漏（子类不声明自己的 `isOnline` 字段）。
+
+## 附七十四：`MiioDeviceV2.isOnlineAdvance()` 那条 registry 分支判的是「插件设备类型 18」，不是云端在线
+
+### 1. 问题
+
+附七十三 只证到「`MiioDeviceV2.isOnlineAdvance()` 只会把 false 变 true」，留着一条没读透的尾巴：分支里先查的 `_m_j/rgd.o00000Oo():L_m_j/li7;`（623 是 `_m_j/yg7.OooO00o():L_m_j/txc;`）是什么。这一节把它读到常量级。
+
+### 2. 服务定位器：`_m_j/k2a` + 31 进制哈希 → `ServiceInit_<base36>`
+
+- `_m_j/k2a.OooO0O0(String key, Object[] args)`：`new StringBuilder("com.xiaomi.smarthome.generated.ServiceInit_")` → append `_m_j/lqe.OooOooO(key)` → `OooO00o(类名, "getImpl", args)`。
+- `_m_j/k2a.OooO00o(String, String, Object[])`：`static HashMap` 先查缓存，未命中再反射调静态 `getImpl`。
+- `_m_j/lqe.OooOooO(String)String`（classes11）：`getBytes()` 后逐字节 `h = h*31 + (b & 0xFF)`（`mul-int/lit8`，32 位回绕），末尾 `Math.abs` 再 `Integer.toString(h, 36)`。
+- 自验：key `key.com.xiaomi.smarthome.device.impl` → 哈希 **1717697029** → base36 `seo7id` → 两版都真有 `Lcom/xiaomi/smarthome/generated/ServiceInit_seo7id;`（601 `classes11`、623 `classes21`），`getImpl()` 分别返回 `L_m_j/xi4;` 与 `L_m_j/wf7;`。包内共 260 个 `ServiceInit_*`，即使不注册也由 APK 自带，不依赖外部插件。
+- 两版调用侧写法不同：601 `_m_j/rgd.o00000Oo()` 走 `k2a.OooO0O0(key, args)`（纯类名字符串）；623 `_m_j/yg7.OooO00o()` 走 `k2a.OooO00o(txc.class, key, args)`（带接口 Class），但落到同一个 key、同一个后缀。
+
+### 3. 兜底实现 `_m_j/z54`（601，`li7` 的默认单例）
+
+服务查不到（`k2a` 返回 null / `check-cast` 失败）时用 `sget-object L_m_j/z54;.OooO00o:L_m_j/z54;`，五个成员全是常量：
+
+| 方法 | 体 | 值 |
+|---|---|---|
+| `OooO00o(String)Z` | `const/4 v1,#0` | false |
+| `OooO0Oo(String)Z` | `const/4 v1,#0` | **false** |
+| `OooO0o0(String)Z` | `const/4 v1,#1` | true |
+| `OooO0OO(String)String` | `const-string v1,""` | `""` |
+| `OooO0O0(Device)V` | `return-void` | no-op |
+
+即「服务缺失」也只会得到 false / 空串，仍然不会把设备判离线。
+
+### 4. 真实实现：`_m_j/xi4`（601）/ `_m_j/wf7`（623，classes16）
+
+两版都实现同一接口（601 `li7`、623 `txc`，方法名换了位），`MiioDeviceV2` 调的那条是：
+
+| 版本 | 方法 | 体 |
+|---|---|---|
+| 601 `xi4.OooO0Oo(model)Z` @ `264f3c` | 8 指令 | `o0000O00.OooOooO():o0000O00` → `.Oooo0oO(model)` → `PluginDeviceInfo`；`if-eqz v2,0012`（null → false）；否则 `iget PluginDeviceInfo.OooooO0:I`；`const/16 v0,#int 18`；`if-ne v2,v0,0012`（≠18 → false）；`const/4 v2,#1; return` |
+| 623 `wf7.OooO0o0(model)Z` @ `0e4c14` | 8 指令 | `CoreApi.o00000()` → `.o0000O0(model)` → `PluginDeviceInfo`；`if-eqz` null → false；否则 `Oooo00o()I`（该 getter 读字段 `PluginDeviceInfo.o0Oo0O0O:I`，`iget`+`return`）；`const/16 #18`；`if-ne` → false；否则 true |
+
+**同一常量 18**，只是 601 直接读字段 `OooooO0`、623 走 synchronized getter `Oooo00o()` 读 `o0Oo0O0O` —— 又一次「换名不换义」。其余成员：601 `OooO00o(model)` = `PluginDeviceInfo != null`、`OooO0OO(model)` = `_m_j/kbg.OooOo0O(model)`、`OooO0O0(Device)` = `_m_j/ni4.Oooooo(Device)`；623 对应 `OooO0OO(Device)` = `DeviceFactory.OooOOO(Device)`、`OooO00o(model)` = `_m_j/oe2.OooO0O0(model)`。
+
+### 5. 结论与对模块的意义
+
+- 这条分支的语义是「**该 model 是否属于插件设备分类 18**」，跟云端在线结果无关，也跟我们填的 `isOnline` 字段无关。
+- 方向仍然是单向的：模拟设备 model 不是分类 18 → 返回 false → `invoke-super` 读字段 → 我们的填充生效；万一是分类 18 → 直接 true。**两条路都不会返回 false**，与附七十三 的结论一致，且现在连「万一」都定性了。
+- 至此 `MiioDeviceV2`/`BleDevice`/`Device` 三种具体类的在线判定全部落到「同一个 `Device.isOnline` 字段」或「恒 true」，模块只填字段是充分且必要的；不需要为在线态额外 hook `isOnlineAdvance`。
+- 记录点：`isPluginDevice(model)` 这类调用在设备侧只有这一处（`MiioDeviceV2`），若将来要按型号做行为分叉，这里是唯一现成的「型号→插件设备」判定入口。
