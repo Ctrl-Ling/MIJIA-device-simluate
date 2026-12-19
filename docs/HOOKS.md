@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 02:14:00 +08:00
+  Last Modified At: 2026-12-20 02:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -124,6 +124,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十七 | 卡大小钩子的 5 个形状能落到两版的真实方法上吗 | 能。`Device.getCardSize:()I` 两版都在（601 classes10、623 classes16）；601 的 `CardScale$Companion` 只有 `OooO00o(Integer,Device,Z)` 一个同形方法（名字直接命中），623 改成 `OooO0O0` / `OooO0oo` 两个，靠 `[oO0]{6,9}` 兜底且 `hookHits` 挂全部命中，不会漏；623 的 `CardScaleApi` 三条形状分别命中 `OooOO0`/`OooOOOO`、`OooO0Oo`/`OooOO0o`、`OooO0O0`/`OooOOo`/`OooO0o`/`OooOOo0` 共 8 个方法。601 唯一 SKIP 仍是本版本不存在的 `CardScaleApi`（附八十五） |
 | 附八十八 | 623 上 `Companion` 那两个同形方法是什么关系，钩子为什么必须挂两个 | 不是重载也不是委托，是两条**并行入口**：`OooO0O0`（23 处入边，调用方全在 `feature.vm.repository` 五个仓库 + 编辑菜单/`EditOperations` + `_m_j/w31$OooO00o`/`_m_j/aag`/`_m_j/n1f`）走「先看 cardSize 整数再上卡门」；`OooO0oo`（1 处入边，唯一调用方 `data.HouseNormalRoomRepository$getMemoryLatest$uiModels$1`）是「门驱动版」，**函数体第一条指令就把 Integer 形参覆盖掉、全程不读**，且 device 为 null 直接给 `Max(false)`。601 只有 `OooO00o` 一个，且 `data` 包那个仓库在 601 上只调日志函数、不解析 scale |
 | 附八十九 | 623 上 `data` 包那条老路径到底活不活 | 活。它是**子类覆写 + 父类引用虚调**：`data.HouseNormalRoomRepository extends feature.vm.repository.NormalRoomRepository` 覆写 `getMemoryLatest`，真实调用点是 `feature/vm/NormalRoomViewModel$1$state$1` 与 `$2` 两个协程（2 条入边全记在父类签名上），实例由 `HouseNormalRoomFragment` / `MultiDeviceFragmentV2` → `data.HouseNormalRoomViewModel$Companion$obtain` → `Repository$Companion.get` 建出来后当父类引用传进 VM。子类签名那 1 条入边只是协程自身重入 |
+| 附九十 | 夜检提速：审计产物挪出 `/tmp` 做软链接缓存 | `/tmp` 每轮被清 ⇒ 每轮重跑两版离线审计。新增 `tools/mijia_audit_cache.py`，把审计目录放 `~/.cache/mijia-audit/aud<ver>`（stamp = apk 路径+大小+mtime），`/tmp/aud<ver>` 只留软链接；命中缓存 0.07s，重建 601 35s / 623 61s，产物与直跑逐字节一致 |
 
 ### D. 工具与早期记录
 
@@ -6733,3 +6734,48 @@ data/HouseNormalRoomViewModel.<init>  @107952 |000f: invoke-direct {v1,v2,v3,v4,
 1. 623 上第二个 `CardScale$Companion` 挂点（`OooO0oo`）**不是挂了个空形状**：房间页（`HouseNormalRoomFragment` / `MultiDeviceFragmentV2`）这条链运行时会真的走到它，因此附八十七「两条都挂」是必要且有效的。
 2. 601 同结构（`data.HouseNormalRoomViewModel extends feature/vm/NormalRoomViewModel`，父类 `getMemoryLatest` 同样 2 条入边），但 601 的 data 仓库覆写体内只调两字符串日志函数、不解析 scale —— 与附八十八 一致，601 只有一条入口。
 3. 之前担心的「同一屏一半大卡一半中卡」不会出现：两条入口的档位都由同一个 `CardSizeHook` before 直给。
+
+## 附九十：夜检提速 —— 审计产物挪出 `/tmp`，用软链接缓存
+
+**起因**：夜检要求每轮都跑三项自检，其中两版离线审计是重活。云端 vm 的 `/tmp` 每轮之间都会被清空（本夜已实测多次），于是每轮都得重拆一遍 242MB / 280MB 的 apk —— 时间全花在重复劳动上，不是查案。
+
+### 一、做法
+
+新增 `tools/mijia_audit_cache.py`：
+
+```
+python3 tools/mijia_audit_cache.py ensure 601     # 有缓存：0.07s 建个软链接就完
+python3 tools/mijia_audit_cache.py ensure 623
+python3 tools/mijia_audit_cache.py status         # 看缓存体积 / stamp
+python3 tools/mijia_audit_cache.py clean          # 换 apk 后手动清
+```
+
+- 审计目录落在 `~/.cache/mijia-audit/aud<ver>/`，跨 `/tmp` 清空存活；
+- `/tmp/aud<ver>` 是**软链接**指过去，只存一份数据（601 303MB + 623 578MB ≈ 882MB，磁盘余量 8.9G 够）；
+- 缓存键 `.stamp` = `apk 绝对路径 + 文件大小 + mtime`，三者任一变化即判过期、删了重建。不比内容摘要：夜检期间 apk 不会原地改，省几秒。
+
+**脚本不解析、不改写任何审计产物**，只负责「放哪儿 / 要不要重建」。产物布局与 `--workdir /tmp/aud601` 完全一致，所以下游命令一个字都不用改。
+
+### 二、实测
+
+| 步骤 | 耗时 | 说明 |
+|---|---|---|
+| 首次 `ensure 601` | 35.2s | 含拆包 + 建索引（546,100 方法）+ 调用图（307,547 调用） |
+| 首次 `ensure 623` | 61.3s | 82 个 dex、851,003 方法、445,749 调用 |
+| 二次 `ensure 601/623` | 0.07s / 0.07s | 纯建软链接 |
+| 601 在线态读取器（走软链） | 20.0s | 与直跑结果 `md5 339a1734…` 逐字节相同 |
+
+也就是说：**一轮夜检的重复开销从「两版重拆」降到 0.14s**，剩下只有读取器本身那 20s 级。
+
+### 三、口径（别和既有判定混）
+
+1. 缓存只影响**存放位置**。`calls.tsv` 第 1 列仍是入边数，`index.tsv` 第 2 列仍是 static 标志位（不是入边数），判死活只看 `calls.tsv`；
+2. 缓存**不会**让旧结论变对：apk 一换 stamp 就失效，重建走的是同一个 `mijia_offline_audit.py`；
+3. 若 `/tmp/aud<ver>` 已存在且是**真目录**，`ensure` 会先重建到缓存、再把它删掉换成软链 —— 不「收养」来路不明的目录，避免用错 apk 的审计结果；
+4. `~/.cache` 不在仓库里，`.gitignore` 不需要动。
+
+### 四、仍然每轮必做（缓存替代不了）
+
+- `check_version_consistency.py`（秒级）；
+- 两版在线态读取器本身（601 ~20s、623 ~40s）—— 它读 `calls.tsv`，缓存只省掉上面的重建；
+- 数字与基准逐字比对，CLOUD_ONLY 新增要逐条看读取路径。
