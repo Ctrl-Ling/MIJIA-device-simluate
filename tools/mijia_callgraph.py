@@ -16,6 +16,8 @@ count/zero 只用 calls.tsv，很快。
   - React Native native module：JS bridge 按名字反射调用
   - 接口 / 抽象方法：实现类被动态分派，直接调用记在接口类型上
   - Kotlin 协程续体：`invokeSuspend` 由 BaseContinuationImpl.resumeWith 动态分派
+  - 子类覆写父类方法：调用点写成父类类型时，入边全记在父类签名；子类同名方法只剩续体自重那 1 条
+    （例：623 `data.HouseNormalRoomRepository.getMemoryLatest`，父签名 2 入边、子签名 1 条自重，见 HOOKS 附八十九）
 判断办法：看它有没有 create()/invoke()（有 = SuspendLambda，会被直接调；
 没有 = ContinuationImpl，走 resumeWith），或者直接看父类对应方法有没有调用。
 """

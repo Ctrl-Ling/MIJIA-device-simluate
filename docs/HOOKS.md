@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 01:52:00 +08:00
+  Last Modified At: 2026-12-20 02:14:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -123,6 +123,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十六 | v634 的 `UIModel$DeviceModel.<init>` 钩子覆盖全了吗 | 两版各有 3 个 `<init>` 形状，钩子只挂到 4 参与 6 参带 mask 两个；第 3 个是 kotlinx 序列化构造器 `(int, MainPageDeviceModel, List, CardScale, SerializationConstructorMarker)`，体内直接 `iput-object scale`，绕开被挂的那个 → 从 JSON 还原的模型不会被改写档位。当前首页刷新与 `copy()`（11 入边）都走已覆盖形状，故与「大小能改」不矛盾；真机若出现「还原后个别卡回中卡」先查这里 |
 | 附八十七 | 卡大小钩子的 5 个形状能落到两版的真实方法上吗 | 能。`Device.getCardSize:()I` 两版都在（601 classes10、623 classes16）；601 的 `CardScale$Companion` 只有 `OooO00o(Integer,Device,Z)` 一个同形方法（名字直接命中），623 改成 `OooO0O0` / `OooO0oo` 两个，靠 `[oO0]{6,9}` 兜底且 `hookHits` 挂全部命中，不会漏；623 的 `CardScaleApi` 三条形状分别命中 `OooOO0`/`OooOOOO`、`OooO0Oo`/`OooOO0o`、`OooO0O0`/`OooOOo`/`OooO0o`/`OooOOo0` 共 8 个方法。601 唯一 SKIP 仍是本版本不存在的 `CardScaleApi`（附八十五） |
 | 附八十八 | 623 上 `Companion` 那两个同形方法是什么关系，钩子为什么必须挂两个 | 不是重载也不是委托，是两条**并行入口**：`OooO0O0`（23 处入边，调用方全在 `feature.vm.repository` 五个仓库 + 编辑菜单/`EditOperations` + `_m_j/w31$OooO00o`/`_m_j/aag`/`_m_j/n1f`）走「先看 cardSize 整数再上卡门」；`OooO0oo`（1 处入边，唯一调用方 `data.HouseNormalRoomRepository$getMemoryLatest$uiModels$1`）是「门驱动版」，**函数体第一条指令就把 Integer 形参覆盖掉、全程不读**，且 device 为 null 直接给 `Max(false)`。601 只有 `OooO00o` 一个，且 `data` 包那个仓库在 601 上只调日志函数、不解析 scale |
+| 附八十九 | 623 上 `data` 包那条老路径到底活不活 | 活。它是**子类覆写 + 父类引用虚调**：`data.HouseNormalRoomRepository extends feature.vm.repository.NormalRoomRepository` 覆写 `getMemoryLatest`，真实调用点是 `feature/vm/NormalRoomViewModel$1$state$1` 与 `$2` 两个协程（2 条入边全记在父类签名上），实例由 `HouseNormalRoomFragment` / `MultiDeviceFragmentV2` → `data.HouseNormalRoomViewModel$Companion$obtain` → `Repository$Companion.get` 建出来后当父类引用传进 VM。子类签名那 1 条入边只是协程自身重入 |
 
 ### D. 工具与早期记录
 
@@ -6664,3 +6665,71 @@ data/HouseNormalRoomRepository$getMemoryLatest$uiModels$1.invokeSuspend  @107410
 2. `OooO0oo` 那套「device 为 null → `Max(false)`」的怪边界对我们无影响，`before` 不会走到它。
 3. 反过来说：**如果哪天改成 after 改返回值而不是 before 直给**，两条必须分开写判定——`OooO0oo` 忽略档位整数，after 只能按我们的配置整体替换，`OooO0O0` 那条则在 Max 内部还带 boolean 分支。目前不改，记在这里防止以后走回头路。
 4. `data` 包这条在 623 上只有 1 处入边、`<init>` 也只有 1 处，是否是热路径静态判不了（若是靠工厂/反射建出来的，`calls.tsv` 只会给 1）。不追加动作，真机验证时看首页有没有出现「同一屏一半大卡一半中卡」即可反推两条是否都在跑。
+
+## 附八十九：`data` 包那条老路径是「子类覆写 + 父类虚调」，入边记在父签名上
+
+**起因**：附八十八 留下「`OooO0oo` 只有 1 处入边，这条老路径到底活不活，静态判不了」。这一轮把它查穿了——答案是活，而且卡点正好是一个最容易误判的口径。
+
+### 一、静态入边会骗人：子类那 1 条是协程自重
+
+`data.HouseNormalRoomRepository` 整个类只有 3 个方法：
+
+```
+<clinit>           1 入边
+<init>(String,String,HomeRoomFreqSceneRepository,vxn,ixn,FreqCameraRepository,ThirdDeviceRepository,List)V   1 入边（来自 Companion.get）
+getMemoryLatest(cy5)Object                                                                                   1 入边（来自自己的 $getMemoryLatest$1.invokeSuspend）
+```
+
+看上去 `getMemoryLatest` 只被自己的续体回调，像死代码。问题出在**看的是子类签名**。
+
+### 二、它是覆写，调用点写在父类类型上
+
+`dexdump` 的类头：
+
+```
+Class descriptor : 'Lcom/xiaomi/smarthome/data/HouseNormalRoomRepository;'
+Access flags     : 0x0011 (PUBLIC FINAL)
+Superclass       : 'Lcom/xiaomi/smarthome/feature/vm/repository/NormalRoomRepository;'
+```
+
+`feature/vm/repository/NormalRoomRepository;.getMemoryLatest:(L_m_j/cy5;)Ljava/lang/Object;` 有 **2 条入边**，两个调用点都在协程里：
+
+```
+classes6.dex  feature/vm/NormalRoomViewModel$1$state$1.invokeSuspend   @247a30 |0020: invoke-virtual {v4, v3}, …NormalRoomRepository;.getMemoryLatest
+classes6.dex  feature/vm/NormalRoomViewModel$2.invokeSuspend           @2481ac |0068: invoke-virtual {v8, v7}, …NormalRoomRepository;.getMemoryLatest
+```
+
+`invoke-virtual` 打在父类签名上，运行时落到实际对象的覆写实现。所以这 2 条入边同时代表「父类实现」和「所有子类覆写」的调用点。
+
+### 三、实例链是通的，而且挂在真实 UI 上
+
+```
+fragment/HouseNormalRoomFragment.o00000O0()        → data/HouseNormalRoomViewModel      （7 条入边）
+fragment/MultiDeviceFragmentV2.o000000o()          → data/HouseNormalRoomViewModel      （4 条入边）
+data/HouseNormalRoomViewModel$Companion.obtain(…)  → 3 条入边
+  └ $Companion$obtain$1.create  @1077ca |000d: invoke-virtual … Repository$Companion.get:(String,String,List)
+      └ data/HouseNormalRoomRepository$Companion.get  @107186 |000f: new-instance
+          @1071a6 |001f: invoke-direct/range {…}, HouseNormalRoomRepository;.<init>
+data/HouseNormalRoomViewModel.<init>  @107952 |000f: invoke-direct {v1,v2,v3,v4,v5},
+      feature/vm/NormalRoomViewModel;.<init>:(Ljava/lang/String;Ljava/lang/String;L…/NormalRoomRepository;…)
+```
+
+关键就是最后一行：data 版 ViewModel 的父类是 `feature/vm/NormalRoomViewModel`（`Access flags 0x0001 PUBLIC`，父类 `L_m_j/xsu;`），它构造时把 data 仓库**当父类引用**传进基类，基类那两个协程再虚调 `getMemoryLatest` → 命中覆写 → `$uiModels$1` → `Companion.OooO0oo`。
+
+同理 `data.SingleDeviceMiddleCardRepository` 也是 `extends NormalRoomRepository`，`getMemoryLatest` 也只有 1 条自重入边。
+
+### 四、判定口径（已写进 `tools/mijia_callgraph.py` docstring）
+
+判一个**子类覆写**的方法死没死，三件都要看：
+
+1. **父类签名的入边**（不是子类的）；
+2. **父类/基类里那个字段的类型**（虚调是打在字段类型上的）；
+3. **实例从哪构造**（谁 new 的、new 完传给谁）。
+
+只看子类签名会得出「1 条自重 = 死」的错误结论。这和 docstring 里原有的「接口/抽象方法被动态分派」是同一类坑，只是这次覆写的是**具体父类方法**、不是接口方法，所以更容易漏。
+
+### 五、对模块的结论
+
+1. 623 上第二个 `CardScale$Companion` 挂点（`OooO0oo`）**不是挂了个空形状**：房间页（`HouseNormalRoomFragment` / `MultiDeviceFragmentV2`）这条链运行时会真的走到它，因此附八十七「两条都挂」是必要且有效的。
+2. 601 同结构（`data.HouseNormalRoomViewModel extends feature/vm/NormalRoomViewModel`，父类 `getMemoryLatest` 同样 2 条入边），但 601 的 data 仓库覆写体内只调两字符串日志函数、不解析 scale —— 与附八十八 一致，601 只有一条入口。
+3. 之前担心的「同一屏一半大卡一半中卡」不会出现：两条入口的档位都由同一个 `CardSizeHook` before 直给。
