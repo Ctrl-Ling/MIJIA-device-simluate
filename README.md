@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-16 08:55:00 +08:00
+  Last Modified At: 2026-12-19 16:20:00 +08:00
 -->
 
 # 米家设备模拟 / MIJIA Device Simulator
@@ -33,7 +33,7 @@
 - **批量操作**：一次改房间、启用/停用、导出、删除（级联清理），改完弹撤销条按 did 还原；拖拽调序也能撤销。
 - **详情页与控制面板**：Host API 层直接应答 `getPropertyValues` / `setPropertyValue` / `doAction`；RN 插件详情页本地应答 `callSmartHomeAPI`（`batchdevicedatas` / `prop.get` / `prop.set` / `action` / `getsettingv2`），不再报「数据获取异常」。
 - **自动化**：创建自动化时能选到模拟设备，触发条件页、执行动作页按设备**自身 spec** 生成可选项；「不在当前家庭」黄条/灰行/保存失败已放行。
-- **系统控制中心也能用**：下拉控制中心点开「融合设备中心」，模拟设备按模块里的在线开关显示，展开卡片不会被云端在线表翻成「设备离线」；离线开关关掉的那台，这里也照样显示离线（与米家 App 语义一致）。原理：融合面板走的是 `control_state` Provider + 云端批量在线接口，模块在这两处补假 did，并守住 `Device#toggleOnline`。
+- **系统控制中心也能用**：下拉控制中心点开「融合设备中心」，模拟设备按模块里的在线开关显示，展开卡片不会被云端在线表翻成「设备离线」；离线开关关掉的那台，这里也照样显示离线（与米家 App 语义一致）。原理：融合面板走的是 `control_state` Provider + 云端批量在线接口，模块在这两处补假 did，并守住 `Device#toggleOnline`。防线口径已抽成「核心 2/2（副标题刷新跳过 + 卡片侧改参）· 加强 2/2（属性仓库的两个 `prop.online` 入口）」，体检页按这两栏分别报；501/601/623 三版逐字节码核过，在线态只有四条来源（`Device` 字段 / 属性仓库 / 云端下发 JSON / 首页环境测量的云端 content），本地设备表的 `isOnline` 列不参与，结论与证据在 [`docs/HOOKS.md`](docs/HOOKS.md) 附四十六–附七十九。
 - **配置可回滚**：每次保存前自动留一版（保留 3 代，内容没变不刷新），菜单「恢复上一版配置」按时间列出版本整表回滚，恢复后自动重启作用域。
 
 ### 三、走米家自己的添加流程
@@ -163,6 +163,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 改代码的人 | 双进程模型、数据落点、线程模型、热路径缓存、关键不变量、源码地图 |
 | [`docs/HOOKS.md`](docs/HOOKS.md) | 改 Hook 的人 | 钩子点清单与形状指纹 |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 所有人 | 完整版本记录 |
+| [`docs/night-check-log.md`](docs/night-check-log.md) | 改 Hook 的人 | 静态自查窗口的逐轮记录（跑了什么、关键数字、结论、下轮建议） |
 | [`.qoder/repowiki/`](.qoder/repowiki/zh/content/项目总览.md) | 想一次看全的人 | 仓库 wiki：总览、架构、Hook 挂点、子系统逐层说明（Qoder 生成，随版本手动同步） |
 | [`docs/OFFICIAL_API_MAP.md`](docs/OFFICIAL_API_MAP.md)<br>[`docs/VOICE_NLU_RESEARCH.md`](docs/VOICE_NLU_RESEARCH.md)<br>[`docs/THIRD_PARTY_POSSESSION.md`](docs/THIRD_PARTY_POSSESSION.md) | 设计参考 | 官方 API 对齐表、语音模糊指令调研、第三方设备夺舍可行性 |
 

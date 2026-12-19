@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 21:23:00 +08:00
+  Last Modified At: 2026-12-19 16:20:00 +08:00
 -->
 
 # 版本历史
@@ -11,6 +11,7 @@
 - 最近几版在 [README](../README.md#版本历史本-fork) 里也有摘要。
 - App 内「关于 → 更新日志」读的是 `app/src/main/assets/changelog.json`，只保留最近若干条，内容与本表一致。
 - 想了解某个版本为什么这么改，用 `git log --grep=vNNN` 定位当时的提交说明。
+- v631 之后还有一批**纯文档/工具提交**（静态自查，不占版本号，故不在下表）：`docs/HOOKS.md` 附四十六–附七十九 把在线态来源、两版 `createCardRoot` 全图、`Device`/`BleDevice` 判等契约、小组件缓存写侧、`mainpage/env` 云端直读等逐条结案，逐轮过程见 `docs/night-check-log.md`。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
