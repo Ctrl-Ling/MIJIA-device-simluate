@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 10:37:00 +08:00
+  Last Modified At: 2026-12-19 11:06:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -70,6 +70,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十九 | 623 那对同形状的 JSON 刷新到底哪个写标题、`"设备离线"` 在什么条件下才拼 | **`o0000OO` 写标题（`"title".value` → `.DO`）、`o0000OO0` 写副标题（`subTitle` → `.RR`）**；后者 `commonInfo.isOnline` 经 `areEqual(v, Boolean.FALSE)` + `if-nez` 判定，**只有等于 FALSE 才拼 `getString(0x7f0c051d)`**，`commonInfo` 缺失 → null → 走纯文本分支（防御性默认在线）。`FORCE_JSON_ONLINE` 的生效点就是 `|0041` 那次判等；`o0000O`（融合面板入口）把同一个 0x7f0c051d 当第 6 个实参喂给纯函数 `OooO00o(ZZString;String;Object;String)` |
 | 附六十七 | 501 的 `createCardRoot` 第二处刷新是不是也判「标题」、与 601 是否同构 | **完全同构**。第一道门 `gis.oOO00O(getId(),"d:",…)` = `startsWith$default`；`d:` 分支 icon `ahs.oo000o` + 标题空回落 `Device.name`，非 `d:` 分支 `utils/FusionIdUtils.OooO0O0`（未混淆）解类型 + `_m_j/te4` 出布局/标签。第二处 `0d1fac`（`016a`）门是 `TextUtils.isEmpty(getTitle())`（`.DS` 是**标题** TextView，类型标签走 `lP`）且传 `Device=null`（`v10`）——附六十三 措辞已在行内订正 |
 | 附六十六 | 601 `createCardRoot` 两处副标题刷新分别在哪条路上、第二处的门判什么 | **第一道门是 `getId().startsWith("d:")`**（`urf.o000OO00`）：`d:`→复用分支（标题空回落 `Device.name`，`00dc` 带真 Device 刷副标题）；非 `d:`→`c:<type>.<id>` 融合卡（`vb8.OooooOo` 解类型 → sparse-switch 选布局），**门是 `TextUtils.isEmpty(getTitle())` 且刻意传 `Device=null`**（`0188`）。附六十三 的「副标题文本为空」措辞按此修正；模拟设备 id 恒 `d:` → `4b61a4` 不可达，623 缺这一支不构成落差 |
 | 附六十五 | 623 卡片侧直挡只有 1 条入边，是不是「最薄一环」、要不要担心它 | **不用担心**。唯一入边在 `createCardRoot` `|0040`（`0ddbd8`，标题 setText 完紧接刷副标题，三版同构）；方法体内已串 `prop.online`（加强③）+ 副标题纯函数 + 自身直挡 **三重**，模块四个挂点里 3 个在这条链上。顺带排除：`createCardRoot` 里 `yxl$o00Ooo.XB` = `0x7f0c145a` = `string/d0c`「Turn on remote control」，不是副标题也不是离线文案 |
@@ -5674,3 +5675,104 @@ else Card.OooO0OO() / model 判定        → 布尔
 - **`DeviceRecord.isOnline`（int 列）= 死链上的序列化字段，不是第三类在线态来源。**在线态仍是四条：`Device` 字段 / 属性仓库 / 云端 JSON / `HomeEnvChartDataManager`。
 - 附二 把它归 `KEY_ONLY` 是对的，但更准确的说法是「死链写侧 + DB 持久化名」，不是「未判的读侧缺口」。
 - 口径备忘：这类「这条链到底还活着吗」的问题只能看 `calls.tsv`；`index.tsv` 第 2 列是 `access & ACC_STATIC`，用它当入边数会把 `OooO0o` 这种真入口误判成活方法（附五十九 已钉过）。
+
+---
+
+## 附六十九、623 副标题的三处写点读透：`"设备离线"` 只在 `isOnline == FALSE` 时才拼，`commonInfo` 缺失反而默认在线
+
+上一轮（附六十八）把在线态来源收干净了，这一轮回到融合卡片的渲染侧：`offline_audit` 每轮都打「JSON 副标题刷新 ✓ 同形状 2 个 —— 601 上这对已经核过：一个写标题、一个写副标题」，但那句是**从 601 结论平移过来的**，623 侧一直没字节码证据。这一轮把 623 `MiJiaControlViewHostService`（`classes21`）里三处写副标题的方法全读了，顺带把 `"设备离线"` 的拼接条件钉死。
+
+### 1. 三个方法的位置与身份
+
+| 方法 | 地址 | 规模 | 身份 |
+|---|---|---|---|
+| `o0000OO0(Lorg/json/JSONObject;Landroid/view/View;)V` | `128a90` | regs=10 / ins=3 / 187 cu，PUBLIC FINAL | **JSON 副标题刷新**（我们认知的那个名字，`M_FUSION_SUBTITLE_JSON_623`） |
+| `o0000OO(Lorg/json/JSONObject;Landroid/view/View;)V` | `128c18` | regs=4 / ins=3 / 33 cu，PUBLIC FINAL | **JSON 标题刷新**（同形状的另一个） |
+| `o0000O(Lcom/miui/circulate/device/api/DeviceInfo;Lcom/xiaomi/smarthome/device/Device;Landroid/view/View;)V` | `128888` | regs=20 / ins=4 / 252 cu，PUBLIC FINAL | **融合面板副标题刷新入口**（`M_FUSION_SUBTITLE`，与 501 `o0000OOo` / 601 `OooOOo0` 同角色） |
+
+结论：附三十七「一个写标题、一个写副标题，多挂无害」在 **623 上同样成立**，这次是 623 自己的字节码，不是从 601 平移。
+
+### 2. `o0000OO` 写的是标题（33 cu，一眼到底）
+
+```
+|0000: const-string v0, "title"                  // string@50f7
+|0002: optJSONObject("title") → v2; |0006 if-eqz v2, 000f
+|0008: const-string v0, "value"; |000a optString("value") → v2; |000e goto 0010
+|000f: const/4 v2, #0                            // title 缺失 → null
+|0010: sget v0, OooO0OO$OooOo00.DO:I            // field@8581
+|0012: findViewById → |0016 check-cast TextView
+|0018: setText(v2)
+|001b: sget v2, OooO0OO$OooOO0.qh:I ; |001d ExtsKt.OooOoO(TextView, I)
+```
+
+`OooO0OO$OooOo00.DO` 就是标题 TextView（501 侧同位置叫 `.DS`，已被附六十七 定为**标题**而非类型标签），并且 `ExtsKt.OooOoO(tv, resId)` 在这一对里分别拿 `OooOO0.qh`（标题）/ `OooOO0.oh`（副标题）—— 同一个 helper，两种样式 id。
+
+### 3. `o0000OO0` 写副标题：三条取值路 + 一个「等于 FALSE 才拼文案」的门
+
+单元素路（`subTitle.length == 1`，`|0013 if-ne v1,v4,006b` 落空时走这条）：
+
+```
+|0000: const-string v0,"subTitle"; |0002 optJSONArray("subTitle") → v0; |0006 if-eqz v0,00ba
+|0008: length() → v1; |000c " | "; |0013 if-ne v1,#1,006b        // 多于 1 个 → 006b
+|0015: optJSONObject(0) → v0; |001b optString("value") → v0      // v0 = 副标题正文
+|0021: const-string v1,"commonInfo"; |0023 optJSONObject → v8
+|0027: if-eqz v8, 0033                                          // commonInfo 缺失 → 跳过，v6 保持 null
+|0029: const-string v1,"isOnline"; |002b optBoolean("isOnline") → v8
+|002e: move-result v8; |002f Boolean.valueOf(v8) → v6            // v6 = Boolean(在线态) 或 null
+|0033: sget v8, OooO0OO$OooOo00.RR:I ; |0035 findViewById → TextView v8
+|003b: sget-object v9, Boolean.FALSE
+|003d: invoke-static {v6, v9}, L_m_j/n1e;.OooO0oO(Object,Object)Z   // Intrinsics.areEqual
+|0041: if-nez v9, 0049                                          // ★ 非零（相等）才跳离线分支
+|0043: if-eqz v8, 0063 ; |0045 setText(v0)                        // 在线：只写副标题正文
+|0048: goto 0063
+|0049: if-eqz v8, 0063
+|004b: _m_j/tqg.OooO00o(v0, " | ") → StringBuilder
+|0053: sget v1, OooO0OO$o00Ooo.oO0oOooo:I                        // ★ field@bfbc
+|0055: Resources.getString(v1) → |0059 append → |005c toString → |0060 setText
+|0065: sget v9, OooO0OO$OooOO0.oh:I ; |0067 ExtsKt.OooOoO(tv, v9)
+```
+
+多元素路（`006b`–`00ba`，仅当 `subTitle` 数组有 ≥2 个元素）：取 `[0].value` 与 `[1].value`，`TextUtils.isEmpty(第二个)` → 非空就 `setText(第一个)`，空则拼同一个离线文案，最后同样套 `OooOO0.oh` 样式。
+
+资源锚：`Lcom/xiaomi/smarthome/fusion/OooO0OO$o00Ooo;.oO0oOooo` = **2131494173 = `0x7f0c051d` = 623 的「设备离线」**（与 KEY_FACTS 里那条已知 id 一致）。
+
+**读法要点（本轮踩过的坑）**：`if-nez` 是「**非零**则跳」，`areEqual` 返回 **1 表示相等**，所以 `|0041` 跳 `0049` 的语义是「`isOnline` 就是 `Boolean.FALSE`」→ 才拼 `" | 设备离线"`。第一遍按 `if-eqz` 读会读成完全相反的门，靠下面这条反例纠正。
+
+### 4. 真正有价值的一条：`commonInfo` 缺失是「默认在线」，不是「默认离线」
+
+`commonInfo` 为 null 时 `v6 = null`，`areEqual(null, FALSE) = 0` → `if-nez` 不跳 → 走 `|0045` **只写纯副标题**，不会拼「设备离线」。
+
+这与 `BaseControlCardItem.OooOo00()Z`（附四十九：先读 `controlCardData.commonInfo.isOnline`，主路径为 null 才回落 `commonInfoData.isOnline`）是**两种不同的兜底哲学**：
+
+- 卡片侧：commonInfo 缺失 → 换一个来源再问一次（可能仍拿到 false）；
+- JSON 副标题侧：commonInfo 缺失 → 直接按在线处理（防御性默认 true）。
+
+也就是说 `$commonInfoData` 偶空这类真机症状，**不会**经这条路变成「设备离线」文案；它若真出问题，只可能落在 `BaseControlCardItem` 那条 fallback 上。这条把第 13 轮遗留的 `$commonInfoData` 悬案又收窄了一格（仍属需真机验证，不改 Java）。
+
+### 5. `FORCE_JSON_ONLINE` 的生效点被精确定位
+
+`ControlCenterStateHook.FORCE_JSON_ONLINE`（801–821 行）只在 `sCardBuildStack.topIsSimDevice()` 时把 `commonInfo.isOnline` 写成 `true`。放到上面这段字节码里看，它的唯一作用就是让 `|003d areEqual` 得到 0、`|0041` 不跳，从而走 `|0045` 的纯文本分支。**云端若下发 `false`，`|0049` 就会给副标题拼上「设备离线」** —— 这正是主线二（融合卡片一点开就离线）在 JSON 建卡路线上的最后一环，v631 的修复与这段字节码是吻合的。
+
+### 6. `o0000O`（融合面板副标题刷新入口）把离线文案当第 6 个实参传进纯函数
+
+```
+|003f: new-instance StringBuilder; |0041 "device == null is "; |004e ", onLine = " ; |005a log tag "MiJiaControlViewHostService"
+|0062: DeviceInfo.getId(); |0066 const-string "c:env"; |0069 _m_j/ras.oOO00O(id,"c:env",false,2,null)   // startsWith$default
+|006d: if-eqz v8, 0083
+|006f: ControlDataUtils.OooO00o; |0071 iget o0OOoO:DeviceInfo; |0075 getPrivateData(); |007b ControlDataUtils.Oooo00o(String) → Pair
+|0089: if-eqz Device → skip; |008b HomeManager.o000OO00(); |008f Device.did; |0091 HomeManager.o000OoOo(did) → 房间名 v10
+|0098: DeviceInfo.getSubtitle() → v11
+|009c: sget OooO0OO$o00Ooo.oO0oOooo (0x7f0c051d) → |009e Context.getString → v13   // ★ 离线后缀
+|00a8: MiJiaControlViewHostService$OooO0O0.OooO00o(Z,Z,String,String,Object,String) → 结果对象
+|00ba: areEqual(结果, $OooO0OO$OooO00o.OooO00o /*单例*/)
+|00be: if-eqz → 0049 分支：|00c2 setVisibility(8) + log "env and has device subtitle gone"
+|00cd: instance-of $OooO0OO$OooO0O0 → |00f0 iget .OooO00o:String → |00f2 setText ; log "env or no device show "
+```
+
+即：**纯函数的第 6 个 String 形参就是「设备离线」后缀文案本体**，纯函数内部决定拼不拼，返回值是「隐藏（单例）」或「文本（数据类 `$OooO0O0`）」两种状态。这也解释了 `offline_audit` 为什么把 `OooO00o(ZZString;String;Object;String)` 判成纯函数兜底点：它对副标题有唯一决定权，且是 `static` 纯逻辑，可单测。
+
+### 7. 口径备忘（下轮别再踩）
+
+1. **R 字段值要先换算再查文案**：`aapt2 dump resources` 只认 `0x…`，本轮把十进制 `2131494173` 直接当 `0x7f0c0c1d` 查，命中 `string/bh7 = "Upload"`（错），换算后 `0x7f0c051d` 才是「设备离线」。
+2. **`if-nez` / `if-eqz` 与 `areEqual` 的极性**：`areEqual` 相等返回 1，`if-nez` 跳的是「相等」那支。判「某个 nullable Boolean 是否等于 FALSE」时，先找 `sget Boolean.FALSE` + `areEqual` 这一对，再看跳转极性，并用「null 走哪支」做交叉验证。
+3. 623 上 JSON 侧标题/副标题这一对的两个名字 `o0000OO` / `o0000OO0` 只差一个字符，**必须按 `.DO`（标题）/ `.RR`（副标题）两个 View id 区分**，不能按名字长度猜。
