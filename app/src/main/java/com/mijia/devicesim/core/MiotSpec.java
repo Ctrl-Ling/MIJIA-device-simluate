@@ -80,6 +80,29 @@ public class MiotSpec {
 
     /* ---------- 查询 ---------- */
 
+    /**
+     * 取「遥控」那一条属性的 key，形如 {@code prop.2.1}；没有则返回空串。
+     *
+     * <p>这是复刻米家 {@code nff.OooO0o(String)} 的行为 —— 11.11.601 的
+     * {@code SpecStateUpdater.updateState} 会对每台设备算出这个 key 并**追加**进订阅表，
+     * 逻辑是「在 {@code recommended-standard} 服务里找 {@code remote-controllable} 属性」。
+     * 那个静态工具的名字极具误导性：它的入参是设备的 {@code specUrn}，但返回值是一条
+     * **属性 key**、不是 urn（异常分支的日志就是 {@code getRemoteControlPropKey specInstance is null}）。
+     *
+     * <p>为什么值得单独补：{@code updateState} 被跳过时这一步也一起没了，订阅表里少了这条
+     * 遥控属性，远程控制的回执就走不到卡片。原先的实现把它当「specUrn 噪音」剔掉，方向正好相反。
+     */
+    public String remoteControlPropKey() {
+        for (Service s : services) {
+            if (!"recommended-standard".equals(typeSegment(s.type))) continue;
+            for (Prop p : s.properties) {
+                if (!"remote-controllable".equals(typeSegment(p.type))) continue;
+                return "prop." + s.iid + "." + p.iid;
+            }
+        }
+        return "";
+    }
+
     public Prop findProp(int siid, int piid) {
         Prop p = propIndex().get(indexKey(siid, piid));
         if (p != null) return p;

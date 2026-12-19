@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceLookupNames;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
@@ -378,13 +379,21 @@ public final class DeviceListHook {
      *
      * <p>类名换成 11.10.623 实测认定过的 {@code impl.DeviceManagerImpl}
      * （和 {@link HookRegistry} 的直挂名单同源；11.9 的 {@code impl.OooO0O0} 已不在包里）。
-     * 混淆后的方法名不稳定，所以按「这个类里除了主查询 getDeviceByDid 都不注」来收窄，
+     * 混淆后的方法名不稳定，所以按「这个类里只注主查询、别的全跳过」来收窄，
      * 而不是猜名字 —— 连集合 getter 也一起跳过：首页列表本来由
      * {@code SmartHomeDeviceManager} 那条链负责，这台实现类只需要补上「按 did 查设备」。
+     *
+     * <p>v604：主查询从「只有字面名 {@code getDeviceByDid}」放宽到
+     * {@link com.mijia.devicesim.core.DeviceLookupNames#isMainLookup} 那张表，多放一个
+     * {@code o00Oo0}。依据是 601 的选设备页走接口 {@code _m_j.ri7}，而这个接口的实现类就是
+     * 这台 {@code DeviceManagerImpl}；它调的另一半入口正是 {@code o00Oo0(String) -> Device}，
+     * 与 {@code getDeviceByDid} 同签名。不放行的话模拟 did 在这半边查出来是 null，
+     * 设备在「did 在名单里、按 did 解析 Device 失败」这一步就被丢了 —— 601 上新建自动化
+     * 选不到模拟设备的直接原因。
      */
     private static boolean isAuxTableLookup(Class<?> clazz, Method m) {
-        return "com.xiaomi.smarthome.device.impl.DeviceManagerImpl".equals(clazz.getName())
-                && !"getDeviceByDid".equals(m.getName());
+        return DeviceLookupNames.isDeviceManagerClass(clazz.getName())
+                && !DeviceLookupNames.isMainLookup(m.getName());
     }
 
     /** 返回集合但不敢确定元素是设备：运行时看一眼真实元素再决定补不补。*/

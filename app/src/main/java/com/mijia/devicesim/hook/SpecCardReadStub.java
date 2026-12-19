@@ -22,6 +22,7 @@ import com.mijia.devicesim.core.SpecKey;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -247,10 +248,13 @@ public final class SpecCardReadStub {
                 Class<?> paramCls = specParamClass(param.method.getDeclaringClass().getClassLoader());
                 if (paramCls == null) return;
 
-                // updateState 的 value 集合里除 "prop.siid.piid" 之外，米家自己还会塞一条
-                // specUrn（nff.OooO0o(device.specUrn)，形如 urn:miot-spec-v2:...）。那条不是
-                // 属性 key，必须跳过而不是当成解析失败整批放行 —— v589 里这个判断写错过一次，
-                // 结果是每次读都带着 specUrn，整批直接放行、新挂点等于没装。
+                // updateState 的 value 集合里除 "prop.siid.piid" 之外，米家还会**追加**一条
+                // 「遥控属性」的 key（同样形如 prop.siid.piid），取自
+                // nff.OooO0o(device.specUrn) —— 那个工具名字骗人，它返回的不是 urn，
+                // 而是在 recommended-standard 服务里找 remote-controllable 属性拼出来的属性 key
+                // （异常分支日志：getRemoteControlPropKey specInstance is null）。
+                // v589 当时把它当成「specUrn 噪音」剔掉，方向正好相反；v599 改成复刻米家的做法：
+                // 保留全部属性 key，再把这条遥控属性补进去（HashSet 天然去重）。
                 HashMap<String, Collection<String>> cleaned = new HashMap<>();
                 int propKeys = 0;
                 for (Map.Entry<?, ?> e : map.entrySet()) {
@@ -269,6 +273,9 @@ public final class SpecCardReadStub {
                 if (propKeys == 0) return;   // 一条属性都没有，交给原逻辑
 
                 ArrayList<Object> payload = new ArrayList<>();
+                // v599：订阅登记表要跟米家的形态一致 —— 每个 did 的 value 是 HashSet，
+                // 并且已经补上「遥控属性」那一条（见上面 remoteControlPropKey 的说明）。
+                HashMap<String, Collection<String>> subMap = new HashMap<>();
                 long now = System.currentTimeMillis();
                 int filled = 0;
                 int missing = 0;
@@ -279,6 +286,10 @@ public final class SpecCardReadStub {
                     MiotSpec spec = dev == null ? null : DeviceListHook.specOf(dev);
                     if (dev == null || spec == null) return;
                     if (firstDid == null) firstDid = did;
+                    HashSet<String> subs = new HashSet<>(e.getValue());
+                    String remoteKey = spec.remoteControlPropKey();
+                    if (!remoteKey.isEmpty()) subs.add(remoteKey);
+                    subMap.put(did, subs);
                     for (String key : e.getValue()) {
                         int siid = SpecKey.siid(key);
                         int piid = SpecKey.piid(key);
@@ -312,7 +323,7 @@ public final class SpecCardReadStub {
                 //      就是靠这张表过滤的，表空了后续任何状态通知都透传不到卡片；
                 //   2) u0g.Oooo0oO().Oooo(this) —— 注册到全局状态中心（混淆类名，放弃精确补，
                 //      假设备本来也没有 MQTT 推送，卡片刷新走重读）。
-                restoreSubscribe(param.thisObject, cleaned);
+                restoreSubscribe(param.thisObject, subMap);
 
                 // 原方法不再发请求（假 did 打云端必然失败）；回调交回调用方
                 param.setResult(null);
@@ -361,31 +372,25 @@ public final class SpecCardReadStub {
         try {
             Object sub = XposedHelpers.getObjectField(self, "mPropSubscriber");
             if (sub == null) return;
-            java.lang.reflect.Method exact = null;
-            java.lang.reflect.Method loose = null;
-            int hits = 0;
+            java.util.List<java.lang.reflect.Method> all = new java.util.ArrayList<>();
             for (Class<?> c = sub.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
-                    Class<?>[] ps = m.getParameterTypes();
-                    if (ps.length != 1 || !Map.class.isAssignableFrom(ps[0])) continue;
-                    if (m.getReturnType() != void.class) continue;
-                    hits++;
-                    if (loose == null) loose = m;
-                    if (exact == null && ps[0] == Map.class) exact = m;
-                }
+                java.util.Collections.addAll(all, c.getDeclaredMethods());
             }
-            if (loose == null) {
-                Log.v("spec 订阅登记没找到入口，状态通知可能不透传");
+            com.mijia.devicesim.core.SubscribeEntryPicker.Entry entry =
+                    com.mijia.devicesim.core.SubscribeEntryPicker.pick(all);
+            if (entry.method == null) {
+                Log.v(entry.staticCandidates > 0
+                        ? "spec 订阅登记只找到静态入口(" + entry.staticCandidates + " 个)，已跳过，状态通知可能不透传"
+                        : "spec 订阅登记没找到入口，状态通知可能不透传");
                 return;
             }
-            java.lang.reflect.Method pick = exact != null ? exact : loose;
-            if (hits > 1) {
-                Log.w("spec 订阅登记入口不唯一(" + hits + " 个)，取 "
-                        + pick.getName() + "（参数=" + pick.getParameterTypes()[0].getSimpleName()
-                        + (exact != null ? "，精确 Map" : "，无精确 Map 候选") + "）");
+            if (entry.candidates > 1) {
+                Log.w("spec 订阅登记入口不唯一(" + entry.candidates + " 个)，取 "
+                        + entry.method.getName() + "（参数=" + entry.method.getParameterTypes()[0].getSimpleName()
+                        + (entry.method.getParameterTypes()[0] == Map.class ? "，精确 Map" : "，无精确 Map 候选") + "）");
             }
-            pick.setAccessible(true);
-            pick.invoke(sub, map);
+            entry.method.setAccessible(true);
+            entry.method.invoke(sub, map);
         } catch (Throwable t) {
             Log.v("spec 订阅登记失败: " + HookUtil.shortMsg(t));
         }

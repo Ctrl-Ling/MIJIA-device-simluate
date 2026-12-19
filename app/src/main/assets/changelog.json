@@ -1,5 +1,435 @@
 [
   {
+    "version": 631,
+    "versionName": "1.26.12182123-v631-release",
+    "date": "2026-12-18",
+    "label": "11.10.623 的包拿到了：六个挂点形状全在，名字一个都对不上",
+    "items": [
+      "取包：豌豆荚历史版本页的「普通下载」跳转链里带着 downloadUrl，URL-decode 出来就是 apk 直链，页面同时给 md5/size/crc32；下完 md5sum 与页面值逐字相同（22862b4203cab1b11f470cefb57ef3f1），aapt2 核出 versionName=11.10.623 / versionCode=111016231",
+      "623 上的形状：融合面板副标题 o0000O(DeviceInfo,Device,View)、卡片侧 o00000OO(DeviceInfo,View)、建卡 createCardRoot（未混淆）、纯函数两个内部类、JSON 建卡入口 OoooOOo、JSON 副标题 o0000OO0(JSONObject,View) —— 核心 2/2 · 加强 2/2，静态层面防线完整",
+      "名字全换了：JSON 建卡入口 601 是 OooO0OO、501 是 OoooOoO、623 是 OoooOOo；JSON 副标题 601 是 (View,JSONObject)、501 是 o0000Oo0、623 是 o0000OO0（差一个大小写）。补上 623 这两个常量，按名先挂，避免空名兜底把标题 o0000OO 一起扫",
+      "审计脚本先说了句错话：六处挂点那一节只认 (View,JSONObject) 一种顺序，623 上直接报「严格、宽松都没有」。改成「一个挂点可写多套可接受形状，任一命中即算」，六处判定与脚本自检都走它",
+      "详情页悬案结案：SingleDeviceFragment 那段是 online = 属性仓库(prop.online) 若是 Boolean 就用它、否则用 Device.isOnline；两条我们都已守住（仓库回答 TRUE / bean 写 cfg.online），所以详情页状态文字对模拟设备永远在线，不需要第七个挂点",
+      "两个 (String)Device 悬案结案：_m_j.ri7.OoooOo0 是第 7 号缓存按 did 取（OooOoO0 → xd3.get），o0ooOoO 是第 5 号缓存取（OooOo0O）；调用者只有 BleOTAUpgradeActivity / _m_j.rsg / newui.widget.OooOO0O / support.OooOo，没有一个在 specscene 下，不在场景链上，不用钩",
+      "顺带纠一条容易踩的坑：_m_j.tn4 上这两个方法是空实现（return null / return new Device()），是桩不是仓库，照它判语义会得出「这两个方法返回空设备」的错结论"
+    ]
+  },
+  {
+    "version": 630,
+    "versionName": "1.26.12182007-v630-release",
+    "date": "2026-12-18",
+    "label": "501 的 JSON 建卡一直在漏：那一对方法参数顺序和 601 正好相反",
+    "items": [
+      "601 的 JSON 副标题是 OooOOo(View, JSONObject)，501 是 o0000Oo0(JSONObject, View) —— 参数顺序相反，v627/v628 那条形状在 501 上一个都不命中",
+      "501 上这一对是现成的：OoooOoO 是建卡入口（形状与 601 的 OooO0OO 完全一致），o0000Oo0 才是副标题，o0000Oo 是标题（读 title.value）—— classes20 字节码逐条核过，不是按名字猜",
+      "为什么非补不可：501 的 JSON 建卡不走 o00000oO(DeviceInfo, View) 那个入口，而是 OoooOoO → o0000OOO(图) / o0000Oo(标题) / o0000Oo0(副标题) 自己刷，入口直挡在这一支上救不了",
+      "改法：副标题刷新的守卫不再假设 JSONObject 是第 2 个参数，改成在入参里找带 commonInfo 的那个；501 的建卡入口与副标题各自补一条按名挂点，空名形状兜底放在后面",
+      "601 的 host 里没有 (JSONObject, View)V（classes11 核过），所以这两条只在 501 生效，不会重复挂",
+      "离线审计脚本的核心 ③ 同步认两种参数顺序，501 从「副标题刷新没认到」变成 ✓；体检页预测口径也改成和产品一致：核心 2/2（JSON 路径单列一行）",
+      "附件也没白读：501 的 o0000Oo0 里能看到 subTitle 数组按 \" | \" 串起来、再读 commonInfo.isOnline，跟 601 的分支同构，只是顺序换了"
+    ]
+  },
+  {
+    "version": 629,
+    "versionName": "1.26.12181956-v629-release",
+    "date": "2026-12-18",
+    "label": "体检页那条「类尚未加载，稍后自动挂」在 601 上是永不兑现的承诺",
+    "items": [
+      "反编译 601 发现：ControlDataUtils 这个类被 R8 整体改名了，classes10 里只剩 ControlDataUtils$updateChangeDevice$1$1 这类内部类还带着原前缀，外层类整个取不到",
+      "也就是说「控制中心在线表」这一层在 601 上从来没挂上过，在线态一直靠云端批量查在线接口（DeviceApi.getDeviceOnline）在兜 —— 两版都是 3 次调用、名字形状都没变",
+      "原来的表现不是红 FAIL，而是一条更糟的 SKIP：HookSniper.hook 遇到类不存在会写「类尚未加载，已交侦察兵等待（加载后自动挂）」并登记一次侦察 —— 601 上这个类名永远不会出现，等于每个进程都在等一个不会来的人",
+      "改成挂前先探类，不在就显式记一条 SKIP 把原因写在体检页上：这一版没有这个类、由云端批量查在线接口接管；也不再登记无意义的侦察兵",
+      "代码注释原来写的是「名字未混淆，只对 501 成立」，501 里这个类与 OoooOOo(Context,List,Map,Map)V 都在，3 次调用",
+      "离线防线判定不受影响：这一层不在核心 2/2、也不在加强 2/2 里，核心那句文案不变",
+      "顺带把全仓 143 处非可选挂点按类名对照 501/601 索引扫了一遍：约 20 处引用的类只在一版里存在（场景/插件那几条为主），它们都会以同样的「类尚未加载」形式静默排队 —— 属已知特征，不在本版处理",
+      "离线审计脚本补第 ⑥ 节：把云端批量查在线 / 控制中心在线表 / 控制中心取数打点三条一起核，并区分「类不在」「方法不在」「形状变了」三种情况；501 实测 3/3，601 是 2/3"
+    ]
+  },
+  {
+    "version": 628,
+    "versionName": "1.26.12181927-v628-release",
+    "date": "2026-12-18",
+    "label": "离线防线不再因为签名漂移整条掉线（宽松形状兜底）",
+    "items": [
+      "查出上一版的判断错了一半：融合面板的 JSON 建卡不是「配置变化才走」，createView 里的具体设备（did 以 d: 开头）就走这条路，模拟设备全在里面",
+      "顺带搞清 tinyJsonMode 的真实语义：它不是「折叠态」，是「这次建卡走 JSON 还是走 native」，renderNativeCard 和 onDestroy 都会把它清成 false",
+      "离线防线的六个挂点从「严格形状」改成「严格优先 + 宽松兜底」：返回类型必须一致，允许方法中途插参数（最多 2 个）",
+      "为什么要放宽：实际跑的是 623，手里只有 501/601 的包，严格模式遇到签名变化会直接不挂，卡片照样写「设备离线」，而体检页还写着防线没就位",
+      "体检页那一行会单独标出「其中 N 处靠宽松形状兜底」，换版本时一眼能看出签名有漂移",
+      "logics/ShapeLoose 抽成纯函数，第 17 组 14 条单测盯着（插参数认、换类型不认、顺序反不认、多出 3 个不认、返回类型变不认）",
+      "属性仓库那两个读取入口维持严格模式：它们的返回类型是 Object（表示不看返回），放宽会把它挂到别的重载上"
+    ]
+  },
+  {
+    "version": 627,
+    "versionName": "1.26.12181853-v627-release",
+    "date": "2026-12-18",
+    "label": "补上融合面板第三条副标题路径（JSON 渲染）",
+    "items": [
+      "找到一直漏掉的第三条路径：融合面板有一支「云端下发 JSON → 自己拼副标题」的建卡路，判离线看的是 JSON 里的 commonInfo.isOnline，既不经过 updateSubTitle 也不经过纯函数，前几版全都没拦住",
+      "表格里那支路径「createCardRootFromJson → OooO0OO → OooOOo(View, JSONObject) → setText(值 + \" | \" + 设备离线)」逐条读过字节码，确认是活路（各 2 次调用）",
+      "修法：JSON 建卡入口记建卡栈标记（复用已有栈），JSON 副标题刷写里把 commonInfo.isOnline 按成 true；没在栈里（真设备卡片）一行不动",
+      "体检页新增「融合面板 JSON 渲染的副标题已接管」，两层都挂上才报 OK，只挂一半记 SKIP",
+      "tools/mijia_offline_audit.py 加第三项核对，顺便核出融合 host 上还有同形状的 OooOOoo，按名命中时不会误挂"
+    ]
+  },
+  {
+    "version": 626,
+    "versionName": "1.26.12181848-v626-release",
+    "date": "2026-12-18",
+    "label": "修正离线防线判定 + 501 补副标题纯函数候选",
+    "items": [
+      "体检页「离线防线」不再在 501 等旧版上误报：卡片侧改成「入口直挡 或 建卡+改参兜底」两条路占一条就算挡住，之前只认后一条，导致 501 明明挡住了却显示「核心 1/2」",
+      "副标题纯函数改成候选列表：601 的 _m_j.np3、501 的 ControlViewHostService$OooO00o 与 MiJiaControlViewHostService$OooO0O0，哪个在就挂哪个",
+      "「副标题刷新已跳过」那行现在分开报融合面板 / 卡片各几处，便于对照版本差异",
+      "新增 tools/mijia_offline_audit.py：给一个 apk 就自动核对四道防线的形状、调用次数和属性仓库落点，一条命令出结论，不用再手工 dump + grep",
+      "判定口径抽成 logic/OfflineGuardLevel，补第 16 组 12 条单测（合计 62 条）"
+    ]
+  },
+  {
+    "version": "v625",
+    "versionName": "1.26.12181840-v625-release",
+    "date": "2026-12-18",
+    "label": "自查发现 v618 的理由错了：那两个入口其实不嵌套",
+    "items": [
+      "v618 把卡片建卡的标记从单值改成栈，理由是「入口 OooO0o0 会嵌套调自己，内层出栈会把外层标记一起清掉」。这条推断当时没有逐条读字节码验证。",
+      "这一版把 createCardRoot$default 的方法体整个读了一遍（69 行指令）：它只调了 getResources() 和 OooO0o0，没有调 OooO0o；OooO0o0 体内也没有调自己。两个入口是并列的，互不嵌套。",
+      "所以单值标记在这个结构下根本不会丢值，v618 解决的不是这个问题。栈式实现保留——非嵌套时它和单值行为完全等价，万一以后真嵌套了也不出错，代价只是多一个 ArrayList。",
+      "「时好时坏」的真正成因还没定位到，目前有两个候选：一是 OooO0o0 体内有 View.post(Runnable)，如果那个 Runnable 在下一个消息里再取副标题，ThreadLocal 早就清空了，栈式也救不了、得改成按 did 记的 Map；二是云端在线表的时序。两者都还没有 623 的包可以确认。",
+      "顺手核实了核心防线的挂点链是活的：createCardRoot$default 3 次、OooO0o 4 次、OooO0o0 2 次、np3.OooO00o 2 次，全部大于 0。"
+    ]
+  },
+  {
+    "version": "v624",
+    "versionName": "1.26.12181838-v624-release",
+    "date": "2026-12-18",
+    "label": "调用图工具查 0 次时会自己给方向",
+    "items": [
+      "tools/mijia_callgraph.py 的 count 子命令以前只会干巴巴打一句「0 次调用」。混淆名太容易记错一位——OooO0o、OooO0O0、OooOO0o 是三个完全不同的方法，而且漏写包名时它会把 y4f 拼成 Ly4f;，看起来就是没人调。",
+      "上一版就栽在这上面：查 y4f 得到 0 次，一度判成「没人调这个类」，实际类名是 _m_j.y4f，正确调用 97 次。",
+      "现在三种情况都给方向：漏包名时会提示可能需要全限定名，并列出同名候选和各自的调用次数；方法名记错时会把这个类上真实有调用的方法全列出来（按次数排）；类名整个不存在时直说检查拼写。",
+      "顺带补了一条新证据：501 上那个同名的 _m_j.y4f 不只是「名字被占了」——它连自己那个 parse 都没人调，只有 <init> 被调过 1 次，整个类是死的。这进一步坐实了「混淆名跨版本不可移植」。"
+    ]
+  },
+  {
+    "version": "v623",
+    "versionName": "1.26.12181836-v623-release",
+    "date": "2026-12-18",
+    "label": "体检页把四道防线分了两层，别把「加强层没中」当成「没修好」",
+    "items": [
+      "上一版把四道防线合成「4/4」，口径有问题。这四道其实不是同一等级：",
+      "副标题刷新跳过、卡片副标题改参 —— 这两条都在 UI 入口处，不经过属性仓库，直接决定你看到的「设备离线」会不会消失，算核心层。",
+      "属性读取的两个入口 —— 覆盖的是详情页状态、首页卡片在线点这些「其它地方读 prop.online」的场景，并且依赖属性仓库的类名、换版本最容易失效，算加强层。",
+      "所以现在分开报：核心 2/2 且加强 2/2 是「离线防线已完整就位」；核心 2/2 但加强缺了一半，报的是「卡片副标题防线已就位，加强层 1/2 未命中，详情页等处的在线状态可能不同步」—— 这是正常结果，不是坏消息；只有核心缺了才判成问题。",
+      "顺带核了一遍核心层为什么抗改名：两条挂点认的是形状（(DeviceInfo,Device,View)V、(DeviceInfo,int,boolean,boolean)View），参数里的 DeviceInfo / Device 是跨包 API、501 到 601 都没被混淆；卡片改参那条虽然有 ThreadLocal 把关，就算误挂到别的方法也不会改参，因为栈是空的就直接返回。"
+    ]
+  },
+  {
+    "version": "v622",
+    "versionName": "1.26.12181831-v622-release",
+    "date": "2026-12-18",
+    "label": "体检页把离线防线合成一条，顺手查清了下拉磁贴为什么不用管",
+    "items": [
+      "从 v606 到现在，离线这条线一共四道防线：跳过副标题刷新、卡片副标题改参、属性读取的两个入口。但它们分散在体检页三条各说各话的文案里，缺一个也不明显。",
+      "现在多一条汇总：「离线防线 4/4 已就位」，或者「3/4，缺：属性读取 (Device,key)」。换米家版本后装上一看就知道这一版到底闭环了没有，不用靠碰运气复现。",
+      "顺便把一直悬着的下拉控制中心磁贴查清了：它的在线态来自 DeviceShadowEntity 的构造，而那个构造点读的是 Device.isOnline 字段，不是 prop.online。所以磁贴这条通道本来就不需要模块接管 —— 模块把 Device.isOnline 维护对，磁贴就跟着对。这也是之前没人报磁贴显示离线的原因。",
+      "DeviceShadowEntity 一共 4 个构造点：两个在 Parcel 反序列化（读 parcel）、一个是 FreqScene 快捷场景磁贴（online 传常量）、只有 classes11 那处是把真 Device 转成影子实体、读 Device.isOnline。"
+    ]
+  },
+  {
+    "version": "v621",
+    "versionName": "1.26.12181826-v621-release",
+    "date": "2026-12-18",
+    "label": "属性仓库的类名每个版本都不一样，改成自己找",
+    "items": [
+      "上一版把在线属性的挂点硬编码在了 _m_j.y4f 上。核对 501 时发现：这个类名在 501 是个 JSON 解析器（只有 <init> 和 parse），真正的属性仓库在 501 叫 com.xiaomi.smarthome.state.SmartHomePropManager，方法名也从 OooOO0 变成了 Oooo00O。同一个类、同样的方法序列，两个版本名字完全不同。",
+      "也就是说硬编码任何一个名字都只在那一版生效。601 叫 _m_j.y4f、501 叫 SmartHomePropManager，623 叫什么没人知道。",
+      "找到一条跨版本线索：这个类被改名了，但它的内部类名字被保留 —— 601 上能看到 SmartHomePropManager$onChanged$1 和 $1$1，而它们的构造函数第一个参数就是改名后的外部类 —— 501 上是 SmartHomePropManager 自己，601 上是 L_m_j/y4f;，两版都逐一核实过，方法序列（onStateChanged / onTimeChanged + 两个合成静态转发）完全同构，只在参数类型上一个真名一个混淆名。",
+      "所以现在按三个候选逐个试、类存在才挂：601 的混淆名、501 的真名、以及从内部类构造参数动态推出来的名字。两条形状（读一条属性 / 按 Device 读）都要求精确匹配，挂不上就不算命中，不会误挂到同名但无关的类上。判定抽成 logic/PropStoreLocator，补 6 条单测，verifyLogic 涨到 50 条。",
+      "体检页现在会把命中的类名写出来，换版本时一眼能看出挂到了哪个类。"
+    ]
+  },
+  {
+    "version": "v620",
+    "versionName": "1.26.12181814-v620-release",
+    "date": "2026-12-18",
+    "label": "补上在线属性的另一个读取入口",
+    "items": [
+      "上一版只接了 _m_j.y4f.OooOO0(did, key)，同一个类里还有个 OooO(Device, key) —— 方法体逐条同构（先取 device 的 did，再查同一张表，查到返回条目的值、查不到返回 null），只是入参从 did 换成 Device。",
+      "601 上它有 4 处调用，全是「按设备 + 属性键读当前值」的通用读取：卡片属性解析（parsePropValue）、spec 属性读取等。key 由调用方决定，完全可能就是在线属性，所以只补一半会漏。",
+      "这一版把 OooO(Device, key) 也挂上：从 Device 取 did → 同样只对「启用且在线的模拟设备 + 严格等于在线键」回答 TRUE，其余原样放行。did 走既有的 readDid（先读 did 字段、再退回 getDid）。",
+      "两个入口都挂上才在体检页报「两个读取入口都已接管」，只挂到一个会如实写「已接管 1 个（另一个形状本版没找到）」。"
+    ]
+  },
+  {
+    "version": "v619",
+    "versionName": "1.26.12181801-v619-release",
+    "date": "2026-12-18",
+    "label": "从根上断掉「设备离线」：在线属性直接由模块回答",
+    "items": [
+      "找到真正的总闸：米家的属性全从本地状态仓库读，601 上是 _m_j.y4f.OooOO0(did, key) —— 方法体只有 11 条指令，查表，查到就返回条目的值，查不到返回 null。模拟设备的 did 米家从没跟云端同步过、仓库里永远没有条目，所以凡是读「在线」属性的地方拿到的都是 null。",
+      "卡片副标题正是靠这个值决定要不要拼「设备离线」的：只有严格等于 FALSE 才不拼，null 就被当成「不是 FALSE」，于是照拼。这就是「折叠正常、一展开就写离线」的最后一层原因。",
+      "这一版在属性读取入口直接对「配置里启用且在线的模拟设备 + 在线属性」回答 TRUE，跳过那次必然失败的查表。填 TRUE 不是猜的：真机在同一位置拿到的就是 TRUE，这条路径真机天天跑。别的属性、别的设备一律原样放行。",
+      "比前两版稳的地方：不依赖 ThreadLocal、不需要两个挂点同时命中，而且覆盖所有读在线属性的地方（601 上该字符串常量有 23 处引用），不止卡片副标题。判定条件抽成 logic/PropOnlineFill，补 7 条单测，verifyLogic 涨到 44 条。"
+    ]
+  },
+  {
+    "version": "v618",
+    "versionName": "1.26.12181755-v618-release",
+    "date": "2026-12-18",
+    "label": "卡片展开还偶尔写「设备离线」：嵌套把标记吃掉了",
+    "items": [
+      "v615 记「这次建卡是不是在线模拟设备」用的是单值标记，出栈时无条件清掉。可 601 的卡片入口会嵌套调自己（createCardRoot$default 与 OooO0o 各调一次），内层一出栈就把外层的标记顺手清了，回到外层后离线参数不再被按成 FALSE，副标题又写「设备离线」。",
+      "改成栈式标记：每层入栈自己的判定，出栈只恢复上一层，栈空才彻底清掉。嵌套不再串。",
+      "栈逻辑抽成纯 Java 的 logic/BuildMarkStack，配 6 条单测（含空栈出栈、内层 FALSE 覆盖、出栈恢复），verifyLogic 从 31 条涨到 37 条。"
+    ]
+  },
+  {
+    "version": "v617",
+    "versionName": "1.26.12181752-v617-release",
+    "date": "2026-12-18",
+    "label": "体检页少掉几条「已经挂过」的废话",
+    "items": [
+      "副标题那两张形状表原来按名字挂完还会无条件再扫一遍形状，虽然 hookOnce 会按「方法 + 回调类」去重、不会真的挂两次，但每次体检仍要记一条「命中 N 个但都已经挂过」。现在改成按名挂上了就不扫形状，只有名字一个都没中才用纯形状兜底 —— 范围和以前一样，只是不再产生这种 SKIP。",
+      "601 卡片入口 OooO0o0 那边改成一样的写法（v616 刚加的时候也是无条件扫两次）。",
+      "行为没变：601 融合面板少 1 条 SKIP、601 卡片 host 从 4 条降到 2 条，501 两张卡各自照旧。"
+    ]
+  },
+  {
+    "version": "v616",
+    "versionName": "1.26.12181746-v616-release",
+    "date": "2026-12-18",
+    "label": "前缀还原抽成纯函数，卡片入口补形状兜底",
+    "items": [
+      "把 DeviceInfo.getId() 的 d: 前缀还原抽成 logic/DeviceIds.stripDidPrefix，配 7 条用例（去前缀、无前缀、只有前缀、空串、null、c:env 这类非 did 前缀、只剥开头一处），verifyLogic 从 24 条涨到 31 条。",
+      "601 卡片的建卡入口 OooO0o0 再补一次「空名字 + 纯形状」兜底：方法名换了也还能按 (DeviceInfo, int, boolean, boolean)View 命中，和 v608 给副标题两个形状加兜底是一个思路。",
+      "拼接纯函数 _m_j.np3 仍然只按名字挂 —— 这个形状 (ZZ String String Object String) 在别的类上太常见，扫全库会误挂，换版本失效就让它记 SKIP。"
+    ]
+  },
+  {
+    "version": "v615",
+    "versionName": "1.26.12181743-v615-release",
+    "date": "2026-12-18",
+    "label": "601 卡片还有一条副标题路径，这次一并接住",
+    "items": [
+      "查出 601 控制中心卡片还有第二条写「设备离线」的路径：OooO0o0(DeviceInfo, I, Z, Z)View（createCardRoot$default 与 OooO0o 各调一次）里直接调 m_j.np3.OooO00o 拼副标题，就是点开卡片那一步。v610 当时只确认了 computeSubtitleOutcome 是死代码，就当成「这条链不存在」，其实逻辑被内联进了 OooO0o0。",
+      "修法：OooO0o0 入口记下「这次建卡是不是在线模拟设备」，np3.OooO00o 的 before 把离线参数按成 Boolean.FALSE —— 这个纯函数只有参数严格等于 FALSE 才不拼「 | 设备离线」，所以等于让它自己拼出干净文本，不用去改卡片 View 树。两个挂点必须同时挂上，只挂一半体检页记 SKIP。",
+      "顺带修掉一个静默失效：DeviceInfo.getId() 其实是 d:<did>，601 的建卡字节码自己也要 removePrefix(\"d:\") 才拿去查设备。v609 的兜底直接把它当 did 用，于是所有没有 Device 入参的入口（501 卡片、601 卡片）永远查不到设备、永远放行。这次抽了 didOfInfo 统一剥前缀。"
+    ]
+  },
+  {
+    "version": "v614",
+    "versionName": "1.26.12181738-v614-release",
+    "date": "2026-12-18",
+    "label": "勘误：501 的融合面板其实走副标题这条链",
+    "items": [
+      "用 v613 的工具给 11.11.501 也建了调用图（84 个 dex、50.5 万条调用目标、30.7 秒），核对副标题两个入口：融合面板 o0000OOo(DeviceInfo,Device,View) 有 3 处调用（createCardRoot 两处 + o000000o 一处），卡片 o00000oO(DeviceInfo,View) 有 1 处（classes14 522811，也在 createCardRoot 里）。",
+      "这推翻了 v611 写的「501 的 o0000OOo 零调用、融合面板不走这条」。原因是当时只 dump 了单个 dex 去看，那份 classes20 的 dump 写了一半就断了（只有 36MB），在残缺数据里数调用点只能数出零。",
+      "结构上 501 和 601 完全同构：都是 createCardRoot 建视图时补副标题。所以 v607 挂的两个入口本来就会触发，501 上的离线修复是生效的，不需要改代码。"
+    ]
+  },
+  {
+    "version": "v613",
+    "versionName": "1.26.12181732-v613-release",
+    "date": "2026-12-18",
+    "label": "挂点自检：零调用不等于死代码",
+    "items": [
+      "新增 tools/mijia_callgraph.py：dump 全部 dex、抽出所有 invoke 目标并计数，13 秒建出 11.11.601 的 30 万个调用目标，用来判断某个 hook 挂点到底有没有人调。",
+      "把 175 处挂点整体过了一遍：43 处有直接调用；27 处零调用经逐个核查全部是间接调用（Activity 生命周期、定时回调、RN native module 的 JS bridge 反射、接口回调、协程续体），没有一处是死挂。",
+      "顺带复核场景线的 batchCheckTCA 续体：$1 只有 <init> 和 invokeSuspend、没有 create/invoke，是 ContinuationImpl，由 BaseContinuationImpl.resumeWith 动态分派（父类那条有 1 次调用）；$2 才有 create/invoke，是 SuspendLambda。所以 v603 那条挂点是活的。",
+      "文档补了判定表：零调用时按「框架回调 / native method / 协程续体 / 普通业务方法」四类定性，最后一类才可疑。"
+    ]
+  },
+  {
+    "version": "v612",
+    "versionName": "1.26.12181724-v612-release",
+    "date": "2026-12-18",
+    "label": "勘误：最后那条判定不是在线判定",
+    "items": [
+      "之前把 updateSubTitle 里最后一条 v6.Oooo(model) 当成「在线判定」，写进了文档。实际字节码是 model.split(\".\", limit=6)[1] == \"car\" —— 判这设备是不是车类，跟 did 和在线状态都无关。",
+      "更正后能看清整串判定的性质：它是蓝牙卡片专用的分支，第一条 pid != 6 就把所有非蓝牙设备（模拟设备 pid=0）判成离线，后面几条根本轮不到。所以「整体跳过副标题刷新」不是偷懒，是这串判定对非蓝牙设备本来就没有「在线」这个出口。",
+      "同一函数在场景仓库的分类计数里也出现过（判 did 集合里有几台车类设备），两处语义一致。"
+    ]
+  },
+  {
+    "version": "v611",
+    "versionName": "1.26.12181715-v611-release",
+    "date": "2026-12-18",
+    "label": "补齐调用链证据：确认 hook 点真的会被跑到",
+    "items": [
+      "前几版一直在挂 OooOOo0，但从没验证过它自己有没有被调用。如果它也是死代码，v606 之后全是空转。这版把 601 的调用点查了出来：classes11 里共 4 处，其中两处在 createCardRoot(DeviceInfo, int, boolean, boolean)View —— 正是「点开卡片、把卡片视图建出来」那一步。",
+      "完整链条：点开卡片 → createCardRoot → OooOOo0 → _m_j.s1a.OooO00o 拼接 → 拼上 「| 设备离线」 → setText。这解释了为什么列表里的卡正常、点开才出离线：副标题只在这一步补。",
+      "对照 501：MiJiaControlViewHostService.o0000OOo 在 classes20 里零调用，说明 501 融合面板不走这条；501 上活着的是卡片 host 的 o00000oO(DeviceInfo, View)（classes14 有两个调用点）。两个形状都得挂，各自只在对应版本生效。",
+      "记一条教训：o0000OOo 这种 6 字符混淆名在 501 的 84 个 dex 里几乎每个都有同名方法，拿方法名字符串去搜二进制 dex 会得到 84 个假命中，只能按签名去 dexdump 里找调用点。"
+    ]
+  },
+  {
+    "version": "v610",
+    "versionName": "1.26.12181707-v610-release",
+    "date": "2026-12-18",
+    "label": "副标题四个挂载点全部改成可选，体检页不再刷红",
+    "items": [
+      "v608 里前两条挂载用的是会报错的写法，只要某个 host 上缺对应的形状就记一条 FAIL。而四个组合本来就是「有的有、有的没有」：601 融合面板有 (DeviceInfo, Device, View)、没有 (DeviceInfo, View)；501 正好反过来。结果每次体检都会稳定冒出红条，看着像坏了。",
+      "改成四条全部可选，缺失只记 SKIP。缺一个属于版本差异，不是故障。",
+      "顺带查清 601 的控制中心卡片为什么一条都没挂：那个 computeSubtitleOutcome$control_cards_release 虽然存在，但整个 classes10 里没有任何调用点，是编译器内联后留下的死代码。601 的卡片根本没有副标题刷新这条路径，不需要挂；501 的同类逻辑有两个真实调用点，是活的。"
+    ]
+  },
+  {
+    "version": "v609",
+    "versionName": "1.26.12181613-v609-release",
+    "date": "2026-12-18",
+    "label": "取设备标识改成两路兜底",
+    "items": [
+      "之前判断「这台是不是模拟设备」只认 DeviceInfo.getId()。它确实就是 return this.id（DeviceInfo 是云端下发的卡片 Parcelable，逐字段 readString），但万一某版 id 不是 did，整个修复会静默失效——不报错，只是永远不命中，这种问题最难查。",
+      "现在优先从入参里的 Device 对象取 did（融合面板的签名是 (DeviceInfo, Device, View)，601 和 501 都是），读字段 did、失败再试 getDid()；取不到才退回 DeviceInfo.getId()。",
+      "控制中心卡片的 (DeviceInfo, View) 没有 Device 参数，仍然只能走 getId()，行为不变。",
+      "两路都取不到就直接放行，不拿猜出来的 id 去动真机。"
+    ]
+  },
+  {
+    "version": "v608",
+    "versionName": "1.26.12181558-v608-release",
+    "date": "2026-12-18",
+    "label": "副标题挂点改成形状兜底，换名的版本也能命中",
+    "items": [
+      "v607 仍然依赖三个硬编码混淆名。这版在按名字挂完之后，再各补一次「空名字 + 纯形状」兜底：名字一个都不中时，HookSniper 会按形状扫全类，命中就挂。",
+      "实测依据：11.11.501 与 11.11.601 的融合面板上，(DeviceInfo, Device, View) 这个形状各只有 1 个方法；控制中心卡片上 (DeviceInfo, View) 最多也只有 1 个。所以按形状扫不会误挂。",
+      "兜底还把返回类型收紧成 void（之前传 null 是「不看返回值」，可能挂到同名但有返回值的方法上，setResult(null) 会出错）。",
+      "用可选挂点收尾：601 的控制中心卡片压根没有 (DeviceInfo, View) 这个方法，记 SKIP 而不是 FAIL，体检页不会多一条红。"
+    ]
+  },
+  {
+    "version": "v607",
+    "versionName": "1.26.12181546-v607-release",
+    "date": "2026-12-18",
+    "label": "离线修复覆盖到 501 的两套副标题入口",
+    "items": [
+      "上一版只挂了 601 的 updateSubTitle（混淆名 OooOOo0），在 501 上完全不生效：501 的融合面板入口叫 o0000OOo(DeviceInfo, Device, View)，控制中心卡片入口叫 o00000oO(DeviceInfo, View)，连 Device 参数都没有，是另一个形状。",
+      "现在两个形状都接上：三个候选名 updateSubTitle / OooOOo0 / o0000OOo 配 (DeviceInfo, Device, View)，updateSubTitle / o00000oO 配 (DeviceInfo, View)，仍然强制 strictOf 校验形状。",
+      "顺带查清 501 的副标题纯函数在哪儿：601 是独立 Companion 类 _m_j/s1a.OooO00o，501 则是 host 的两个内部类 MiJiaControlViewHostService$OooO0O0.OooO00o 和 ControlViewHostService$OooO00o.OooO00o，签名同为 (ZZ String String Object String)；它们不带 did，做不了按设备过滤，所以挂点仍在 host 入口。",
+      "601 上 o0000OOo 只出现在 _m_j/* 等无关类里，两个 host 上都没有，多挂这两个名字不会误伤 601；623 没有 apk 无法核对，先把三个名字都放进去等它自己命中。"
+    ]
+  },
+  {
+    "version": "v606",
+    "versionName": "1.26.12181527-v606-release",
+    "date": "2026-12-18",
+    "label": "融合设备中心展开卡片不再误报离线",
+    "items": [
+      "修「卡片折叠正常、一点开就写设备离线」：根因不在在线标记被改，而是展开卡片的副标题自己算了一遍。真机的 DeviceInfo 带云端下发的 mijiaParams，副标题一进方法就短路返回空；模拟设备的 DeviceInfo 是本地按假 did 拼的，没有这份数据，短路失效，下面那串判定就裸奔出来 —— pid != 6（6 = PID_BLUETOOTH）直接把非蓝牙类模拟设备判成离线",
+      "修法不动那些判定（它们对真机有意义），只在「did 属于模块配置、设备启用、且在线」时提前结束副标题刷新，卡片保留空白副标题；用户主动把设备设成离线时照常显示离线",
+      "挂点用形状严格匹配（DeviceInfo, Device, View）：updateSubTitle 的 601 混淆名 OooOOo0 在 501 的融合面板上是 (AtomicBoolean, bxa, View)Unit、在 601 的卡片 host 上是 (I, View)V，宽松兜底会按名硬挂到这些无关方法上",
+      "同一轮把 11.11.700 一类的版本提示与 601 分开写：601 是唯一逐字节码核过的版本，700/703 同走一档但没有安装包可核，文案改说「同档、未单独核对」而不是照抄 601"
+    ]
+  },
+  {
+    "version": "v605",
+    "versionName": "1.26.12181450-v605-release",
+    "date": "2026-12-18",
+    "label": "601 兼容收尾：把能做的都接上，做不到的说清楚",
+    "items": [
+      "601 选设备页补上「场景卡片回看」认得出模拟设备（仓库三段回落里的 OooOoo / Ooooo00 放行）",
+      "601 能力列表接上两个挂点（过期判定 scene.dao.OooO + ViewModel 补型号），三个类名全被改名的那批挂空终于补回来了",
+      "体检页 601 文案补三条硬限制：能力列表要有本地 TCA 配置、场景执行走云端所以点执行不下发、编辑延时页列不出模拟设备",
+      "文档补到附十八：跨版本回归、ocf 结构、601 条目类体系、501 挂点核对、pcf 四字段实证"
+    ]
+  },
+  {
+    "version": "v604",
+    "versionName": "1.26.12181338-v604-release",
+    "date": "2026-12-18",
+    "label": "v604",
+    "items": [
+      "补上 601 选设备页的漏挂入口：这页走接口 _m_j.ri7，实现类就是设备仓库 DeviceManagerImpl，它调的另一半按 did 查询是 o00Oo0（与 getDeviceByDid 同签名）",
+      "此前仓库里「只注 getDeviceByDid、别的全跳过」的收窄规则把 o00Oo0 一起跳过了，模拟 did 在这半边查出来是 null，设备在「名单里有 did、解析 Device 失败」这一步被丢掉 —— 这是 601 上选不到模拟设备的直接原因",
+      "放行表的判定抽成 core/DeviceLookupNames（只读），附 601 dex 的调用点清单作为依据；v603 的房间分组补写保留为兜底",
+      "单测 457 → 461 例"
+    ]
+  },
+  {
+    "version": "v603",
+    "versionName": "1.26.12181331-v603-release",
+    "date": "2026-12-18",
+    "label": "v603",
+    "items": [
+      "推翻 v597–v602 的「601 场景编辑结构性无解」：601 只是把选设备页的数据出口从同步列表换成挂起函数，每个房间分组仍在原来那个构造点拼出来",
+      "601 新增挂点：在房间分组（_m_j.fff）构造前把该房间缺的模拟设备补进它的列表，623 与 601 共用同一套补写逻辑",
+      "补写前校验列表元素确实是 601 的设备条目（_m_j.pcf）才动手，避免短混淆名被别的页面共用时被误伤；按 did 去重，列表不可写时静默放弃",
+      "体检页把 601 从「接不上」改成「实验性接管（未真机验证）」，点进去能看怎么反馈、以及没生效时先改走 HA 自动化或语音指令表",
+      "单测 455 → 457 例"
+    ]
+  },
+  {
+    "version": "v602",
+    "versionName": "1.26.12181253-v602-release",
+    "date": "2026-12-18",
+    "label": "v602",
+    "items": [
+      "601 场景编辑的提示补上「怎么办」：直接点明改在 HA 侧建自动化（模拟设备已是 HA 实体）或走语音指令表，不再只告诉用户接不上",
+      "场景成功回调的挑选加静态/合成过滤：遇到同名的静态重载时宁可跳过，避免反射把结果回调打到静态方法上（接收者被忽略、调用照样成功）",
+      "复核 11.11.501 与 11.11.601 的订阅登记入口：两版都挑中实例方法 OooO0Oo/OooO0O0(Map)V，静态候选被正确排掉；mPropSubscriber 字段两版都在",
+      "单测 450 → 455 例"
+    ]
+  },
+  {
+    "version": "v601",
+    "versionName": "1.26.12181140-v601-release",
+    "date": "2026-12-18",
+    "label": "v601",
+    "items": [
+      "合并上游 v599（去掉更多页内重复的「更多」标题）与 v600（HA 连接设置 / 更多开关弹窗偶发掉帧）",
+      "把「遥控属性订阅补偿」与「订阅登记静态入口修复」并入新基线（上游已占用 v599 / v600 的版本号，故顺延为 v601）",
+      "修「关于 → 更新日志」显示成空条目：读取端改为兼容三套字段（label/items、versionName/changes、version/notes），历史五十多条不再有空白行",
+      "单测 444 → 450 例，LogicSelfTest 24/24，lint 0 errors / 72 warnings（新基线清掉 2 条）"
+    ]
+  },
+  {
+    "version": "v600",
+    "versionName": "1.26.12181119-v600-dialog-smooth",
+    "date": "2026-12-18",
+    "label": "v600（已并入 v601）",
+    "items": [
+      "订阅登记入口不再误挑静态方法：11.11.501 的 DevicePropSubscriber 上有两个 static (Map)V 与真正的实例入口 OooO0Oo(Map)，反射不排静态会调错",
+      "反射调静态方法时实例参数被忽略、照样走通，登记表会写进与订阅无关的静态容器：不抛异常、日志干净，只是状态不透传",
+      "挑选逻辑抽成 core/SubscribeEntryPicker（单参 + Map + void + 非静态，精确 Map 优先于 HashMap），只找到静态入口时单独记日志",
+      "核对 501 的 SpecStateUpdater#updateState，确认与 601 同样会追加遥控属性 key，v599 的补偿对两版都成立"
+    ]
+  },
+  {
+    "version": "v599",
+    "versionName": "1.26.12181102-v599-release",
+    "date": "2026-12-18",
+    "label": "v599（已并入 v601）",
+    "items": [
+      "补上米家会给每台设备追加的「遥控属性」订阅：nff.OooO0o(device.specUrn) 返回的不是 urn，而是 recommended-standard 服务里 remote-controllable 属性的 key",
+      "那条 key 形如 prop.siid.piid，米家把它并进复制出的 HashSet 后再登记；此前把它当噪音剔掉，远程控制的状态回执会缺一条",
+      "新增 MiotSpec#remoteControlPropKey 复刻该查找，订阅登记表的 value 改成 HashSet 并补这条",
+      "docs/HOOKS.md 附六记下 nff.OooO0o 的字节码与三步查找"
+    ]
+  },
+  {
+    "version": "v598",
+    "versionName": "1.26.12181052-v598-release",
+    "date": "2026-12-18",
+    "label": "v598",
+    "items": [
+      "清掉三处会刷红体检的假失败：SceneCreateLocalHook 的 _m_j.x0p（501 上是长按监听器）、SceneTcaDataHook 的 specscene.manager.OooOo00（501 是 lambda、601 是 Flow 收集器）、BleGatewayStub 的 PluginHostApiImpl#setCurrentDid（两版都没有）",
+      "根因是 HookSniper 在「类存在、名字不在、但有形状兜底」时记 FAIL 而不是 SKIP，三处全改 hookOptional",
+      "反编译确认 601 的 OooO0o 与 OooO0oO 两个 (String,String)boolean 都是白名单判定"
+    ]
+  },
+  {
+    "version": "v597",
+    "versionName": "1.26.12181038-v597-release",
+    "date": "2026-12-18",
+    "label": "v597",
+    "items": [
+      "体检页如实说明版本限制：新增 core/MijiaCompat 按米家 versionName 判定场景编辑能否接管，阈值 11.11.600",
+      "601 及以上显示「场景编辑：当前米家版本接不上」并写明设备控制不受影响；501 及更早显示绿色",
+      "版本串认不出时不提示，按可用处理"
+    ]
+  },
+  {
     "version": "v596",
     "versionName": "1.26.12181002-v596-release",
     "date": "2026-12-18",
