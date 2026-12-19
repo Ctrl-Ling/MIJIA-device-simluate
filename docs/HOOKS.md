@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 15:52:00 +08:00
+  Last Modified At: 2026-12-19 16:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -63,6 +63,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附七十六 | 订正附五十四：小组件缓存 `isOnline` 写侧共 3 个入口（两版同构）—— 601 侧字段驱动那条被 `blt.`/`miwifi.` 串成 AND 而恒不执行；`TinyGeneratorViewHolder.onStateChanged` 的 `event.dev_online`/`dev_offline` 两份支传 **常量 1/0**，与 `toggleOnline` 不同源，钩子守不住该缓存；模拟设备不产事件 ⇒ 非现行缺口 |
 | 附七十七 | **结案 C 组最后两处 `env` CLOUD_ONLY**：环境测量设备卡的 `online` 是**纯云端 JSON 直读** —— 601 链路 `_m_j/jg4.parse`（2506 cu，method-id 分发器，先 `getString("content")` 再 `kotlinx.serialization` 解码，tag `EightPointZeroApi`，常量池含 `result`/`state_code`/`room_devices`/`devices`/`wifi`/`local`）→ 5 次 `env/OooO00o.OooO0o(key,json)`（`pm25`/`temp`/`hum`/`hcho`/`co2`，classes10 `@25d7fe/25d80c/25d818/25d824/25d830`）→ `OooO(json)`（65 cu）→ `optBoolean("online")` → `SelDevice.online:Boolean`；623 同构（`Companion.OoooOoo` 65 cu、`OoooO0` 87 cu、5 键 `@1097c0…@1097f0`、装 `EnvDevices(List×5)`）。`SelDevice.online` 只在构造器 `iput-object`（601 `@57ad38/@57ad3e/@57ad9e`）、之后只读 ⇒ 无第二写点、不经 Device 字段/属性仓库；模拟设备不在服务端名单 ⇒ **非缺口，不挂兜底**。残余风险：`online` 是可空 `Boolean`，消费侧若按 null 判离线，但当前无写 null 的路径 |
 | 附七十八 | **E 组悬案结案：`_m_j/s1a.OooO00o`（6 参、返回 `_m_j/v1a`）全包只有 2 个 invoke 点，且都在 `fusion/MiJiaControlViewHostService`** —— ① `OooOOo0` |00cc（活路径）；② `computeSubtitleOutcome$fusion_control_service_release`（`4b5d0c`，首条 `4b5d26`）。`calls.tsv` 里 `computeSubtitle…` **一条都没有 = 0 调用者**，且 ① 体内已有同一调用的内联副本 ⇒ 纯函数**只有一条活入口**，不存在第三条未兜的渲染路径。同时发现平行兄弟 `control/card/ControlViewHostService.computeSubtitleOutcome$control_cards_release`（classes10 `4cbea8`）签名逐字相同但返回 `L_m_j/qp3` ⇒ 卡片侧是另一套结果包装、不与融合侧共用 s1a；卡片侧入口 `(DeviceInfo,View)V` 已被模块直挡，故其自算不影响结果。623 名字面同样只见于 classes14（卡片 host）/classes21（融合），calls.tsv 亦无条目 |
+| 附七十九 | **E 组收尾：`BleDevice.isBeaconOnly` / `isMiioDevice` 不在任何在线态路径上** —— 两方法体各 3–4 cu，形如 `iget Device.model` → `invoke-static _m_j/u0g.Oooo0OO(String)I` → 同一分类结果与两个不同小常量比大小（`isBeaconOnly` |0007 跳 3、`isMiioDevice` |0007 跳 4）。`calls.tsv`：`isBeaconOnly` **1 次**、`isMiioDevice` **4 次**；调用者只有 `_m_j/a41`（3 次，`o0000o`/`o0000oO0`/`o0000oOO`）与 `MiConnectBleMatchActivity.onDeviceMatched`（BLE 配对页 1 次）。两者**都不在 online_readers 的 163/65/115 名单里**（grep 全空）⇒ 与在线态无关；且 `BleDevice.isOnlineAdvance()` 恒 true（附七十三），模拟设备走 BleDevice 时也不受这两个谓词影响 |
 | 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` | —— **写侧见附七十七 结案（云端 content 直读，非缺口）** |
@@ -6234,3 +6235,25 @@ iget-boolean Device;.isOnline:Z → OooOoo / OooO0o0(did, isOnline)
 2. 卡片侧另有一套 `…$control_cards_release → _m_j/qp3` 的同参异返回实现，属**平行而非共用**；因为卡片侧入口已直挡，忽略它不会留洞。反向提醒：将来若把卡片侧钩子从「入口直挡」改成「只改参」，需要重新确认 `qp3` 这条路 —— 那时它才会暴露。
 3. `_m_j/v1a` 无定义行属于正常（接口/返回值包装被内联），不作为异常记录。
 4. 工具口径未变：本轮判定用的是「`calls.tsv` 次数 + 逐 dex dexdump 抓 invoke」，`mijia_online_readers.py` / `mijia_offline_audit.py` 都不需要改。
+
+## 附七十九：`BleDevice.isBeaconOnly` / `isMiioDevice` 与在线态无关（E 组谓词清账）
+
+上一轮的建议是「核 `isBeaconOnly` / `isMiioDevice` 对模拟型号的返回值，判断 `isOnlineAdvance` 是否还有第三条分支」。本轮把调用面与方法体都读了，结论是**这两个谓词根本不参与在线态判定**，返回值对模拟设备无关紧要。
+
+**方法体**（601 classes10 `Lcom/xiaomi/smarthome/device/BleDevice;`）：
+
+- `isBeaconOnly:()Z` @ `51a8ac`，3 cu：`|0000 iget-object v0, v2, Device.model` → `|0002 invoke-static {v0}, _m_j/u0g.Oooo0OO:(Ljava/lang/String;)I` → `|0007 if-ne v0, v1, +3`。
+- `isMiioDevice:()Z` @ `51a90c`，同形：`|0000 iget Device.model` → `|0002 invoke-static u0g.Oooo0OO` → `|0007 if-ne v0, v1, +4`。
+
+两者都是「把型号喂给同一个分类函数 `_m_j/u0g.Oooo0OO(String)I`，再与一个小常量比大小」，只是比对的常量不同 —— 属于**型号族判定**，方法体里没有 `iget Device.isOnline`、没有属性仓库调用、没有 JSON 读取。
+
+**调用面**（`calls.tsv` 取次数，再对引用 dex 逐个 dexdump 抓 invoke）：`isBeaconOnly` 全包 **1 次**，唯一调用者 `_m_j/a41.o0000o`（classes10 `202ae2` |0031）；`isMiioDevice` 全包 **4 次**，三处在同一个 `_m_j/a41`（`o0000o` `202af6` |003b、`o0000oO0` `202c26` |0071、`o0000oOO` `202dc0` |0058），一处在 `com/smarthome/connect/bluetooth/MiConnectBleMatchActivity.onDeviceMatched`（classes8 `2d34a0` |0008，BLE 配对页）。
+
+**是否碰在线态**：`_m_j/a41` 与 `MiConnectBleMatchActivity` 在 `mijia_online_readers.py` 的 FIELD（163）/GETTER（65）/PROP（115）三个名单里**全都 grep 不到** ⇒ 它们既不读 `Device.isOnline` 字段、也不调 `isOnline()/isOnlineAdvance()`、也不走属性仓库。因此这两个谓词的返回值不会被任何在线态读取路径消费。
+
+### 结论
+
+1. `BleDevice.isOnlineAdvance()` **没有第三条分支**：它就是附七十三 记的「恒 true 覆写」，`isBeaconOnly`/`isMiioDevice` 只是给 `_m_j/a41` 与 BLE 配对页做型号族判定的独立谓词。模拟设备即使被 `pickDeviceClass` 选成 `BleDevice`，在线态也是恒定 true，与型号字符串无关。
+2. 因此**不需要**为这两个谓词加任何钩子；`DeviceBeanFactory.pickDeviceClass` 的选型也可以完全按「成员面/开销」决定，不必迁就型号分类。
+3. 残余（未取值）：`_m_j/u0g.Oooo0OO` 的返回值域与两个比对常量的具体数值没有逐一定名 —— 本轮判定不需要它们（调用者不在在线路径上）；若将来要按型号族做行为分支再回头读。
+4. E 组至此只剩「需真机验证」的两项（623 旋转/深浅色后卡片重建、`$commonInfoData` 偶空），静态侧无新线索，后续轮次不再重推。
