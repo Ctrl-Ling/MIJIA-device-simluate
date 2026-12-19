@@ -191,6 +191,7 @@ public class DeviceEditActivity extends SimActivity {
 
         fillIdentityFields();
         setupTypeSpinner();
+        setupCardSizeSpinner();
         setupForwardCard();
         setupHaCard();
         setupAliasCard();
@@ -255,7 +256,8 @@ public class DeviceEditActivity extends SimActivity {
                 .append(dev.token).append('\u0000')
                 .append(dev.mac).append('\u0000')
                 .append(dev.online).append('\u0000')
-                .append(dev.type).append('\u0000');
+                .append(dev.type).append('\u0000')
+                .append("cardSize=").append(dev.cardSize).append('\u0000');
         if (dev.extra != null) {
             sb.append("fwdDid=").append(dev.extra.get(ForwardBridge.K_FORWARD_DID)).append('|');
             sb.append("fwdMap=").append(dev.extra.get(ForwardBridge.K_FORWARD_MAP)).append('|');
@@ -381,6 +383,34 @@ public class DeviceEditActivity extends SimActivity {
             }
         });
         updateParentRowVisibility();
+    }
+
+    /* ---------- 首页卡片大小（v632） ---------- */
+
+    /**
+     * 大 / 中 / 小三档。档位只写进模块配置（{@code SimDevice.cardSize}），
+     * 米家侧由 {@code CardSizeHook} 接管 —— 宿主的 {@code Device.getCardSize()}
+     * 只读内存里的 {@code comFlag} 位，模拟设备每次重建实例都会丢，所以必须由模块回答。
+     */
+    private void setupCardSizeSpinner() {
+        ArrayAdapter<CharSequence> a = ArrayAdapter.createFromResource(this,
+                R.array.card_sizes, R.layout.item_spinner_glass);
+        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
+        b.spinnerCardSize.setAdapter(a);
+        b.spinnerCardSize.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        b.spinnerCardSize.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spinnerCardSize.setPadding(Ui.dp(this, Ui.SPACE_XL), 0, Ui.dp(this, Ui.SPACE_L), 0);
+        b.spinnerCardSize.setSelection(Labels.cardSizeIndex(dev.cardSize), false);
+        b.spinnerCardSize.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                dev.cardSize = Labels.cardSizeFromIndex(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
     }
 
     /* ---------- 米家三方设备转发映射卡片 ---------- */

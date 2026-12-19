@@ -29,6 +29,27 @@ final class Labels {
         return 0;
     }
 
+    /**
+     * 首页卡片大小：下拉下标 ↔ 米家档位值。
+     * 下拉顺序是「大、中、小」（0→2、1→0、2→1），米家的值保持 0=中 / 1=小 / 2=大 不动。
+     */
+    static int cardSizeIndex(int cardSize) {
+        if (cardSize == 2) return 0;
+        if (cardSize == 1) return 2;
+        return 1;
+    }
+
+    static int cardSizeFromIndex(int index) {
+        switch (index) {
+            case 0:
+                return 2;
+            case 2:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
     static String typeFromIndex(Context ctx, int index) {
         String[] names = ctx.getResources().getStringArray(R.array.device_types);
         switch (index) {

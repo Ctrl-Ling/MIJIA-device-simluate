@@ -54,6 +54,7 @@
     <string name="msg_homes_empty">没读到家庭列表：先开一次米家首页，再回来选；也可直接粘家庭 ID。</string>
     <string name="home_all">所有家庭</string>
     <string name="label_type">接入类型</string>
+    <string name="label_card_size">首页卡片大小</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>
     <string name="label_props">属性初值 / 属性处置</string>
@@ -83,6 +84,13 @@
         <item>蓝牙Mesh</item>
         <item>Zigbee</item>
         <item>网关本体</item>
+    </string-array>
+
+    <!-- 首页卡片大小：顺序与 Labels.cardSizeIndex 对应（大 / 中 / 小） -->
+    <string-array name="card_sizes">
+        <item>大卡片</item>
+        <item>中卡片</item>
+        <item>小卡片</item>
     </string-array>
 
     <!-- ===== 界面文案（Phase 2B）===== -->

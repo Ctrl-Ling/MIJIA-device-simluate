@@ -162,6 +162,8 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 在线与否只认云端那张 is_online 表。这里把假 did 补进去，虚拟设备才不显示离线
             // （见 ControlCenterStateHook 注释）
             ControlCenterStateHook.install(lpparam);
+            // 首页卡片大小三档（v632）：模拟设备没有 comFlag/云端大卡配置，档位由模块回答
+            CardSizeHook.install(lpparam);
             // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
             // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
             // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。

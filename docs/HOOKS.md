@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 16:20:00 +08:00
+  Last Modified At: 2026-12-19 19:45:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -110,6 +110,13 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附三十九 | 501 的 JSON 建卡为什么一直没被覆盖 | 参数顺序和 601 相反（`o0000Oo0(JSONObject,View)`），形状一条都不命中，且这一支不走入口直挡（v630） |
 | 附四十二 | 11.10.623 的包到手后，六个挂点还认不认 | 形状全在、**名字一个都对不上**；顺带修掉脚本只认一种参数顺序的毛病（v631） |
 | 附四十 | 「设备离线」到底有几处会写 | 501 走 R 类静态字段、601 走内联字面量，两套机制都要扫；501 的 UI 写入只有融合 host 两处，均已挂钩（v630 附） |
+
+### F. 首页卡片大小（v632）
+
+| 附 | 回答的问题 | 一句话结论 |
+|---|---|---|
+| 附八十 | 模拟设备为什么切不了大/中/小卡片，三档怎么补 | `Device.getCardSize()` 只读 `comFlag` 第 6/11 位；大卡还要过 `isTinyMaxScaleAvailable` 的云端机型配置门；写入口打 `/v2/home/card_scale_set`，假 did 必失败。v632 用 `CardSizeHook` 接管读、解析、写三处，档位存 `SimDevice.cardSize` |
+| 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
 
 ### D. 工具与早期记录
 
@@ -6257,3 +6264,69 @@ iget-boolean Device;.isOnline:Z → OooOoo / OooO0o0(did, isOnline)
 2. 因此**不需要**为这两个谓词加任何钩子；`DeviceBeanFactory.pickDeviceClass` 的选型也可以完全按「成员面/开销」决定，不必迁就型号分类。
 3. 残余（未取值）：`_m_j/u0g.Oooo0OO` 的返回值域与两个比对常量的具体数值没有逐一定名 —— 本轮判定不需要它们（调用者不在在线路径上）；若将来要按型号族做行为分支再回头读。
 4. E 组至此只剩「需真机验证」的两项（623 旋转/深浅色后卡片重建、`$commonInfoData` 偶空），静态侧无新线索，后续轮次不再重推。
+
+## 附八十：模拟设备的首页卡片大小 —— 读、解析、写三处全断，v632 用模块档位接管
+
+用户报的是「虚拟设备在米家不支持切换卡片大小」。601 字节码把这条链读完后，结论是三处断点叠在一起，任何一处不补都切不动。
+
+### 一、读：`Device.getCardSize()` 只认内存里的两个位
+
+`com/xiaomi/smarthome/device/Device.getCardSize:()I`（601 classes10，头 `@5246bc`，27 cu，regs=5）不读任何配置：
+
+```
+|0000 iget v0, p0, Device.comFlag:I
+|0004 shr-int/lit8 v0, v0, #6      // bit6
+|0008 and-int/lit8 v0, v0, #1
+|000c shr-int/lit8 v1, p0, ... #0xb // bit11
+|0010 and-int/lit8 v1, v1, #1
+|0014 if-nez v0, 001c  → return 2  // 只有 bit6 = 大卡片
+|0018 if-nez v1, ...   → return 1  // 只有 bit11 = 小卡片
+                      → return 0   // 都没有 = 中卡片（默认）
+```
+
+模块侧 `grep -rn "comFlag|cardSize|card_size" app/src/main/java` **零命中** ⇒ 模拟设备的 `comFlag` 一直是构造时的原值 ⇒ `getCardSize()` 恒 0 ⇒ 米家永远认为它是中卡片。
+
+### 二、解析：大卡片还要过一串云端能力门
+
+`CardScale$Companion.OooO00o(Integer, Device, Z)`（601 classes11 `@6e1e3c`）的映射是 1→`Min`、0→`Middle`、2→`new Max(false)`；**只有 Max 分支继续往下走**：
+
+```
+|0031 if-eqz Device → 0129（退回 Middle）
+|0033 homeroom/o00Ooo.OooOO0O(Device)Z          // 非 MijiaCard 平台
+|0047 newui/mainpage/OooOOO.Oooo00o(model)Z      // 黑名单，日志 "isTinyMaxScaleAvailable fail in blacklist"
+|0060 _m_j/v6.Oooo(model)Z                       // 车机白名单
+|0073 newui/card/o000000.OooO0oo(did) → Pair.second:SpecDevice
+|00xx newui/mainpage/OooOOO.OooOO0(model, spec, LargeDeviceConfig$Platform.MijiaCard, pid)
+                                                  // 云端大卡机型配置，失败日志 "... fail  spec is null"
+```
+
+假 did 既拿不到 `SpecDevice`，也没有云端大卡机型配置，所以哪怕把 `cardSize` 写成 2，也会解析回 `Middle`。长按菜单（`newui/edit/EditMenuFactory$getEditAction$1.invokeSuspend`）正是拿这套解析结果做 `instance-of Min/Middle/Max` 统计来决定三档项，所以「大卡片」这一项根本不会出现。
+
+### 三、写：`/v2/home/card_scale_set` 对假 did 必然失败
+
+菜单点击后的写入口是 `com/xiaomi/smarthome/support/CardScaleApi`：
+- 601：`OooO00o(Home, List<String> dids, int cardSize, Continuation):Object`（协程版，`classes12`）
+- 623：`OooOOo(Home, int, List<String>, List<Device>, params):Unit` / `OooOOO0(Home, int, List<String>, params):Unit`（`classes21`）
+
+请求体是 `homeId / owner_uid / card_size / dids`，打 `/v2/home/card_scale_set`（601 `classes12` `L_m_j/jg2;`，另一条 `/smh/set_modules_card_scale` 在 `L_m_j/kg2;`）。成功回调里才改 `comFlag`：
+
+```
+cardSize==0 → and-int #0xfffff7bf（清 bit6/bit11）
+cardSize==1 → 清 bit6，or 0x800（bit11）
+cardSize==2 → 清 bit11，or 0x40（bit6）
+```
+
+假 did 在云端返回的 `fail_list` 里，这段成功分支压根不跑 —— 就算菜单里点了，也不会留下任何本地状态。
+
+### 四、v632 的做法
+
+1. `SimDevice.cardSize`（0=中 / 1=小 / 2=大，默认 0；只在非 0 时写 JSON，老配置指纹不变），设备编辑页新增「首页卡片大小」三档下拉。
+2. `CardSizeHook`（组 `card-size`）：
+   - `Device.getCardSize()` → 模拟设备直接回记忆档位（`after` 里 `setResult`）；
+   - `CardScale$Companion.OooO00o(Integer,Device,Z)` → 模拟设备按记忆档位直接给 `Min.INSTANCE` / `Middle.INSTANCE` / `new Max(false)`，**绕开上面的云端能力门**；
+   - `CardScaleApi` 的写入口按形状挂两种签名（601 协程版、623 的 `(Home,int,List,...)` 两型）：假 did 的写落模块配置、顺手把该条 `Device.comFlag` 的两位改好，然后跳过网络；全部是假 did 时按成功返回（`kotlin.Unit` 由宿主 ClassLoader 反射取，模块自身不依赖 kotlin）。
+3. 档位随配置走：米家重启/重建 `Device` 实例后依旧按配置回答，不依赖宿主内存态。
+
+### 五、仍需真机确认的一点
+
+`Max(false)` 与宿主自己走通时构造的实例一致（601 `@6e1e88` `invoke-direct {v8, v0}`，v0 即 `const/4 #0`），所以 `CardScale` 这一层是等价的；但**大卡布局本身**由宿主按 `CardScale` 选格子尺寸/内部排版，假设备缺少云端下发的部分字段时是否完整，静态判不了。若真机上出现大卡格子留白/错位，再按具体缺项补（不是这张钩子挂了，而是内容字段缺失）。

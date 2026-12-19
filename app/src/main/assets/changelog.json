@@ -1,5 +1,18 @@
 [
   {
+    "version": 632,
+    "versionName": "1.26.12191935-v632-release",
+    "date": "2026-12-19",
+    "label": "模拟设备的首页卡片大小：大/中/小三档可切换",
+    "items": [
+      "根因（601 字节码）：`Device.getCardSize()` 只读 `comFlag` 第 6/11 位（bit6=大、bit11=小），模块从没写过 comFlag → 恒为 0（中卡片）；就算写成 2，`CardScale$Companion.OooO00o` 的 Max 分支还要过 `isTinyMaxScaleAvailable`（黑名单/车机/按 did 取 SpecDevice/云端大卡机型配置），假 did 一律退回中卡片；长按菜单点「設為大卡片」走 `CardScaleApi` 打 `/v2/home/card_scale_set`，云端不认识假 did，fail_list 里带着它，宿主改 comFlag 的成功分支根本不跑",
+      "新增 `SimDevice.cardSize`（0=中/1=小/2=大，只在非 0 时写 JSON，老配置指纹不变）+ 设备编辑页「首页卡片大小」三档下拉（`Labels.cardSizeIndex/cardSizeFromIndex`）",
+      "新增 `CardSizeHook`（组 card-size）：`Device.getCardSize()` 对模拟设备直接回记忆档位；`CardScale$Companion.OooO00o(Integer,Device,Z)` 按记忆档位直接给 Min/Middle/Max(false)，绕开云端大卡配置门——这是「大卡片」能出来的关键",
+      "写入口也接管：`CardScaleApi` 里 (Home,int,List...) / (Home,List,int,Continuation) 两种形状按形状挂（601 协程版、623 两参版），假 did 的写落模块配置 + 顺手改这条 Device 的 comFlag 位，全是假 did 时按成功返回（kotlin.Unit 由宿主 ClassLoader 反射取），不再让菜单弹设置失败",
+      "档位随配置走：真机重启/米家重建 Device 实例后仍按配置回答；大卡布局能否完整渲染取决于宿主拿 CardScale.Max 后自己的排版，这一点需真机确认（静态上 Max(false) 与宿主自己走通时的实例一致）"
+    ]
+  },
+  {
     "version": 631,
     "versionName": "1.26.12182123-v631-release",
     "date": "2026-12-18",

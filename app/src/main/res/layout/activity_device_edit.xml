@@ -203,6 +203,38 @@
             </LinearLayout>
 
             <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="@dimen/space_8"
+                android:text="@string/label_card_size"
+                android:textColor="@color/ink_muted"
+                android:textSize="@dimen/text_13" />
+
+            <!-- 首页卡片大小（v632）：模拟设备在米家里点不出大卡，档位改由模块记住并回答 -->
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_glass_pill_input">
+
+                <Spinner
+                    android:id="@+id/spinner_card_size"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="@null"
+                    android:paddingStart="@dimen/space_16"
+                    android:paddingEnd="34dp" />
+
+                <TextView
+                    android:layout_width="34dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="end"
+                    android:gravity="center"
+                    android:text="@string/status_arrow_open"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_14" />
+            </FrameLayout>
+
+            <TextView
                 android:id="@+id/label_parent_row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
