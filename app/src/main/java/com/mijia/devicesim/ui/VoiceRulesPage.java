@@ -212,7 +212,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         // 再放生成 / 导出这些动作，第一次进来的人不用靠猜
         TextView intro = text("这一页把模拟设备整理成一张「说什么 → 控制什么」的语音表："
                 + "按设备自动生成开 / 关、亮度、挡位、温度这类口令，小爱听到表里的说法就直接控制对应假设备。"
-                + "生成后可分组核对、改别名和默认指令；表能导出备份、导入或回退到上一版，"
+                + "生成后可分组核对、改别名和默认指令；表能在「更多」页导出备份、导入或回退上一版，"
                 + "下面「诊断」区用来看最近一次喊话为什么没命中。", 13, false, C_SUB);
         intro.setLineSpacing(Ui.dp(host, 3), 1f);
         LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
@@ -246,7 +246,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private void doCleanDead(int expected) {
         Ui.confirm(host, "清理 " + expected + " 条失效口令",
                 "指向已删除设备的本地转发会被摘掉；既没有 HA 目标、又没有本地转发的整条口令会删掉。\n"
-                        + "清理前会保留上一版，可用「回退到备份」退回。",
+                        + "清理前会保留上一版，可用「更多 → 恢复备份 → 语音指令表上一版」退回。",
                 "清理", () -> {
                     final android.content.Context app = host.getApplicationContext();
                     final SimConfig cfg = ConfigRepository.current();
@@ -269,7 +269,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 });
     }
 
-    /** 顶部操作栏：刷新 / 生成，以及导出 / 导入 / 回退到备份（v448 从 9 颗压到 5 颗）。*/
+    /** 顶部操作栏：只剩刷新 / 生成（v637 把导出 / 导入 / 回退到备份收进「更多」页）。*/
     private void buildActionBar() {
         // ---- 顶部：操作栏 ----
         LinearLayout bar = new LinearLayout(this);
@@ -300,27 +300,12 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         bar.setLayoutParams(barLp);
         mList.addView(bar);
 
-        // v448：按钮从 9 颗压到 5 颗。
-        //  - 补齐缺失口令并进「生成」：同一件事的两种模式，点开再选；
-        //  - 四种导出/导入收成「导出」「导入」两颗，点开选格式；
-        //  - 恢复上一版 / 撤销上次导入 收成「回退到备份」：两者来源不同但动作一样，
-        //    合并后按「生成前 / 导入前 + 时间 + 条数」列出来让用户挑，不用自己记哪个是哪个。
-        LinearLayout ioBar = new LinearLayout(this);
-        ioBar.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnExport = button("导出");
-        btnExport.setOnClickListener(v -> pickExportFormat());
-        Button btnImport = button("导入");
-        btnImport.setOnClickListener(v -> pickImportFormat());
-        Button btnRollback = button("回退到备份");
-        btnRollback.setOnClickListener(v -> pickRollback());
-        ioBar.addView(btnExport, weight(1f));
-        ioBar.addView(btnImport, weight(1f));
-        ioBar.addView(btnRollback, weight(1f));
-        LinearLayout.LayoutParams ioLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ioLp.bottomMargin = Ui.dp(host, Ui.SPACE_L);
-        ioBar.setLayoutParams(ioLp);
-        mList.addView(ioBar);
+        // v637：导出 / 导入 / 回退到备份三颗按钮撤掉，统一收进「更多」页的
+        // 导出中心 / 导入 / 恢复备份 —— 同一件事不再两处各摆一套按钮。
+        // 这里只留「刷新」「生成」两颗，页面顶部也就不再出现第二排药丸。
+        TextView ioHint = text("导出 / 导入 / 回退到备份在「更多」页统一入口。", 12, false, C_SUB);
+        ioHint.setPadding(0, 0, 0, Ui.dp(host, Ui.SPACE_M));
+        mList.addView(ioHint);
     }
 
     /** 状态卡：默认折叠，三角在卡片最右侧（v332）。*/
@@ -657,7 +642,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         head.addView(caret);
         c.addView(head);
 
-        TextView hint = text("只改「喊什么」，服务、实体、参数原样保留；改动可在「回退到备份」撤销。", 12, false, C_SUB);
+        TextView hint = text("只改「喊什么」，服务、实体、参数原样保留；改动可在「更多 → 恢复备份」撤销。", 12, false, C_SUB);
         hint.setPadding(0, Ui.dp(host, Ui.SPACE_SM), 0, Ui.dp(host, Ui.SPACE_S));
         c.addView(hint);
 
@@ -790,7 +775,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
 
     /**
      * v569：单条停用 / 恢复。停用不是删除——条目和参数都留着，喊这句话只是不再触发，
-     * 适合「先歇一阵子」而不想丢配置的场景；写回同样吃「回退到备份」。
+     * 适合「先歇一阵子」而不想丢配置的场景；写回同样吃「更多 → 恢复备份」。
      */
     private void doSetEnabled(VoiceRuleStore.Rule r, boolean enabled) {
         String json = tableRawOrDefault();
@@ -869,7 +854,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     private void askDelete(final VoiceRuleStore.Rule r) {
         Ui.confirm(host, "删掉这条口令？",
                 "「" + r.phrase + "」→ " + describe(r)
-                        + "\n\n删掉以后喊这句话不再控制设备；可在「回退到备份」撤销。",
+                        + "\n\n删掉以后喊这句话不再控制设备；可在「更多 → 恢复备份」撤销。",
                 "删除", () -> doDelete(r));
     }
 
@@ -885,7 +870,7 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
             render();
             return;
         }
-        writeTableAsync(out, "已删「" + r.phrase + "」，可点「回退到备份」撤销");
+        writeTableAsync(out, "已删「" + r.phrase + "」，可点「更多 → 恢复备份」撤销");
     }
 
     /** 一条规则 = 一张小卡（分组识别失败时的兜底）。*/
@@ -2124,6 +2109,16 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
     /** v569：供「更多 → 导出中心」直接调用，省得用户再在语音页里找一次导出按钮。*/
     void exportFromCenter() {
         pickExportFormat();
+    }
+
+    /** v637：更多页「导入 → 语音指令表」。*/
+    void importFromCenter() {
+        pickImportFormat();
+    }
+
+    /** v637：更多页「恢复备份 → 语音指令表」。*/
+    void rollbackFromCenter() {
+        pickRollback();
     }
 
     private void pickExportFormat() {

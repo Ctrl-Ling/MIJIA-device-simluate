@@ -676,7 +676,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageMore.rowHaSettings.setOnClickListener(v ->
                 HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.pageMore.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
-        b.pageMore.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
+        b.pageMore.rowRestorePrevious.setOnClickListener(v ->
+                Ui.list(this, "恢复什么", new String[]{"设备配置上一版", "语音指令表上一版"}, (d, which) -> {
+                    if (which == 1) {
+                        showPage(BottomTabs.TAB_VOICE, true);
+                        if (voicePage != null) voicePage.rollbackFromCenter();
+                        return;
+                    }
+                    restorePreviousConfig();
+                }));
         b.pageMore.rowRestartScope.setOnClickListener(v -> confirmRestartScope());
         b.pageMore.rowCheckUpdate.setOnClickListener(v -> checkUpdate());
         // v562：启动时自动检查的开关（重开即查一次，供「刚关又想验证」的场景）
@@ -687,13 +695,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             if (on) checkUpdate(true);
         });
         b.pageMore.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
-        b.pageMore.rowImportConfig.setOnClickListener(v -> {
-            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
-            Ui.list(this, "从哪里导入", new String[]{"从文件", "从剪贴板"}, (d, which) -> {
-                if (which == 0) importLauncher.launch("application/json");
-                else importFromClipboard();
-            });
-        });
+        // v637：语音页那三颗「导出 / 导入 / 回退到备份」收进这里，同一件事只留一套入口。
+        b.pageMore.rowImportConfig.setOnClickListener(v ->
+                Ui.list(this, "导入什么", new String[]{"全部设备配置", "语音指令表"}, (d, kind) -> {
+                    if (kind == 1) {
+                        showPage(BottomTabs.TAB_VOICE, true);
+                        if (voicePage != null) voicePage.importFromCenter();
+                        return;
+                    }
+                    // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
+                    Ui.list(this, "从哪里导入", new String[]{"从文件", "从剪贴板"}, (d2, which) -> {
+                        if (which == 0) importLauncher.launch("application/json");
+                        else importFromClipboard();
+                    });
+                }));
         // v555：导出入口收成一个「导出中心」：先选范围，再选落点，避免首页/批量/更多三处的
         // 导出各说各话；语音指令表和历史流水也在这里统一分流。
         b.pageMore.rowExportConfig.setOnClickListener(v -> Ui.list(this, "导出什么", new String[]{
