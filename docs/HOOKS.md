@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 08:36:00 +08:00
+  Last Modified At: 2026-12-19 09:04:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -69,6 +69,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十五 | 623 卡片侧直挡只有 1 条入边，是不是「最薄一环」、要不要担心它 | **不用担心**。唯一入边在 `createCardRoot` `|0040`（`0ddbd8`，标题 setText 完紧接刷副标题，三版同构）；方法体内已串 `prop.online`（加强③）+ 副标题纯函数 + 自身直挡 **三重**，模块四个挂点里 3 个在这条链上。顺带排除：`createCardRoot` 里 `yxl$o00Ooo.XB` = `0x7f0c145a` = `string/d0c`「Turn on remote control」，不是副标题也不是离线文案 |
 | 附六十三 | 501 的副标题刷新入口是不是死方法（附二十六 留下的「零调用」没复验过） | **不是**。`calls.tsv` 记 501 `o0000OOo(DeviceInfo,Device,View)V` **3 条入边**、601 `OooOOo0` 4 条、623 `o0000O` 3 条，三版都真被调用。501 的两处就在 `createCardRoot` 里（`0d1eba`/`0d1fac`，标题 setText 之后与副标题文本为空的分支），第三处是 `o000000o()`=`refreshSubTitle`（`0d688a`）。顺记两个坑：`StringsKt` 501=`_m_j/gis`、623=`_m_j/yas`；501 的 `c:env` 判「环境设备隐藏副标题」与 623 的 `d:` 门无关；601 第 4 条入边来自 `AbsMainGridItemHolder` 的 R8 合并 lambda 分发属正常 |
 | 附六十二 | 那个 `replaceFirst` 是正则版还是字面版；`_m_j/ras` 能不能整体当「字面工具」；与模块 `stripDidPrefix` 语义是否一致 | **字面版**（`kotlin.text`）：`ras.o00` → `yas.o00OOO`(indexOf$default) → `yas.o00OOO00`(indexOf) + `replaceRange`，全链零 `java/util/regex`；Java 正则版签名是 `(String,String)String`，623 全包仅 1 处（`0x254d38`），可据签名分流。`ras` 自己带 `o00O0OO0`/`oo0o0O0` 两个 `toRegex`，不是纯字面门面。与模块 `stripDidPrefix`（`substring`，只剥一处）在现实输入上等价，唯 `"d:"` 独存时模块 null / 宿主 `""`，不可达 |
 | 附六十一 | `ControlDataUtils.Oooo00O` 会不会把 `d:` 前缀带进 `getDeviceByDid`；623 配置变更重建对模拟设备是否空转 | **不空转**。它就是 `getId().replaceFirst("d:", "")`（`_m_j/ras.o0O0ooO`=`replaceFirst$default` → `ras.o00`，42 code unit，单次 `indexOf`+`replaceRange`）；601 无此类，故该剥前缀只 623 有。顺带钉住陷阱：`replace$default`（`o000oooO`）与它同签名，区别在 `replace` 有 StringBuilder+循环+OOM |
@@ -5445,3 +5446,50 @@ else Card.OooO0OO() / model 判定        → 布尔
 - 入边来自整包聚合的 `calls.tsv`（`mijia_callgraph.py` 只出 `次数\t签名`，无 caller）；
   要看「谁调的」仍得 `dexdump` 后按方法头回推（附六十三 的三处调用点就是这么找的）。
 - 501 的 `calls.tsv` 是有 `--workdir` 缓存才省事；`/tmp` 清空后要重建索引（约数分钟）。
+
+## 附六十五、623 卡片侧那条唯一入边就在 `createCardRoot`：方法体内已串起属性仓库与纯函数，「单点」不单薄
+
+附六十四 记了 623 的卡片侧直挡 `ControlViewHostService.o00000OO(DeviceInfo,View)V` 只有 **1 条入边**，标为「全表最薄一环」。
+本轮把它追到底：**入边 1 条不等于防线 1 层** —— 这一处自己就是三层兜底的汇合点。
+
+### 1. 唯一入边的位置（`calls.tsv` → `dexdump` 反查，623 classes14）
+
+`createCardRoot(DeviceInfo,int,boolean,boolean)View`（方法头 `0ddb48`，373 cu，PRIVATE FINAL）里：
+
+```
+|0039 invoke-virtual {v8}, DeviceInfo.getTitle()
+|003d invoke-virtual {v1, v3}, TextView.setText
+|0040 invoke-virtual {v7, v8, v11}, ControlViewHostService.o00000OO:(DeviceInfo,View)V   ← 唯一入边（0ddbd8）
+```
+
+即「标题 setText 完，紧接着刷副标题」，与 501 `createCardRoot` `0d1eba`、601 `4b604c` **三版同构**。
+623 没有 601 那种「副标题文本为空再刷一次」的二次分支，也没有 `access$refreshSubTitle`，所以入边数才只有 1。
+
+### 2. 这一处方法体（`0e0870`，194 cu / `ins=3` / regs=15，PUBLIC FINAL）里已经串起三重兜底
+
+| 偏移 | 指令 | 含义 |
+|---|---|---|
+| `0000` | `ControlDataUtils.Oooo00O(DeviceInfo)String` | 取 did（= `getId().replaceFirst("d:","")`，附六十一） |
+| `000e` | `SmartHomePropManager.Oooo00O(did,"prop.online")Object` | **加强③ 属性仓库读**——模块已回答 `TRUE` |
+| `001d` | `getDeviceByDid(did)` | 本地 `Device` |
+| `002c` | `ras.oOO00O(getId(),"c:env",…)Z` | 环境设备门（`c:env` 前缀） |
+| `006b` | `ControlViewHostService$OooO00o.OooO00o(ZZString String Object String)` | **卡片副标题纯函数**——模块挂钩 |
+| `0088` | `View.setVisibility(8)` + 日志 `"env and has device subtitle gone"` | 环境设备隐藏副标题 |
+| `00b8` | `TextView.setText(result.OooO00o)` | 副标题落地 |
+
+模块四个挂点里 **3 个**（属性仓库总闸 / 副标题纯函数 / 卡片侧直挡本身）都在这一条链上，
+所以 623 即便少了两处入边，运行期仍是三重兜底；上一轮「最薄一环」的措辞按此修正为「入边最少，但内部最厚」。
+
+### 3. 顺带排除一处误判风险：`createCardRoot` 里的 TextView 空分支不是副标题、更不是离线文案
+
+`|0057–006a`：`findViewById(Yl)` → `instance-of TextView` → `getResources()` → `sget L_m_j/yxl$o00Ooo;.XB` → `getString` → `setText`。
+`XB` 的静态值 2131498074 = `0x7f0c145a`，`aapt2 dump resources` 解析为 `string/d0c` = **"Turn on remote control"（开启遥控）**。
+它既不是副标题，也不是「设备离线」（`0x7f0c051d`）—— 别因为「601 的 createCardRoot 有个副标题空分支」就推断 623 也有。
+
+### 4. 口径备忘
+
+- R 字段取值：`dexdump -d` 的 `value : 2131498074` 直接给十进制静态值 → `hex()` → `aapt2 dump resources` 查 `resource 0x7f0c145a`。
+- `XB` 这种两字母字段名在每个 `R$xxx` 内部类里都存在（本包同级就有 `OooOO0O$XB`、`OooOOO0$XB`、`OooOo00$XB`），
+  **必须按完整类描述符 + 数值双匹配**，只按字段名查会串到别的 R 分组的 id。
+- 找某方法的调用者：`calls.tsv` 只有聚合次数没 caller → 先按 `index.tsv` 找承载 dex，`dexdump -d` 后
+  `grep "invoke.*<类>;\.<方法名>:"`，再用「最近的 `[xxxxx] 完整签名` 行」回推所属方法。
