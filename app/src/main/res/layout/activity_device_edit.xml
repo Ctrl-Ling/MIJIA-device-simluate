@@ -555,7 +555,7 @@
     <!-- 底部就是一行两颗简单按钮，不再垫一整条玻璃浮层：
          垫了背景之后按钮四周多出一圈白边，跟上面的卡片像两块硬拼的东西。
          左右 12dp 跟卡片对齐，上下留一点呼吸；按钮尺寸/圆角/皮肤全部沿用型号库那套。
-         取消在左、保存在右：往右是"继续"，符合安卓一贯的阅读方向；两者间距 8dp 跟型号库同一档。 -->
+         取消在左、保存在右：往右是"继续"，符合安卓一贯的阅读方向；两者间距 12dp（v635 由 8dp 加宽，8dp 在 3x 屏上几乎看不出缝，两个药丸像连成一条）。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -582,7 +582,7 @@
             style="@style/Widget.MijiaSim.Button.Primary"
             android:layout_width="0dp"
             android:layout_height="44dp"
-            android:layout_marginStart="@dimen/space_8"
+            android:layout_marginStart="@dimen/space_12"
             android:layout_weight="1"
             android:background="@drawable/bg_glass_input_button"
             android:text="@string/action_save"
