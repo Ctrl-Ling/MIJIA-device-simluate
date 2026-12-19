@@ -20,6 +20,13 @@ count/zero 只用 calls.tsv，很快。
     （例：623 `data.HouseNormalRoomRepository.getMemoryLatest`，父签名 2 入边、子签名 1 条自重，见 HOOKS 附八十九）
 判断办法：看它有没有 create()/invoke()（有 = SuspendLambda，会被直接调；
 没有 = ContinuationImpl，走 resumeWith），或者直接看父类对应方法有没有调用。
+
+反查「谁调了 Lx/y;.Oooo」的两个坑（2026-12-20 附九十六踩过）：
+  - **不能拿 "Lx/y;.Oooo" 做 dex 字节级预筛**。dex 字符串表里类描述符、方法名、签名是三份
+    独立字符串，拼起来的串不存在，预筛会 0 命中。要用**类描述符** "Lx/y;" 筛出候选 dex，
+    再在 dexdump 输出里匹配 "Lx/y;.Oooo:"（注意 dexdump 用 `;.` 连接，不是 `;->`）。
+  - **类级共现没有意义**。R8 会把几十个不相关的小方法合并进同一个类（601 的 `_m_j/vo2`、
+    `_m_j/bie` 就是垃圾场），必须按方法看，别按类下结论。
 """
 import os
 import re

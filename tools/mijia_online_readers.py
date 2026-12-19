@@ -114,6 +114,20 @@ MARKERS = [
 
 # "online" / "isOnline" 只是候选：它们是 JSON key、MatrixCursor 列名、日志文案、
 # Intent 传参名三合一的字面量。要看字面量的**使用点**（前后 3 条指令窗口）才算。
+#
+# 2026-12-20（附九十六）：别的拼法**查过了，故意不收**。601 上「在线」相关字面量还有
+# `is_online`（5 dex）、`online_status`（4）、`deviceOnline`（2）、`onlineStatus`（1），
+# 逐条追到底的落点：
+#   is_online   → ① `_m_j/vo2.Oooo0oo` / `Oooo0oO`（云端设备列表 → new Device 直写
+#                    isOnline 字段），两条链唯一终点都是 `feature/backscreen` 背屏相机；
+#                 ② `control/OooOo00.onSuccess` + `control/card/OooO.onSuccess`（控制中心
+#                    在线表，601 上 ControlDataUtils 已改名挂不上，见附三十八）；
+#                 ③ `_m_j/wn3` 13 参模型（`bie.Oooooo` 建，唯一消费者 `control.OooOO0O`，
+#                    还是控制中心）。首页网格一条都不用。
+#   online_status → `_m_j/vka.accept` 统计上报（读 DeviceStat.isOnline 塞 map）。
+#   deviceOnline / onlineStatus → 只是日志文案和更长的类名/标识符，没有 const-string 用它们。
+#   online_state / is_device_online / online_flag / onlineFlag → 全包不存在。
+# 所以加了只会把背屏相机和控制中心一堆类塞进 CLOUD、数字虚增，还会把人引去无关链。
 # 第 10 轮起捕获寄存器号（写侧判据要比「读的 key 寄存器」和「put 的 key 寄存器」是不是同一个）。
 JSON_KEY_CANDIDATE = re.compile(r'const-string(?:/jumbo)? (v\d+), "(?:online|isOnline)"')
 JSON_OBJECT_REF = re.compile(r"Lorg/json/JSONObject;")

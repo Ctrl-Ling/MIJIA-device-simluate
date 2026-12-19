@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 05:34:00 +08:00
+  Last Modified At: 2026-12-20 06:04:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -130,6 +130,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十三 | 长按也算入口 —— 6 处长按补进来，动作带类名 | 补 `setOnLongClickListener`（6 处）、本类动作带类名、`Ui.*` 接收者放宽；148 入口 / 130 动作 / 13 组重复；发现首页行「长按」与 `deviceMore` 都进 `showRowMenu`（同菜单两个手势入口），选中态下点与长按都 `toggleSelect` |
 | 附九十四 | 入口审计补「列表项 / 勾选」两种注册面 | 补 `setOnItemClickListener`×3、`setOnCheckedChangeListener`×6，跳过 `(null)` 解绑 2 处；取值噪声（`size/get/getString`）收进 NOISE；本地接收者（`dlg`）加「类.方法」前缀拆掉 `dlg.dismiss`×5 假重复；157 入口 / 141 动作 / 13 组 |
 | 附九十五 | 入口审计补下拉（Spinner）并修匿名类两处误判 | `setOnItemSelectedListener` 8 处进统计（1 处 `(null)` 解绑跳过）；跳过 `new XxxListener()` 构造与 `void onItemSelected(...)` 声明；165 入口 / 148 动作 / 14 组；并记一条「字段写入侧无重复、重复都在面板层」的实测 |
+| 附九十六 | 在线态「别的 key 写法」全集核查：`is_online` 等 9 种写法逐条落到背屏相机 / 控制中心 / 音箱 / 统计，首页链路**没有**第二套 key，读取器口径不需扩 | `is_online` 三条实质用途（`_m_j/vo2` 两个方法 = 背屏相机专用、`control` 两个 `onSuccess` = 控制中心在线表、`wn3` 13 参模型由 `bie.Oooooo` 建、唯一消费方 `control.OooOO0O`）；`online_status` 是统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名 |
 
 ### D. 工具与早期记录
 
@@ -7108,3 +7109,75 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 | `registerForContextMenu` | 0 | — |
 
 `ui/` 里的交互注册面到此**全部进清单**：165 个入口 / 148 种动作 / 14 组重复，其中 3 组是「两种交互方式同动作」，全部良性。
+
+## 附九十六：在线态「别的 key 写法」全集核查 —— 首页链路没有第二套 key，读取器口径不需扩
+
+**起因**：`mijia_online_readers.py` 的 `JSON_KEY_CANDIDATE` 只认 `const-string "online"` 和 `const-string "isOnline"` 两种写法。这是个明显的可疑点：如果 601 还有别的 key 拼法在首页/卡片链路上读在线态，那 CLOUD 数字会系统性偏小，CLOUD_ONLY 名单也会漏。本轮把这个怀疑逐条证伪。
+
+### 一、先把「可能的写法」都找一遍（字节层，601）
+
+| 字面量 | 命中 dex 数 | 结论 |
+|---|---|---|
+| `is_online` | 5 | **有实质用途**，见下 |
+| `online_status` | 4 | 统计上报（`_m_j/vka.accept`：读 `DeviceStat.isOnline` → `HashMap.put("online_status", …)`） |
+| `deviceOnline` | 2 | 只是日志文案（`" deviceOnline="`、`", isDeviceOnline:"`）和更长的标识符（`BackScreenCameraPlayActivity$checkDeviceOnlineStatus$1`、`DeviceDetailCache$updateDeviceOnlineStatus$1`），没有 `const-string` 用它 |
+| `onlineStatus` | 1 | 只是更长的类名（`ThreadOnlineStatus`、`UpdatePresenter$OnlineStatus`、`SMsgAVIoctrlOnlineStatusResp`，摄像头 SDK），没有 `const-string` 用它 |
+| `online_state` / `is_device_online` / `online_flag` / `onlineFlag` | 0 | 不存在 |
+
+口径说明：dex 的字符串表里「类名/方法名/签名/`const-string` 字面量」共用一个池，所以 `grep` 命中 ≠ 被当 key 用。上表第 3、4 行就是命中但只有 `const-string` 之外的引用；判定必须看 `dexdump` 里 `const-string` 的实际用法。
+
+### 二、`is_online` 的三条实质用途（`const-string` 共 8 处）
+
+**① 背屏相机（`_m_j/vo2`，与首页无关）**
+
+```
+L_m_j/vo2;.Oooo0oo:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/device/Device;
+  003d: const-string v1, "is_online"
+  003f: JSONObject;->optBoolean(String)Z
+  0043: iput-boolean v1, v0, Lcom/xiaomi/smarthome/device/Device;.isOnline:Z
+```
+
+同一个方法里连着读 `did` / `name` / `model` / `uid` / `pid` / `permitLevel` / `show_mode` / `is_online` / `spec_type` / `is_set_pincode` / `extra` / `home_id` / `home_name` / `room_id` / `room_name` —— 就是一坨 `{code:0, result:[…]}` 云端设备列表的解析器，**直接 `new-instance Device` 后 `iput` 字段**，不经过任何 bean 填充。
+
+谁调它：只有两个入口，`calls.tsv` 与反查一致 ——
+
+- `Lcom/xiaomi/smarthome/feature/backscreen/BackScreenCameraPlayActivity;.parseDeviceFromApiResponse$main_page_common_release(JSONObject)Device`（2 入边之一）
+- `L_m_j/vo2;.Oooo0oO(List, JSONObject)LinkedHashMap`（2 入边之二；该方法 `optInt("code")`→`optJSONArray("result")`→逐项调 `Oooo0oo`，按 `did` 塞 `LinkedHashMap`+`HashSet`），而 `Oooo0oO` 的唯一调用方是 `Lcom/xiaomi/smarthome/feature/backscreen/OooO;.onSuccess(Object)`。
+
+两条链的终点**全在 `feature/backscreen`（背屏相机）**，跟首页网格、控制中心卡片都不搭。
+
+**② 控制中心在线表（已结案那条，key 是 `is_online` 而不是 `online`）**
+
+```
+Lcom/xiaomi/smarthome/control/card/OooO;.onSuccess(Object)
+  003d: const-string v3, "ControlViewHostSrv"        # 日志 tag
+  0046: JSONObject;->optJSONArray("list")
+  … 逐项 optString("did") + const-string "is_online" → 建 HashMap
+```
+
+`control/OooOo00.onSuccess`（同一族的非卡片侧）同形：`optString("did")` + `const-string "is_online"`。这正是附三十八 那条「`ControlDataUtils` 601 被 R8 改名 ⇒ 控制中心在线表这一层永远挂不上，靠 `DeviceApi.getDeviceOnline` 兜住」——现在补一条证据：**就算挂上，它的 key 也是 `is_online`，而读取器不认这个 key**。两件事不冲突（这一层本来就没兜），但文档必须写清，免得以后有人拿 CLOUD 数字去对这一层。
+
+**③ 云端设备列表项模型 `_m_j/wn3`（消费方仍是控制中心）**
+
+```
+L_m_j/bie;.Oooooo:(Lorg/json/JSONObject;)L_m_j/wn3;
+  0064: const-string v2, "is_online"  →  optBoolean  →  v10
+  …
+  007d: new-instance v0, L_m_j/wn3;   # 13 参构造：[did, uid, name, model, home_id, pid(I), isOnline(Z), spec_type, connect_type, home_name, room_id, room_name, …]
+```
+
+- `wn3` 是个纯 data class（只有 `<init>` / `equals` / `hashCode` / `toString`，字段直接 `iget`），唯一构造点是 `bie.Oooooo`，而 `bie.Oooooo` 的**唯一调用方**是 `L_m_j/bv4;.onSuccess(Object)`（通用云回调，`packed-switch` 按请求类型分派 + `_m_j/xbf.OooO0oo(JSONObject)` 解 家/设备 数据）。
+- `wn3` 的**唯一消费者**是 `Lcom/xiaomi/smarthome/control/OooOO0O;.OooOO0(Context, wn3, DeviceInfo, ContinuationImpl)Object` —— 拿云端列表项和 `DeviceInfo` 对照，`iget-boolean wn3.OooO0oO` 就是那个在线位。
+- 结论：`is_online` 在这条链上只服务**控制中心**，首页网格不来这里。
+
+### 三、`fields` 与 `CLOUD` 数字为什么不受影响
+
+`online_readers` 的 CLOUD 组统计的是「读云端下发对象里的在线态」。本轮查完可以确认：
+
+- 首页/卡片链路上的在线态来源仍是已结案的四条（字段 / 属性仓库 / 云端对象 / 通道级开关），key 只有 `online` 一种；
+- 601 上 `is_online` 的三条链分别落在 `feature/backscreen`（背屏相机）、`control`（控制中心，本就挂不上）、`control.OooOO0O`（同上）；
+- 因此 **`JSON_KEY_CANDIDATE` 不加 `is_online` 是对的**：加了会把背屏相机一堆类塞进 CLOUD，数字虚增，还会把人引去背屏那条无关链。
+
+### 四、顺手记一条反查手法（这轮踩过）
+
+想反查「谁调了 `Lx/y;.Oooo`」，**不能拿 `"Lx/y;.Oooo"` 去做 dex 字节级预筛**：dex 字符串表里类描述符、方法名、签名是三份独立字符串，拼起来的串根本不存在，预筛会 0 命中（第一次跑就是这么空手回来的）。正确做法是先用**类描述符** `"Lx/y;"` 筛出候选 dex，再 `dexdump -d` 里匹配 `Lx/y;.Oooo:`（`dexdump` 用 `;.` 连接）。另注意 R8 会把大量不相关小方法合并进同一个类（`_m_j/vo2`、`_m_j/bie` 都是几十个无关方法的垃圾场），**类级共现完全没有意义，只能按方法看**。
