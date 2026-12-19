@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 04:06:00 +08:00
+  Last Modified At: 2026-12-20 04:52:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -128,6 +128,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十一 | 「入口重复」还剩多少，能不能机器查 | 新增 `tools/mijia_entry_audit.py`：把每个 `setOnClickListener` 与它第一句真活对上号。37 个 ui 源 / 130 个入口 / 117 种动作，重复 9 组**全部良性**（一双开关共用一个方法、两页跳同一页）；导出/导入/回退/诊断包在监听器形式下已无残留重复 |
 | 附九十二 | 「动态按钮看不见」这句话是错的 —— 入口审计口径修正 | 按 `.setOnClickListener` 定位、holder 回看 `R.id`，补 `arr[i].method()` 与两条噪声；入口 130→**142**、动作 117→124、重复 9→**12 组**（新增 3 组全良性）；复合按钮用「↳ 后续动作」区分，撤回附九十一 §三 的错误盲区表 |
 | 附九十三 | 长按也算入口 —— 6 处长按补进来，动作带类名 | 补 `setOnLongClickListener`（6 处）、本类动作带类名、`Ui.*` 接收者放宽；148 入口 / 130 动作 / 13 组重复；发现首页行「长按」与 `deviceMore` 都进 `showRowMenu`（同菜单两个手势入口），选中态下点与长按都 `toggleSelect` |
+| 附九十四 | 入口审计补「列表项 / 勾选」两种注册面 | 补 `setOnItemClickListener`×3、`setOnCheckedChangeListener`×6，跳过 `(null)` 解绑 2 处；取值噪声（`size/get/getString`）收进 NOISE；本地接收者（`dlg`）加「类.方法」前缀拆掉 `dlg.dismiss`×5 假重复；157 入口 / 141 动作 / 13 组 |
 
 ### D. 工具与早期记录
 
@@ -6975,3 +6976,65 @@ python3 tools/mijia_entry_audit.py --verbose       # 连独占动作也打出来
 ### 五、结论
 
 把长按算进来之后，**「一个动作挂两处入口」的清单仍是 13 组、仍然无一需要合并**，唯一值得注意的是首页行那个「长按 + ⋮ 同开一个菜单」的产品取舍，已单列。入口审计这把尺子到此**口径稳定**：点击 + 长按都算、动作带类名、复合按钮看 `↳ 后续`。
+
+## 附九十四：入口审计补「列表项 / 勾选」两种注册面 —— 157 入口 / 141 动作 / 13 组
+
+**起因**：附九十三只把长按补进来，`grep` 一遍还剩两类真正在用的注册面在统计外：`setOnItemClickListener` / `setOnItemLongClickListener`（列表项）与 `setOnCheckedChangeListener`（开关类）。这两类都是用户真会点的地方 —— HA 实体选择器是 `ListView`、设备行在线开关是 `Switch`，漏掉就等于把「选择器里点一行」和「拨一下开关」从入口清单里抹了。
+
+### 一、全 `ui/` 的注册面清点（`grep -rn`）
+
+| 注册面 | 处数 | 位置 |
+|---|---|---|
+| `setOnClickListener` | 142 | 各页按钮 / 行 / chip |
+| `setOnLongClickListener` | 6 | 首页房间头、首页设备行、详情页用法行×2、属性行、型号行（附九十三已收） |
+| `setOnItemClickListener` | 3 | DeviceEditActivity 1577（HA 实体选择器）、2398（选源选择器）、2398 同批 |
+| `setOnItemLongClickListener` | 1 | DeviceEditActivity 1588（同一选择器长按勾选） |
+| `setOnCheckedChangeListener` | 11 | 其中 **2 处是 `(null)` 解绑**（MainActivity 3712 复用设备行、PropRows 68 复用属性行），不算入口 |
+| `setOnItemSelectedListener` | 9 | Spinner 选中回调，**本轮未收**，留下轮 |
+| `setOnTouchListener` | 2 | 拖拽手势（首页 `dragHandle`、设备库分页条），不是「点一下就干活」 |
+| `registerForContextMenu` | 0 | — |
+
+两个 `(null)` 解绑必须跳过：它们是 `holder` 复用时先摘监听（`i.deviceSwitch.setOnCheckedChangeListener(null);` 紧跟一句重挂），当成入口会多出两个「什么也不做」的假入口。
+
+### 二、口径又补三条
+
+1. **本地接收者带「类.所属方法」**：原来 `dlg.dismiss()` 直接记成 `dlg.dismiss`，于是 AboutSheet / DeviceHistoryDialog / GlobalSwitches / HaSettingsSheet 四个类的关闭按钮 **加上** DeviceEditActivity 两处选择器收尾，全被并成「`dlg.dismiss` 有 5 个入口」的假重复 —— 其实是 5 个互不相干的弹窗各自关闭。接收者是小写标识符 = 本地变量，一律补成 `类.方法.dlg.dismiss` 后这组自动散开。判断「哪个方法」用缩进 4 空格的 `public|private|protected` 方法签名往前找，跳过 `if/for/while/switch`。
+2. **取值与边界判断不是动作**：`if (position >= list.size()) return;`、`Entity hit = list.get(position);`、`getString(R.string.x)`、`findViewById(R.id.x)` 全进 `NOISE_METHOD`。不加之前，DeviceEditActivity 三个列表项入口的第一动作都算成 `shown.size`（其实是越界判断），凭空多出一组「3 个入口共用 shown.size」。
+3. **`setOnCheckedChangeListener(null)` 跳过**：处理体以 `null` 开头即解绑，直接丢。
+
+### 三、数字
+
+| 指标 | 第 49 轮 | 第 50 轮 | 第 51 轮 |
+|---|---|---|---|
+| 入口 | 142 | 148 | **157** |
+| 动作种数 | 124 | 130 | **141** |
+| 重复组 | 12 | 13 | **13** |
+| 按钮↔长按同动作 | — | 1 组 | **2 组** |
+
+入口 +9 = 列表项 3（`lv`×3）+ 勾选 6（`haSwitch` / `fwdSwitch` / `deviceSwitch` / `switchInject` / `switchUpdateAuto` / `propSwitch`）。另外两处勾选（DeviceDetailActivity 367 `statusEnable`、GlobalSwitches 90 `sw`）**只有字段赋值没有方法调用**，按口径算「无动作」不计 —— 它们确实是纯状态搬运（`state[index] = checked`），下一次读状态时才生效，不是漏判。
+
+重复组仍是 13：旧的 `dlg.dismiss`×5 假组散掉（−1），新增 1 组 `DeviceEditActivity.togglePick`。
+
+### 四、新发现：HA 实体选择器里「点」和「长按」都勾选
+
+```
+  DeviceEditActivity.togglePick    ← 2 个入口
+      lv    列表项      ↳ 后续: rememberRecent, showProposalDialog, chooseSourceEntity.dlg.dismiss
+      lv    列表项长按
+```
+
+`wirePicker`（HA 实体选择器，DeviceEditActivity 1577/1588）：
+
+- **单选态**点一行：`rememberRecent(hit.id)` → `showProposalDialog(…)` → 关弹窗（选完就往下走）；
+- **多选态**点一行：`togglePick` 勾上，不关窗口；
+- **长按**任何态：直接 `togglePick`，返回 `true` 吃掉这次手势。
+
+所以「点」与「长按」只在多选态重合到 `togglePick`，单选态分工完全不同。**良性**，且是本模块里少见的「两手势一套代码」正确写法（长按兜的是「多选态下不想关窗口」）。这也解释了 `chooseSourceEntity`（2398 那个选择器）为什么只有「点」没有长按 —— 它是单选选源，没有多选态。
+
+### 五、仍不覆盖
+
+`setOnItemSelectedListener`（Spinner，9 处，选中即生效但没有「按钮」形态，下一轮评估要不要收）、`setOnTouchListener`（2 处拖拽）、`registerForContextMenu`（0 处）、非 `ui/` 目录。
+
+### 六、结论
+
+入口清单从「按钮 + 长按」扩到「按钮 + 长按 + 列表项 + 勾选」共 **157 个**，重复仍然只有 13 组且全部良性；这一轮新增的唯一一组是 HA 实体选择器的「点/长按都勾选」，属正确设计。审计口径到这儿已经覆盖 `ui/` 里所有「点一下会干活」的注册面（Spinner 选中除外）。
