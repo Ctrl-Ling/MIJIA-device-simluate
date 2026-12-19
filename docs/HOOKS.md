@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 11:37:00 +08:00
+  Last Modified At: 2026-12-19 12:08:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -70,6 +70,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附七十一 | 623 `createCardRoot` 里 `.DO`/`.RR` 有没有像 601 那样记反；那张卡到底怎么被刷 | **没记反**：`OooOo00.DO`=`0x7f0b1d27`（18sp 加粗，bc3/bc4 一致）是标题、`.RR`=`0x7f0b1e07`（13sp/`maxLines=1`）是副标题、`.cm`=`0x7f0b14f1`（17sp/48dp）是「遥控」按钮条。补全 623 `createCardRoot`（698 cu/240 指令）全图，并订正旧记「`|0040` 无条件刷副标题」——那是 `cm.setVisibility(0)`。新记一条**复用旧壳**分支（`o0oOo000` + `o0Oo0OOO==pad`，日志 `createCardRoot reuse shell`，601 也有该串）。模拟设备走 `d:` 分支 → 副标题由 `|00d2` `o0000O(info,device,root)` **每卡无条件刷**，与我们的挂点重合；非 `d:` 的 `c:` 融合卡才只在标题空时兜底 |
 | 附七十 | 601 融合卡那两个 TextView 谁是谁；`OooOOo0` 的在线判定是不是 spec 相关 | **`0x7f0b1e10` = 标题（18sp 加粗）、`0x7f0b1ef5` = 副标题（13sp `maxLines=1`）**，按 `aapt2 dump xmltree` 的 b33/b34 几何定死；五处写点（`d:` 分支设备名、非 `d:` 分支类型串、非 `d:` 分支 `getTitle()`、`OooOOo0`、JSON 标题/副标题）全部归位，附六十六 的「7f0b1ef5 是标题」已行内订正。601 `OooOOo0` 的在线链末段 `_m_j/v6.Oooo(model)` = **`model.split(".")[1] == "car"`（车机白名单）**，不是 spec 缺失 → 模拟设备必判离线，**该门是 601 的必需项**。同时复核 601 JSON 副标题门与 623 同极（`areEqual` 相等返回 1 + `if-nez` 非零才跳 ⇒ 只有 FALSE 拼「设备离线」，`commonInfo` 缺失默认在线；`subTitle` 数组 ≥2 段时在线态不参与） |
 | 附六十九 | 623 那对同形状的 JSON 刷新到底哪个写标题、`"设备离线"` 在什么条件下才拼 | **`o0000OO` 写标题（`"title".value` → `.DO`）、`o0000OO0` 写副标题（`subTitle` → `.RR`）**；后者 `commonInfo.isOnline` 经 `areEqual(v, Boolean.FALSE)` + `if-nez` 判定，**只有等于 FALSE 才拼 `getString(0x7f0c051d)`**，`commonInfo` 缺失 → null → 走纯文本分支（防御性默认在线）。`FORCE_JSON_ONLINE` 的生效点就是 `|0041` 那次判等；`o0000O`（融合面板入口）把同一个 0x7f0c051d 当第 6 个实参喂给纯函数 `OooO00o(ZZString;String;Object;String)` |
 | 附六十七 | 501 的 `createCardRoot` 第二处刷新是不是也判「标题」、与 601 是否同构 | **完全同构**。第一道门 `gis.oOO00O(getId(),"d:",…)` = `startsWith$default`；`d:` 分支 icon `ahs.oo000o` + 标题空回落 `Device.name`，非 `d:` 分支 `utils/FusionIdUtils.OooO0O0`（未混淆）解类型 + `_m_j/te4` 出布局/标签。第二处 `0d1fac`（`016a`）门是 `TextUtils.isEmpty(getTitle())`（`.DS` 是**标题** TextView，类型标签走 `lP`）且传 `Device=null`（`v10`）——附六十三 措辞已在行内订正 |
@@ -5846,3 +5847,68 @@ else Card.OooO0OO() / model 判定        → 布尔
 
 - **(l)** `_m_j/v6` 这类「abstract + 巨型 `<clinit>` 数组」的类是混淆工具类，`Oooo(String)Z` 别按名字猜成「spec 缺失」；判语义只能看体内形态（本例 = split + 比较 `"car"`）。
 - **(m)** 定 TextView 语义不要按「谁先 findViewById」或历史标注猜：`$HOME/android-sdk/build-tools/36.0.0/aapt2 dump xmltree --file r/a2/b33.xml hookapk/mijia-11.11.601.apk`，看 `textSize` / `textStyle` / `maxLines` 与 `layout_constraintTop_toBottomOf` 谁压谁，5 秒定死。资源名在这种包里是混淆的（`id/ev_`、`id/f1g`），指望不上。
+
+## 附七十一、623 `createCardRoot` 全图：`.DO`/`.RR` 经布局几何复核**没有记反**，另多出一条「复用旧壳」分支
+
+附七十 用 `aapt2` 定了 601 的两个 TextView，顺带把 623 也按同一套办法核了，并补上 623 这张方法之前只记了半截的偏移图。
+
+### 1. 623 资源 id 与几何（bc3 = 手机、bc4 = 平板）
+
+字段常量取自 `classes21` 的 `OooO0OO$OooOo00` / `OooO0OO$Oooo0` 静态字段段（同名字段在 `OooO0OO$o00Ooo` 里是 string 资源，两字母名每个内部类都有，必须连同完整类描述符一起匹配）：
+
+| 字段 | id / layout | 几何 |
+|---|---|---|
+| `OooOo00.DO` = `0x7f0b1d27`（`id/eoz`） | **标题** | `textSize=18dp` + `textStyle=0x1`；bc3 `constraintBottom_toTopOf=0x7f0b1e07`、`constraintTop_toBottomOf=0x7f0b0b9c` |
+| `OooOo00.RR` = `0x7f0b1e07`（`id/ev1`） | **副标题** | `textSize=13dp`（bc4 为 `@0x7f0a1630`）+ `maxLines=1`；bc3 在 `.DO` 之下、`bottom_toTopOf=0x7f0b0fa8` |
+| `OooOo00.cm` = `0x7f0b14f1`（`id/d60`） | 「遥控/添加」整条按钮 | `textSize=17dp`、`layout_height=48dp`、`layout_width=-1` |
+| `OooOo00.oO0Oooo0` = `0x7f0b0e70` | 控制区容器 | `XLinearLayout`，在 `XNestedScrollView(0x7f0b1333)` 里 |
+| `OooOo00.ooOO00oO` = `0x7f0b0b9c` | 图标 | `SimpleDraweeView` 140dp |
+| `OooOo00.oO00o00` = `0x7f0b0581` | 根 ConstraintLayout | — |
+| `Oooo0.ooOOo0O` / `.ooOOo0Oo` | `0x7f030b2b`=`layout/bc3`（手机）/ `0x7f030b2c`=`layout/bc4`（平板） | 两个变体里三个控件几何一致 |
+
+**结论：623 的 `.DO` 确实是标题、`.RR` 确实是副标题，没有 601 那种历史标注记反的问题。** 601 = `0x7f0b1e10`/`0x7f0b1ef5`，623 = `0x7f0b1d27`/`0x7f0b1e07`，两版是同一套布局骨架。
+
+### 2. `createCardRoot(DeviceInfo,int,boolean,boolean)View` 全图（`0ddb48`，698 cu / 240 条指令，regs=14 ins=5，PUBLIC）
+
+```
+0000 checkNotNullParameter(DeviceInfo, "control")
+0007–0013 pad 标志：入参为 0 才调 ActivityUtils.isPad()，结果缓存进字段 o0OOoOo0
+0015–0020 复用旧壳：字段 o0oOo000(View) 非空 且 o0Oo0OOO(Z) == pad 标志 → 复用
+0022      日志 "createCardRoot reuse shell"
+002a      o00000O(shell)                        // 重刷控制区
+002d–0035 findViewById(oO0Oooo0) as ViewGroup → removeAllViews()
+0038–0040 findViewById(cm) as TextView → setVisibility(0)      // ← 旧记「|0040 无条件刷副标题」是错的，这里是显示按钮条
+0043–0052 cm.setText(isPad ? XB : oO0oo0O0) → return shell     // XB = 0x7f0c145a "Turn on remote control"
+0056–0064 inflate(isPad ? bc4 : bc3)             // v13 = pad 标志，已不是入参
+0065–006b findViewById(ooOO00oO) as SimpleDraweeView
+006d–0078 getId().startsWith("d:", 0, 2)        // _m_j/ras.oOO00O
+007a–00d5 【d: 分支】ControlDataUtils.Oooo00O(info) 剥前缀 → getDeviceByDid
+          图标：info.getIcon() 优先，否则 Device.getIcon() → _m_j/l9s.oo000o(Uri)
+          标题：getTitle() 非空 ? getTitle() : Device.name  →  DO    // |00c7–|00cf
+          |00d2 o0000O(info, device, root)  // 无条件刷副标题
+00d7–014a 【非 d: 分支】FusionIdUtils.OooO0O0(getId()) 得类型串
+          pad 时图标改 70dp（0x428C0000 = 70.0f，ExtsKt.OooO0oO 转 px，宽高都写）
+          _m_j/ne4.OooO0O0(类型) → 类型名 string 资源，非 0 才 getString → DO   // |011f checkNotNull + |0122–|012a
+          getTitle() → RR（|012d–|0137 先 findViewById + checkNotNull 前的 isEmpty）
+          仅当「title 非空 且 RR 非 null」→ setMaxWidth(0x7fffffff) + setText   // |013f–|0147
+          否则 |014b o0000O(info, null, root) 兜底
+014e–0176 根容器内再取一次 cm，按 isPad 写 XB / oO0oo0O0（与 0049 同一对资源）
+0179–01a9 风格与毛玻璃：_m_j/vza.OooOo00(root, res, OooOOO0.vu) + registerBlurView(MAIN_CARD)
+          checkNotNull(cm) → vza.OooOOO0(cm, res, OooOOO0.tu) + registerBlurView(BUTTON)
+          圆角 float 0x42100000 = 36.0f → setOutlineProvider(MiJiaControlViewHostService$OooOOO0) + setClipToOutline(false)
+01b1–01b9 cm 点击 → _m_j/b8h(info, service, int)
+01bc–02a4 高度重算：oO0Oooo0 / 图标 / cm / root 四份 MarginLayoutParams 联动，两次 sub-int 扣 top/bottom margin → height，再 setMinimumHeight(0)
+02a9–02ae root 点击 → _m_j/c8h
+02b1–02b6 MiJiaControlViewHostService$OooOO0（ViewCompat.OooO00o = OnApplyWindowInsetsListener）
+02b9 return root
+```
+
+**订正（旧记作废）**：此前记的「`|0039–|003d` `getTitle()` 直接 setText、无空兜底」「`|0040` 无条件刷副标题」对不上 —— `|0040` 是 `cm.setVisibility(0)`，`getTitle()` 的写点其实在 `|00be–|00cf`（`d:` 分支，**有空兜底**：空则用 `Device.name`）。623 与 601 完全同构，不存在「623 少了兜底」。
+
+另外 601 也有这条复用壳分支：`createCardRoot reuse shell` 字符串在 `classes11.dex` 与 623 `classes21.dex` 里各命中 1 次（本轮只逐段读了 623，601 未重排偏移图）。
+
+### 3. 对模块的意义
+
+- 模拟设备的 `DeviceInfo.getId()` 是 `d:<did>`，`startsWith("d:",0,2)` 为真 → **必走 `d:` 分支**：标题安全（`Device.name` 兜底），副标题由 `|00d2` 的 `o0000O(info, device, root)` **每张卡无条件刷一次**。这正是我们挂 `o0000O` 的地方（附六十九 已证 `.RR` 只在该方法里、且只有 `commonInfo.isOnline == FALSE` 才拼「设备离线」），所以 623 上「一点开就离线」没有静态残留缺口。
+- 走「非 `d:`」的是云端下发的融合卡（`c:` 前缀，本地无 `Device`）——只有在 `getTitle()` 为空（或 `.RR` 取不到）时才靠 `o0000O(info, null, root)` 兜底刷新；这条路径与模拟设备无关，别为了它再加挂点。
+- `cm` 那条 48dp 按钮是「遥控/添加设备」入口，不是副标题控件；`0x7f0c145a` 这类文案与在线态无关（附二十 已排除过同名误判）。
