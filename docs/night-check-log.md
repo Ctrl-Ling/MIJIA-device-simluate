@@ -57,3 +57,42 @@
 | 2026-12-20 06:04 | 53（定时·半点） | 三项自检（缓存命中）+ 核查在线态「别的 key 写法」是否漏判 | 601 361/163/65/115(17+109)/42/31/5/1/8/1/5；623 368/169/64/120(16+114)/42/32/4/1/7/1/4；CLOUD_ONLY 名单逐字同基准；版本一致性通过；离线索引 82569/546100/307547、133068/851003/445749 不变 | 把「在线」可能拼法全扫一遍：`is_online`(5 dex)/`online_status`(4)/`deviceOnline`(2)/`onlineStatus`(1) 有命中，`online_state`/`is_device_online`/`online_flag` 为 0。逐条追：`is_online` 三族落点 = ①`_m_j/vo2.Oooo0oo`+`Oooo0oO`（云端设备列表 new Device 直写 isOnline，两个调用方+唯一上层全在 `feature/backscreen` 背屏相机）、②`control/OooOo00.onSuccess`+`control/card/OooO.onSuccess`（控制中心在线表，附三十八 已证挂不上）、③`_m_j/wn3` 13 参模型（`bie.Oooooo` 建、唯一消费者 `control.OooOO0O.OooOO0`）；`online_status` 是 `_m_j/vka.accept` 统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名。⇒ 首页链路没有第二套 key，`JSON_KEY_CANDIDATE` 不扩是对的（加了只把背屏/控制中心塞进 CLOUD，虚增） | 下轮：附九十六 已把这条口径钉死；下一步可查 623 同样几种拼法（预计同构，若一致就合并成一节收口），或转 `docs/HOOKS.md` 里 601 `UIModel$DeviceModel` 第三构造器那条（需真机，不宜再静态重推） |
 | 2026-12-20 06:22 | 54（定时·整点） | 三项自检（缓存命中）+ 623 上同一件事：在线态「别的 key 写法」是否同构 | 601 361/163/65/115(17+109)/42/31/5/1/8/1/5；623 368/169/64/120(16+114)/42/32/4/1/7/1/4；CLOUD_ONLY 名单逐字同基准；版本一致性通过；离线 82569/546100/307547、133068/851003/445749 不变；field_union 214/217 不变 | 623 字节层：`is_online` 命中 7 dex、`online_status` 10、`deviceOnline` 2、`onlineStatus` 1，其余 0；收敛到 `const-string` 后只有 8 个方法：背屏相机 `_m_j/fo1.OooO0O0`（2 入边，调用方 `_m_j/fo1.OooO00o` + `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`，与 601 `vo2.Oooo0oo` 逐条同构）、控制中心 4 处（`MijiaStateRequest$OooO0O0` / `ControlViewHostService$onCreateViewByDeviceInfo$2$2$1` / `_m_j/tlt.OooO0o` 返回 `ControlDataUtils$OooO00o` / `MiJiaControlViewHostService$o000oOoO`）、音箱 `SpeakerDeviceInfoEntity.parseFromJson`（601 无此一处）、上报/日志（`_m_j/fsr.Oooo0o` 2 入边、RN `report.OooO0OO`、`_m_j/zrr.o00o0O0` 零入边死方法、`_m_j/vfo.OooO0OO` 日志占位）。`deviceOnline`/`onlineStatus` const-string 0 处（只是类名子串）。⇒ 完全同构，首页链路没有第二套 key；623 CLOUD 7 比 601 少 1 是 CLOUD_ONLY 名单本身差（cy8/gy8 ↔ pdf/HomeEnvChartDataManager$Companion），与 key 无关。这条线**收口** | 下轮：在线 key 这条线已两版收口，别再重扫；可转去 `docs/HOOKS.md` 里其余未结案项，或直接做「无新线索」轮次（本夜还剩 07:00 / 07:30 两轮，静态可推的候选已基本用尽） |
 | 2026-12-20 06:40 | 55（定时·半点） | 三项自检（缓存命中）+ 机器核对 `docs/HOOKS.md` 顶部索引与正文附节是否对齐 | 601 361/163/65/115(17+109)/42/31/5/1/8/1/5；623 368/169/64/120(16+114)/42/32/4/1/7/1/4；CLOUD_ONLY 名单逐字同基准；版本一致性通过；离线 82569/546100/307547、133068/851003/445749 不变 | 发现真漂移：**3 节正文有、索引表里一个字没有** —— 附四十一（发布前两步自检）、附八十三（v635/636 药丸间距）、附八十四（v637 语音页三入口收敛）；另有 `## 附：模块侧 hook 类索引（v471）` 与索引行「附一」对不上号。新增 `tools/check_hooks_index.py`（中文数字回读成整数、一行多编号取并集、断号只提示、退出码 1 可挂 CI），首跑 3 漏登 + 1 号不一致 + 断号（附七十三～七十九 属正常）；已补齐三行索引、附一 标题带上编号、新开 G 组（UI 收口 v635–v637），复跑 98 节 / 98 索引编号全绿 | 下轮：本夜最后一轮（07:00），建议做「无新线索」轮次并把本夜 41→56 轮的收口清单抄进日志尾部；`check_hooks_index.py` 是否并入 `check_version_consistency.py` 留待用户决定（会改后者输出契约，本轮不动） |
+| 2026-12-20 07:00 | 56（定时·整点） | 三项自检（缓存命中）+ 本夜收口盘点，未改代码与脚本 | 601 361/163/65/115(17+109)/42/31/5/1/8/1/5；623 368/169/64/120(16+114)/42/32/4/1/7/1/4；CLOUD_ONLY 名单逐字同基准（601 五个、623 四个）；版本一致性 ✓；离线 82569/546100/307547、133068/851003/445749 不变 | **本轮无新线索**：本轮起已过「静态能挖的都挖完」的临界点 —— 剩下未结案项全部卡在真机回执（大卡内格渲染、permitLevel、序列化构造器是否被走到）或产品决策（入口合并）上，再静态重推只是重复劳动，因此不硬凑改动，只做收口盘点 | 下轮（07:30 半点，deadline 轮）：只跑三项自检 + 记一行，不再开新线；本夜成果见文末「收口汇总」 |
+
+## 夜间自查收口汇总（第 41–56 轮，2026-12-19 23:36 → 2026-12-20 07:00）
+
+这一段是给醒来第一眼看的人准备的：这一夜到底推进了什么、哪些线已经封了别再重推、哪些事在等你拍板。
+
+### 一、这一夜真正落地的东西
+
+| 产出 | 说明 |
+|---|---|
+| `tools/mijia_audit_cache.py` | 审计目录挪到 `~/.cache/mijia-audit/`（`/tmp` 每轮被清空的问题解决），`ensure` 命中 0.07s，601 缓存 303MB / 623 578MB |
+| `tools/mijia_entry_audit.py` | 入口审计：六种注册面（点击/长按/列表项/列表项长按/勾选/下拉）+ 圆括号配对截体，当前 165 入口 / 148 动作 / 14 组重复 / 3 组「两种交互同动作」，全部良性 |
+| `tools/check_hooks_index.py` | 校验 `docs/HOOKS.md` 顶部索引与正文附节对齐，退出码 1 可挂 CI；首跑就抓到 3 节漏登（附四十一、八十三、八十四） |
+| `docs/HOOKS.md` 附八十五～附九十八 | 14 节新结论，索引同步（新开 G 组收 v635–v637 的 UI 收口） |
+
+### 二、已经封线、不要再静态重推的四条
+
+1. **在线态四条来源**（字段 / 属性仓库 / 云端对象 / 通道级开关）—— 附四十六起，已收官。
+2. **在线态 key 拼法全集**（`is_online` / `online_status` / `deviceOnline` / `onlineStatus`）—— 601 与 623 逐条追完，落点全在背屏相机、控制中心在线表、音箱 widget、统计上报，首页链路没有第二套 key；读取器 `JSON_KEY_CANDIDATE` 故意不扩是对的（附九十六 / 附九十七）。
+3. **623 的 `"d:"` 门与剥前缀**、**卡片大小链**（读完值 → 解析 → 写入口 → `UIModel.scale`，附八十～八十四）—— 601 的写入口是匿名 `com.xiaomi.smarthome.support.OooO00o` 而不是 `CardScaleApi`，附八十 尾部已更正。
+4. **入口重复**—— 165 个注册点里只有 28 处直接字段赋值、23 个字段全单入口，说明重复不在赋值层而在面板/菜单层，已结案。
+
+### 三、等你拍板的四件事（都不适合我替你定）
+
+1. 行菜单「导出此设备配置」vs 批量栏「导出」—— 单台 vs 选中多台，范围不同，合不合？
+2. 「更多」页「实时调试」vs 体检页「调试」—— 两个不同 Activity，目标也不同，合不合？
+3. 首页设备行「长按整行」与「⋮ deviceMore」都进 `showRowMenu` —— 同一菜单两个手势入口，收哪个都丢操作。
+4. `check_hooks_index.py` 要不要并进 `check_version_consistency.py` —— 并了会改后者输出契约，所以没动。
+
+### 四、还缺真机才能判的三件
+
+- 601 上 `Max(false)` 大卡格子内部（标题/副标题/按钮区）是否完整。
+- 模拟设备所在家庭的 `Home.permitLevel` 实际值（决定 601 长按菜单写卡片大小能否组出请求）。
+- `UIModel$DeviceModel` 的 kotlinx 序列化构造器运行期是否真被走到（附八十六，补钩子要先确认这条还原路径存在）。
+
+### 五、数字基准（本夜每轮逐字复核，未漂）
+
+- 601：类 361 / FIELD 163 / GETTER 65 / PROP 115(17+109) / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5；离线 12 dex / 1,096,141 方法 / 索引 82,569 类 / 546,100 方法 / 307,547 调用。
+- 623：类 368 / FIELD 169 / GETTER 64 / PROP 120(16+114) / ENTITY 42 / KEY_ONLY 32 / INTENT 4 / ENUM 1 / CLOUD 7 / JSON_WRITE 1 / CLOUD_ONLY 4；离线 82 dex / 6,074,476 方法 / 索引 133,068 类 / 851,003 方法 / 445,749 调用。
