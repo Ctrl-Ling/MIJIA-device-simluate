@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 00:20:00 +08:00
+  Last Modified At: 2026-12-20 00:42:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -120,6 +120,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十一 | 真机装了 v632 仍切不动，为什么？ | 静态三处挂点都在，但宿主首页的 `CardScale` 只在 `getMemoryLatest` 建 `UIModel` 时算一次，模块侧改配置不会让它重建；v633 起另把档位写进注入 Bean 的 `comFlag`，并让体检页报「X 大/Y 小/Z 中 + card-size 钩子状态」，先分清是钩子没命中还是首页没重建 |
 | 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
 | 附八十五 | 601 上 `CardScaleApi` 为什么永远 SKIP | 601 dex 里没有这个类（index.tsv 零行），只剩 `$setCardScale$1` / `$setCategoryCardScale$1` 两个孤儿 continuation；真写入口是匿名实现 `support.OooO00o.OooO00o`（7 入边，`OooO0O0` 2 入边），先过 `Home.getPermitLevel() >= 9`，不足直接 `return FALSE`，通过才由 `_m_j/jg2` 组 `/v2/home/card_scale_set`。623 才是 `support.CardScaleApi` 本尊（`OooOO0` 8 入边） |
+| 附八十六 | v634 的 `UIModel$DeviceModel.<init>` 钩子覆盖全了吗 | 两版各有 3 个 `<init>` 形状，钩子只挂到 4 参与 6 参带 mask 两个；第 3 个是 kotlinx 序列化构造器 `(int, MainPageDeviceModel, List, CardScale, SerializationConstructorMarker)`，体内直接 `iput-object scale`，绕开被挂的那个 → 从 JSON 还原的模型不会被改写档位。当前首页刷新与 `copy()`（11 入边）都走已覆盖形状，故与「大小能改」不矛盾；真机若出现「还原后个别卡回中卡」先查这里 |
 
 ### D. 工具与早期记录
 
@@ -6492,3 +6493,60 @@ v633 的诊断包里 `card-size` 组三条 `CardScaleApi` 全是 SKIP，当时�
 1. 体检页 v633 起那条 `CardScaleApi=SKIP` 在 601 上**属预期**，不再算「交侦察兵待定」；
 2. 若将来要让「米家长按菜单设卡片大小」在 601 上也生效，挂点应改成 `support.OooO00o.OooO00o`（顺带要处理 `permitLevel < 9` 的早退，否则连请求都组不出来），挂 `CardScaleApi` 永远挂不上。模拟设备所在家庭的 `permitLevel` 实际是多少，静态判不了，要真机取；
 3. 用户当前走的「模块内设档位 → v634 改写 `UIModel$DeviceModel.scale`」不受这条影响，仍是唯一稳的入口；本附节只做归因，不动代码。
+
+## 附八十六：`UIModel$DeviceModel` 的 3 个 `<init>` 形状里，钩子只覆盖 2 个
+
+**问题**：v634 把档位改写挂在 `UIModel$DeviceModel.<init>` 上，靠的是「模型建好那一刻改 `scale` 字段」。可这个类到底有几个构造器形状？漏挂一个就是一条静默失效路径。
+
+### 一、两版都是 3 个形状（`index.tsv` 逐字）
+
+601 与 623 的 `Lcom/xiaomi/smarthome/newui/v10/UIModel$DeviceModel;.<init>` 都只有下面三条：
+
+```
+(ILcom/xiaomi/smarthome/mainpage/model/MainPageDeviceModel;Ljava/util/List;Lcom/xiaomi/smarthome/newui/v10/CardScale;Lkotlinx/serialization/internal/SerializationConstructorMarker;)V   ← 序列化构造器
+(Lcom/xiaomi/smarthome/mainpage/model/MainPageDeviceModel;Ljava/util/List;Lcom/xiaomi/smarthome/newui/v10/CardScale;Z)V                                                                    ← 4 参正式构造器
+(Lcom/xiaomi/smarthome/mainpage/model/MainPageDeviceModel;Ljava/util/List;Lcom/xiaomi/smarthome/newui/v10/CardScale;ZIL_m_j/r54;)V（623 为 L_m_j/rw6）                                    ← 6 参带 mask 合成构造器
+```
+
+`CardSizeHook.register()` 挂的是后两条（4 参一条、6 参用 `int`+`null` 通配一条），**第一条没挂**。
+
+### 二、没挂的那条长什么样（601 classes11.dex，`@6e3800` 起）
+
+```
+000a: invoke-direct {v2, v3, v7}, UIModel.<init>:(ILkotlinx/serialization/internal/SerializationConstructorMarker;)V
+000d: iput-object v4, v2, .data:MainPageDeviceModel
+0019: iput-object v6, v2, .scale:CardScale      ← 直接落字段，不经过 4 参构造器
+001b: const/4 v3, #int 0
+001c: iput-boolean v3, v2, .nativeMaxFlag:Z    ← 恒 false
+```
+
+也就是说：走这条路的模型，`scale` 就是 JSON 里那个值，`nativeMaxFlag` 被强制 false，`CardSizeHook` 的 MODEL 处理器一条都不会执行。
+
+入边同样只有 1 条，且唯一调用方是本类的序列化器：
+
+```
+1  Lcom/xiaomi/smarthome/newui/v10/UIModel$DeviceModel;.<init>:(I…SerializationConstructorMarker;)V   ← 来自 newui.v10.OooO0o;.deserialize
+1  （623 同形，数值一致）
+```
+
+### 三、影响面：目前不构成「档位失效」，但它是唯一的漏点
+
+- 首页正常刷新建模型走 4 参 / 6 参两条 → 已覆盖，这就是用户实测「大小可以改」的原因；
+- `copy()`（601 `copy$default` 11 入边、`copy` 1 入边；623 10 / 1）内部调的是 6 参带 mask 那条 → 仍然覆盖；
+- 只有「从 kotlinx JSON 还原出来的 `DeviceModel`」会带着序列化时的 scale 进来。序列化值若来自我们自己改过的模型，等于没影响；若来自更早的缓存快照，就会把档位退回去。
+
+### 四、静态判不了的部分（如实记）
+
+`newui.v10.OooO0o`（`UIModel` 的 `KSerializer` 实现）在 `calls.tsv` 里 **serialize / deserialize 都是零行** —— 它不是被直接调用，而是通过 `KSerializer` 接口分派、或从序列化器映射表里取出来用，静态调用图天然看不到。所以「decode 这条路在本机是否真的跑」没有静态证据可下结论，**不上真机不下判断**。
+
+### 五、若将来要补
+
+给 `CardSizeHook` 再加一个形状即可，注意 did 在 `args[1]`（`args[0]` 是 seen-bits 的 int）：
+
+```java
+HookSniper.hookOptional(cl, GROUP, CL_UI_DEVICE_MODEL, new String[]{"<init>"},
+        HookSniper.Shape.of("void", "int", "MainPageDeviceModel", "List", "CardScale"),
+        null, MODEL_SER);
+```
+
+本轮只记账不改代码：现有证据不足以证明这条路在跑，夜间时段不为了一个未证实的路径进位版本号。
