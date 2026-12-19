@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 14:34:00 +08:00
+  Last Modified At: 2026-12-19 15:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -61,9 +61,10 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 |---|---|
 | 附五十四 | 桌面小组件（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）的 `isOnline` 是**写侧**：`OooOoo(did, online)` 把值 `put` 进组件缓存 JSON 再写 MMKV + 发 `action.tiny.generator.device.info.change`，`optBoolean` 只是「值没变就跳过」的短路；唯一入边是合成 lambda `_m_j/q3g.run`，它 `iget-boolean Device;.isOnline:Z` 直接传进来（`blt.`/`miwifi.` 跳过）—— 与附四十七 读侧结论闭环，不是缺口 —— **写侧入口数见附七十六 订正（实为 3 处，其中 2 处写事件常量）** |
 | 附七十六 | 订正附五十四：小组件缓存 `isOnline` 写侧共 3 个入口（两版同构）—— 601 侧字段驱动那条被 `blt.`/`miwifi.` 串成 AND 而恒不执行；`TinyGeneratorViewHolder.onStateChanged` 的 `event.dev_online`/`dev_offline` 两份支传 **常量 1/0**，与 `toggleOnline` 不同源，钩子守不住该缓存；模拟设备不产事件 ⇒ 非现行缺口 |
+| 附七十七 | **结案 C 组最后两处 `env` CLOUD_ONLY**：环境测量设备卡的 `online` 是**纯云端 JSON 直读** —— 601 链路 `_m_j/jg4.parse`（2506 cu，method-id 分发器，先 `getString("content")` 再 `kotlinx.serialization` 解码，tag `EightPointZeroApi`，常量池含 `result`/`state_code`/`room_devices`/`devices`/`wifi`/`local`）→ 5 次 `env/OooO00o.OooO0o(key,json)`（`pm25`/`temp`/`hum`/`hcho`/`co2`，classes10 `@25d7fe/25d80c/25d818/25d824/25d830`）→ `OooO(json)`（65 cu）→ `optBoolean("online")` → `SelDevice.online:Boolean`；623 同构（`Companion.OoooOoo` 65 cu、`OoooO0` 87 cu、5 键 `@1097c0…@1097f0`、装 `EnvDevices(List×5)`）。`SelDevice.online` 只在构造器 `iput-object`（601 `@57ad38/@57ad3e/@57ad9e`）、之后只读 ⇒ 无第二写点、不经 Device 字段/属性仓库；模拟设备不在服务端名单 ⇒ **非缺口，不挂兜底**。残余风险：`online` 是可空 `Boolean`，消费侧若按 null 判离线，但当前无写 null 的路径 |
 | 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
-| 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
+| 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` | —— **写侧见附七十七 结案（云端 content 直读，非缺口）** |
 | 附六 | `nff.OooO0o` 的真身是 `getRemoteControlPropKey` |
 | 附七 | `isPlainInstance` 反射挑方法时的两条静默坑 |
 | 附四 | `scene.bridge.OooO00o` 的三条出口 |
@@ -6182,3 +6183,29 @@ iget-boolean Device;.isOnline:Z → OooOoo / OooO0o0(did, isOnline)
 2. 模拟设备没有真实云连接，不产 `PushMsg`/`dev_online`/`dev_offline`，两个事件写点不触发；缓存保留建卡时 `buildJsonFromSpecData` 的产物 ⇒ **不是现行缺口**，与附四十七 读侧结论闭环。
 3. 反向用法：真机若报「桌面小组件里模拟设备显示离线、点进 App 却在线」，第一嫌疑是这份 MMKV 缓存 + `action.tiny.generator.device.info.change` 之后的 601/623 渲染，兜点应加在 `OooOoo`/`OooO0o0`（模拟 did 一律写 true），**不要**去改 `toggleOnline`。
 4. 工具口径：`mijia_online_readers.py` 的 `JSON_WRITE` 命中（601 `mamlwidget/OooO00o`、623 `TinyMamlUiDataManagerImpl`）识别的正是本方法，判定正确，本轮不改脚本。
+
+## 附七十七：`mainpage/env` 环境测量设备链的 `online` 是纯云端 JSON 直读（C 组两处 CLOUD_ONLY 结案）
+
+上一轮留下的最后一条 C 组线索是「`env/OooO00o` 与 `HomeEnvChartDataManager$Companion` 到底谁喂 `online`」——附五十一 只记到消费点 `_m_j/ljd.onBindViewHolder`。本轮把写侧读到方法体，结论是**没有本地写侧**：这两个类都是「服务端下发 JSON → 值对象」的映射器。
+
+**601 侧（用户测量设备）** `mainpage/env/OooO00o` 在 classes11，只有 4 个方法：
+
+- `OooO:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/mainpage/env/SelDevice;`（65 cu）：`new-instance SelDevice` → `optString("did")`、`_m_j/vu3.OooOOOo(v,"optString(...)",json,"device_name",...)`（带默认值的 optString 包装）、`optLong("room_id")`、`optString("room_name")`、`"model"`、`optBoolean("selected")`、`optString("value")`、`optBoolean("online")` → `<init>(String,String,J,String,String,Boolean,String,Boolean)`（`@574a0e`）。**`online` 就是这一步的 `optBoolean`，来源只可能是入参 JSON。**
+- `OooO0o:(Ljava/lang/String;Lorg/json/JSONObject;)Ljava/util/List;`（88 cu）：`optJSONArray(key)` 为 null 直接 `EmptyList`；否则 `ArrayList` 逐元素 `optJSONObject(i)` → `OooO` → `add`；整段 `catch <any>`，日志 `"parseDeviceList failed for device at index "` / `"parseDeviceList failed for key "`，tag `HomeEnvChartDataManager`。
+- `OooO0OO:(Ljava/util/List;Lcom/xiaomi/smarthome/mainpage/env/MeasurementType;)Ljava/util/ArrayList;` 与 `OooO00o:(Home,List,MeasurementType,Z,Continuation)Object`（suspend）负责按测量类型归并与取数。
+
+调用面（按 dex 逐个查，`calls.tsv` 只给次数）：`OooO` 唯一调用点在 classes11 `@5753f2`（就在 `OooO0o` 循环里）；`OooO0o` 的 **5 个调用点全部落在 classes10 的 `_m_j/jg4.parse`**（`@25d7fe`/`@25d80c`/`@25d818`/`@25d824`/`@25d830`），key 依次 `pm25`、`temp`、`hum`、`hcho`、`co2`；`OooO0OO` 两处（classes10 `@5b26d2`、classes12 `@1bbf0c`）；suspend `OooO00o` 两处（classes10 `@625622`、`@649546`）。
+
+`_m_j/jg4.parse:(Lorg/json/JSONObject;)Ljava/lang/Object;`（classes10 `@25d1ec`，2506 cu、regs=36）是**一个 method-id 分发器**：先把响应 `getString("content")` 取出来，再用 `com/xiaomi/smarthome/newui/mainpage/OooOOO.OooOoO0` 那个 `kotlinx.serialization.json.Json` 实例 `decodeFromString` 解出各子结构，`check-cast JSONObject` 后进各子解析器（日志串 `"setLightingManualSceneParser ,response: "`、`"lightRoomSceneParser ,response: "`…），tag `EightPointZeroApi`；常量池里同时有 `result`、`state_code`、`wifi`、`local`、`devices`、`room_devices`、`did`、`model`、`selected`。这是**服务端响应**的解析，不是本地拼装。
+
+`SelDevice.online` 的类型是 `Ljava/lang/Boolean;`（不是基本类型 `Z`），两版都只在构造器里 `iput-object`（601 `@57ad38`、`@57ad3e`、`@57ad9e` 三个 `<init>` 变体），其余方法只有 `iget-object` 只读 —— **没有第二写点**，也没有任何路径把它和 `Device.isOnline` / 属性仓库对上游。
+
+**623 侧**完全同构：`HomeEnvChartDataManager$Companion.OoooOoo:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/mainpage/env/SelDevice;`（`@108518`，65 cu，连常量顺序都与 601 一致），唯一调用点 `OoooO0:(Lorg/json/JSONObject;Ljava/lang/String;)Ljava/util/List;`（`@1092e4`，87 cu）＝ 601 `OooO0o`；`OoooO0` 的 5 个调用点 `@1097c0`/`@1097cc`/`@1097d8`/`@1097e4`/`@1097f0` 同样是 `pm25`/`temp`/`hum`/`hcho`/`co2`，结果装进 `EnvDevices.<init>(List,List,List,List,List)`（`@109800`）。623 侧上游还多一层 `Map<MeasurementType,JSONObject>`（先读每项 `did`/`selected` 建映射），`EnvDevices`/`EnvRoomDevices`/`DeviceData`/`RoomEnvDevice` 都比 601 细分，但 `online` 的取值路径一字未变。
+
+### 结论
+
+1. 首页「环境测量设备」卡的在线态 = **云端下发 content 里的 `online` 布尔**，链路 服务端 content → `_m_j/jg4.parse` → `OooO0o`（5 种测量键）→ `OooO` → `optBoolean("online")` → `SelDevice.online`，与 Device 字段、属性仓库、`HomeEnvChartDataManager` 的缓存写入都无关。附五十一 的「第四条来源」定性正确，本轮把它从消费点补到了写侧起点。
+2. 模块只接管本地 `DeviceManager`/设备列表与卡片渲染，**不伪造网络响应**，所以模拟设备不会出现在这份服务端名单里 ⇒ 这两处 CLOUD_ONLY **不是缺口，不挂兜底**（与「不往宿主数据库插伪造行」同一纪律）。C 组此条结案：601 的 `mainpage/env/OooO00o` 与 623 的 `HomeEnvChartDataManager$Companion`。
+3. 反向用法：若哪天真机看到环境测量卡里出现模拟设备、且文字被压到 0.3 alpha，兜点应加在 `OooO`/`OoooOoo` 构造 `SelDevice` 之前（把 `online` 参数改 true），**不要**去 hook `Device.isOnline` 或属性仓库 —— 那条路根本不经过。
+4. 残余风险记录：`SelDevice.online` 是**可空** `Boolean`，消费侧（`_m_j/ljd.onBindViewHolder`）若以 null 判离线就会出现「云端没给字段 = 离线」；但当前无写 null 的路径（构造参数直接来自 `optBoolean`，恒非 null），静态上不作为缺口。
+5. 工具口径未变：`mijia_online_readers.py` 把这两个类归 `CLOUD_ONLY` 是正确分类（它们只读云端下发对象），本轮不改脚本。
