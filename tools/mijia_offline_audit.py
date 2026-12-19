@@ -27,6 +27,15 @@
 `logic/PropStoreLocator` + 候选列表在做的事，脚本在离线侧给出同样的判断。
 
 输出末尾会给出「这一版体检页大概会显示什么」，方便和真机上看到的那一行对照。
+
+口径（2026-12-19 第 19 轮补）：六处挂点那一段现在给每个命中点标「入边 N」，
+数字来自 `calls.tsv`（调用图，`grep -P "\t<签名>$"` 的同一份）。
+- 入边 N = 全包里有多少处 invoke 调它；N=0 打「⚠ 零入边」并在段末汇总「入边总账」。
+- 零入边意味着：形状对、hook 挂得上，但运行期没人调用 → **等于没接管**。
+  附二十六 的「501 副标题刷新零调用」就是这么悬着的，复验证明它其实有 3 条入边。
+- 判零入边**只能**看 `calls.tsv`；`index.tsv` 第 2 列是 `access & ACC_STATIC` 标志位，
+  不是入边数（第 14 轮踩过，见 docs/HOOKS.md 附五十九）。
+- 只数被 invoke 的次数，不区分「同一方法里多次调用」还是「多处调用」，够用来判死活。
 """
 import io
 import os
@@ -538,6 +547,7 @@ def main(argv):
     print()
     loose_only = 0
     loose_missing = []
+    tot_hits = tot_zero = 0
     for point in LOOSE_POINTS:
         label, want_ret, want_params, hosts, optional = point
         strict_in, loose_in, strict_other = [], [], []
@@ -553,16 +563,37 @@ def main(argv):
                     loose_in.append((desc, method, sig))
         if strict_in:
             print("  ✓ %-16s 严格命中 %d 处" % (label, len(strict_in)))
+            zero = 0
             for desc, method, sig in sorted(strict_in)[:3]:
-                print("      %s.%s%s" % (pretty(desc), method, sig))
+                n = n_calls(calls, desc, method, sig)
+                zero += 1 if n == 0 else 0
+                print("      %s.%s%s   ← 入边 %d%s"
+                      % (pretty(desc), method, sig, n,
+                         "   ⚠ 零入边" if n == 0 else ""))
+            if len(strict_in) > 3:
+                print("      … 另 %d 处（只列前 3）" % (len(strict_in) - 3))
+            if zero:
+                print("      ⚠ 其中 %d 处零入边 —— 形状在、调用图里没人调：挂得上也不生效，"
+                      "别当成已覆盖（附六十四）" % zero)
+            tot_hits += len(strict_in)
+            tot_zero += zero
             if len(strict_in) > 1:
                 print("      ⚠ 同形状 %d 个 —— 按名挂只挂认知的那个，纯形状兜底会全挂。" % len(strict_in))
                 print("        601 上这对已经核过：一个写标题、一个写副标题，多挂无害（docs/HOOKS.md 附三十七）")
         elif loose_in:
             loose_only += 1
             print("  ~ %-16s 只有宽松命中 %d 处（签名与 601 不一致，v628 起能挂上）" % (label, len(loose_in)))
+            lzero = 0
             for desc, method, sig in sorted(loose_in)[:3]:
-                print("      %s.%s%s" % (pretty(desc), method, sig))
+                n = n_calls(calls, desc, method, sig)
+                lzero += 1 if n == 0 else 0
+                print("      %s.%s%s   ← 入边 %d%s"
+                      % (pretty(desc), method, sig, n,
+                         "   ⚠ 零入边" if n == 0 else ""))
+            if lzero:
+                print("      ⚠ 其中 %d 处零入边 —— 挂得上也不生效（附六十四）" % lzero)
+            tot_hits += len(loose_in)
+            tot_zero += lzero
         elif optional:
             print("  - %-16s 预期宿主里没有这个形状（601/类似版本靠另一条路覆盖，不算漂移）" % label)
         else:
@@ -571,6 +602,14 @@ def main(argv):
         if strict_other and not strict_in:
             print("      （另有 %d 处同形状在别的类，运行时按名/按宿主扫不会误挂：%s）"
                   % (len(strict_other), pretty(strict_other[0][0])))
+
+    # 入边总账：零入边 = 形状在、调用图里没人调 —— 这种点挂上去也不生效，
+    # 是最容易在「静态命中 ✓」的假安全里漏掉的一类（附二十六 就因此悬了两版）。
+    if tot_hits:
+        print()
+        print("  入边总账：命中 %d 处，其中零入边 %d 处%s"
+              % (tot_hits, tot_zero,
+                 "（零入边要按 calls.tsv 人工核，别只看形状命中）" if tot_zero else "（全部有真实入边）"))
 
     # ---------- 体检页预测 ----------
     #

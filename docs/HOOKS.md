@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 08:08:00 +08:00
+  Last Modified At: 2026-12-19 08:36:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -100,6 +100,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 内容 |
 |---|---|
+| 附六十四 | **六处挂点现在自带 `calls.tsv` 入边数**，零入边打 `⚠` 并在段末汇总「入边总账」，专治附二十六 那种「形状命中 ✓ 但没人调用」的假安全；601 六点入边 4/—/2/1/2/2+2（零入边 0），623 3/1/2/2/2/2+2（零入边 0）。顺记 623 卡片侧直挡 `o00000OO` 只有 1 条入边，是全表最薄一环 |
 | 附五十九 / 附六十（工具口径） | **「零入边 / 死方法 / 调用几次」只能读 `calls.tsv`（`次数\t签名`），不能用 `index.tsv` 第 2 列** —— 那列是 `access & ACC_STATIC` 的 1/0 标志位（601 全库 546,100 个方法里只有 434,314 个 `0` 与 111,786 个 `1`；反证 `Device.isOnline()Z` 该列是 `0` 却被调 67 次）。已把历史结论回验：`MiJiaFusionDeviceRender.getOnline(JSONObject)Z`、`computeSubtitleOutcome$control_cards_release` 两版 `calls.tsv` 都仍是 0，真死方法；501 的 `o0000OOo` 零调用未复验（无 501 `calls.tsv`），且该结论附二十六 已自我推翻 |
 | 附五十 | `_m_j/gy8` + `_m_j/cy8` 是本地中枢直控通道：`cy8.onReply` 解析 `appMsg/getDevList` 后只收「`specV2Access && online`」的 did 进可控集，`gy8.OooO0O0` 把中枢回报的 `online` 写进全局 `qk2.OooO0o0`（`isNetOnline` 的实现）—— 是通道级「中枢在线」，不是设备在线态，模拟设备不走这条，**不需要兜**；在线态来源收官为四条（字段 / 属性仓库 / 云端对象 / 通道级开关） |
 | 附五十五（工具口径半节） | 新增 `JSON_WRITE`：同方法内同一个 key 寄存器「`opt*` 读 → 值只喂 `if-eq/if-ne` → `put` 写回」= 幂等短路，属写侧，不算云端读（601 `mamlwidget/OooO00o`、623 `TinyMamlUiDataManagerImpl.OooO0o0` 两版同形互证）；CLOUD 9→8 / 8→7，CLOUD_ONLY 601 6→5、623 4→4。同批补 `const-string/jumbo` 漏判（623 +3 个埋点 SDK 类，落 KEY_ONLY） |
@@ -5402,3 +5403,45 @@ else Card.OooO0OO() / model 判定        → 布尔
 
 「零入边 / 死方法」只能读 `calls.tsv`（`次数\t签名`），`index.tsv` 第 2 列是 `access & ACC_STATIC` 标志位。
 本附节的三个数字全部来自 `calls.tsv`，与 `dexdump` 逐调用点反查一致（501 3 处全在 classes20；601 4 处全在 classes11）。
+
+## 附六十四、体检工具补「入边」判定：六处挂点每个命中点现在自带 `calls.tsv` 入边数，零入边显式告警
+
+附二十六 那个「501 副标题刷新零调用」悬了两版才在附六十三 被推翻，根因不是判断错，而是
+**工具只报「形状命中 ✓」，从不报「有几个调用者」**—— 命中即被认为已覆盖，死方法看起来和活方法一模一样。
+本轮把 `offline_audit` 的六处挂点段补上入边口径，这类悬案以后一眼可见。
+
+### 1. 口径变化（`tools/mijia_offline_audit.py`，纯工具改动，不进版本号）
+
+- 每个命中点后追加 `← 入边 N`，数字取自同一份 `calls.tsv`（`desc.method:sig` 的计数）。
+- `N == 0` 单独打 `⚠ 零入边`，段末再打一行「入边总账：命中 X 处，其中零入边 Y 处」。
+- 宽松命中同样纳入统计；超过 3 处的分行只列前 3，后接「… 另 N 处（只列前 3）」。
+- docstring 里写明：判零入边**只能**读 `calls.tsv`，`index.tsv` 第 2 列是 `access & ACC_STATIC`（呼应附五十九）。
+
+### 2. 三版实测（本轮 601 / 623 复跑，501 未跑：`/tmp/aud501` 已清，286 MB 重建成本高、留待需要时补）
+
+| 挂点 | 601 入边 | 623 入边 |
+|---|---|---|
+| 融合面板副标题刷新 | 4（`OooOOo0`） | 3（`o0000O`） |
+| 卡片侧副标题刷新 | 形状不存在（走建卡+纯函数） | **1**（`o00000OO`） |
+| 卡片建卡入口 | 2（`OooO0o0`） | 2（`createCardRoot`） |
+| 卡片副标题纯函数 | 1（`_m_j.np3.OooO00o`） | 2（`ControlViewHostService$OooO00o` + `MiJiaControlViewHostService$OooO0O0`） |
+| JSON 建卡入口 | 2（`OooO0OO`） | 2（`OoooOOo`） |
+| JSON 副标题刷新 | 2 + 2（`OooOOo` / `OooOOoo`） | 2 + 2（`o0000OO` / `o0000OO0`） |
+| 入边总账 | 6 处命中，零入边 0 | 8 处命中，零入边 0 |
+
+结论与附三十三 的四道防线一致：**两版没有一个挂点是死方法**，体检页报「核心 2/2 · 加强 2/2」不是空口。
+
+### 3. 顺带看到的一处薄弱点（不动 Java，只记档）
+
+623 的「卡片侧副标题刷新」`ControlViewHostService.o00000OO(DeviceInfo,View)V` **只有 1 条入边**，
+是全表里最薄的一环；601 干脆没有这个形状（靠「建卡 + 纯函数」兜），501 也没有。
+也就是说 623 的卡片侧是靠这一处直挡撑着的 —— 若后续版本这一处被 R8 内联或改名，
+`offline_audit` 会从「入口直挡」掉回「建卡 + 纯函数兜底」那一档，预测行会变，届时按预测行的变化去核即可。
+这解释了为什么 623 的卡片侧在改版后容易「偶发一点开就离线」：单点、无冗余。
+
+### 4. 已知限制
+
+- 只数「被 invoke 的次数」，不区分同一方法里连调多次还是多处调用；判死活够用，判「几个入口」不够。
+- 入边来自整包聚合的 `calls.tsv`（`mijia_callgraph.py` 只出 `次数\t签名`，无 caller）；
+  要看「谁调的」仍得 `dexdump` 后按方法头回推（附六十三 的三处调用点就是这么找的）。
+- 501 的 `calls.tsv` 是有 `--workdir` 缓存才省事；`/tmp` 清空后要重建索引（约数分钟）。
