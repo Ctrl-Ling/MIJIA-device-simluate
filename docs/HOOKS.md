@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 23:40:00 +08:00
+  Last Modified At: 2026-12-20 00:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -115,7 +115,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
-| 附八十 | 模拟设备为什么切不了大/中/小卡片，三档怎么补 | `Device.getCardSize()` 只读 `comFlag` 第 6/11 位；大卡还要过 `isTinyMaxScaleAvailable` 的云端机型配置门；写入口打 `/v2/home/card_scale_set`，假 did 必失败。v632 用 `CardSizeHook` 接管读、解析、写三处，档位存 `SimDevice.cardSize` |
+| 附八十 | 模拟设备为什么切不了大/中/小卡片，三档怎么补 | `Device.getCardSize()` 只读 `comFlag` 第 6/11 位；大卡还要过 `isTinyMaxScaleAvailable` 的云端机型配置门；写入口打 `/v2/home/card_scale_set`，假 did 必失败。v632 用 `CardSizeHook` 接管读、解析、写三处，档位存 `SimDevice.cardSize`（**更正**：601 上写入口不是 `CardScaleApi`，该类名在 601 不存在，见附八十五） |
 | 附八十二 | 真机诊断包里 card-size 钩子全 OK，为什么卡片还是不变 | 601 上 `Device.getCardSize` 与 `CardScale$Companion.OooO00o` 都挂上了（诊断包 `card-size` 组 3 条 OK/1 条 SKIP），但首页网格吃的是 `UIModel$DeviceModel.scale` —— 模型在 `getMemoryLatest` 里建好后不再重算。v634 直接 hook `UIModel$DeviceModel.<init>`，按模块档位改写 `scale` 字段；并在模块行菜单给出入口 |
 | 附八十一 | 真机装了 v632 仍切不动，为什么？ | 静态三处挂点都在，但宿主首页的 `CardScale` 只在 `getMemoryLatest` 建 `UIModel` 时算一次，模块侧改配置不会让它重建；v633 起另把档位写进注入 Bean 的 `comFlag`，并让体检页报「X 大/Y 小/Z 中 + card-size 钩子状态」，先分清是钩子没命中还是首页没重建 |
 | 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
@@ -6333,6 +6333,16 @@ cardSize==2 → 清 bit11，or 0x40（bit6）
 ### 五、仍需真机确认的一点
 
 `Max(false)` 与宿主自己走通时构造的实例一致（601 `@6e1e88` `invoke-direct {v8, v0}`，v0 即 `const/4 #0`），所以 `CardScale` 这一层是等价的；但**大卡布局本身**由宿主按 `CardScale` 选格子尺寸/内部排版，假设备缺少云端下发的部分字段时是否完整，静态判不了。若真机上出现大卡格子留白/错位，再按具体缺项补（不是这张钩子挂了，而是内容字段缺失）。
+
+### 六、更正（2026-12-20 自检轮）：601 上这个类名不存在，见附八十五
+
+本节第一段说「菜单点击后的写入口是 `com/xiaomi/smarthome/support/CardScaleApi`」，以及「四、v632 的做法」第 2 条里那个「601 协程版形状」——**对 601 不成立**，只对 623 成立：
+
+- 601 的 dex 里没有 `com.xiaomi.smarthome.support.CardScaleApi` 这个类（`index.tsv` 零行），所以 v632 挂的三条 `CardScaleApi` 在 601 上必然 `SKIP`，不是类加载时机问题；
+- 601 的真写入口是匿名实现 `com.xiaomi.smarthome.support.OooO00o`（`OooO00o:(Home;List;I;Continuation)` 入边 7 = `setCardScale`，`OooO0O0` 入边 2 = `setCategoryCardScale`），且先过 `Home.getPermitLevel() >= 9`，不足直接 `return Boolean.FALSE`，请求根本不发；通过才由 `_m_j/jg2` 组 `/v2/home/card_scale_set`；
+- 结论不变：模块内设档位 → v634 改写 `UIModel$DeviceModel.scale` 仍是唯一稳的路径；上面那条「601 协程版」钩子若将来要补，目标类得换成 `support.OooO00o`，并处理 permitLevel 早退。
+
+详细字节码证据（偏移、入边、请求组装）见附八十五。
 
 ## 附八十一：v632 装上去还切不动 —— 判定与 v633 的做法
 
