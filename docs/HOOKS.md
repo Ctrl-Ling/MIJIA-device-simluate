@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 11:06:00 +08:00
+  Last Modified At: 2026-12-19 11:37:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -70,6 +70,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附七十 | 601 融合卡那两个 TextView 谁是谁；`OooOOo0` 的在线判定是不是 spec 相关 | **`0x7f0b1e10` = 标题（18sp 加粗）、`0x7f0b1ef5` = 副标题（13sp `maxLines=1`）**，按 `aapt2 dump xmltree` 的 b33/b34 几何定死；五处写点（`d:` 分支设备名、非 `d:` 分支类型串、非 `d:` 分支 `getTitle()`、`OooOOo0`、JSON 标题/副标题）全部归位，附六十六 的「7f0b1ef5 是标题」已行内订正。601 `OooOOo0` 的在线链末段 `_m_j/v6.Oooo(model)` = **`model.split(".")[1] == "car"`（车机白名单）**，不是 spec 缺失 → 模拟设备必判离线，**该门是 601 的必需项**。同时复核 601 JSON 副标题门与 623 同极（`areEqual` 相等返回 1 + `if-nez` 非零才跳 ⇒ 只有 FALSE 拼「设备离线」，`commonInfo` 缺失默认在线；`subTitle` 数组 ≥2 段时在线态不参与） |
 | 附六十九 | 623 那对同形状的 JSON 刷新到底哪个写标题、`"设备离线"` 在什么条件下才拼 | **`o0000OO` 写标题（`"title".value` → `.DO`）、`o0000OO0` 写副标题（`subTitle` → `.RR`）**；后者 `commonInfo.isOnline` 经 `areEqual(v, Boolean.FALSE)` + `if-nez` 判定，**只有等于 FALSE 才拼 `getString(0x7f0c051d)`**，`commonInfo` 缺失 → null → 走纯文本分支（防御性默认在线）。`FORCE_JSON_ONLINE` 的生效点就是 `|0041` 那次判等；`o0000O`（融合面板入口）把同一个 0x7f0c051d 当第 6 个实参喂给纯函数 `OooO00o(ZZString;String;Object;String)` |
 | 附六十七 | 501 的 `createCardRoot` 第二处刷新是不是也判「标题」、与 601 是否同构 | **完全同构**。第一道门 `gis.oOO00O(getId(),"d:",…)` = `startsWith$default`；`d:` 分支 icon `ahs.oo000o` + 标题空回落 `Device.name`，非 `d:` 分支 `utils/FusionIdUtils.OooO0O0`（未混淆）解类型 + `_m_j/te4` 出布局/标签。第二处 `0d1fac`（`016a`）门是 `TextUtils.isEmpty(getTitle())`（`.DS` 是**标题** TextView，类型标签走 `lP`）且传 `Device=null`（`v10`）——附六十三 措辞已在行内订正 |
 | 附六十六 | 601 `createCardRoot` 两处副标题刷新分别在哪条路上、第二处的门判什么 | **第一道门是 `getId().startsWith("d:")`**（`urf.o000OO00`）：`d:`→复用分支（标题空回落 `Device.name`，`00dc` 带真 Device 刷副标题）；非 `d:`→`c:<type>.<id>` 融合卡（`vb8.OooooOo` 解类型 → sparse-switch 选布局），**门是 `TextUtils.isEmpty(getTitle())` 且刻意传 `Device=null`**（`0188`）。附六十三 的「副标题文本为空」措辞按此修正；模拟设备 id 恒 `d:` → `4b61a4` 不可达，623 缺这一支不构成落差 |
@@ -5530,8 +5531,8 @@ else Card.OooO0OO() / model 判定        → 布尔
 ```
 00e5 vb8.OooooOo(getId())        // 剥 "c:" 再截第一个 ":" 之前 → 类型串
 011b sparse-switch 类型串        // curtain→7f0c1587 / light→7f0c1589 / env→7f0c1588 / camera→7f0c043d
-015d-0166 checkNotNull + findViewById(7f0b1e10).setText(类型串或该类型资源)
-0169-0174 getTitle() → findViewById(7f0b1ef5) 标题 TextView
+015d-0166 checkNotNull + findViewById(7f0b1e10).setText(类型串或该类型资源)   // 7f0b1e10 = 标题槽（附七十）
+0169-0174 getTitle() → findViewById(7f0b1ef5) 副标题 TextView   // ⚠ 原记「标题」，附七十 按布局几何订正：7f0b1ef5 是副标题
 0176-017a TextUtils.isEmpty(title) → if-nez ⇒ 0188（标题非空继续，为空跳 0188）
 017c      if-eqz 标题 View ⇒ 0188（View 为 null 也跳）
 017e-0184 setMaxWidth(0x7fffffff) + setText(title) → 0187 goto 018b（自己写完，跳过刷新）
@@ -5545,6 +5546,8 @@ else Card.OooO0OO() / model 判定        → 布尔
 
 - **附六十三 的「副标题 TextView 文本为空才落下来」不准确**：601 第二处的门是 **`TextUtils.isEmpty(DeviceInfo.getTitle())`**（外加「标题 View 为 null」），
   判的是**标题**不是副标题；命中后**刻意传 `Device = null`**，靠 `OooOOo0` 自己的空 device 分支刷副标题。
+  ⚠（附七十 订正）：控件名反了 —— 布局里 `0x7f0b1e10` 是 18sp 加粗**标题**、`0x7f0b1ef5` 是 13sp `maxLines=1` **副标题**，
+  所以这门判的是**副标题源文本**（`DeviceInfo.getTitle()` 被写进副标题槽）是否为空；`0x7f0b1e10` 也不是「类型标签」而是标题槽。
   501 的对应分支（`0d1fac` / `016a`）上一轮记的是「`.DS` TextView 文本为空」，`.DS` 很可能就是标题 TextView，措辞同样存疑，需要时复验 501 再改。
 - **对模拟设备不可达**：模块的 `DeviceInfo.getId()` 恒为 `d:<did>` → 601 永远走 `0089` 复用分支、只经过 `4b604c` 这处刷新（带真 `Device`），`4b61a4` 那条对模拟设备走不到。
 - **623 缺这一支不构成落差**：623 `control/card/ControlViewHostService.createCardRoot`（`0ddb48`，373 cu）根本没有 `d:` 分叉，
@@ -5776,3 +5779,70 @@ else Card.OooO0OO() / model 判定        → 布尔
 1. **R 字段值要先换算再查文案**：`aapt2 dump resources` 只认 `0x…`，本轮把十进制 `2131494173` 直接当 `0x7f0c0c1d` 查，命中 `string/bh7 = "Upload"`（错），换算后 `0x7f0c051d` 才是「设备离线」。
 2. **`if-nez` / `if-eqz` 与 `areEqual` 的极性**：`areEqual` 相等返回 1，`if-nez` 跳的是「相等」那支。判「某个 nullable Boolean 是否等于 FALSE」时，先找 `sget Boolean.FALSE` + `areEqual` 这一对，再看跳转极性，并用「null 走哪支」做交叉验证。
 3. 623 上 JSON 侧标题/副标题这一对的两个名字 `o0000OO` / `o0000OO0` 只差一个字符，**必须按 `.DO`（标题）/ `.RR`（副标题）两个 View id 区分**，不能按名字长度猜。
+
+## 附七十、601 融合卡两个 TextView 按布局几何定案：`0x7f0b1e10` 是标题、`0x7f0b1ef5` 是副标题；`OooOOo0` 的在线门是「车机白名单」而不是 spec
+
+附六十九 的结尾留了个「把同一套读法搬到 601」的活儿，本轮做完，另外顺手撞出两处历史标注反了。
+
+### 1. 布局证据（比字节码更硬的定盘星）
+
+601 `fusion/MiJiaControlViewHostService.createCardRoot` 只 inflate 两个变体（`|0062` = `0x7f030b7d`，`|006a` = `0x7f030b7c`），即 `layout/b34`（平板）/ `layout/b33`（手机）。两个布局里三个控件的几何完全对应：
+
+| 控件 | id | b33 上的属性 | b34 上的属性 |
+|---|---|---|---|
+| 图标 | `0x7f0b0c24` | `SimpleDraweeView` | 同 |
+| **标题** | `0x7f0b1e10` | `textSize=18dp` + `textStyle=0x1`（加粗），`layout_constraintBottom_toTopOf=0x7f0b1ef5`（压在上面） | 同（18dp + 加粗） |
+| **副标题** | `0x7f0b1ef5` | `textSize=13dp` + `maxLines=1`，`layout_constraintTop_toBottomOf=0x7f0b1e10`（在下面） | `textSize=@0x7f0a171d` + `maxLines=1` |
+
+上面的 18sp 加粗是标题、下面的 13sp 单行是副标题 —— 这条在 b33/b34 里一致，没有第二种解释。
+
+### 2. 五处写点全部归位（四路都自洽）
+
+| 写点 | 目标 id | 写进去的是什么 |
+|---|---|---|
+| `createCardRoot` `d:` 分支 `|00d3` | `0x7f0b1e10` | `TextUtils.isEmpty(getTitle()) ? Device.name : getTitle()` → **标题** |
+| `createCardRoot` 非 `d:` 分支 `|015d` | `0x7f0b1e10` | 类型串（curtain/light/env/camera 的 string 资源）→ **标题槽** |
+| `createCardRoot` 非 `d:` 分支 `|016d` | `0x7f0b1ef5` | `DeviceInfo.getTitle()` → **副标题槽** |
+| `OooOOo0` `|00d2` | `0x7f0b1ef5` | 纯函数算出的副标题 → **副标题** |
+| JSON `OooOOoo`("title") / `OooOOo`("subTitle") | `0x7f0b1e10` / `0x7f0b1ef5` | 标题 / 副标题 —— 与 623 的 `.DO` / `.RR` 同构（附六十九） |
+
+**订正（已行内改附六十六）**：附六十六 §3 把 `|016d` 的 `0x7f0b1ef5` 记成「标题 TextView」是反的，`0x7f0b1e10` 也不是「类型标签」而就是标题槽（没有独立类型标签控件，融合卡把类型名当大标题用）。因此非 `d:` 分支第二处刷新的门，准确说法是「**副标题源文本**（`DeviceInfo.getTitle()`）为空」而不是「标题为空」——语义上仍然对（空 → 让 `OooOOo0` 去生成副标题），只是控件名写错，会让后续查 `.DS`/`.DO` 时对不上号。
+
+### 3. 601 JSON 副标题门的极性与 623 完全一致（附六十九 复核通过）
+
+- `_m_j/v48.OooO(Object,Object)Z`（601，`28447c`）与 `_m_j/n1e.OooO0oO`（623，`1d60c8`）是**同一份 13 code unit 的 `Intrinsics.areEqual`**：两参非空走 `Object.equals`、一空一非空回 0、双空回 1 —— **相等返回 1**。
+- `OooOOo` `|003f–|0045`：`v10 = areEqual(v8, Boolean.FALSE)`，`|0045 if-nez v10, 004d`（**非零才跳**）→ **只有等于 FALSE 才跳去拼 `getString(0x7f0c052d)`（设备离线）**；TRUE 或 null 走 `|0047` 只写 subTitle。
+- `commonInfo` 缺失：`|0018 const/4 v8, #0` 让 v8 停在 null → `areEqual(null, FALSE)=0` → 不拼 → **默认在线**，与 623 一字不差。
+- 多元素路：`subTitle` 数组 `length >= 2` 走 `006e`，取 `[0].value` 与 `[1].value` 拼 `"[0] | [1]"`，**完全不看 `isOnline`**（`length < 2` 直接 `return`）。线上若下发两段副标题，在线态根本不参与这段渲染。
+
+### 4. `OooOOo0` 的在线真值表 —— 是「车机白名单」，不是 spec
+
+601 `fusion/MiJiaControlViewHostService.OooOOo0(DeviceInfo,Device,View)V`（封 `4b8c68`，286 cu，4 入边）：
+
+```
+0009 device == null            → 整段跳过，v0 = null（未知）
+000b isOnlineAdvance()         → |000f if-nez（非零）→ 0030 ⇒ true
+0011 pid == 6                  → |0014 if-eq(6) → 0030 ⇒ true
+0016 rf9.OooO0oO(device) 得卡；卡非空且 Card.OooO0O0() 非零 → 0030 ⇒ true
+0020 以上都不成立 → 看 model：v6.Oooo(model) 真 → true，假 → false
+```
+
+`_m_j/v6.Oooo(String)Z`（`1a1acc`，29 cu）的体内形态：
+
+```
+0002 checkNotNullParameter(model, "model")
+000d nrf.o000o0o(model, ["."], 0, 6)   // = split(limit = 6)
+0012 OooO00o.o00000Oo(1, list)         // 取第 2 段
+0018 v48.OooO(第2段, "car")            // areEqual
+```
+
+即 **`model.split(".")[1] == "car"`**，纯车机型号白名单，与「本地 spec 库查不到」无关（不要按 `_m_j/v6` 这个名字猜它是 spec 工具类：它是 abstract + `<clinit>` 里 2642 cu 建大数组的混淆工具类）。
+
+**结论**：模拟设备 model 里没有 `.car.` 段 → 这条链必落到 `false = 离线`，然后 `getSubtitle()` 与 `getString(0x7f0c052d)` 一起喂纯函数 `s1a.OooO00o(ZZString;String;Object;String)`（6 实参：mijiaParams 里有 Pair / device!=null / 房间名 / subtitle / `Boolean` 在线 / 离线文案），返回 `v1a`：单例 `t1a.OooO00o` → `setVisibility(8)` + 日志 `"env and has device subtitle gone"`，`u1a.OooO00o:String` → `setText` + 日志 `"env or no device show "`。
+
+所以在 601 上，副标题门 hook **不是加强项而是必需项**：不拦它，模拟设备在融合卡上必然被拼成「… | 设备离线」。这和 v631 实测「副标题门 + 卡片侧缺一不可」的口径对上了。
+
+### 5. 口径备忘（新增两条）
+
+- **(l)** `_m_j/v6` 这类「abstract + 巨型 `<clinit>` 数组」的类是混淆工具类，`Oooo(String)Z` 别按名字猜成「spec 缺失」；判语义只能看体内形态（本例 = split + 比较 `"car"`）。
+- **(m)** 定 TextView 语义不要按「谁先 findViewById」或历史标注猜：`$HOME/android-sdk/build-tools/36.0.0/aapt2 dump xmltree --file r/a2/b33.xml hookapk/mijia-11.11.601.apk`，看 `textSize` / `textStyle` / `maxLines` 与 `layout_constraintTop_toBottomOf` 谁压谁，5 秒定死。资源名在这种包里是混淆的（`id/ev_`、`id/f1g`），指望不上。
