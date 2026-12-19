@@ -710,9 +710,12 @@ public class DeviceEditActivity extends SimActivity {
         haCopyButton = pillButton("再次应用映射到同型号");
         haCopyButton.setOnClickListener(v -> haCopy.showCopyToSameModel());
         haCopyButton.setVisibility(View.GONE);
-        // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
-        haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
+        // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档。
+        // v636：两颗同色药丸上下贴着会被看成一条（3x 屏上尤其明显），留 10dp
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        copyLp.topMargin = Ui.dp(this, 10);
+        haBody.addView(haCopyButton, copyLp);
 
         haCopyNote = new TextView(this);
         Ui.textSize(haCopyNote, 12f);
