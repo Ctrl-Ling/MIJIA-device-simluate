@@ -360,14 +360,23 @@ public final class Ui {
      */
     public static void redactChoice(android.content.Context ctx, CharSequence title,
                                     CharSequence extra, java.util.function.Consumer<Boolean> then) {
-        String base = "脱敏（推荐分享）：HA 令牌、设备 token 打码成 ***，发给别人求助不会泄露密钥。\n\n"
-                + "完整（自己备份）：保留令牌，恢复时不用重新填，但别外传。";
-        if (extra != null && extra.length() > 0) base += "\n\n" + extra;
-        list(ctx, title == null ? "导出配置：要脱敏吗？" : title, base,
-                new CharSequence[]{"脱敏（分享用）", "完整（备份用）"},
-                (d, which) -> {
-                    if (then != null) then.accept(which == 0);
-                });
+        if (ctx == null) return;
+        // v633：原来用 setMessage + setItems 的列表弹窗，实测在部分机型上列表项不渲染
+        // （只剩说明和「取消」，等于选不了）。改成两个明确的按钮，说明压到两行。
+        String msg = "脱敏：HA 令牌、设备 token 打码，可外发求助。\n"
+                + "完整：保留令牌，仅自己备份，别外传。";
+        if (extra != null && extra.length() > 0) msg += "\n" + extra;
+        new androidx.appcompat.app.AlertDialog.Builder(ctx)
+                .setTitle(title == null ? "导出：要脱敏吗？" : title)
+                .setMessage(msg)
+                .setPositiveButton("脱敏导出", (d, w) -> {
+                    if (then != null) then.accept(Boolean.TRUE);
+                })
+                .setNeutralButton("完整导出", (d, w) -> {
+                    if (then != null) then.accept(Boolean.FALSE);
+                })
+                .setNegativeButton(cancelText(ctx), null)
+                .show();
     }
 
     /**

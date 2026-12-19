@@ -200,6 +200,10 @@ public final class DeviceBeanFactory {
         setIfPresent(bean, "sort", cfg.sort);
         setIfPresent(bean, "hideMode", hideModeShow());
         setIfPresent(bean, "permitLevel", permitOwner());
+        // v633：把「首页卡片大小」写进 comFlag 的第 6/11 位（与宿主 Device.getCardSize 同口径）。
+        // 以前模块只把档位存自己配置、靠 hook 回值，宿主侧 comFlag 永远是 0，
+        // 长按菜单的档位门控、以及任何没被 hook 覆盖的旧路径都还会当成中卡片。
+        applyCardSizeFlag(bean, cfg.cardSize);
 
         if (Consts.TYPE_ZIGBEE_SUB.equals(cfg.type) || Consts.TYPE_BLE_MESH.equals(cfg.type)) {
             setIfPresent(bean, "parentId", cfg.parentDid);
@@ -252,6 +256,32 @@ public final class DeviceBeanFactory {
             return b;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** comFlag 里的卡片档位位：bit6 = 大卡片，bit11 = 小卡片（601 字节码实测）。*/
+    private static final int FLAG_MAX = 1 << 6;
+    private static final int FLAG_MIN = 1 << 11;
+
+    /**
+     * v633：按模块配置的档位改写 bean 的 comFlag（0 中 / 1 小 / 2 大），其它位保持不变。
+     *
+     * <p>宿主 {@code Device.getCardSize()} 只读这两位，模块以前从不写它，所以宿主自己
+     * 那条路径（长按菜单门控、旧版首页）一直看到中卡片。写字段失败只记一行，不影响注入。
+     */
+    private static void applyCardSizeFlag(Object bean, int cardSize) {
+        if (bean == null) return;
+        java.lang.reflect.Field f = HookUtil.findField(bean.getClass(), "comFlag");
+        if (f == null) return;
+        try {
+            f.setAccessible(true);
+            int cur = f.getInt(bean);
+            int next = cur & ~(FLAG_MAX | FLAG_MIN);
+            if (cardSize == 1) next |= FLAG_MIN;
+            if (cardSize == 2) next |= FLAG_MAX;
+            if (next != cur) f.setInt(bean, next);
+        } catch (Throwable t) {
+            Log.v("写 comFlag 跳过: " + HookUtil.shortMsg(t));
         }
     }
 

@@ -281,6 +281,28 @@ public final class HealthCheck {
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
         }
 
+        // ⑧c 首页卡片大小（v633）：档位存模块配置、米家侧靠 card-size 组钩子回值。
+        //    这里只说「设成几台 + 钩子挂没挂上」，具体渲染效果得真机看。
+        if (cfg != null && cfg.devices != null && !cfg.devices.isEmpty()) {
+            int big = 0;
+            int small = 0;
+            int mid = 0;
+            for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
+                if (d.cardSize == 2) big++;
+                else if (d.cardSize == 1) small++;
+                else mid++;
+            }
+            String hookLine = cardSizeHookLine(report);
+            if (big + small == 0) {
+                r.checks.add(new Check(OK, "首页卡片大小：全中卡片",
+                        "设备编辑页「首页卡片大小」可选大/中/小；" + hookLine, null));
+            } else {
+                r.checks.add(new Check(OK,
+                        "首页卡片大小 " + big + " 大 / " + small + " 小 / " + mid + " 中",
+                        hookLine + "改完要让米家重建首页：最近任务里划掉米家再打开，或长按该设备重选一次档位。", null));
+            }
+        }
+
         // ⑧b 米家版本适配：601 这一档模块已改在房间分组拼装处补写模拟设备，但还没真机验证，
         //    所以显示成「实验性接管 + 怎么反馈」，而不是之前那句「接不上」。
         try {
@@ -737,6 +759,20 @@ public final class HealthCheck {
     }
 
     /** 全量检查所有启用设备的 forwardMap，给体检页用。*/
+    /** card-size 组在钩子报告里的那句话；没上报就告诉用户怎么让它上报。*/
+    private static String cardSizeHookLine(JSONObject report) {
+        if (report == null) return "米家还没上报钩子状态：去「实时调试」点「重启作用域」，再回米家点开一台假设备。";
+        JSONArray rows = report.optJSONArray("rows");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null || !"card-size".equals(row.optString("group"))) continue;
+                return "钩子 " + row.optString("status") + "：" + row.optString("detail") + "。";
+            }
+        }
+        return "这一版米家里没有 card-size 钩子记录（米家版本可能改了类名）。";
+    }
+
     public static List<String> validateAllForwardMaps(Context ctx, SimConfig cfg) {
         List<String> all = new ArrayList<String>();
         if (cfg == null) return all;

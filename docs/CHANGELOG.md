@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 19:40:00 +08:00
+  Last Modified At: 2026-12-19 20:15:00 +08:00
 -->
 
 # 版本历史
@@ -15,6 +15,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v633 | 2026-12-19 | 诊断包导出弹窗修好（列表项不渲染 → 三个明确按钮、说明压两行）；卡片档位另写进设备 Bean 的 `comFlag` 位，宿主自己的路径也认；体检页新增「首页卡片大小 X 大/Y 小/Z 中」+ 钩子状态，并说明改完要让米家重建首页 |
 | v632 | 2026-12-19 | 模拟设备支持大/中/小三档卡片：`getCardSize()` 读 `comFlag` 位、大卡还要过云端 `isTinyMaxScaleAvailable`、写入口打 `/v2/home/card_scale_set`，假 did 三处全断。新增 `CardSizeHook`（读档位/解析 CardScale/拦写入口）+ `SimDevice.cardSize` + 编辑页三档下拉 |
 | v631 | 2026-12-18 | 11.10.623 的包拿到了（豌豆荚历史版本页直链，md5 与页面一致）。六处挂点形状全在，但名字一个都对不上：JSON 建卡入口 601 `OooO0OO` / 501 `OoooOoO` / 623 `OoooOOo`，JSON 副标题 601 `(View,JSONObject)` / 501 `o0000Oo0` / 623 `o0000OO0` —— 补两个 623 常量，按名先挂。审计脚本原来只认一种参数顺序，623 上报「一条都没有」，改成「一个挂点多套可接受形状」。另结两个悬案：详情页状态文字读 `prop.online` 与 `Device.isOnline`（两条都已守住，不需要第七个挂点）；`ri7.OoooOo0` / `o0ooOoO` 是 5/7 号缓存取，调用者不在 `specscene` 下 |
 | v630 | 2026-12-18 | 501 的 JSON 建卡路径补上：参数顺序与 601 相反（`o0000Oo0(JSONObject, View)` vs `OooOOo(View, JSONObject)`），原来那条形状在 501 不命中，而 501 这一支不走入口直挡；守卫改成按「带 commonInfo 的 JSONObject」找参，501 入口 `OoooOoO` 与副标题各补一条按名挂点；审计脚本核心 ③ 认两种顺序，体检页预测口径对齐产品（核心 2/2，JSON 单列） |
