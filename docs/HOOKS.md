@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 10:03:00 +08:00
+  Last Modified At: 2026-12-19 10:37:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -50,6 +50,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附二十二 | 601 里 16 个未混淆类名已不存在，逐个说明影响；结论是静默失效只有一处 |
 | 附二十三 | 「601 起」只核过 601 一个点：700/703 同走一档但没包，文案已按 `v[2]` 分开写；623 不落这一档 |
 | 附六十三 | 副标题刷新入口的入边数三版齐了：501 `o0000OOo` 3 条 / 601 `OooOOo0` 4 条 / 623 `o0000O` 3 条，**没有一版是死方法**；501 的两处就在 `createCardRoot` 里，第三处是 `refreshSubTitle`。参见 E 组同号附节 |
+| 附六十八 | 第 2 轮遗留的「本地设备表 `isOnline` 列」算不算第三类来源 | **不算，两端整条链都不可达**。601：`DeviceRecord.readCursor` 唯一调用方 `queryAllByUserId` 及 `insert`/`deleteByUserId` 全 0 入边，`getDeviceRecordDao` 只被这两个死方法调；全 82 dex 无 `getLocalStoredDevicesFromDB`/`…FromParcelFile`/`DeviceManagerStore` 三串。623：`_m_j/lp7.OooO0o`（文件/DB 二选一入口）**0 入边** → `OooO0oO`（DB 回落）→ `queryAllByUserId` → `readCursor` 依次只是死链内的 1 条；行→Device 只做 `Device.toggleOnline(record.isOnline==1)`，模块已守且模拟设备从不入库 |
 
 ### C. 其他入口
 
@@ -5603,3 +5604,73 @@ else Card.OooO0OO() / model 判定        → 布尔
 
   模拟设备 id 恒为 `d:<did>` → 501/601 都只走「带真 Device」那处，第二处对模块不可达；623 压根没有这条分支。**三版都不缺兜底。**
 - 跨版本对号补充：501 融合 id 解析是**未混淆**的 `utils/FusionIdUtils.OooO0O0`，601 被 R8 改成 `_m_j/vb8.OooooOo`（见附六十六），623 的剥离在 `ControlDataUtils.Oooo00O`（附六十一）—— 同一语义三个落点，按名背版本必错。
+
+## 附六十八、第 2 轮遗留的「本地设备表 `isOnline` 列」结案：不是第三类在线态来源，601/623 两端整条链都不可达
+
+附二 把 `DeviceRecord` 归进 `KEY_ONLY` 时留了一句「本地设备表 `isOnline` 列算不算第三类来源，定性未完成」。
+本轮把 `DeviceRecord` 的读写侧与它的唯一上游读完，结论是**不算**，两端都没有活路径。
+
+### 1. 601：DAO 入口全零入边（classes10）
+
+`DeviceRecord.readCursor:(Landroid/database/Cursor;)` 方法头 `0x5116cc`，整段是「列索引缓存 + 逐列取值」：
+
+```
+0000 sget-boolean v0, DeviceRecord.indexInited:Z    // 一次性算列索引
+0007 Cursor.getColumnIndex("index") … 逐列 …
+0036 const-string "isOnline"
+0038 Cursor.getColumnIndex → sput INDEX_isOnline:I
+…
+0183 sget INDEX_isOnline:I
+0185 Cursor.getInt(I) → move-result v2
+0189 iput v2, DeviceRecord.isOnline:I                // 注意是 int 不是 boolean
+```
+
+调用方只有 `queryAllByUserId`（`0x511c66` 的 `|0025`），而 `calls.tsv` 里：
+
+| 方法 | 入边 |
+|---|---|
+| `DeviceRecord.readCursor` | 1（仅 `queryAllByUserId`） |
+| `DeviceRecord.queryAllByUserId` | **0** |
+| `DeviceRecord.insert` | **0** |
+| `DeviceRecord.deleteByUserId` | **0** |
+| `MiioDBHelper.getDeviceRecordDao` | 2，两处都在上面那两个死方法体内 |
+
+也就是说整张 `device` 表在 601 上没有任何活入口 —— 连 `Dao.queryForAll()` 这种反射式用法也会落在
+`getDeviceRecordDao` 上，而它同样只被死方法调。旁证：601 全 82 个 dex 里 `getLocalStoredDevicesFromDB`、
+`getLocalStoredDevicesFromParcelFile`、`DeviceManagerStore` 三个串一个都没有。
+
+### 2. 623：整条链还在，但唯一的入口是死方法（classes15）
+
+| 层 | 符号 | 入边 |
+|---|---|---|
+| 入口（文件 / DB 二选一） | `_m_j/lp7.OooO0o:(Ljava/lang/String;)Ljava/util/List;`（`0x118cc0`） | **0** |
+| DB 回落 | `_m_j/lp7.OooO0oO`（`0x118d1c`，日志 `"getLocalStoredDevicesFromDB "` + tag `DeviceManagerStore`） | 1（`OooO0o` 体内 `|001b`） |
+| 表查询 | `DeviceRecord.queryAllByUserId`（`0x1c661c`） | 1（`OooO0oO` 体内 `|0008`） |
+| 行解析 | `DeviceRecord.readCursor` | 1（`queryAllByUserId` 体内 `|0025`） |
+| 行 → Device | `_m_j/lp7.OooO00o:(LDeviceRecord;)LDevice;`（`0x118aa8`） | 1（`OooO0oO` 循环体内 `|002e`） |
+
+`OooO0o(String userId)` 的语义（`118cd0–118d18`）：`userId` 空 → 空表；否则拼
+`<filesDir>/device/cache/<sdk>/device_list_<uid>`（`OooO0o0`，`0x118c50`），**文件存在走 `OooO0oo`（parcel 文件）**，
+不存在才走 `OooO0oO`（DB 回落）。入口本身 0 入边 → 文件侧与 DB 侧一起死。
+
+行 → Device 的在线态搬运（`118aec–118afe`）：
+
+```
+001a iget v1, DeviceRecord.isOnline:I
+001c const/4 v2, #0
+001d const/4 v3, #1
+001e if-ne v1, v3, 0022      // != 1 就走 0022 置 false
+0020 move v1, v3             // == 1 → true
+0022 move v1, v2             // false
+0023 invoke-virtual Device.toggleOnline(Z)
+```
+
+即便这条链真被走到，它写的也只是 `Device.isOnline` 字段，而模块 `toggleOnline` 钩子
+（`ControlCenterStateHook` 883–896 行）对模拟 did 一律把 `param.args[0]` 改回模块状态；再者模拟设备从不往宿主 DB 插行，
+本就不会出现在这张表里。
+
+### 3. 结论与口径
+
+- **`DeviceRecord.isOnline`（int 列）= 死链上的序列化字段，不是第三类在线态来源。**在线态仍是四条：`Device` 字段 / 属性仓库 / 云端 JSON / `HomeEnvChartDataManager`。
+- 附二 把它归 `KEY_ONLY` 是对的，但更准确的说法是「死链写侧 + DB 持久化名」，不是「未判的读侧缺口」。
+- 口径备忘：这类「这条链到底还活着吗」的问题只能看 `calls.tsv`；`index.tsv` 第 2 列是 `access & ACC_STATIC`，用它当入边数会把 `OooO0o` 这种真入口误判成活方法（附五十九 已钉过）。
