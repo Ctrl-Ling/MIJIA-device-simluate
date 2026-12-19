@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 22:02:00 +08:00
+  Last Modified At: 2026-12-19 23:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -119,6 +119,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十二 | 真机诊断包里 card-size 钩子全 OK，为什么卡片还是不变 | 601 上 `Device.getCardSize` 与 `CardScale$Companion.OooO00o` 都挂上了（诊断包 `card-size` 组 3 条 OK/1 条 SKIP），但首页网格吃的是 `UIModel$DeviceModel.scale` —— 模型在 `getMemoryLatest` 里建好后不再重算。v634 直接 hook `UIModel$DeviceModel.<init>`，按模块档位改写 `scale` 字段；并在模块行菜单给出入口 |
 | 附八十一 | 真机装了 v632 仍切不动，为什么？ | 静态三处挂点都在，但宿主首页的 `CardScale` 只在 `getMemoryLatest` 建 `UIModel` 时算一次，模块侧改配置不会让它重建；v633 起另把档位写进注入 Bean 的 `comFlag`，并让体检页报「X 大/Y 小/Z 中 + card-size 钩子状态」，先分清是钩子没命中还是首页没重建 |
 | 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
+| 附八十五 | 601 上 `CardScaleApi` 为什么永远 SKIP | 601 dex 里没有这个类（index.tsv 零行），只剩 `$setCardScale$1` / `$setCategoryCardScale$1` 两个孤儿 continuation；真写入口是匿名实现 `support.OooO00o.OooO00o`（7 入边，`OooO0O0` 2 入边），先过 `Home.getPermitLevel() >= 9`，不足直接 `return FALSE`，通过才由 `_m_j/jg2` 组 `/v2/home/card_scale_set`。623 才是 `support.CardScaleApi` 本尊（`OooOO0` 8 入边） |
 
 ### D. 工具与早期记录
 
@@ -6443,3 +6444,41 @@ cardSize==2 → 清 bit11，or 0x40（bit6）
 - 语音页内部的提示文案统一改成「更多 → 恢复备份」，按钮撤了不留悬空指路。
 
 这样「导出/导入/回退」各只有一套实现，语音页顶部也少掉一排药丸。
+
+## 附八十五：601 上 `CardScaleApi` 永远是 SKIP —— 那个类在 601 里根本不存在，写入口是匿名实现 `support.OooO00o`
+
+v633 的诊断包里 `card-size` 组三条 `CardScaleApi` 全是 SKIP，当时的解释是「类未加载，交侦察兵」。本轮自检顺这条线回 `calls.tsv`，结论要改：**601 的 dex 里没有 `com.xiaomi.smarthome.support.CardScaleApi` 这个类**（`/tmp/aud601/index.tsv` 零行），`hookOptional` 记 SKIP 不是加载时机问题，是目标不存在，以后不必再按「等类加载」排查。
+
+### 601 侧：只剩两个孤儿 continuation，名字是旧接口的残留
+
+| 类 | 方法 | 入边 |
+|---|---|---|
+| `com.xiaomi.smarthome.support.CardScaleApi$setCardScale$1` | `<init>(Lcom/xiaomi/smarthome/support/OooO00o;L_m_j/sm3;)V` | 1 |
+| `com.xiaomi.smarthome.support.CardScaleApi$setCategoryCardScale$1` | `<init>(Lcom/xiaomi/smarthome/support/OooO00o;L_m_j/sm3;)V` | 1 |
+
+两个 continuation 的宿主参数都是 `Lcom/xiaomi/smarthome/support/OooO00o;`，说明 `CardScaleApi` 被 R8 收缩成一个匿名实现类 `support.OooO00o`，只有内部类名被保留了下来 —— 按名字找类会扑空。
+
+### 真实写入口：`com.xiaomi.smarthome.support.OooO00o`（classes12）
+
+| 方法 | 入边 | 对应 |
+|---|---|---|
+| `OooO00o:(Lcom/xiaomi/smarthome/homeroom/model/Home;Ljava/util/List;ILkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;` | **7** | `setCardScale` |
+| `OooO0O0:(Lcom/xiaomi/smarthome/homeroom/model/Home;Ljava/util/List;ILkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;` | **2** | `setCategoryCardScale` |
+
+`OooO00o` 的 `@5383xx` 段读下来是这样一条链：
+
+1. `@538420 invoke-virtual {v10}, Lcom/xiaomi/smarthome/homeroom/model/Home;.getPermitLevel:()I` → `@538428 const/16 v4, #int 9` → `@53842c if-ge v13, v4`；
+2. 不满足就 `@538430 sget-object Boolean.FALSE` + `@538434 return-object` —— **permitLevel < 9 直接返回 false，请求一个字节都不会发**；
+3. 满足才 `@538436 new-instance L_m_j/jg2;` → `@53843a invoke-direct {v13, v10, v12, v11, v0}, L_m_j/jg2;.<init>:(Home;ILjava/util/List;I)V` → `@538440 invoke-static {v13}, L_m_j/j8a;.OooO0OO:(L_m_j/xd6;)Lcom/xiaomi/smarthome/core/entity/net/NetRequest;`，由 `j8a` 变成 `NetRequest` 发出。
+
+请求体在 `_m_j/jg2.invoke(Object)Object` 里组装（`@2161xx`）：`Collection.isEmpty` → `new-instance JSONArray(Collection)` → `invoke-virtual L_m_j/gkb;.OooO00o:(Object,String)` 以 key `"dids"` 塞参；随后 `"$this$Request"` 走 `L_m_j/v48;.OooOo0` 非空校验，再 `const-string "/v2/home/card_scale_set"` / `"post"` 写进 `L_m_j/r8d;` 的 path 与 method 字段。`_m_j/jg2` 这个类只有两条入边：`@53843a`（上面这条）与 `@216246`（状态机自身重入），没有第三条旁路。
+
+### 623 侧对照
+
+623 是正常形态：`com.xiaomi.smarthome.support.CardScaleApi` 本尊在 dex 里，`OooOO0:(Home;Ljava/util/List;IL_m_j/cy5;)` **8** 条入边为最热，另有 `OooO0oo:(II)I` 4、`OooOOOO` 3、`OooOOo`/`OooOO0o`/`OooOOO0`/`OooOOo0` 各 2。∴ 同一个 `CardSizeHook` 目标在 623 能挂上、在 601 必然 SKIP，是两版混淆结果不同，不是版本新旧。
+
+### 结论
+
+1. 体检页 v633 起那条 `CardScaleApi=SKIP` 在 601 上**属预期**，不再算「交侦察兵待定」；
+2. 若将来要让「米家长按菜单设卡片大小」在 601 上也生效，挂点应改成 `support.OooO00o.OooO00o`（顺带要处理 `permitLevel < 9` 的早退，否则连请求都组不出来），挂 `CardScaleApi` 永远挂不上。模拟设备所在家庭的 `permitLevel` 实际是多少，静态判不了，要真机取；
+3. 用户当前走的「模块内设档位 → v634 改写 `UIModel$DeviceModel.scale`」不受这条影响，仍是唯一稳的入口；本附节只做归因，不动代码。
