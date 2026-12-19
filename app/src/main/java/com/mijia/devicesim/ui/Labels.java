@@ -39,6 +39,13 @@ final class Labels {
         return 1;
     }
 
+    /** 档位的中文名（行菜单/提示里用），与 strings 的 card_sizes 同序。*/
+    static String cardSizeName(int cardSize) {
+        if (cardSize == 2) return "大卡片";
+        if (cardSize == 1) return "小卡片";
+        return "中卡片";
+    }
+
     static int cardSizeFromIndex(int index) {
         switch (index) {
             case 0:

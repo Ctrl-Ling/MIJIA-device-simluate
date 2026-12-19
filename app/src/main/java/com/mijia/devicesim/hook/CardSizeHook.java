@@ -73,6 +73,14 @@ public final class CardSizeHook {
      */
     private static final String CL_CARD_SCALE_API = "com.xiaomi.smarthome.support.CardScaleApi";
 
+    /**
+     * 首页网格真正吃的是 UIModel 里那份 {@code CardScale}（字段 {@code scale}），
+     * 由 {@code NormalRoomRepository.getMemoryLatest} 建模型时算好塞进去。
+     * 前两处 hook 只保证「算」的时候给对值；这里再在模型构造完兜一次，
+     * 不依赖宿主从哪条路算出 CardScale（v634）。
+     */
+    private static final String CL_UI_DEVICE_MODEL = "com.xiaomi.smarthome.newui.v10.UIModel$DeviceModel";
+
     /** comFlag 里的两个档位位：bit6 = 大卡片，bit11 = 小卡片（601 字节码实测）。*/
     private static final int FLAG_MAX = 1 << 6;
     private static final int FLAG_MIN = 1 << 11;
@@ -117,10 +125,19 @@ public final class CardSizeHook {
                 HookSniper.Shape.of("Unit", "Home", "int", "List", "List", null),
                 "[oO0]{4,9}", WRITE);
 
-        if (getter > 0 || resolve > 0 || write > 0) {
+        // UIModel$DeviceModel(MainPageDeviceModel, List, CardScale, boolean[, int, r54])
+        int model = HookSniper.hookOptional(cl, GROUP, CL_UI_DEVICE_MODEL, new String[]{"<init>"},
+                HookSniper.Shape.of("void", "MainPageDeviceModel", "List", "CardScale", "boolean"),
+                null, MODEL);
+        model += HookSniper.hookOptional(cl, GROUP, CL_UI_DEVICE_MODEL, new String[]{"<init>"},
+                HookSniper.Shape.of("void", "MainPageDeviceModel", "List", "CardScale", "boolean", "int", null),
+                null, MODEL);
+
+        if (getter > 0 || resolve > 0 || write > 0 || model > 0) {
             HookReport.ok(GROUP, "install",
                     "模拟设备卡片大小已接管：读档位=" + getter + " 解析=" + resolve
-                            + " 写入口=" + (write + writeFull) + "（大/中/小三档，档位存模块配置）");
+                            + " 写入口=" + (write + writeFull) + " 首页模型=" + model
+                            + "（大/中/小三档，档位存模块配置）");
         } else {
             HookReport.skip(GROUP, "install", "这一版没找到卡片大小的读写挂点，档位只能在模块里改");
         }
@@ -219,6 +236,32 @@ public final class CardSizeHook {
                 }
             } catch (Throwable t) {
                 Log.e("拦截卡片大小写入异常", t);
+            }
+        }
+    };
+
+    /* ---------- 兜住首页模型里的 CardScale ---------- */
+
+    private static final XC_MethodHook MODEL = new XC_MethodHook() {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            try {
+                if (param.args == null || param.args.length < 3) return;
+                Object data = param.args[0];
+                if (data == null) return;
+                String did = (String) HookUtil.readFieldQuiet(data, "did");
+                SimDevice sim = simOf(did);
+                if (sim == null) return;
+                Object scale = scaleFor(sim.cardSize);
+                if (scale == null) return;
+                Object model = param.thisObject;
+                if (model == null) return;
+                Field f = HookUtil.findField(model.getClass(), "scale");
+                if (f == null) return;
+                f.setAccessible(true);
+                f.set(model, scale);
+            } catch (Throwable t) {
+                Log.v("兜首页卡片模型异常: " + HookUtil.shortMsg(t));
             }
         }
     };

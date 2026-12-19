@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 20:20:00 +08:00
+  Last Modified At: 2026-12-19 21:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -116,6 +116,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
 | 附八十 | 模拟设备为什么切不了大/中/小卡片，三档怎么补 | `Device.getCardSize()` 只读 `comFlag` 第 6/11 位；大卡还要过 `isTinyMaxScaleAvailable` 的云端机型配置门；写入口打 `/v2/home/card_scale_set`，假 did 必失败。v632 用 `CardSizeHook` 接管读、解析、写三处，档位存 `SimDevice.cardSize` |
+| 附八十二 | 真机诊断包里 card-size 钩子全 OK，为什么卡片还是不变 | 601 上 `Device.getCardSize` 与 `CardScale$Companion.OooO00o` 都挂上了（诊断包 `card-size` 组 3 条 OK/1 条 SKIP），但首页网格吃的是 `UIModel$DeviceModel.scale` —— 模型在 `getMemoryLatest` 里建好后不再重算。v634 直接 hook `UIModel$DeviceModel.<init>`，按模块档位改写 `scale` 字段；并在模块行菜单给出入口 |
 | 附八十一 | 真机装了 v632 仍切不动，为什么？ | 静态三处挂点都在，但宿主首页的 `CardScale` 只在 `getMemoryLatest` 建 `UIModel` 时算一次，模块侧改配置不会让它重建；v633 起另把档位写进注入 Bean 的 `comFlag`，并让体检页报「X 大/Y 小/Z 中 + card-size 钩子状态」，先分清是钩子没命中还是首页没重建 |
 | 附八十（菜单口径） | 长按菜单里的「設為大/中/小卡片」是怎么算出来的 | `EditMenuFactory$getEditAction$1` 先把选中设备的 `CardScale` 收成两张表，再按「有没有 Min/Middle/Max」分别决定三档项；灰不灰、出不出现都取决于能否解析出对应 `CardScale` —— 所以绕开 Max 的能力门是前提 |
 
@@ -6369,3 +6370,47 @@ cardSize==2 → 清 bit11，or 0x40（bit6）
 - 没有去强行触发宿主首页刷新（跨进程让 `NormalRoomRepository` 重跑 `getMemoryLatest` 需要一个稳定入口，
   静态上没找到能安全调用的；硬调 `refresh` 容易把用户当前 tab/滚动位置打乱）。
 - 大卡内部内容字段是否齐仍要真机看（同上节末尾）。
+
+## 附八十二：诊断包显示钩子全挂上，卡片仍不变 —— 断点在 UIModel.scale
+
+### 一、诊断包给出的确定事实（601 / v633 / 小米 23127PN0CC）
+
+`hookReport.rows` 里 `card-size` 组：
+
+- `com.xiaomi.smarthome.device.Device` → **OK**（`getCardSize` 名字+形状命中）；
+- `com.xiaomi.smarthome.newui.v10.CardScale$Companion` → **OK**（解析链命中）；
+- `com.xiaomi.smarthome.support.CardScaleApi` ×3 → SKIP「类尚未加载，已交侦察兵」；
+- `install` → OK「读档位=1 解析=1 写入口=0 首页模型=0」。
+
+也就是说：**读值与解析两处钩子都挂上了**，问题不在挂点。
+
+另一条同样关键：诊断包里 15 台模拟设备的 JSON **全部没有 `cardSize` 键**（`toJson` 只在非 0 时写），
+说明用户那次「切大卡片」根本没落到模块配置里 —— 走的是米家自己的长按菜单，而写入口
+`CardScaleApi` 那一版是 SKIP，云端的 `fail_list` 把假 did 排除，宿主成功后改 `comFlag` 的分支没跑。
+
+### 二、为什么读值钩子挂着也不管用
+
+首页网格渲染时用的是 `UIModel$DeviceModel` 里那份 `CardScale`（字段名 `scale`，data class 的 val），
+构造签名两种：
+
+```
+<init>(MainPageDeviceModel, List, CardScale, Z)V
+<init>(MainPageDeviceModel, List, CardScale, Z, I, L_m_j/r54;)V
+```
+
+模型的 `scale` 是在 `NormalRoomRepository#getMemoryLatest` 相关协程里建模型时算好塞进去的；
+渲染端（`DeviceMainGrid*ViewHolder.bind`）只读模型，不会再问 `Device.getCardSize()`。
+所以模块侧改档位后，只要那份模型还在内存里，**读值钩子就算返回 2，网格也不会重排**。
+
+### 三、v634 的做法
+
+1. hook `UIModel$DeviceModel` 的两个构造（after）：从 `args[0]`（`MainPageDeviceModel`）读 `did`，
+   命中模拟设备就把 `scale` 字段改成 `scaleFor(sim.cardSize)`（`Min` / `Middle` / `new Max(false)`）；
+2. 模块侧给出自己的入口：设备列表长按菜单第二项「首页卡片大小：大/中/小」，
+   选完立即落配置并提示「回米家首页若没变，划掉米家重开」；
+3. 设备 Bean 注入时继续写 `comFlag` 位，宿主自己那条 `getCardSize` 路径也一致。
+
+### 四、仍要真机看的一点
+
+`Max(false)` 下大卡格子的内部内容（标题/副标题/按钮区）是否完整，静态判不了；
+若出现大卡留白，属内容字段缺失，不是这条链的问题。

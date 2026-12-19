@@ -54,6 +54,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
@@ -1273,6 +1274,32 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 });
     }
 
+    /**
+     * v634：首页卡片大小也能在模块里改（用户不想进米家的长按菜单）。
+     *
+     * <p>档位落在 {@code SimDevice.cardSize}，注入设备 Bean 时同步写 comFlag 位，
+     * 米家进程里还有三处 hook 兜住；但宿主首页的布局模型是它自己建的，
+     * 改完要让它重建一次（划掉米家重开）才会重排，这里直说。
+     */
+    private void showCardSizeMenu(SimDevice d) {
+        String[] opts = {"大卡片（两格宽）", "中卡片（默认）", "小卡片（一格）"};
+        int cur = Labels.cardSizeIndex(d.cardSize);
+        Ui.list(this, "「" + d.name + "」的首页卡片大小\n当前：" + Labels.cardSizeName(d.cardSize), opts,
+                (dialog, which) -> {
+                    int size = Labels.cardSizeFromIndex(which);
+                    if (size == d.cardSize) return;
+                    d.cardSize = size;
+                    if (!ConfigRepository.save(this, cfg)) {
+                        d.cardSize = Labels.cardSizeFromIndex(cur);
+                        Toasts.show(this, Ui.saveFail(this, R.string.what_save));
+                        return;
+                    }
+                    adapter.reload();
+                    Toasts.show(this, "已设为" + Labels.cardSizeName(size)
+                            + "；回米家首页若没变，最近任务里划掉米家再打开一次");
+                });
+    }
+
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
@@ -1287,6 +1314,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String[] items = {
                 getString(R.string.title_device_detail),
                 d.pinned ? getString(R.string.action_unpin) : getString(R.string.action_pin),
+                "首页卡片大小：" + Labels.cardSizeName(d.cardSize),
                 "上移一位" + (roomView ? "（同房间内）" : ""),
                 "下移一位" + (roomView ? "（同房间内）" : ""),
                 "复制到…（新设备 / 同型号已有）",
@@ -1299,14 +1327,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         Ui.list(this, d.name + "\n" + d.did, items, (dialog, which) -> {
             if (which == 0) openDetail(d);
             else if (which == 1) togglePin(d);
-            else if (which == 2) moveDevice(d, -1);
-            else if (which == 3) moveDevice(d, 1);
-            else if (which == 4) showCopyMenu(d);
-            else if (which == 5) exportDevice(d);
-            else if (which == 6) showHistory(d);
-            else if (which == 7) confirmResetState(d);
-            else if (which == 8) enterSelection(d.did);
-            else if (which == 9) confirmDelete(d);
+            else if (which == 2) showCardSizeMenu(d);
+            else if (which == 3) moveDevice(d, -1);
+            else if (which == 4) moveDevice(d, 1);
+            else if (which == 5) showCopyMenu(d);
+            else if (which == 6) exportDevice(d);
+            else if (which == 7) showHistory(d);
+            else if (which == 8) confirmResetState(d);
+            else if (which == 9) enterSelection(d.did);
+            else if (which == 10) confirmDelete(d);
         });
     }
 
