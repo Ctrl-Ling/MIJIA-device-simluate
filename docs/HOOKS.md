@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 12:45:00 +08:00
+  Last Modified At: 2026-12-19 13:08:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -45,6 +45,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附 | 结论 |
 |---|---|
 | 附五 | 501 与 601 的锚点对账（同名同义 / 同名不同义 / 只在一边有） |
+| 附七十三 | `Device` 在线态成员面：两版同为 7 个成员、`isOnline()` 全包无覆写；`isOnlineAdvance()` 三处覆写只会变宽不会变严（`BleDevice` 恒 true / `BleMeshDevice` 读同一字段 / `MiioDeviceV2` 先查 registry 再回落 super）⇒ 模块填字段对 `Device`/`MiioDeviceV2`/`BleDevice` 都成立，无「子类绕过」缺口 |
 | 附十四 | 放行表回归：`OooOoo` / `Ooooo00` 在 501 上**不存在**，对 501 空转 |
 | 附十七 | 「支持 501」支持到哪一步：选设备 / 三路缓存 / VM 字段都在，但「按 spec 现造」这条链在 501 不成立 |
 | 附二十二 | 601 里 16 个未混淆类名已不存在，逐个说明影响；结论是静默失效只有一处 |
@@ -5967,3 +5968,62 @@ else Card.OooO0OO() / model 判定        → 布尔
 - 601 与 623 的 `createCardRoot` 是**同一份逻辑**（连「pad 相同才复用壳；复用壳只清容器 + 重刷按钮文案就 `return`、不刷副标题」都一样），只有名字与资源 id 不同。因此附七十一 对 623 的结论可以直接迁移到 601，不必再按版本各记一套。
 - 模拟设备（`d:` 前缀）两版都落「标题无条件写（`Device.name` 兜底）+ 副标题交给 `OooOOo0` / `o0000O`」那条，正是模块副标题挂点所在函数；`c:` 融合卡的「副标题条件写 + 兜底」与模拟设备无关。
 - 复用壳分支不刷副标题这一点值得记：卡片被复用（同一 pad、壳还在）时，副标题保持上一次写入的文本，最终正确性完全依赖随后 `OooOOo0` / `o0000O` 的刷新调用——也就是我们挂住的那个函数。v631 实测已好，但将来若出现「某张卡副标题不刷新」，优先怀疑日志串 `createCardRoot reuse shell` 之后的刷新链是否被绕过。
+
+## 附七十三：`Device` 在线态成员面收敛 —— 全包没有 `isOnline()` 覆写，字段填充对任何具体类都成立
+
+### 1. 这一节要回答什么
+
+模块不是永远造基类 `Device`：`hook/DeviceBeanFactory.pickDeviceClass`（150–161 行）按接入类型选类 —— **WiFi → `MiioDeviceV2`、BLE → `BleDevice`、其余（Zigbee 子设备/网关）→ 基类 `Device`**，并在注释里写「子类型自带更严格的 isOnline 逻辑，挂错类型会让首页直接判离线」。如果某个子类真的自己覆写了在线判定，模块只填 `Device.isOnline` 字段（`fillCommonFields` 第 190 行 `setIfPresent(bean, "isOnline", cfg.online)`）就不够用了。本节用字节码把这条可能性彻底关掉。
+
+### 2. `Device` 类的在线态成员面：两版逐名逐签名相同（7 个）
+
+| 成员 | 类型 | 601 | 623 |
+|---|---|---|---|
+| `isOnline` | `Z`（实例字段） | ✓ | ✓ |
+| `lastOnline` | `J` | ✓ | ✓ |
+| `getLastOnline` | `()J` | ✓ | ✓ |
+| `isOnline` | `()Z` | ✓ | ✓ |
+| `isOnlineAdvance` | `()Z` | ✓ | ✓ |
+| `setLastOnline` | `(J)V` | ✓ | ✓ |
+| `toggleOnline` | `(Z)V` | ✓ | ✓ |
+
+两版**一个不多一个不少**，623 没有新加任何在线态访问器 —— 所以 `tools/mijia_online_readers.py` 里 `FIELD_GETTER` 只认 `isOnline|isOnlineAdvance` 这个名字集，在 623 上不存在漏判。
+
+### 3. 两个访问器本体：都是「读同一个字段」
+
+- 601：`Device.isOnline()Z` @ `5242e0`，623 @ `120510`。体是 **`synchronized`**：`|0000 monitor-enter v1` → `|0001 iget-boolean v0, v1, Lcom/xiaomi/smarthome/device/Device;.isOnline:Z`（field@8057 / 623 field@69ec）→ `|0003 monitor-exit` → `|0004 return v0`，另带 `move-exception / monitor-exit / throw` 的异常表分支。
+- `Device.isOnlineAdvance()Z`：601 @ `524314`、623 @ `120544`，只有 `iget-boolean` + `return`（3 cu），**无 monitor、无其他判断**。
+
+即：`isOnline()` 与 `isOnlineAdvance()` 在基类上是同一份字段读取，只是前者加了锁。模块填字段 ⇒ 两个方法同时生效，这也解释了为什么不必去 hook 这两个（尤其 `isOnline()` 带 monitor，动它风险更大）。
+
+### 4. 全包扫「谁定义了这两个方法」：设备族里 `isOnline()` 只有 `Device` 一个定义者
+
+按 `index.tsv` 全量筛 `isOnline()Z` / `isOnlineAdvance()Z` 的定义类，剔除与设备无关的同名方法后：
+
+| 类 | 方法 | 601 | 623 | 父类 |
+|---|---|---|---|---|
+| `smarthome/device/Device` | `isOnline` / `isOnlineAdvance` | classes10 | classes16 | `Object` |
+| `smarthome/device/MiioDeviceV2` | `isOnlineAdvance` | classes10 | classes16 | `Device` |
+| `smarthome/device/BleDevice` | `isOnlineAdvance` | classes10 | classes16 | `Device` |
+| `smarthome/device/BleMeshDevice` | `isOnlineAdvance` | classes10 | classes16 | **`MiioDeviceV2`** |
+
+**`isOnline()` 在设备族里没有任何覆写**（全包唯一实现就是 `Device` 的 synchronized getter）。同名 `isOnline()Z` 的其他定义者是 `DeviceShadowEntity`、`SoloDeviceInfo`、`MainPageDeviceModel`、`StatusDeviceItem`、`MainCameraCardModel`、`PlayDevModel`、`_m_j/one`、`_m_j/vnh`、`_m_j/ysa`、`io.sentry.protocol.Device` —— 逐个核过 `Superclass` 全是 `Ljava/lang/Object;`，**都不是 `Device` 子类**，跟设备实例的在线判定无关。
+
+### 5. 三处 `isOnlineAdvance` 覆写的去向（关键：只会变宽，不会变严）
+
+| 类 | 601 偏移 | 体 | 字段为 true 时的结果 |
+|---|---|---|---|
+| `BleDevice` | `51a940` | `const/4 v0, #1` → `return v0` | **恒 true，压根不读字段** |
+| `BleMeshDevice` | `51add4` | `iget-boolean … Device;.isOnline:Z` → `return`（跳过父类 `MiioDeviceV2` 的额外判断） | true |
+| `MiioDeviceV2` | `528d14` | `_m_j/rgd.o00000Oo():L_m_j/li7;` → `iget-object model` → `li7.OooO0Oo(model)Z`；为真 `return true`，否则 `invoke-super Device.isOnlineAdvance()` | true（短路或回落都 true） |
+
+623 完全同形：`BleDevice` @ `109434`（const 1）、`BleMeshDevice` @ `109944`（读 field@69ec）、`MiioDeviceV2` @ `1271a4`（`_m_j/yg7.OooO00o():L_m_j/txc;` → `txc.OooO0o0(model)Z`，否则 `invoke-super`）。
+
+三条支路**没有一条会在字段为 true 时返回 false** —— 覆写只可能把「已经 true」再确认一次（或者干脆恒 true），不可能把 true 翻成 false。
+
+### 6. 结论
+
+- 模块「填 `Device.isOnline` 字段」这一招**对三种具体类（`Device` / `MiioDeviceV2` / `BleDevice`）都成立**：`isOnline()` 全包无覆写、`isOnlineAdvance()` 的覆写只增不减。`toggleOnline(Z)V` 钩子写的也是同一个字段，同样不受子类影响。**不存在「子类覆写绕过字段填充」这条缺口**，在线态来源仍然只有已定性的四条。
+- 顺带订正 `DeviceBeanFactory.pickDeviceClass` 那句注释的方向：所谓「子类型自带更严格的 isOnline 逻辑」实际是**更宽**（BLE 恒 true），严格化只发生在 `isOnlineAdvance` 且不会判假。挂错类型的真实代价在别的方法面（miio / ble 各自的连接与能力字段、`SpecDevice` 匹配），不在在线判定上。
+- 旧记「`isOnlineAdvance` 在 `pid != 6` 时直接返回 true」里的**恒 true 属于 `BleDevice`**，不是基类 `Device`；基类那 3 cu 就是一条 `iget` + `return`。
+- 工具侧无需改动：`FIELD_GETTER` 已覆盖两版全部访问器名，`FIELD` 只认 `Device;.isOnline:Z` 也不会因为子类而漏（子类不声明自己的 `isOnline` 字段）。
