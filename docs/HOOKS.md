@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 09:35:00 +08:00
+  Last Modified At: 2026-12-19 10:03:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -69,6 +69,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
+| 附六十七 | 501 的 `createCardRoot` 第二处刷新是不是也判「标题」、与 601 是否同构 | **完全同构**。第一道门 `gis.oOO00O(getId(),"d:",…)` = `startsWith$default`；`d:` 分支 icon `ahs.oo000o` + 标题空回落 `Device.name`，非 `d:` 分支 `utils/FusionIdUtils.OooO0O0`（未混淆）解类型 + `_m_j/te4` 出布局/标签。第二处 `0d1fac`（`016a`）门是 `TextUtils.isEmpty(getTitle())`（`.DS` 是**标题** TextView，类型标签走 `lP`）且传 `Device=null`（`v10`）——附六十三 措辞已在行内订正 |
 | 附六十六 | 601 `createCardRoot` 两处副标题刷新分别在哪条路上、第二处的门判什么 | **第一道门是 `getId().startsWith("d:")`**（`urf.o000OO00`）：`d:`→复用分支（标题空回落 `Device.name`，`00dc` 带真 Device 刷副标题）；非 `d:`→`c:<type>.<id>` 融合卡（`vb8.OooooOo` 解类型 → sparse-switch 选布局），**门是 `TextUtils.isEmpty(getTitle())` 且刻意传 `Device=null`**（`0188`）。附六十三 的「副标题文本为空」措辞按此修正；模拟设备 id 恒 `d:` → `4b61a4` 不可达，623 缺这一支不构成落差 |
 | 附六十五 | 623 卡片侧直挡只有 1 条入边，是不是「最薄一环」、要不要担心它 | **不用担心**。唯一入边在 `createCardRoot` `|0040`（`0ddbd8`，标题 setText 完紧接刷副标题，三版同构）；方法体内已串 `prop.online`（加强③）+ 副标题纯函数 + 自身直挡 **三重**，模块四个挂点里 3 个在这条链上。顺带排除：`createCardRoot` 里 `yxl$o00Ooo.XB` = `0x7f0c145a` = `string/d0c`「Turn on remote control」，不是副标题也不是离线文案 |
 | 附六十三 | 501 的副标题刷新入口是不是死方法（附二十六 留下的「零调用」没复验过） | **不是**。`calls.tsv` 记 501 `o0000OOo(DeviceInfo,Device,View)V` **3 条入边**、601 `OooOOo0` 4 条、623 `o0000O` 3 条，三版都真被调用。501 的两处就在 `createCardRoot` 里（`0d1eba`/`0d1fac`，标题 setText 之后与副标题文本为空的分支），第三处是 `o000000o()`=`refreshSubTitle`（`0d688a`）。顺记两个坑：`StringsKt` 501=`_m_j/gis`、623=`_m_j/yas`；501 的 `c:env` 判「环境设备隐藏副标题」与 623 的 `d:` 门无关；601 第 4 条入边来自 `AbsMainGridItemHolder` 的 R8 合并 lambda 分发属正常 |
@@ -5367,7 +5368,7 @@ return s.isEmpty() ? null : s;
 | 调用点偏移 | 所属方法 | 位置含义 |
 |---|---|---|
 | `classes20 0d1eba`（`00f1`） | `MiJiaControlViewHostService.createCardRoot:(DeviceInfo,IZZ)View` | 标题 TextView（`OooO0OO$OooOo00.lP`）`setText` 之后紧接着刷副标题 |
-| `classes20 0d1fac`（`016a`） | 同上 `createCardRoot` | 另一分支：副标题 TextView（`.DS`）文本为非空且 View 非空时自己 setText 并 goto，**文本为空才落下来调 `o0000OOo`** |
+| `classes20 0d1fac`（`016a`） | 同上 `createCardRoot` | 另一分支：**标题** TextView（`.DS`）—— `TextUtils.isEmpty(DeviceInfo.getTitle())` 为假且 View 非空时自己 `setMaxWidth(MAX)`+`setText` 并 goto，**标题为空（或 View 为 null）才落下来调 `o0000OOo(DeviceInfo, null, View)`**（此处原写作「副标题文本为空」，附六十七 已按字节码订正） |
 | `classes20 0d688a`（`002d`） | `MiJiaControlViewHostService.o000000o:()V` | 就是 `refreshSubTitle`（见下） |
 
 即首次建卡的**两条分支都会走到刷副标题**，与 601 `createCardRoot` 的两处（`4b604c`/`4b61a4`）同形。
@@ -5554,3 +5555,51 @@ else Card.OooO0OO() / model 判定        → 布尔
   三版门面名各不同：501 = `_m_j/gis`、601 = `_m_j/urf`、623 = `_m_j/ras`（薄壳）+ `_m_j/yas`（本体）。
 - `_m_j/vb8` 是**反射工具类**（静态字段类型是 `java.lang.reflect.Method`），`OooooOo(String fusionId)` 参数名就叫 `fusionId`：
   剥 `"c:"` 再取第一个 `":"` 前的一段 —— 反证非 `d:` 卡的 id 形态是 `c:<type>.<id>`。
+
+## 附六十七、501 的 `createCardRoot` 与 601 完全同构：第一道门同为 `startsWith("d:")`，第二处刷新的门同为「标题为空」且传 `Device=null`
+
+附六十六 订正了 601 的措辞，并留了「501 的 `0d1fac`/`016a` 是否同样判标题」的复验项。本轮重建 501 索引（84 dex / 861,892 方法）后逐条读完
+`classes20` 的 `fusion/MiJiaControlViewHostService.createCardRoot:(DeviceInfo,IZZ)View`（727 cu / `regs=22` / `ins=5` / PUBLIC），**501 与 601 逐段同形**。
+
+### 1. 第一道门（501 `0095–009c`）
+
+```
+0094 getId() 的等价取串（v11）
+0095 const-string "d:"
+0098 gis.oOO00O(id, "d:", false, 0, null)   // = startsWith$default（501 StringsKt 门面 _m_j/gis）
+009c if-eqz v11, 00f6                       // 非 d: → 跳融合卡分支
+```
+
+- `d:` 分支（`00a3–00f3`）：icon 走 `ahs.oo000o(Device.getIcon())`（`00cc`），标题 `TextUtils.isEmpty` + `Device.name` 兜底（`00d7`/`00e0`）。
+- 非 `d:` 分支（`00f6` 起）：`com.xiaomi.smarthome.utils.FusionIdUtils.OooO0O0(getId())`（`00fa`，**未混淆**）解出类型串 → `_m_j/te4` 门面：
+  `OooO00o(String,Z)String` 出图标串、`OooO0O0(String)I` 出类型标签资源 id（`0134`）→ `getString` → `lP` TextView `setText`（`0141–0149`）。
+
+### 2. 第二处刷新（501 `014c–016a`）
+
+```
+014c getTitle()
+0150 sget fusion/OooO0OO$OooOo00.DS → findViewById(DS) → TextView
+0158 TextUtils.isEmpty(getTitle())
+015c if-nez v14, 016a      // 标题非空继续，为空跳 016a
+015e if-eqz v12, 016a      // 标题 View 为 null 也跳 016a
+0160 setMaxWidth(0x7fffffff)
+0166 setText(title)
+0169 goto 016d
+016a o0000OOo(this, DeviceInfo, v10=null, View)   ← 第二处刷新，Device 传 null
+```
+
+`v10` 在 `010f` 处就是 null 占位寄存器，`016a` 复用它 —— 与 601 `0188` 用 `0028` 的 null 寄存器 `v11` 一模一样。
+
+### 3. 结论
+
+- **附六十三 的「副标题 TextView（`.DS`）文本为空」在 501 上同样是误述**：`.DS` 是**标题** TextView（类型标签走 `lP`），判的是 `DeviceInfo.getTitle()`，命中后**刻意传 `Device=null`** 交给 `o0000OOo` 的空 device 分支去刷副标题。已在附六十三 表格行内就地订正。
+- **三版对照（建卡两处刷新的门）**：
+
+| 版本 | 第一道门 | 第一处刷新（带真 Device） | 第二处刷新（Device=null） |
+|---|---|---|---|
+| 501 | `gis.oOO00O(getId(),"d:",…)` = `startsWith` | `0d1eba`（`00f1`） | `0d1fac`（`016a`），门 `isEmpty(getTitle())` |
+| 601 | `urf.o000OO00(getId(),"d:")` = `String.startsWith` | `4b604c`（`00dc`） | `4b61a4`（`0188`），门 `isEmpty(getTitle())` |
+| 623 | 无 `d:` 分叉 | `control/card/...createCardRoot` `|0040`（无条件一次） | 无 |
+
+  模拟设备 id 恒为 `d:<did>` → 501/601 都只走「带真 Device」那处，第二处对模块不可达；623 压根没有这条分支。**三版都不缺兜底。**
+- 跨版本对号补充：501 融合 id 解析是**未混淆**的 `utils/FusionIdUtils.OooO0O0`，601 被 R8 改成 `_m_j/vb8.OooooOo`（见附六十六），623 的剥离在 `ControlDataUtils.Oooo00O`（附六十一）—— 同一语义三个落点，按名背版本必错。
