@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 01:08:00 +08:00
+  Last Modified At: 2026-12-20 01:52:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -122,6 +122,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十五 | 601 上 `CardScaleApi` 为什么永远 SKIP | 601 dex 里没有这个类（index.tsv 零行），只剩 `$setCardScale$1` / `$setCategoryCardScale$1` 两个孤儿 continuation；真写入口是匿名实现 `support.OooO00o.OooO00o`（7 入边，`OooO0O0` 2 入边），先过 `Home.getPermitLevel() >= 9`，不足直接 `return FALSE`，通过才由 `_m_j/jg2` 组 `/v2/home/card_scale_set`。623 才是 `support.CardScaleApi` 本尊（`OooOO0` 8 入边） |
 | 附八十六 | v634 的 `UIModel$DeviceModel.<init>` 钩子覆盖全了吗 | 两版各有 3 个 `<init>` 形状，钩子只挂到 4 参与 6 参带 mask 两个；第 3 个是 kotlinx 序列化构造器 `(int, MainPageDeviceModel, List, CardScale, SerializationConstructorMarker)`，体内直接 `iput-object scale`，绕开被挂的那个 → 从 JSON 还原的模型不会被改写档位。当前首页刷新与 `copy()`（11 入边）都走已覆盖形状，故与「大小能改」不矛盾；真机若出现「还原后个别卡回中卡」先查这里 |
 | 附八十七 | 卡大小钩子的 5 个形状能落到两版的真实方法上吗 | 能。`Device.getCardSize:()I` 两版都在（601 classes10、623 classes16）；601 的 `CardScale$Companion` 只有 `OooO00o(Integer,Device,Z)` 一个同形方法（名字直接命中），623 改成 `OooO0O0` / `OooO0oo` 两个，靠 `[oO0]{6,9}` 兜底且 `hookHits` 挂全部命中，不会漏；623 的 `CardScaleApi` 三条形状分别命中 `OooOO0`/`OooOOOO`、`OooO0Oo`/`OooOO0o`、`OooO0O0`/`OooOOo`/`OooO0o`/`OooOOo0` 共 8 个方法。601 唯一 SKIP 仍是本版本不存在的 `CardScaleApi`（附八十五） |
+| 附八十八 | 623 上 `Companion` 那两个同形方法是什么关系，钩子为什么必须挂两个 | 不是重载也不是委托，是两条**并行入口**：`OooO0O0`（23 处入边，调用方全在 `feature.vm.repository` 五个仓库 + 编辑菜单/`EditOperations` + `_m_j/w31$OooO00o`/`_m_j/aag`/`_m_j/n1f`）走「先看 cardSize 整数再上卡门」；`OooO0oo`（1 处入边，唯一调用方 `data.HouseNormalRoomRepository$getMemoryLatest$uiModels$1`）是「门驱动版」，**函数体第一条指令就把 Integer 形参覆盖掉、全程不读**，且 device 为 null 直接给 `Max(false)`。601 只有 `OooO00o` 一个，且 `data` 包那个仓库在 601 上只调日志函数、不解析 scale |
 
 ### D. 工具与早期记录
 
@@ -6601,3 +6602,65 @@ OooO0oo (Integer,Device,Z)CardScale
 1. 静态上 5 条形状在两版都能落到真实方法；601 上唯一的 SKIP 是 `CardScaleApi`，已知且已归因。
 2. `UIModel$DeviceModel` 第 3 个构造器形状仍未挂（附八十六），那条不属于本节这 5 条，仍挂着「待真机证实是否在跑」。
 3. **判定口径补充**：`newui.v10.OooO0o`（`UIModel` 的 `KSerializer` 实现）的 serialize / deserialize 在 `calls.tsv` 里是**零行**，因为它们走 `KSerializer` 接口分派，静态调用图看不到。以后遇到「序列化器方法 0 入边」不要直接判死代码；同理，一个方法的入边若只来自同类的序列化器（如附八十六 里那 1 条），也只说明「序列化解码会用到它」，不代表业务主路径在调它。
+
+## 附八十八：623 的两个同形解析方法不是重载，是两条并行入口
+
+**起因**：附八十七 记了「623 的 `CardScale$Companion` 有 `OooO0O0` / `OooO0oo` 两个同形方法，`hookHits` 全挂，不会漏」，但没回答「它俩是什么关系」。如果只是重载或一个转调另一个，挂两个就是冗余；如果各走一条路，那挂两个是**必需**。这一节把方法体逐指令和调用方族都摊开。
+
+### 一、签名一样，函数体完全不一样
+
+两个方法都在 `classes39.dex`，签名都是 `(Ljava/lang/Integer;Lcom/xiaomi/smarthome/device/Device;Z)Lcom/xiaomi/smarthome/newui/v10/CardScale;`。
+
+| | `OooO0O0` | `OooO0oo` |
+|---|---|---|
+| `registers` / `ins` | 7 / 4（`v4`=Integer、`v5`=Device、`v6`=boolean） | 5 / 4（`v2`=Integer、`v3`=Device、`v4`=boolean） |
+| `insns size` | 93 | 47 |
+| 开头 | `const/4 v0,#0` / `const/4 v1,#1`，然后**读 Integer**：`intValue` → `if-ne v2,v1`（`==1`→`CardScale$Min.INSTANCE`）/ `if-nez v2`（`==0`→`CardScale$Middle.INSTANCE`）/ `==2`→`new-instance CardScale$Max` + `<init>(Z)V` 传 `v0`(=false) | `@0000 const/4 v2,#int 0` —— **第一条指令就把 Integer 形参那块寄存器覆盖成 0，之后全程没再读它** |
+| 接着 | `instance-of CardScale$Max` → 不是 Max 直接 `return-object`；是 Max 再过门 | 无整数分支，直接进门 |
+| 门谓词 | `MultiHomeDeviceManager.OooOOoo(Device)` → `Companion.OooO0Oo(Device)`（且 boolean 参数为真才走）→ `Companion.OooO0OO(Device)`，命中分别给 `Max(true)` / `Max(false)`，都不中给 `Middle` | `MultiHomeDeviceManager.OooOOoo(Device)` → `Companion.OooOO0(Device)` → `Companion.OooO(Device)`，同上给 `Max(true)` / `Max(false)` / `Middle` |
+| 边界 | — | `if-eqz v3` 在 `@0001`：**device 为 null 直接 `new Max(false)` 返回**（不是 Middle） |
+
+两套门谓词还是两组不同的方法（`OooO0Oo`/`OooO0OO` 对 `OooOO0`/`OooO`，都是 `(Lcom/xiaomi/smarthome/device/Device;)Z`），所以「换一组门」不是简单重构，是两套判定。
+
+`OooO0oo` 的入参几乎全废：Integer 不用、boolean 只影响走不走 `OooOO0` 那道门。这基本可以断定它是**新版门驱动签名**——卡片档位在外面定，这个方法只负责「这个设备配不配大卡」。
+
+### 二、调用方是两个互不相交的族
+
+`OooO0O0`（23 处入边）：
+
+```
+feature/vm/repository/AssignRoomRepository.OooO0Oo ×2
+feature/vm/repository/CarRoomRepository$getMemoryLatest$2.invokeSuspend ×4
+feature/vm/repository/CommonRoomRepository$getMemoryLatest$4.invokeSuspend ×4
+feature/vm/repository/NormalRoomRepository$getMemoryLatest$uiModels$1.invokeSuspend ×2
+feature/vm/repository/NormalRoomRepository.refresh ×1
+feature/vm/repository/RawRoomRepository.OooO / .OooO0o0 ×2
+L_m_j/w31$OooO00o.OooOO0o / .OooOo0O ×2
+L_m_j/aag.OooOO0 ×1
+newui/widget/EditOperations.OooOOo0、EditOperations$OooO00o.OooO00o ×2
+newui/edit/EditMenuFactory$OooO00o.OooOo00 ×1
+L_m_j/n1f.o0OOO0o ×1
+```
+
+`OooO0oo`（1 处入边）：
+
+```
+data/HouseNormalRoomRepository$getMemoryLatest$uiModels$1.invokeSuspend  @107410 |00ae
+```
+
+一个在 `feature.vm.repository`，一个在 `data`，两族没有任何交集。
+
+### 三、601 对照：只有一条，而且 `data` 包那条根本不解析 scale
+
+601 的 `Companion` 同形方法只有 `OooO00o` 一个（22 处入边），`classes10.dex` 里的调用方类全在 `feature/vm/repository`（`CarRoomRepository$getMemoryLatest$2`、`CommonRoomRepository$getMemoryLatest$4`、`NormalRoomRepository`、`NormalRoomRepository$getMemoryLatest$uiModels$1`、`OooO00o`、`Oooo000`）加两个混淆类 `_m_j/aw4`、`_m_j/oq8`。
+
+而 601 的 `data/HouseNormalRoomRepository$getMemoryLatest$uiModels$1.invokeSuspend` 只调了 `Companion.OooO0O0:(Ljava/lang/String;Ljava/lang/String;)V`（两字符串的日志函数，`@518e24` / `@518ea4` 两处），**没有调解析函数**。也就是说 623 才给 `data` 包这条老路径补上 scale 解析——这正是 623 上「必须挂两条」的来源。
+
+### 四、对模块的影响
+
+`CardSizeHook` 在这两条上都是 `before` 直给（按模拟设备的 `cardSize` 返回 `Min` / `Middle` / `Max(false)`），不依赖方法体内部逻辑，因此：
+
+1. 两条都挂 = 两条都被短路，覆盖成立（附八十七 的结论不变，现在有了「为什么必须两条」的证据）。
+2. `OooO0oo` 那套「device 为 null → `Max(false)`」的怪边界对我们无影响，`before` 不会走到它。
+3. 反过来说：**如果哪天改成 after 改返回值而不是 before 直给**，两条必须分开写判定——`OooO0oo` 忽略档位整数，after 只能按我们的配置整体替换，`OooO0O0` 那条则在 Max 内部还带 boolean 分支。目前不改，记在这里防止以后走回头路。
+4. `data` 包这条在 623 上只有 1 处入边、`<init>` 也只有 1 处，是否是热路径静态判不了（若是靠工厂/反射建出来的，`calls.tsv` 只会给 1）。不追加动作，真机验证时看首页有没有出现「同一屏一半大卡一半中卡」即可反推两条是否都在跑。
