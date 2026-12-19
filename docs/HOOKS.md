@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 14:06:00 +08:00
+  Last Modified At: 2026-12-19 14:34:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -59,7 +59,8 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 
 | 附 | 结论 |
 |---|---|
-| 附五十四 | 桌面小组件（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）的 `isOnline` 是**写侧**：`OooOoo(did, online)` 把值 `put` 进组件缓存 JSON 再写 MMKV + 发 `action.tiny.generator.device.info.change`，`optBoolean` 只是「值没变就跳过」的短路；唯一入边是合成 lambda `_m_j/q3g.run`，它 `iget-boolean Device;.isOnline:Z` 直接传进来（`blt.`/`miwifi.` 跳过）—— 与附四十七 读侧结论闭环，不是缺口 |
+| 附五十四 | 桌面小组件（`mamlwidget/OooO00o` = `TinyMamlUiDataManagerImpl`）的 `isOnline` 是**写侧**：`OooOoo(did, online)` 把值 `put` 进组件缓存 JSON 再写 MMKV + 发 `action.tiny.generator.device.info.change`，`optBoolean` 只是「值没变就跳过」的短路；唯一入边是合成 lambda `_m_j/q3g.run`，它 `iget-boolean Device;.isOnline:Z` 直接传进来（`blt.`/`miwifi.` 跳过）—— 与附四十七 读侧结论闭环，不是缺口 —— **写侧入口数见附七十六 订正（实为 3 处，其中 2 处写事件常量）** |
+| 附七十六 | 订正附五十四：小组件缓存 `isOnline` 写侧共 3 个入口（两版同构）—— 601 侧字段驱动那条被 `blt.`/`miwifi.` 串成 AND 而恒不执行；`TinyGeneratorViewHolder.onStateChanged` 的 `event.dev_online`/`dev_offline` 两份支传 **常量 1/0**，与 `toggleOnline` 不同源，钩子守不住该缓存；模拟设备不产事件 ⇒ 非现行缺口 |
 | 附五十三 | `Admin$Mico.isOnline` 不是云端读：`presence` 是本类声明的字符串枚举字段（`"online".equalsIgnoreCase(this.presence)`），写点只有 `expectOnlineAfterBind()`（current==false 时置 "online"），30 个调用点全在 `com/xiaomi/mico/**`，主壳不读 —— 工具原来把它算 CLOUD，本轮加 `ENUM_STRING` 口径；CLOUD_ONLY 601 7→6、623 5→4，两版到此每处都有结论 |
 | 附五十二 | 623 的 `_m_j/pdf` = 601 的 `gy8`+`cy8` 合并版（日志 tag `Central-DevM`，静态常量 `OooO0oO=30000` 即 30s 节流）：`OooO0oO(String,Z)` 只收 `specV2Access && online` 的 did，`OooO0oo(JSONObject,Z)` 只把 `has("online")` 的值写进 `tf4.OooO0oO`（= 601 `qk2.OooO0o0`，`tf4.<init>` 初值 true）；`pdf` 只被 `tf4` 门面调用，模拟设备不在白名单里全程空转 —— 与 601 同结论，不是缺口。注意 623 另一个 `_m_j/qk2` 是 `ColorFilter` 类，不能按混淆名对号 |
 | 附五十一 | 首页「环境测量设备」列表的 `online` 来自云端 `getEnvDeviceData`（`_m_j.j8a` + `_m_j.ss3` 的 NetRequest），解析成 `SelDevice` 后全包只有 `_m_j.ljd.onBindViewHolder` 一个消费点：`online==true` 文字 alpha 1.0、否则 0.3（图标却按 did 查本地 `Device`）—— 第四条设备级来源，模拟设备被选入后云端必给 false，属数据问题；兜点候选是纯函数 `env/OooO00o.OooO(JSONObject)` |
@@ -6128,3 +6129,56 @@ else Card.OooO0OO() / model 判定        → 布尔
 - `pickDeviceClass` 那处注释可各补一句：附七十三 说的是「子类型在线判定更**宽**」，本节说的是「`BleDevice` 比 `MiioDeviceV2` 重**得多**，且把判等键从 did 扩到了 did+mac+model」。
 - 由此得到一条硬约束：**今后新增 BLE 造实例路径必须同时写 mac**（否则同 did 两对象判不等，或 null 时 `hashCode` 抛 NPE）；WiFi 与其余类型没有这条约束。
 - 本轮纯静态核对，未改 Java，也未改工具口径。
+
+## 附七十六：订正附五十四 —— 小组件缓存 `isOnline` 写侧有 3 个入口，其中 2 个写的是常量
+
+**一句话**：`OooOoo`/`OooO0o0` 的入边不是「唯一那条 lambda」，而是**每版 3 处**：一处读 `Device.isOnline` 字段（两版都因 `blt.`/`miwifi.` 串成 AND 而恒不执行），另两处是设备事件分支里直接传 **`const/4 1` / `const/4 0` 常量** —— 所以 `toggleOnline` 钩子守不住这份缓存，只是模拟设备不产这类事件、当前不触发。
+
+### 订正缘由
+附五十四 只追到合成 lambda `_m_j/q3g.run` 就收了。本轮按「引用该类的 dex」筛（601 命中 `classes6/9/10/11/12`），逐个 dump 后按 invoke 目标定位，`OooOoo:(Ljava/lang/String;Z)V` 在 601 有 **3 处** 调用（calls.tsv 同为 3）；623 侧对应方法改名 `OooO0o0:(Ljava/lang/String;Z)V`，同样 3 处。
+
+| 版本 | 调用点 | 类 · 方法 | Z 的来源 |
+|---|---|---|---|
+| 601 | `classes11 @38ec80` | `_m_j/q3g`（R8 合并的 lambda 宿主，位于「不存在的设备 NotExist」清理循环里） | `iget-boolean Device;.isOnline:Z`（**字段**） |
+| 601 | `classes12 @548668` / `@5486b6` | `tinygenerator/TinyGeneratorViewHolder.onStateChanged` | **`const/4 1` / `const/4 0` 常量** |
+| 623 | `classes30 @0fcd74` | `TinyMamlUiDataManagerImpl.OoooOO0(Device)Z`（单设备 helper） | `iget-boolean Device;.isOnline:Z`（**字段**） |
+| 623 | `classes31 @0af6ae` / `@0af6fe` | `tinygenerator/TinyGeneratorViewHolder.onStateChanged` | **`const/4 1` / `const/4 0` 常量** |
+
+### 事件分支的形状（两版同构）
+`onStateChanged(String,String,Object,JB)`：`"event.dev_online".equals(event)` → 日志 `"设备已在线:"` → `Device.toggleOnline(const/4 1)` → 刷新组件 → `OooOoo(did, const/4 1)` 后 `return`；`"event.dev_offline"` 对称走 `const/4 0`。第二个分支之后才是普通的 Spec 订阅转发（`buildJsonFromSpecData` + `deviceRecievedMessages_36621`）。**两份常量各自独立**：`toggleOnline` 的入参被我们的钩子改写，但接着传给写侧方法的是同一个常量寄存器，钩子影响不到。
+
+### 写侧方法体（逐位对齐，语义一致）
+601 `OooOoo:(String,Z)V` @ `59a304`（112 cu、`regs=10/ins=2`，`v8`=did、`v9`=online）；623 `OooO0o0:(String,Z)V` @ `0fdf68`（116 cu、`regs=11/ins=3`，`v9`=did、`v10`=online）。
+
+| 步骤 | 601 | 623 |
+|---|---|---|
+| 取缓存 | `OooOOoo()` → `MMKV.allKeys()` | `OooOO0.OooO00o()` → `Oooo000()` → `allKeys()` |
+| 载实体 | `OooOo00(String)` | `Oooo00O(String)` |
+| did 比对 | `iget TinyMamlEntity.OooOoOO` + `TextUtils.equals` | `OooO0O0()`(getter) + `TextUtils.equals` |
+| 取节点 | `OooO00o()` → `optJSONObject("deviceStat")`，null 跳过 | `OooO0OO()` → 同 |
+| 判等短路 | `optBoolean("isOnline")` → `if-eq` 跳下一 key | 同（`if-eq v10,v7`） |
+| 写回 | `put("isOnline", v9)` | `put("isOnline", v10)` |
+| 日志 | `InjectUtils.d("TinyMamlUi", "updateWidgetDeviceOnlineStatus did:…---newOnlineStatus:")` | 同字面量 |
+| 存 entity | `iput TinyMamlEntity.OooOoO0`（JSON 字符串字段） | `OooOO0o(String)` |
+| 落缓存 | `OooOo0o(key, entity)` | `OooOOoo(key, entity)` |
+| 通知 | `OooOoO(did)`：`Intent("action.tiny.generator.device.info.change")` + `putExtra("did")` | `OoooOOo(did)`：逐字节同形 |
+| 异常 | `catch <any>` 跳到 `add-int/2addr` 继续下一 key | 同 |
+
+差别只有「did 用字段还是 getter、JSON 用 `iput` 还是 setter」这一层，语义无差。
+
+### 空壳门：`blt.` / `miwifi.` 串成 AND ⇒ 恒假
+601 `@06c8–@06de` 与 623 `OoooOO0 @0006–@001c` 完全同形：
+
+```
+startsWith("blt.")    → if-nez v4, <跳过写点>
+startsWith("miwifi.") → if-nez v4, <跳过写点>
+iget-boolean Device;.isOnline:Z → OooOoo / OooO0o0(did, isOnline)
+```
+
+两个 `if-nez` 都跳到跳过分支，等价于 `startsWith("blt.") && startsWith("miwifi.")` —— 一个 did 不可能同时以两者开头，**这条字段驱动的写点在两版都是死分支**（原文应是 `||`，混淆/重构后成了 AND 形态）。附五十四 记的「`blt.`/`miwifi.` 跳过」由此升级为「整条分支恒不执行」。
+
+### 结论
+1. 小组件 MMKV 缓存里的 `deviceStat.isOnline`，实操上**只能**由 `event.dev_online` / `event.dev_offline` 写入，写的是事件常量，与 `Device.isOnline` 字段不同源；`toggleOnline` 钩子覆盖不到它。
+2. 模拟设备没有真实云连接，不产 `PushMsg`/`dev_online`/`dev_offline`，两个事件写点不触发；缓存保留建卡时 `buildJsonFromSpecData` 的产物 ⇒ **不是现行缺口**，与附四十七 读侧结论闭环。
+3. 反向用法：真机若报「桌面小组件里模拟设备显示离线、点进 App 却在线」，第一嫌疑是这份 MMKV 缓存 + `action.tiny.generator.device.info.change` 之后的 601/623 渲染，兜点应加在 `OooOoo`/`OooO0o0`（模拟 did 一律写 true），**不要**去改 `toggleOnline`。
+4. 工具口径：`mijia_online_readers.py` 的 `JSON_WRITE` 命中（601 `mamlwidget/OooO00o`、623 `TinyMamlUiDataManagerImpl`）识别的正是本方法，判定正确，本轮不改脚本。
