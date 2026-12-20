@@ -2208,8 +2208,18 @@ import java.util.Set;
             } catch (Throwable t) {
                 Log.w("导入解析失败: " + t);
             }
+            if (text == null) {
+                // v672：文件根本没读出来（SAF 没给读权限 / 选到了别的应用私有目录 / 超过体积上限）
+                Log.w("导入失败：文件读不出来 uri=" + uri);
+                Toasts.show(this, "打不开这个文件（读取被拒或格式不支持）。把内容复制后用「从剪贴板导入」，或换到「下载」目录再选一次");
+                return;
+            }
             if (parsed == null || parsed.kind == ClipCandidate.NONE) {
-                Toasts.show(this, getString(R.string.msg_import_failed));
+                String why = parsed == null ? "" : parsed.problem;
+                Log.w("导入失败：认不出内容 why=" + why);
+                Toasts.show(this, why == null || why.isEmpty()
+                        ? getString(R.string.msg_import_failed)
+                        : "导入失败：" + why);
                 return;
             }
             actOnCandidate(parsed);
@@ -2277,6 +2287,13 @@ import java.util.Set;
         String raw;
         /** 完整备份里带的附属数据（语音指令表 / 房间 / 真设备绑定）；老备份没有这个键。*/
         JSONObject extras;
+        /**
+         * v672：没认出来时到底卡在哪 —— null=认出来了，非空=给人看的一句话原因。
+         *
+         * <p>以前所有失败都弹「不是合法 JSON 或写入被拒」，一句话兼了三种情况
+         * （文件打不开 / JSON 坏了 / 结构不对），用户回报时说不清，我这边也只能猜。</p>
+         */
+        String problem;
     }
 
     private String readClipboardText() {
@@ -2315,12 +2332,26 @@ import java.util.Set;
                 JSONObject o = new JSONObject(json);
                 if (o.has("devices") && (o.has("version") || o.has("haEnabled") || o.has("injectEnabled"))) {
                     SimConfig parsed = SimConfig.parse(json);
+                    if (parsed == null || parsed.size() == 0) {
+                        // v672：结构对但一条设备都没落下来 —— 不直接判死，单独逐条解一遍，
+                        // 免得某个字段让整体解析失败时整份备份都导不进来
+                        List<SimDevice> loose = SimDevice.listFromJson(o.optJSONArray("devices"));
+                        if (!loose.isEmpty()) {
+                            parsed = new SimConfig();
+                            parsed.devices = loose;
+                            Log.w("配置整体解析出 0 台，按逐条兜底读出 " + loose.size() + " 台");
+                        }
+                    }
                     if (parsed != null && parsed.size() > 0) {
                         c.kind = ClipCandidate.CONFIG;
                         c.config = parsed;
                         c.configRaw = json;
                         c.extras = o.optJSONObject("extras");
+                    } else {
+                        c.problem = "这份 JSON 里有 devices，但一条设备都读不出来（字段可能被别的工具改坏了）";
                     }
+                } else if (o.has("devices")) {
+                    c.problem = "这份 JSON 有 devices，但缺 version / injectEnabled 这些标记，不像本模块导出的配置";
                 } else if (o.has("did") && o.has("model")) {
                     c.kind = ClipCandidate.DEVICE;
                     c.device = SimDevice.fromJson(o);
@@ -2343,7 +2374,10 @@ import java.util.Set;
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            // v672：JSON 坏了要说出坏在哪，而不是统一一句「不是合法 JSON」
+            c.problem = "JSON 解析失败：" + t;
+            Log.w("导入识别异常: " + t);
         }
         return c;
     }
@@ -2608,6 +2642,11 @@ import java.util.Set;
         }
         loadAndRefresh();
         Toasts.show(this, "导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        if (!com.mijia.devicesim.core.ConfigChannel.lastConfigWriteReachedProvider()) {
+            // v671 起写不进去也不会丢，但注入要靠米家进程那份，所以得说清楚
+            Toasts.show(this, "已存到本机（列表能看到）。米家进程没收到这份配置，"
+                    + "注入还不会生效 —— 去 LSPosed 里启用本模块、作用域勾「米家」，再重启米家");
+        }
         if (undoJson != null && (r.added > 0 || r.replaced > 0)) {
             BatchUndo undo = new BatchUndo("导入配置");
             undo.restoreJson = undoJson;

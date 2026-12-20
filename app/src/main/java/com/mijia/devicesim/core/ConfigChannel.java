@@ -326,8 +326,17 @@ public final class ConfigChannel {
      * 现在无论 Provider 收没收单，配置都落一份到模块自己的 files 目录（镜像），
      * 界面立刻能读到；等米家进程回来，{@code ConfigRepository} 会把镜像回灌给它。</p>
      */
+    /** v672：上一次写配置有没有真的落到米家进程（false = 只写了本地镜像）。*/
+    private static volatile boolean sLastPutReachedProvider = true;
+
+    /** 上一次写配置是否被米家进程收单；界面用它区分「已存本机」和「注入已经能生效」。*/
+    public static boolean lastConfigWriteReachedProvider() {
+        return sLastPutReachedProvider;
+    }
+
     public static boolean writeConfig(Context ctx, String json) {
         boolean ok = providerPut(ctx, Consts.CALL_PUT_CONFIG, null, json);
+        sLastPutReachedProvider = ok;
         boolean mirrored = mirrorWrite(ctx, Consts.MIRROR_CONFIG, json);
         if (!ok && mirrored) Log.w("Provider 未收单，配置只写进了本地镜像（" + json.length() + " 字节）");
         return ok || mirrored;

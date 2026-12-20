@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v671**（`1.26.12320360-v671-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v672**（`1.26.12320360-v672-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v672 | 2026-12-22 | 导入失败的提示拆成三类（文件打不开 / JSON 解析失败带原因 / 结构不像本模块配置），`ClipCandidate.problem` 带原因回界面；整体解析出 0 台时按 `devices` 逐条兜底；导入后若 `ConfigChannel.lastConfigWriteReachedProvider()` 为 false，明说「已存本机、注入未生效」 |
 | v671 | 2026-12-22 | 配置「只写 Provider」这条单点：米家进程没起 / Provider 没注册 / 米家的 files 被清过，写就失败，界面读到的仍是 0 台 —— 导入看着成功、列表却空白。现在 `writeConfig` 双写（Provider + 模块 files 镜像），`readConfigWithSource` 把「Provider 返回空串」当成没读到（以前直接当 0 台配置，跳过镜像），`reloadLocked` 在只读到镜像时后台回灌 Provider 自愈 |
 | v670 | 2026-12-22 | 全量备份。「完整」导出的 extras 以前只有 `voicecmd`（转发命令队列，不是语音表）+ rooms + realdevs —— 语音表 / 自定义图标 / 型号收藏 / 设备库源 / 手动 spec / 界面偏好全都没进包。新增 `ConfigBundle`（schema=2）：`voice`（voice.json）、`modelfav`、`catalog`、`icons`（base64）、`specs`（base64）、`prefs` 一并打包；`IconStore` 补 `listCustom/readBytes/saveCustom`。老包缺键即跳过、不拿空值清数据；`describe/summary` 按实际内容报数，「只导语音表」真的写 voice.json。同版下线「真实设备」整页（清单 / 换图标 / 卡片大小 / 别名 / 父子归并 / 拆行 / 移动到房间，界面+适配器+24 个方法一起删，转发真机与 `real*` 字段仍在），并给 `ConfigRepository` 加写保护：盲读（一次没读到配置）时拒绝写空配置，不再静默清库 |
 | v669 | 2026-12-22 | 米家标第三次被否决后换打法：不手画路径，直接从用户设计稿里抠形。取 M 主体与 U 弧两块最大连通域（丢掉圆边阴影与角落噪点），亚像素 alpha 抗锯齿、按原比例导出 `drawable-nodpi/ic_mijia_logo.png`，删掉 24 视窗的单路径矢量。28dp 下与原稿一致，仍随 `tab_item_color` 上色 |
 | v668 | 2026-12-22 | 用户四条回执。①家庭/房间/排序下拉从系统 `PopupMenu` 换成 `Ui.list`（模块统一的标题+列表弹窗），Popmenu 的直角与大留白和玻璃卡不搭。②模拟设备选完房间，胶囊文本不刷新（只 `adapter.reload()`），要切页才更新 —— 选完补一次 `bindSimScopeChips()`。③点「真实设备」页被弹去米家：`pingRealList` 通道里也调了 `maybeLaunchHome()`，补采不需要抢前台，改为只有 `moveroom` 才拉起。④米家入口图标重画成单块 M 形盾牌剪影（顶部两尖、底部 U 形开口、右下斜切），撤掉「圆角框套小 M」的两层结构 |
-| v667 | 2026-12-22 | ①界面收口：真实设备/模拟设备的家庭、房间两排 chip 收成两颗下拉胶囊，名称/时间/房间/搜索四段并成一条「排序：xxx ▾ + 搜索」白横条，撤销条关闭改灰色小图标，底栏撤掉选中胶囊只留绿色、米家入口独立成右侧白色圆钮。②**移动房间真正的病根**：命令落进米家子进程（`:plugin0`），而 `homeroom` 房间缓存与 `XmPluginHostApi.instance()` 只在主进程有货 → 插件报 `no-host-api`、直连报 `no such room`。现在 `moveRoom` / `pingRealList` 只在 `com.xiaomi.smarthome` 主进程执行，子进程不写回执、把命令留给主进程；界面等待放宽到 35s。③按键自动归并：按「按键N-父设备名」自动认父（同房间才认），与米家列表一致 |
 
 ## 环境与兼容性
 

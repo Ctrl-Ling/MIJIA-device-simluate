@@ -177,6 +177,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十四 | v670：真实设备页整段下线 —— 只读清单 + 换图标 / 卡片大小 / 别名 / 父子归并 / 拆行 / 移动到房间全删，界面、适配器、行菜单、24 个方法一起走 | 见正文：删的是「模块侧的改写入口」，转发真机（编辑页 `realDeviceBinding`）与配置里 `real*` 字段读取、钩子侧 `realIcons` / `realCardSizes` 读路径都不动 |
 | 附一百三十五 | v670：「配置突然全没了」的机制 —— 没读到配置时内存是空配置，随便一个保存动作就会把空配置写盘，而备份因 `sLastWritten==null` 直接跳过 | 见正文：`ConfigRepository.sBlind` 与 `isBlindEmptyWrite` 写保护、空态文案怎么区分「真没有设备」和「没读到配置」 |
 | 附一百三十六 | v671：「导入后仍为空白」的两处单点 —— 写只写 Provider（失败即什么都没存）、读把 Provider 的空串当成「0 台配置」从而跳过镜像 | 见正文：`writeConfig` 双写与返回口径、`readConfigWithSource` 的空串当 miss、`reloadLocked` 的镜像回灌自愈 |
+| 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 
 ### D. 工具与早期记录
 
@@ -9159,3 +9160,38 @@ v555 打包 extras 时写的是 `putExtra(ex, "voicecmd", CALL_GET_VOICECMD)`，
 顺带解释了「为什么以前偶尔也会自己好」：米家活着的时候 Provider 读得到，镜像从没被需要过；
 一旦米家那边被清，单点就露出来了。现在模块自己的 `files/config.json.mirror`（即
 `MIRROR_CONFIG`）是一份独立的、能立刻被界面读到的副本。
+
+## 附一百三十七：一句「不是合法 JSON」把三种失败盖住了（v672）
+
+用户回执：「我的历史备份的配置提示非法」。先验文件本身：把它喂给同一套
+`SimConfig.parse`（JVM 单测里带真 `org.json`），15 台设备、型号、名字全都解析出来 ——
+文件是好的。所以问题在**识别层**：
+
+`doImport` 里只有一条失败出口：
+
+```java
+if (parsed == null || parsed.kind == ClipCandidate.NONE) {
+    Toasts.show(this, getString(R.string.msg_import_failed));   // 「不是合法 JSON 或写入被拒」
+    return;
+}
+```
+
+而 `parsed` 可能是这三种情况之一，用户看到的却一模一样：
+
+1. `text == null` —— `UiBackend.readImportText` 没读出来（SAF 没给读权限、选到别的应用私有目录、超体积上限）；
+2. `new JSONObject(json)` 抛异常 —— JSON 真坏了；
+3. 结构不像本模块配置 —— 缺 `devices` / 缺 `version|haEnabled|injectEnabled` 标记，或 `devices` 存在但一条都读不出。
+
+改法：
+
+- `ClipCandidate` 加 `problem`（null = 认出来了）。`doImport` 先单独判 `text == null`
+  （提示换「从剪贴板导入」或换目录），再按 `problem` 出具体那句话；JSON 抛异常时把
+  `t` 拼进提示并记日志；
+- 整份 `SimConfig.parse` 出 0 台时，用 `SimDevice.listFromJson(o.optJSONArray("devices"))`
+  逐条再解一遍 —— 某个字段被别的工具改坏时，能救几台是几台，不再整份判死；
+- 写入侧再补一句人话：`ConfigChannel.writeConfig` 记 `sLastPutReachedProvider`
+  （v671 起写不进去也会落本地镜像，所以「保存成功」不再等于「米家收到了」），
+  导入完成后若为 false，追加提示「已存到本机，米家进程没收到，注入还不会生效」，
+  并指向 LSPosed 作用域。
+
+顺带把用法里的「顶栏切到『模拟设备』那段」删掉 —— v670 起顶栏没有两段了。
