@@ -145,7 +145,10 @@
         <item name="android:textAllCaps">false</item>
         <item name="android:textSize">13sp</item>
         <item name="android:minWidth">0dp</item>
-        <item name="android:minHeight">44dp</item>
+        <!-- v642：原来写死 44dp，是「主操作高度」的第 4 个副本（另三处：dimens.control_h、
+             dimens.topbar_h、Ui.H_CONTROL）。改引用 dimen，四者靠 tools/check_control_height.py
+             守同步；今天仍是 44dp，视觉无变化。-->
+        <item name="android:minHeight">@dimen/control_h</item>
         <item name="android:paddingLeft">14dp</item>
         <item name="android:paddingRight">14dp</item>
         <item name="android:stateListAnimator">@null</item>

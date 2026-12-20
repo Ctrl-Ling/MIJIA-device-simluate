@@ -135,3 +135,11 @@
 - 发现：前三轮报的「Java 侧 12 颗全 40dp」只是**走工厂的两个页面**；全仓 `pillButton(` 28 处里 19 处是直接构造，工具全盲。补上后可见：DeviceEditActivity 一页 44dp 9 颗 + 行内 38dp 3 颗（v514/v516/v533 有意做的次级动作，不该拍平）；HaOverview 5 颗 `wrap_content` 实为 44dp（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。
 - 结论：40dp 的真实覆盖率是 12/31，不是「全收干净」。要统一必须动三行杠杆（`Ui.pillButton` 44 / `themes.xml` minHeight 44 / `dimens.xml` control_h 44），影响面跨 16 颗 Java + 30 颗 XML，仍等用户拍板。本轮只改 tools + docs，未进位、未出包、未 push。
 - 下轮建议：谱面已完整，别再在药丸上打转；除非用户拍板三行杠杆，下一轮转去看离线/在线链路里真正未结案的项（如旧 schema `commonInfoData` fallback 是否该补，附五十六 记的「静态可补、无线索」）。
+
+## 第 63 轮 · 2026-12-20 11:07（日间自查第 6 轮）
+
+- 跑了什么：`git log/status`（HEAD `5413e071`、干净）→ `check_version_consistency` → 离线 601/623 → 在线 601/623 → 推进项：查实「主操作高度 44」到底写在哪几处，把 `themes.xml` 药丸 minHeight 改成 `@dimen/control_h`，并新增 `tools/check_control_height.py` 守同步；`assembleDebug` 39s 通过。
+- 关键数字：601 `361/163/65/214/115(17+109)/42/31/5/1/5/1`（CLOUD_ONLY 活跃 3·零入边 2）、623 `368/169/64/217/120(16+114)/42/32/4/1/4/1`（活跃 3·零入边 1）—— 零漂移；离线 601 6 处 / 623 8 处，零入边 0。新校验四处均 44dp、exit 0。
+- 发现：44 这个数字同时写在 4 处（`Ui.H_CONTROL` / `dimens.control_h` / `dimens.topbar_h` / 药丸 style 的 `minHeight`），第 4 处原本是**字面量** 44dp，等于自己又抄了一份 —— 今天不疼，等按杠杆改 40 时漏掉它就会出现「写死 40 的药丸变矮、wrap_content 的还在 44」。已改成引用 dimen（视觉零变化），并用新脚本守四处一致；药丸 audit 复跑分布不变。
+- 结论：前三轮「追副本」的活收口为一条机制。仍未进位（XML 资源 + 工具，无 Java 改动）、未出包、未 push。
+- 下轮建议：接手旧 schema `commonInfoData` fallback 悬案（附五十六「静态可补、无线索」），或转去离线/在线链路其它未结案项；40 vs 44 的决定仍挂用户。

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 10:33:00 +08:00
+  Last Modified At: 2026-12-20 11:07:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -143,6 +143,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百 | XML 侧的药丸高度，工具以前全盲 | `pill_height_audit.py` 加 `--res` 扫 `res/layout`（认 Pill style / bg_glass_pill，dimen 会解析真值）。查出一处真不一致：型号库搜索行的外层行、输入药丸、搜索药丸三处仍是 `@dimen/control_h`（44dp），而注释写着 40dp，同页另外 8 颗早已 40dp —— 已改齐。另 18 颗 44dp（编辑页 9 / 批量栏 7 / 详情页 1）属 v532 旧分层，未动，留待单独拍板 |
 | 附一百零一 | XML 药丸的 `wrap_content` 其实是 44dp | 药丸 style `Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 会把 `wrap_content` 顶住，上一版把它们当成「待定」。工具改为解析 style 最小高、按生效高度分组：39 颗其实是 9×40dp + 30×44dp。顺带记清「全 App 压到 40dp」的真正杠杆是 `Ui.pillButton` / `themes.xml` / `dimens.xml` 三行 44，需先拍板 |
 | 附一百零二 | `Ui.pillButton` 直接构造的 19 颗从没数过 | 工具第二轮扫 `Ui.pillButton(...)` / 局部 `pillButton("…")`，Java 侧从 19 颗变 **31 颗**：`40dp` 12 / `44dp` 16 / `38dp` 3。DeviceEditActivity 一页 44+38 并存（38 是行内次级动作，有意）；HaOverview 5 颗 `wrap_content` 实为 44（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。40dp 真实覆盖率只有 12/31 |
+| 附一百零三 | 44 写在四个地方，谁也不知道另外三个在 | `Ui.H_CONTROL` / `dimens.control_h` / `dimens.topbar_h` / 药丸 style 的 `minHeight` 各一份，第 4 处原本还是字面量 `44dp`。themes 改成 `@dimen/control_h`（视觉零变化），新增 `tools/check_control_height.py` 守四处同步（写回字面量也会提示）；不改值、不建议 40/44 |
 
 ### D. 工具与早期记录
 
@@ -7512,3 +7513,60 @@ if '百' in s:
 - 只扫 `ui/` 目录一层 `.java`，子包里的构造点不在视野内。
 - 60 行窗口是经验值：药丸构造与 `addView` 之间夹了长段逻辑的会漏，报成「未设」而不是漏行。
 - 不判宽度、不判间距、不判是否同一行内并排。
+
+---
+
+## 附一百零三：44 这个数字在四个地方各写一份，谁也不知道另外三个存在 —— 现在有脚本守同步
+
+附一百～附一百零二 数清了「药丸到底多高」，结论是：想把全 App 统一到 40dp，真正要动的是几个**数字**，而不是一页页改 `layout_height`。这一轮把「这几个数字到底在哪」查实了 —— 除了预期中的三处，还有一处一直在自己抄一份。
+
+### 一、四个来源（今天全是 44dp）
+
+| # | 来源 | 位置 | 谁在用 | 形式 |
+|---|---|---|---|---|
+| 1 | `Ui.H_CONTROL` | `ui/Ui.java:44` | 编辑页 / 详情页 / 批量栏的动态按钮：`Ui.dp(this, Ui.H_CONTROL)`，全仓 16 处引用 | Java `int 常量` |
+| 2 | `dimens.control_h` | `res/values/dimens.xml` | XML 布局 `android:layout_height="@dimen/control_h"`（编辑页 9 / 批量栏 7 / 详情页 1） | `44dp` |
+| 3 | `dimens.topbar_h` | `res/values/dimens.xml` | 顶栏（同文件注释约定「顶栏与主按钮统一 44」） | `44dp` |
+| 4 | `Widget.MijiaSim.Button.Pill` 的 `android:minHeight` | `res/values/themes.xml` | 药丸的**最小高**，所有 `wrap_content` 药丸靠它定高（附一百零一：13 颗） | **原本是字面量 `44dp`** |
+
+第 4 处是真问题：它不是引用 dimen，而是**又把 44 抄了一遍**。今天数值相同所以看不出任何症状，但它是「主操作高度」的第四个副本 —— 将来按附一百零一 的杠杆把 `control_h` 改成 40，改三处漏这一处，结果就是：写死 `40dp` 的药丸变矮、`wrap_content` 的药丸还停在 44dp，同页出现两种高度，而这个差异 4dp 在截图上几乎看不出来。
+
+### 二、本轮两件事
+
+**(1) `themes.xml` 的药丸 minHeight 改成引用 dimen**
+
+```xml
+<item name="android:minHeight">@dimen/control_h</item>
+```
+
+今天仍是 44dp，**视觉零变化**（`pill_height_audit.py` 复跑，XML 侧仍报 `药丸 style 最小高：44dp`、39 颗的分布不变）。意义是把副本从 4 个减到 3 个，并且药丸高度从此跟着 `control_h` 走。
+
+**(2) 新工具 `tools/check_control_height.py`（只读、只判同步）**
+
+- 读四个来源：`dimens.xml` 的 `control_h`（基准）/ `topbar_h`、`Ui.java` 的 `H_CONTROL`、`themes.xml` 里药丸 style 的 `minHeight`（`@dimen` 会解析成真值再比）。
+- 全一致 → 打印四行现值并 `✓`，exit 0；任一不一致 → `✗` 逐条列出并 exit 1。
+- 药丸 minHeight 若**写回字面量**，即使数值碰巧相同也额外给一条 `!` 提示 —— 防止有人「顺手改回 44dp」把这个副本又造出来。
+- 故意不做：不改值、不建议「应该 40 还是 44」（那是产品与无障碍取舍，要人拍板）；不扫布局里写死的 `40dp`（那是 `pill_height_audit.py` 的活）；不解析 `values-land` / `values-sw600dp` 覆盖。
+
+首跑输出（改完 themes 之后）：
+
+```
+  44dp       dimens.control_h（基准）   [values/dimens.xml]
+  44dp       dimens.topbar_h（顶栏）   [values/dimens.xml]
+  44dp       Ui.H_CONTROL（Java 常量）   [ui/Ui.java]
+  44dp       Widget.MijiaSim.Button.Pill 的 minHeight   [values/themes.xml]
+
+✓ 主操作控件高度四处一致（44dp）
+```
+
+### 三、为什么这值得单独一轮
+
+前三轮的自查一直在「发现某页还是 44dp → 改那一页」，本质是在**追副本**。附一百 的型号库搜索行、附一百零一的 13 颗 wrap 药丸、附一百零二的 19 颗没数过的药丸，都是同一件事的不同表现：同一个数字散在四处，任何一次改动漏掉其中一处，就要靠人拿截图重新发现一遍。脚本不解决「40 还是 44」这个决定，但它保证**决定之后不会改漏**。
+
+顺带说清一件容易误判的事：`Ui.H_CONTROL` 是 Java 常量，不能引用 `@dimen`；`:app` 里要让它跟着 `dimens.xml` 走，得改成 `getResources().getDimensionPixelSize(R.dimen.control_h)` 的调用点写法（16 处引用全要动）。本轮**没做**这层重构 —— 它属于「合并常量」类改动，收益是少一个副本、风险是 16 处调用点，权衡下来留到真有 40dp 决定时一起做更划算。
+
+### 四、盲区
+
+- 只校验这四个来源的**数值**，不校验「谁真的用了谁」：某个布局若绕过 `control_h` 直接写 `44dp`，本脚本看不见（归 `pill_height_audit.py`）。
+- `Ui.H_CONTROL_SM = 30`、`INDENT_SUB = 30`、`ICON_MD = 48` 这三个同族常量不在校验范围（30/48 没有 XML 侧对应物，暂无漂移风险）。
+- 不解析主题继承链：药丸 style 若改成继承某个带 minHeight 的父样式，本脚本不会跟上去（写法变了要改脚本）。
