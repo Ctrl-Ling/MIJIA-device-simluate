@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v665**（`1.26.12320360-v665-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v667**（`1.26.12320360-v667-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v667 | 2026-12-22 | ①界面收口：真实设备/模拟设备的家庭、房间两排 chip 收成两颗下拉胶囊，名称/时间/房间/搜索四段并成一条「排序：xxx ▾ + 搜索」白横条，撤销条关闭改灰色小图标，底栏撤掉选中胶囊只留绿色、米家入口独立成右侧白色圆钮。②**移动房间真正的病根**：命令落进米家子进程（`:plugin0`），而 `homeroom` 房间缓存与 `XmPluginHostApi.instance()` 只在主进程有货 → 插件报 `no-host-api`、直连报 `no such room`。现在 `moveRoom` / `pingRealList` 只在 `com.xiaomi.smarthome` 主进程执行，子进程不写回执、把命令留给主进程；界面等待放宽到 35s。③按键自动归并：按「按键N-父设备名」自动认父（同房间才认），与米家列表一致 |
 | v665 | 2026-12-22 | 「移动到房间」修到能用：`op` 在 Provider 与桥接层都先 `toLowerCase()`，却与驼峰 `"moveRoom"` / `"pingRealList"` 比较 → 两条分支都是死码，命令从未写进 cmd.json，界面拿不到 seq 只能报「命令没被米家进程收走」。改成比小写后 moveRoom 走通；`pingRealList` 也随之复活（v661 的「打开真实设备页补采一次 parentId」），按键归属自动补齐、多键开关自动合并成一行。失败提示改为带出 Provider 真实原因（`err_move_rejected`）。归并可撤回：逐键面板新增「拆成独立一行」，拆过的 did 记进 `realSplit`，宿主 parentId / 手动归属 / did 形状三条来源一起让路 |
 | v664 | 2026-12-22 | 修 v663 直连通道在 623 上的致命挑法：`HomeManager` 有三个同形状 `(String)→Room`，只有 `o000OOO` 比 `Room.getId()`，`OoooOo0`/`OoooOoO` 比的是**房间名**（classes25.dex `0fcfa0` / `0c2204` 都是 `TextUtils.equals(参数, Room.getName())`），而 v663 挑「第一个同形状」，反射顺序不保证 → 落到按名字的那两个就恒返回 null。改成「调用后拿返回值的 `getId()` 与 roomId 回验」，对不上换下一个，再兜底遍历当前家庭 `Home.getRoomList()` 按 id 找；失败提示也从「缓存里查不到」改为真实原因 |
 | v663 | 2026-12-21 | 用户四条回执。①**卡片大小两边都能设**：v661 把真实设备整条让路是过头了 —— `cardSizeOverride` 恢复读 `realCardSizes`，米家写档位时 `WRITE` 同步落库，读侧看到 `comFlag` 与本地不一致（说明米家改过、或这次写没被钩到）就以 comFlag 为准回写本地，谁后改谁生效；行菜单恢复「卡片大小」。②**移动房间失败的原因不再被吞**：`controlWait` 回执里 ok/error 在嵌套 ack 里，v661 只读了外层 error，任何失败都显示成 no-ack。改读嵌套 ack 并把米家原话带出来；同时把 `moveRoom` 从 ContentObserver 线程（宿主主线程）挪到工作线程，并补直连通道 `homeroom.OooOo00.o0000oo().o0ooOO0(Room,List,List,q07)`（按形状反射，插件通道没通也能搬）。③**按键折叠**新增 `realParents`（子 did → 父 did）+行菜单「归到父设备…/取消归属」，优先级排在宿主 parentId 之后、did 形状兜底之前。④**撤掉真实设备重命名**：`realNames` 不再读，菜单与逐键面板的改名项全删 |
 | v662 | 2026-12-21 | 修 v661 引入的回收串样：`Ui.HeaderListAdapter` 只在 `getView` 里给第 0 项改灰字与 20dp 内边距，而表头滚出屏幕后会被 ListView 回收给普通选项复用，被复用的房间项带着表头的字号与缩进出来。补 `getViewTypeCount()=2` / `getItemViewType(0)=0`，两种行各用各的回收池 |
-| v661 | 2026-12-21 | ①**卡片大小交回米家**：真实设备不再有任何本地档位覆盖（`CardSizeHook.cardSizeOverride` 对非模拟 did 直接 `NO_OVERRIDE`，`realCardSizes` 里的旧值一并失效、不删库），行菜单撤掉「卡片大小」一项；模拟设备那边新增 `hostVerdict()` —— 宿主 `Device.comFlag` 的 bit6/bit11 若已被米家置起（米家自己设过大/小卡），读档位与 `CardScale` 解析都让路，**米家的动作优先于模块设定**。②**修「移动到房间只剩取消」**：`Ui.list(msg, items, …)` 原来用 `setMessage`+`setItems`，v633 就发现部分机型只渲染说明、把列表项整块吞掉（当时导出弹窗改成两个按钮绕开），这次「移动到房间」又踩进去 —— 说明改成列表的不可点表头（`HeaderListAdapter`，第 0 项次要色、`isEnabled=false`），一次修好全部 18 处调用点。③**修「按键还是每台一行」**：采集链一直挂在 `bindingEnabled()`（真设备转发开关，默认关）后面，关着就永远吃老数据，v658 才加的 `parentId`/`isSub` 永远补不进 `realdevs.json`；现在打开真实设备页会发 `op=pingRealList` 请米家进程**补采一次**（`sForceCapture` 只放行一轮，15 秒内不重复发，采完自动刷一次列表），另外 `MainActivity.parentOfDid` 按 did 形状「父 did.序号」兜底认父（父必须出现在当前清单里才认）|
 
 ## 环境与兼容性
 

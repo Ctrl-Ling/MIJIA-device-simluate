@@ -97,118 +97,104 @@
             android:textColor="@color/on_accent"
             android:textSize="@dimen/text_13" />
 
-        <Button
-            android:id="@+id/btn_open_mijia"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginStart="@dimen/space_6"
-            android:minHeight="0dp"
-            android:minWidth="0dp"
-            android:paddingStart="@dimen/space_14"
-            android:paddingTop="0dp"
-            android:paddingEnd="@dimen/space_14"
-            android:paddingBottom="0dp"
-            android:text="@string/action_open_mijia"
-            android:textSize="@dimen/text_13" />
     </LinearLayout>
 
-    <!-- v654：模拟设备也按「家庭 / 房间」两级筛，跟真实设备那两排同样的 chip、同样的规则。
-         chip 由代码按当前设备清单填；只有一个家庭（或房间只有一个）时整行收起，不占位置。 -->
-    <HorizontalScrollView
-        android:id="@+id/sim_home_scroll"
+    <!--
+      v667：家庭 / 房间两级筛选从「两排 chip」收成两颗下拉胶囊。
+      原来两排要把所有家庭、所有房间平铺出来，家庭多、房间多的时候一屏药丸，
+      列表被压到只剩两三行。现在每级只留一颗「家庭：xxx ▾」，其余选项进弹出层，
+      chip 的选中态与筛选口径都没变（每级一个当前值，点「全部」回到不限）。
+    -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/space_6"
-        android:scrollbars="none"
-        android:visibility="gone">
+        android:orientation="horizontal">
 
-        <LinearLayout
-            android:id="@+id/sim_home_bar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
+        <TextView
+            android:id="@+id/sim_home_drop"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_pill_input"
+            android:clickable="true"
+            android:drawablePadding="@dimen/space_4"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_12"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13"
+            app:drawableEndCompat="@drawable/ic_chevron_down" />
 
-    <HorizontalScrollView
-        android:id="@+id/sim_room_scroll"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_6"
-        android:scrollbars="none"
-        android:visibility="gone">
+        <TextView
+            android:id="@+id/sim_room_drop"
+            android:layout_width="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="@dimen/space_6"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_pill_input"
+            android:clickable="true"
+            android:drawablePadding="@dimen/space_4"
+            android:ellipsize="end"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="@dimen/space_14"
+            android:paddingEnd="@dimen/space_12"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13"
+            app:drawableEndCompat="@drawable/ic_chevron_down" />
+    </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/sim_room_bar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal" />
-    </HorizontalScrollView>
-
-    <!-- 筛选分段：外层一颗白胶囊做壳（1dp 高光描边），里面四段等宽，中间不留缝。 -->
+    <!--
+      v667：「名称 / 时间 / 房间 / 搜索」四段并排改成一整条白横条。
+      左侧「排序：名称 ▾」一颗下拉（名称 / 时间 / 房间三选一，房间＝按房间分组视图），
+      右侧一个放大镜 + 搜索，两边都不再各带一块底色块。
+    -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/space_6"
         android:background="@drawable/bg_glass_pill_input"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="3dp">
 
         <TextView
-            android:id="@+id/btn_sort_name"
+            android:id="@+id/sort_drop"
             android:layout_width="0dp"
             android:layout_height="32dp"
             android:layout_weight="1"
             android:background="@drawable/bg_pill_ripple"
             android:clickable="true"
-            android:drawablePadding="1dp"
-            app:drawableEndCompat="@drawable/ic_sort_idle"
+            android:drawablePadding="@dimen/space_4"
             android:focusable="true"
-            android:gravity="center"
-            android:text="@string/sort_name"
-            android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_13" />
-
-        <TextView
-            android:id="@+id/btn_sort_time"
-            android:layout_width="0dp"
-            android:layout_height="32dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pill_ripple"
-            android:clickable="true"
-            android:drawablePadding="1dp"
-            app:drawableEndCompat="@drawable/ic_sort_idle"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/sort_time"
-            android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_13" />
-
-        <TextView
-            android:id="@+id/btn_room"
-            android:layout_width="0dp"
-            android:layout_height="32dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_pill_ripple"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/row_room"
-            android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_13" />
+            android:gravity="center_vertical"
+            android:maxLines="1"
+            android:paddingStart="@dimen/space_12"
+            android:paddingEnd="@dimen/space_10"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13"
+            app:drawableEndCompat="@drawable/ic_chevron_down" />
 
         <TextView
             android:id="@+id/btn_search"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="32dp"
-            android:layout_weight="1"
             android:background="@drawable/bg_pill_ripple"
             android:clickable="true"
+            android:drawablePadding="@dimen/space_4"
             android:focusable="true"
-            android:gravity="center"
+            android:gravity="center_vertical"
+            android:paddingStart="@dimen/space_10"
+            android:paddingEnd="@dimen/space_12"
             android:text="@string/action_search_short"
             android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_13" />
+            android:textSize="@dimen/text_13"
+            app:drawableStartCompat="@drawable/ic_search_glyph" />
     </LinearLayout>
 
     <!-- 首页搜索：点计数行「搜索」才展开，只切可见性不重建列表（v548：加清除、字号与总览统一为 13sp） -->
@@ -438,18 +424,14 @@
             android:textSize="@dimen/text_14"
             android:textStyle="bold" />
 
-        <TextView
+        <ImageView
             android:id="@+id/undo_close"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:paddingStart="@dimen/space_10"
-            android:paddingTop="@dimen/space_6"
-            android:paddingEnd="@dimen/space_10"
-            android:paddingBottom="@dimen/space_6"
-            android:text="@string/glyph_close"
-            android:textColor="@color/ink_muted"
-            android:textSize="@dimen/text_16" />
+            android:contentDescription="@string/action_close"
+            android:padding="8dp"
+            android:src="@drawable/ic_close_min" />
     </LinearLayout>
 
     <!--
@@ -498,33 +480,50 @@
             android:textColor="@color/ink"
             android:textSize="@dimen/text_14" />
 
-        <!-- v646：家庭 / 房间两级筛选，chip 由代码按 homes.json 填，样式与模拟设备那排筛选一致 -->
-        <HorizontalScrollView
+        <!-- v667：跟模拟设备同款的两颗下拉胶囊（家庭 / 房间），不再平铺 chip -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_6"
-            android:scrollbars="none">
+            android:orientation="horizontal">
 
-            <LinearLayout
-                android:id="@+id/real_home_bar"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+            <TextView
+                android:id="@+id/real_home_drop"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill_input"
+                android:clickable="true"
+                android:drawablePadding="@dimen/space_4"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="@dimen/space_14"
+                android:paddingEnd="@dimen/space_12"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_13"
+                app:drawableEndCompat="@drawable/ic_chevron_down" />
 
-        <HorizontalScrollView
-            android:id="@+id/real_room_scroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_6"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:id="@+id/real_room_bar"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+            <TextView
+                android:id="@+id/real_room_drop"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="@dimen/space_6"
+                android:layout_weight="1"
+                android:background="@drawable/bg_glass_pill_input"
+                android:clickable="true"
+                android:drawablePadding="@dimen/space_4"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:paddingStart="@dimen/space_14"
+                android:paddingEnd="@dimen/space_12"
+                android:textColor="@color/ink"
+                android:textSize="@dimen/text_13"
+                app:drawableEndCompat="@drawable/ic_chevron_down" />
+        </LinearLayout>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/real_list"

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 09:20:00 +08:00
+  Last Modified At: 2026-12-22 16:30:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -172,6 +172,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十九 | v663：卡片大小四问（谁能设 / 米家改完怎么同步 / 为什么不能再整体让路）+ 移动房间 no-ack 的两层原因 + 按键折叠的手动父设备 | 见正文：`adoptHostSize`、`WRITE` 落 `realCardSizes`、插件通道 → 直连 `o0ooOO0`、`realParents` |
 | 附一百三十 | v664：623 的 `(String)→Room` 有三个同形状（`o000OOO` 按 `Room.getId()`，`OoooOo0`/`OoooOoO` 按 `Room.getName()`），v663 按「第一个同形状」挑会落到按名字的那两个 → 房间 id 恒查不到 | 见正文：`classes25.dex` `0fcfa0` / `0c2204` 的 `TextUtils.equals(参数, getName())`、601 `i37.OooOOOO` 调 `getId()` 的对照，以及 v664 的 `roomById` / `roomInHome` 回验写法 |
 | 附一百三十一 | v665：`op` 先 `toLowerCase()` 再与驼峰 `"moveRoom"` / `"pingRealList"` 比较 → 三条分支全是死码，「移动到房间」从未写进 cmd.json（界面只能报 no-ack）；另一处 `optBoolean("ok")` 读 Provider 从不会给的键 | 见正文：三处的调用点、Provider 的 `did.isEmpty()` 兜底路径、`realSplit` 撤回设计 |
+| 附一百三十二 | v667：真实设备页界面收口（下拉胶囊 / 排序合并 / 底栏去胶囊 / 米家圆钮）+ 移动房间的真病根是「命令落进 `:plugin0` 子进程」+ 按键按名字自动归并 | 见正文：`inHostMainProcess()` 的判据与让路写法、`keyBaseName()` 正则与同房间约束 |
 
 ### D. 工具与早期记录
 
@@ -8927,3 +8928,69 @@ v665 改成 `accepted || seq > 0`。
 - **入口位置**：按键一旦被折叠，它那一行在列表里就不存在了，行菜单的「取消归属」摸不到。
   所以撤回入口必须放进逐键面板（长按父设备行 → 管理 N 个按键 → 选按键 →
   「拆成独立一行（不参与自动合并）」）；「取消归属」也同时写 `realSplit`。
+
+## 附一百三十二：搬房间的命令没错，错在它被 `:plugin0` 消费了（v667）
+
+### 回执长什么样
+
+v665 装机后用户的 Toast 变成了「移动失败：插件: no-host-api；直连: no such room（缓…」。
+这两个错误码分别出自 `RoomMover`：
+- `no-host-api` —— `XmPluginHostApi.instance()` 返回 null（`moveViaPlugin`）；
+- `no such room` —— `roomById()` + `roomInHome()` 都查不到那个 roomId（`moveDirect*`）。
+
+两条通道用的是**完全不同**的机制，却同时说「我不认识这东西」，说明不是房间 id 传错，
+而是这两样东西在当前进程里根本没有。
+
+### 判据：执行进程
+
+`homeroom` 的房间缓存（`OooOo00.o0000oo()` / `HomeManager`）、
+`XmPluginHostApi.instance()` 的单例，都活在 `com.xiaomi.smarthome` **主进程**。
+模块被 LSPosed 装进 `:plugin0`（用户「更多」页上报的正是 `进程=com.xiaomi.smarthome:plugin0`）时：
+
+| 通道 | 在子进程的结果 |
+|---|---|
+| 插件 API | `instance()` 为 null → `no-host-api` |
+| 直连 homeroom | 单例能拿到但缓存是空的 → `no such room` |
+
+所以 v665 修的大小写、v664 修的按 id 认房间都没白费（命令这次真的进了 `cmd.json`、
+真的被 `CmdExecutor` 读到了），只是**执行地点**错了。
+
+### 改法：子进程让路，主进程执行
+
+`CmdExecutor.inHostMainProcess()`：反射 `ActivityThread.currentProcessName()`，
+**名字里没有冒号**即主进程（`com.xiaomi.smarthome` 是主；`:plugin0` / `:push` 是子）。
+判断不出来时返回 true —— 宁可维持现状，也不要把功能锁死。
+
+- `moveroom`：子进程命中就 `Log.w` 后直接 `return`，**不写回执**。`cmd.json` 原样留着，
+  主进程 bootstrap 时 `install() → onCmd()` 会读同一条（`acked < seq` 才执行），执行完写 ack。
+- `pingreallist`：`sForceCapture` 是进程内静态位，落在子进程等于没设。子进程回
+  `defer-main`，主进程起来再采。
+- 界面侧 `controlWait` 15000ms → **35000ms**：命令要等主进程冷启动 + 钩子装配 +
+  搬房间本身（`WAIT_PLUGIN_MS` 5s / `WAIT_DIRECT_MS` 6s），15 秒不够。
+  `ConfigProvider.control()` 在这两条 op 上本来就会 `maybeLaunchHome()`，所以这段时间里
+  米家会被拉起，主进程能自己把命令领走。
+
+### 按键自动归并：名字形状
+
+用户要「和米家一致地自动合并」。三条原有来源分别是宿主 `parentId`、手动 `realParents`、
+did 形状（`父 did.序号`）。采集不到 `parentId` 的机型（`giot.switch.v54ksm` 就是这样）
+三条都落空，只能手动归。
+
+米家自己的显示名给了第四条线索：多键开关的按键被摊成独立设备，名字形如
+**「按键2-离家传感器」**，父设备就叫「离家传感器」。于是新增 `keyBaseName()`：
+
+```
+^(按键|情景|开关|子键|键)\s*\d+\s*[-－—_]\s*(.+)$
+```
+
+命中就用 group(2) 去同清单里找同名设备当父，并且**要求同房间**（跨房间同名的
+「客厅」灯与「客厅」开关不能乱并）。优先级排在三条原有来源之后，
+`realSplit` 仍然让所有自动来源一起让路（拆开的不会被吸回去）。
+
+### 顺带的界面收口（同一版）
+
+真实设备页与模拟设备页一起改：家庭/房间两排 chip → 两颗下拉胶囊；名称/时间/房间/搜索
+四段 → 一条「排序：xxx ▾ + 搜索」白横条（房间视图并入排序菜单）；撤销条的关闭 ×
+换成 `ic_close_min` 灰图标；底栏撤掉 `tab_indicator` 选中胶囊（改为只把图标文字转绿），
+米家入口从顶栏药丸改为浮条右侧独立的 64dp 圆钮（`ic_mijia_logo`），
+两者同装 `bottom_dock`，一起被 `BottomTabs.hide()/show()` 收放。

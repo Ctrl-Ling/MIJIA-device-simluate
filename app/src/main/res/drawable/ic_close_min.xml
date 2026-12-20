@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 11:20:00 +08:00
+-->
+<!--
+  v666：撤销条右上角的关闭 ×。原来是 16sp 的「×」字符，字号跟着字体缩放跑、
+  基线也跟旁边「撤销」对不齐；换成矢量图标后大小与颜色都固定。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF5C6B7A"
+        android:pathData="M6.4,5 L12,10.6 L17.6,5 L19,6.4 L13.4,12 L19,17.6 L17.6,19 L12,13.4 L6.4,19 L5,17.6 L10.6,12 L5,6.4 Z" />
+</vector>

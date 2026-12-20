@@ -7,8 +7,8 @@
 <!--
   底部四 tab 浮条：
   · 64dp 高的白色玻璃药丸，两侧 16dp、离手势条 12dp；
-  · 选中态是可见的白色胶囊（tab_indicator）+ 主题绿细描边，图标/文字变主题绿（恢复 v480 观感，
-    撤掉 v551 那枚几乎看不见的玻璃镜片和 v553 常开的磨砂遮罩，底栏重新透出下层内容）；
+  · v667：选中态不再铺一块白色胶囊 —— 只把图标与文字转成主题绿，未选中项保持中性灰，
+    整条底栏是一块干净的白玻璃（用户明确要求「不加底色铺块」）；
   · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -20,13 +20,6 @@
     android:clipToPadding="false"
     android:elevation="12dp"
     android:padding="4dp">
-
-    <!-- 选中胶囊：位置和宽度由 BottomTabs 按 item 的实际边界算，别在 XML 里写死 -->
-    <View
-        android:id="@+id/tab_indicator"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:background="@drawable/bg_tab_indicator" />
 
     <LinearLayout
         android:layout_width="match_parent"

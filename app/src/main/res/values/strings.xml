@@ -294,6 +294,13 @@
     <string name="label_sort">排序</string>
     <string name="sort_name">名称</string>
     <string name="sort_time">时间</string>
+    <string name="sort_prefix">排序：%1$s</string>
+    <string name="sort_by_name">按名称</string>
+    <string name="sort_by_time">按加入时间</string>
+    <string name="sort_by_room">按房间分组</string>
+    <string name="scope_home">家庭</string>
+    <string name="scope_room">房间</string>
+    <string name="scope_drop_format">%1$s：%2$s</string>
     <!-- 方向不再拼字符箭头（宽度会跳），改用固定尺寸图标；摘要文字要方向时用这两条 -->
     <string name="sort_asc_word">正序</string>
     <string name="sort_desc_word">倒序</string>

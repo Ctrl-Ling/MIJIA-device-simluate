@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 11:20:00 +08:00
+-->
+<!--
+  v666：底栏右侧那颗米家入口用的图形标 —— 米家那枚「M 盾牌」的线稿版：
+  · 外框是盾牌：上方两角方，下方两角收成 U 形开口；
+  · 中间一道 M，落到开口里；
+  · 右下角斜切一刀，跟官方标的缺口位置一致。
+  纯描边、单色，靠 tint 跟左边四个导航图标同色；不写任何文字标签。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6,7 L26,7 L26,19 A6,6 0 0 1 20,25 L12,25 A6,6 0 0 1 6,19 Z"
+        android:strokeColor="#FF5C6B7A"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M11,21 L11,12.6 L16,17.8 L21,12.6 L21,21"
+        android:strokeColor="#FF5C6B7A"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.2" />
+</vector>

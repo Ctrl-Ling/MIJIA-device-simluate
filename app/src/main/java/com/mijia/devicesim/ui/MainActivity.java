@@ -334,7 +334,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
         // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
         // 浮条先从根里摘出来，留在外层不跟着滑：四页共用同一条，滑动时它应该纹丝不动
-        final View dock = b.bottomTabs.getRoot();
+        // v667：底栏外面多包了一层 bottom_dock（四 tab 浮条 + 米家圆钮）——
+        // 摘出去的是外层容器，这样两颗东西始终一起收放，不会一个滑走一个留下。
+        final View dock = b.bottomDock;
         final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
         ((ViewGroup) dock.getParent()).removeView(dock);
         TabSwipeLayout swipe = new TabSwipeLayout(this);
@@ -806,6 +808,32 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 r.parentId = guess;
                 r.sub = true;
             }
+            // v667：名字形状兜底 —— 米家把多键开关的每个按键摊成独立设备，
+            // 名字叫「按键2-离家传感器」「情景1-客厅」，而父设备就叫「离家传感器」「客厅」。
+            // 采集侧读不到 parentId 的机型（用户的 giot.switch.v54ksm 就是这样）靠这条
+            // 也能自动合并成一行，跟米家列表里看到的分组一致，不必手动归一次。
+            java.util.Map<String, String> didByName = new java.util.HashMap<String, String>();
+            java.util.Map<String, String> roomByName = new java.util.HashMap<String, String>();
+            for (RealDeviceAdapter.Row r : inScope) {
+                String n = r.name == null ? "" : r.name.trim();
+                if (n.isEmpty() || n.equals(r.did)) continue;
+                didByName.put(n, r.did);
+                roomByName.put(n, r.roomId == null ? "" : r.roomId);
+            }
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (!r.parentId.isEmpty()) continue;
+                if (cfg.isRealSplit(r.did)) continue;
+                String base = keyBaseName(r.name);
+                if (base == null) continue;
+                String parent = didByName.get(base);
+                if (parent == null || parent.equals(r.did)) continue;
+                // 同一个房间里才认：跨房间同名（「客厅」灯 vs「客厅」开关）不能乱并
+                String parentRoom = roomByName.get(base);
+                if (parentRoom != null && r.roomId != null && !r.roomId.isEmpty()
+                        && !parentRoom.isEmpty() && !parentRoom.equals(r.roomId)) continue;
+                r.parentId = parent;
+                r.sub = true;
+            }
             // v665：宿主 parentId 是第一条来源，拆开过的设备在这里也要从子行里摘掉
             for (RealDeviceAdapter.Row r : inScope) {
                 if (r.sub && cfg.isRealSplit(r.did)) {
@@ -1054,16 +1082,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * 房间里只剩一个时房间行也收起；当前选中的家庭/房间若被删空，自动退回「全部」。
      */
     private void bindSimScopeChips() {
-        b.pageDevices.simHomeBar.removeAllViews();
-        b.pageDevices.simRoomBar.removeAllViews();
+        final TextView homeDrop = b.pageDevices.simHomeDrop;
+        final TextView roomDrop = b.pageDevices.simRoomDrop;
         if (cfg == null) {
-            b.pageDevices.simHomeScroll.setVisibility(View.GONE);
-            b.pageDevices.simRoomScroll.setVisibility(View.GONE);
+            if (homeDrop != null) homeDrop.setVisibility(View.GONE);
+            if (roomDrop != null) roomDrop.setVisibility(View.GONE);
             simHomeId = "";
             simRoomId = "";
             return;
         }
-        // 家庭：去重后按 homeRank 排；空 homeId 记为「未归属」，排在最后
+        // 家庭：去重后按 homeRank 排；空 homeId 记为「未归属」，不进下拉
         final java.util.LinkedHashSet<String> homes = new java.util.LinkedHashSet<String>();
         for (SimDevice d : cfg.devices) {
             if (!d.enabled) continue;
@@ -1076,38 +1104,32 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 return Integer.compare(orderLayout.homeRank(a), orderLayout.homeRank(b));
             }
         });
-        // 只有一个真家庭（未归属不算）时家庭行没有筛选意义，收起
         int realHomes = 0;
         for (String h : homeList) if (!h.isEmpty()) realHomes++;
         if (realHomes <= 1) {
             simHomeId = "";
-            b.pageDevices.simHomeScroll.setVisibility(View.GONE);
+            if (homeDrop != null) homeDrop.setVisibility(View.GONE);
         } else {
-            b.pageDevices.simHomeScroll.setVisibility(View.VISIBLE);
             if (!simHomeId.isEmpty() && !homeList.contains(simHomeId)) simHomeId = "";
-            b.pageDevices.simHomeBar.addView(realChip(getString(R.string.real_home_all),
-                    simHomeId.isEmpty(), () -> {
-                        simHomeId = "";
+            List<String> ids = new ArrayList<String>();
+            List<String> names = new ArrayList<String>();
+            for (String id : homeList) {
+                if (id.isEmpty()) continue;
+                String name = orderLayout.homeName(id);
+                ids.add(id);
+                names.add(name == null || name.isEmpty() ? id : name);
+            }
+            bindScopeDrop(homeDrop, getString(R.string.scope_home),
+                    getString(R.string.real_home_all), ids, names, simHomeId, id -> {
+                        simHomeId = id;
                         simRoomId = "";
                         bindSimScopeChips();
                         adapter.reload();
                         refreshStatus();
-                    }));
-            for (final String id : homeList) {
-                if (id.isEmpty()) continue;
-                String name = orderLayout.homeName(id);
-                b.pageDevices.simHomeBar.addView(realChip(name == null || name.isEmpty() ? id : name,
-                        id.equals(simHomeId), () -> {
-                            simHomeId = id;
-                            simRoomId = "";
-                            bindSimScopeChips();
-                            adapter.reload();
-                            refreshStatus();
-                        }));
-            }
+                    });
         }
 
-        // 房间：跟着当前家庭走；家庭没选就列所有家庭下的房间（同名只留一个 chip）
+        // 房间：跟着当前家庭走；家庭没选就列所有家庭下的房间（同名只留一个）
         final java.util.LinkedHashSet<String> rooms = new java.util.LinkedHashSet<String>();
         for (SimDevice d : cfg.devices) {
             if (!d.enabled) continue;
@@ -1126,56 +1148,89 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         });
         if (roomList.size() <= 1) {
             simRoomId = "";
-            b.pageDevices.simRoomScroll.setVisibility(View.GONE);
+            if (roomDrop != null) roomDrop.setVisibility(View.GONE);
             return;
         }
-        b.pageDevices.simRoomScroll.setVisibility(View.VISIBLE);
         if (!simRoomId.isEmpty() && !roomList.contains(simRoomId)) simRoomId = "";
-        b.pageDevices.simRoomBar.addView(realChip(getString(R.string.real_room_all),
-                simRoomId.isEmpty(), () -> {
-                    simRoomId = "";
+        List<String> roomIds = new ArrayList<String>();
+        List<String> roomNames = new ArrayList<String>();
+        for (String room : roomList) {
+            roomIds.add(room);
+            roomNames.add(room);
+        }
+        bindScopeDrop(roomDrop, getString(R.string.scope_room),
+                getString(R.string.real_room_all), roomIds, roomNames, simRoomId, id -> {
+                    simRoomId = id;
                     adapter.reload();
                     refreshStatus();
-                }));
-        for (final String room : roomList) {
-            b.pageDevices.simRoomBar.addView(realChip(room, room.equals(simRoomId), () -> {
-                simRoomId = room;
-                adapter.reload();
-                refreshStatus();
-            }));
-        }
+                });
     }
 
-    /** 家庭 chip 行：全部家庭 + 每个家庭。只有一个家庭且没有「共享」跨家庭设备时不占位置。*/
+    /** v667：一级筛选的「下拉胶囊」—— 一颗当前值，点开是全部选项（带勾选）。*/
+    private interface ScopePick {
+        void onPick(String id);
+    }
+
+    /**
+     * v667：把一组候选值塞进一颗胶囊。
+     *
+     * @param pill     目标胶囊；null（老布局/未注入）时静默跳过
+     * @param label    级别名（家庭 / 房间）
+     * @param allText  「全部」那一项的文字
+     * @param ids      候选值，第一项即「全部」用空串表示
+     * @param names    与 ids 一一对应的显示名
+     * @param selected 当前值，空串＝全部
+     */
+    private void bindScopeDrop(final TextView pill, final String label, final String allText,
+                               final List<String> ids, final List<String> names,
+                               final String selected, final ScopePick pick) {
+        if (pill == null) return;
+        pill.setVisibility(View.VISIBLE);
+        String current = allText;
+        int at = selected == null || selected.isEmpty() ? -1 : ids.indexOf(selected);
+        if (at >= 0) current = names.get(at);
+        pill.setText(getString(R.string.scope_drop_format, label, current));
+        pill.setOnClickListener(v -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, pill);
+            String mark = "✓  ";
+            menu.getMenu().add(0, 0, 0, (at < 0 ? mark : "") + allText);
+            for (int i = 0; i < ids.size(); i++) {
+                String id = ids.get(i);
+                menu.getMenu().add(0, i + 1, i + 1,
+                        ((selected != null && id.equals(selected)) ? mark : "") + names.get(i));
+            }
+            menu.setOnMenuItemClickListener(item -> {
+                int which = item.getItemId();
+                pick.onPick(which == 0 ? "" : ids.get(which - 1));
+                return true;
+            });
+            menu.show();
+        });
+    }
+
+    /** 真实设备的家庭下拉：全部家庭 + 每个家庭。只有一个家庭时不占位置。*/
     private void bindRealHomeChips() {
-        LinearLayout bar = b.pageDevices.realHomeBar;
-        bar.removeAllViews();
         if (realHomeOrder.size() <= 1) {
-            bar.setVisibility(View.GONE);
             realHomeId = "";
+            b.pageDevices.realHomeDrop.setVisibility(View.GONE);
             return;
         }
-        bar.setVisibility(View.VISIBLE);
-        bar.addView(realChip(getString(R.string.real_home_all), realHomeId.isEmpty(), () -> {
-            realHomeId = "";
-            realRoomId = "";
-            loadRealDevices();
-        }));
-        for (final String id : realHomeOrder) {
+        List<String> names = new ArrayList<String>();
+        for (String id : realHomeOrder) {
             String name = realHomeNames.get(id);
-            bar.addView(realChip(name == null || name.isEmpty() ? id : name,
-                    id.equals(realHomeId), () -> {
-                        realHomeId = id;
-                        realRoomId = "";
-                        loadRealDevices();
-                    }));
+            names.add(name == null || name.isEmpty() ? id : name);
         }
+        bindScopeDrop(b.pageDevices.realHomeDrop, getString(R.string.scope_home),
+                getString(R.string.real_home_all), new ArrayList<String>(realHomeOrder), names,
+                realHomeId, id -> {
+                    realHomeId = id;
+                    realRoomId = "";
+                    loadRealDevices();
+                });
     }
 
-    /** 房间 chip 行：跟着当前家庭走；家庭没选就列全部家庭下的房间。没有房间就整行收起。*/
+    /** 真实设备的房间下拉：跟着当前家庭走；家庭没选就列全部家庭下的房间。没有房间就收起。*/
     private void bindRealRoomChips() {
-        LinearLayout bar = b.pageDevices.realRoomBar;
-        bar.removeAllViews();
         List<String> rooms = new ArrayList<String>();
         if (!realHomeId.isEmpty()) {
             List<String> one = realRoomsByHome.get(realHomeId);
@@ -1187,45 +1242,23 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 for (String rid : one) if (!rooms.contains(rid)) rooms.add(rid);
             }
         }
+        TextView pill = b.pageDevices.realRoomDrop;
         if (rooms.isEmpty()) {
-            b.pageDevices.realRoomScroll.setVisibility(View.GONE);
+            if (pill != null) pill.setVisibility(View.GONE);
             if (!realRoomId.isEmpty()) realRoomId = "";
             return;
         }
-        b.pageDevices.realRoomScroll.setVisibility(View.VISIBLE);
-        bar.addView(realChip(getString(R.string.real_room_all), realRoomId.isEmpty(), () -> {
-            realRoomId = "";
-            loadRealDevices();
-        }));
-        for (final String rid : rooms) {
+        if (!realRoomId.isEmpty() && !rooms.contains(realRoomId)) realRoomId = "";
+        List<String> names = new ArrayList<String>();
+        for (String rid : rooms) {
             String name = realRoomNames.get(rid);
-            bar.addView(realChip(name == null || name.isEmpty() ? rid : name,
-                    rid.equals(realRoomId), () -> {
-                        realRoomId = rid;
-                        loadRealDevices();
-                    }));
+            names.add(name == null || name.isEmpty() ? rid : name);
         }
-    }
-
-    /** 家庭 / 房间筛选用的小药丸：选中吃主色实心 + 白字，未选中是玻璃底 + 灰字，32dp 高。*/
-    private TextView realChip(String text, boolean on, final Runnable click) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(13);
-        t.setGravity(android.view.Gravity.CENTER);
-        t.setSingleLine(true);
-        t.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_glass_pill);
-        t.setTextColor(on ? getColor(R.color.on_accent) : getColor(R.color.ink_muted));
-        t.setClickable(true);
-        t.setFocusable(true);
-        int padH = Ui.dp(this, 12);
-        t.setPadding(padH, 0, padH, 0);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
-        lp.rightMargin = Ui.dp(this, 6);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> click.run());
-        return t;
+        bindScopeDrop(pill, getString(R.string.scope_room),
+                getString(R.string.real_room_all), rooms, names, realRoomId, id -> {
+                    realRoomId = id;
+                    loadRealDevices();
+                });
     }
 
     /**
@@ -1260,10 +1293,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageDevices.segSim.setOnClickListener(v -> setDeviceScope(false));
         b.pageDevices.segReal.setOnClickListener(v -> setDeviceScope(true));
         b.pageDevices.btnAdd.setOnClickListener(v -> addBlank());
-        b.pageDevices.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
+        b.btnMijiaEntry.setOnClickListener(v -> openMijiaApp());
         checkCatalogQuietly();
-        b.pageDevices.btnSortName.setOnClickListener(v -> toggleSort(1));
-        b.pageDevices.btnSortTime.setOnClickListener(v -> toggleSort(2));
+        b.pageDevices.sortDrop.setOnClickListener(v -> showSortMenu());
         b.pageDevices.btnSearch.setOnClickListener(v -> {
             boolean open = b.pageDevices.searchRow.getVisibility() != View.VISIBLE;
             b.pageDevices.searchRow.setVisibility(open ? View.VISIBLE : View.GONE);
@@ -1293,12 +1325,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageDevices.searchClear.setOnClickListener(v -> {
             b.pageDevices.searchBox.setText("");
             updateSearchHit();
-        });
-        b.pageDevices.btnRoom.setOnClickListener(v -> {
-            roomView = !roomView;
-            syncFilterChips();
-            adapter.reload();
-            lastReloadKey = reloadKey();   // v565：手势重建过就别在下次回前台再白重建一遍
         });
         b.pageDevices.batchExit.setOnClickListener(v -> exitSelection());
         b.pageDevices.batchAll.setOnClickListener(v -> {
@@ -2024,6 +2050,22 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /**
+     * v667：从「按键2-离家传感器」里取出父设备名「离家传感器」。
+     *
+     * <p>米家把多键开关的按键摊成独立设备，显示名是「按键序号-父设备名」，
+     * 序号段可能是 按键/情景/开关/键/子键 + 数字。取不到父名返回 null（不参与猜测）。
+     */
+    private String keyBaseName(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\s*(按键|情景|开关|子键|键)\\s*\\d+\\s*[-－—_]\\s*(.+?)\\s*$")
+                .matcher(name);
+        if (!m.matches()) return null;
+        String base = m.group(2).trim();
+        return base.isEmpty() ? null : base;
+    }
+
+    /**
      * v663：真实设备一律显示米家给的名字。
      *
      * <p>v656 曾给真实设备做过「本模块显示名」，但米家里的名字只有米家自己改得了，
@@ -2232,7 +2274,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             } catch (Throwable ignored) {
             }
             String wait = seq > 0
-                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 15000L) : null;
+                    // v667：命令可能落在子进程被跳过、等米家主进程起来才执行，
+                    // 15 秒常常等不到（冷启动 + 钩子装配 + 搬房间本身），放宽到 35 秒。
+                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 35000L) : null;
             boolean ok = false;
             String err = "";
             if (wait != null) {
@@ -2629,12 +2673,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         applyOrder(restored);
     }
 
-    /** 字眼固定「名称 / 时间」，方向交给右边那颗固定 12dp 的双箭头，按钮宽度不跟着跳。*/
+    /**
+     * v667：四段筛选并成一颗「排序：xxx ▾」——文本只反映当前用的那一种，
+     * 方向（正序/倒序）留在弹出层的勾选里，胶囊本身不再被箭头撑宽。
+     */
     private void updateSortButtons() {
-        b.pageDevices.btnSortName.setText(R.string.sort_name);
-        b.pageDevices.btnSortTime.setText(R.string.sort_time);
-        setSortIcon(b.pageDevices.btnSortName, sortField == 1);
-        setSortIcon(b.pageDevices.btnSortTime, sortField == 2);
+        TextView pill = b.pageDevices.sortDrop;
+        if (pill == null) return;
+        String field = getString(sortField == 2 ? R.string.sort_time : R.string.sort_name);
+        pill.setText(getString(R.string.sort_prefix, field));
         syncFilterChips();
     }
 
@@ -2642,13 +2689,46 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      *  选中段亮淡绿底 + 深绿字，未选中段透明只留水波 —— 四段在同一颗胶囊里看不出边界，
      *  所以必须有明确的「哪个是开着的」。*/
     private void syncFilterChips() {
-        styleChip(b.pageDevices.btnSortName, sortField == 1);
-        styleChip(b.pageDevices.btnSortTime, sortField == 2);
-        // v565：房间视图里排序不受理，两颗 chip 压到半透明，别让人以为点了没反应
-        b.pageDevices.btnSortName.setAlpha(roomView ? 0.4f : 1f);
-        b.pageDevices.btnSortTime.setAlpha(roomView ? 0.4f : 1f);
-        styleChip(b.pageDevices.btnRoom, roomView);
+        TextView pill = b.pageDevices.sortDrop;
+        if (pill != null) {
+            boolean sorting = sortField != 0 && !roomView;
+            pill.setTextColor(getColor(sorting || roomView ? R.color.accent_deep : R.color.ink));
+            // 房间视图是「排序」里的第三项，选中时胶囊文本改成「排序：房间」
+            if (roomView) pill.setText(getString(R.string.sort_prefix, getString(R.string.row_room)));
+        }
         styleChip(b.pageDevices.btnSearch, b.pageDevices.searchRow.getVisibility() == View.VISIBLE);
+    }
+
+    /**
+     * v667：排序下拉 —— 名称 / 时间 / 房间。
+     *
+     * <p>「房间」就是原来的房间视图（按米家家庭/房间顺序分组），合并进来之后
+     * 顶栏不再需要单独的「房间」段；选中项前面打勾，方向（正序/倒序）跟着名称/时间走。
+     */
+    private void showSortMenu() {
+        if (cfg == null) return;
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, b.pageDevices.sortDrop);
+        String mark = "✓  ";
+        menu.getMenu().add(1, 1, 1, (sortField == 1 && !roomView ? mark : "") + getString(R.string.sort_by_name));
+        menu.getMenu().add(1, 2, 2, (sortField == 2 && !roomView ? mark : "") + getString(R.string.sort_by_time));
+        menu.getMenu().add(1, 3, 3, (roomView ? mark : "") + getString(R.string.sort_by_room));
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 3) {
+                roomView = !roomView;
+                syncFilterChips();
+                updateSortButtons();
+                adapter.reload();
+                lastReloadKey = reloadKey();
+                return true;
+            }
+            if (roomView) {
+                roomView = false;
+                syncFilterChips();
+            }
+            toggleSort(item.getItemId());
+            return true;
+        });
+        menu.show();
     }
 
     private void styleChip(TextView v, boolean on) {
@@ -2657,15 +2737,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v562：未选中态的字色从 ink 改成 ink_muted，与 HA 总览页的筛选胶囊同一条视觉规则
         //（关＝淡墨、开＝绿底白字）。底不同只是因为它套在白药丸外壳里，透明段才看得出边界。
         UiKit.chip(v, on, R.drawable.bg_pill_ripple, R.color.ink_muted);
-    }
-
-    /** 正在排序的那颗：正序亮上箭头、倒序亮下箭头；没参与的上下都淡，形状占位照留。*/
-    private void setSortIcon(TextView v, boolean active) {
-        int icon = !active ? R.drawable.ic_sort_idle
-                : (sortDesc ? R.drawable.ic_sort_desc : R.drawable.ic_sort_asc);
-        // 选中段是绿色实心底，墨色箭头压上去几乎看不见 —— 选中态把图标刷白，
-        // 图标自带的 alpha 差异（一颗实心一颗淡）保留，方向仍然分得清。
-        UiKit.tintIcon(v, icon, active);
     }
 
     /** 排完立刻落库：界面顺序就是注入顺序（sort 重新编号）。

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:55:00 +08:00
+ * Last Modified At: 2026-12-22 11:20:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -65,7 +65,10 @@ public final class BottomTabs {
     private BottomTabs(AppCompatActivity act, View dock, int current) {
         this.act = act;
         this.dock = dock;
-        this.indicator = dock.findViewById(R.id.tab_indicator);
+        // v667：选中态不再铺一块白色胶囊，布局里的 tab_indicator 已经撤掉。
+        // 位置动画那套代码留着（indicator 为空时 placeIndicator 会直接返回），
+        // 图标弹一下的手感保持不变。
+        this.indicator = null;
         this.items = new View[]{
                 dock.findViewById(R.id.tab_item_devices),
                 dock.findViewById(R.id.tab_item_library),

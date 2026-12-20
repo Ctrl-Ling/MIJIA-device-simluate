@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:22:10 +08:00
+ * Last Modified At: 2026-12-22 16:30:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -125,6 +125,12 @@ public final class CmdExecutor {
         // 后续命令全堵在 LOCK 后面。挪到工作线程执行，回执由那边写。
         // v665：op 已经是小写，比 camelCase 永远不会成立（v663 就是这么写的，两条分支都是死码）
         if ("moveroom".equals(op)) {
+            if (!inHostMainProcess()) {
+                // v667：子进程里搬房间必失败（homeroom 缓存与插件单例都在主进程），
+                // 不写回执、不置位 sLastSeq 的持久痕迹 —— 这条命令留给主进程执行。
+                Log.w(TAG + " moveRoom 命令落到子进程，留给米家主进程执行 seq=" + seq);
+                return;
+            }
             sLastSeq = seq;
             final Context workCtx = ctx;
             final JSONObject workCmd = cmd;
@@ -163,6 +169,36 @@ public final class CmdExecutor {
                 ok ? "ok" : ack.optString("error", "fail"));
     }
 
+    /**
+     * v667：这条命令只能在米家<b>主进程</b>里执行。
+     *
+     * <p>为什么不加这道门就一定失败：{@code homeroom} 的房间缓存、{@code XmPluginHostApi}
+     * 的单例都只在主进程（{@code com.xiaomi.smarthome}）里有货。模块被 LSPosed 装进
+     * {@code :plugin0} 这类子进程时，两条通道各自报的错正是用户截图里的那两句 ——
+     * 插件: {@code no-host-api}（instance() 为空）、直连: {@code no such room}（缓存是空的）。
+     * 命令本身没错，执行的地方错了。
+     *
+     * <p>做法：子进程直接跳过、<b>不写回执</b>，把 cmd.json 留给主进程
+     * （它 bootstrap 时 {@link #install} 会先跑一次 onCmd）。界面那边看到的是
+     * 「还没回执」，等主进程起来执行完再拿到 ack —— 比报一条假失败诚实。
+     *
+     * <p>判断不出来时返回 true（照旧执行）：宁可维持现状，也不要因为读不到进程名把功能锁死。
+     */
+    private static boolean inHostMainProcess() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            java.lang.reflect.Method m = at.getDeclaredMethod("currentProcessName");
+            m.setAccessible(true);
+            Object name = m.invoke(null);
+            if (name instanceof String) {
+                String p = (String) name;
+                return p.indexOf(':') < 0;
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     private static long ackedSeq(Context ctx) {
         String raw = ConfigChannel.readCmdAck(ctx);
         if (raw == null || raw.trim().isEmpty()) return 0L;
@@ -183,6 +219,11 @@ public final class CmdExecutor {
         // v661：模块界面打开「真实设备」页时 ping 一次，让清单采集无视转发开关跑一遍，
         // 把后来才加的 parentId / isSub 补进 realdevs.json（否则旧清单永远认不出按键）
         if ("pingreallist".equals(op)) {
+            // v667：采集标记是进程内的静态位，落在子进程等于没设；交给主进程去采。
+            if (!inHostMainProcess()) {
+                putAck(ack, false, "defer-main");
+                return;
+            }
             com.mijia.devicesim.hook.DeviceListHook.forceCaptureOnce();
             putAck(ack, true, "");
             return;
