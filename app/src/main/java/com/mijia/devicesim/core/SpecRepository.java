@@ -277,7 +277,15 @@ public final class SpecRepository {
         invalidate(model);
         if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return false;
         boolean ok = ConfigChannel.deleteSpec(ctx, model);
-        if (ok) invalidate(model);   // 删完重新判定：退回内置版本，或确认真的没有
+        if (ok) {
+            // 夜间自查第 13 轮：删除只删了 Provider 那份，本进程镜像里 readSpec 读穿时
+            // 写下的副本还在 —— readSpec 依次走「根兜底 → Provider → 本进程镜像」，
+            // 前两路都空了，最后一步又把刚删的 spec 原样取回来，界面表现是「删了还在」。
+            // Provider 侧确认删成功后，把本进程镜像一起作废；删不掉的（文件锁/权限）照实记数。
+            int dropped = SpecMirror.purge(ctx.getFilesDir(), model);
+            if (dropped > 0) Log.d("删除 spec 后清掉本进程镜像 " + dropped + " 份: " + model);
+            invalidate(model);   // 删完重新判定：退回内置版本，或确认真的没有
+        }
         return ok;
     }
 
