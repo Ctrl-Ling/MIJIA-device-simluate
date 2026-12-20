@@ -155,9 +155,8 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     @Override
     public void onBindViewHolder(@NonNull Holder h, int position) {
         Row r = items.get(position);
-        SimConfig cfg = ConfigRepository.current();
-        String alias = cfg == null ? "" : cfg.realName(r.did);
-        h.name.setText(alias.isEmpty() ? r.name : alias);
+        // v663：真实设备一律显示米家给的名字 —— 模块改名那条功能已撤（旧 realNames 不再读）
+        h.name.setText(r.name);
         h.meta.setText(metaOf(r));
         bindIcon(h, r);
         View.OnClickListener open = v -> {

@@ -113,6 +113,15 @@ public class SimConfig {
      */
     public Map<String, String> realNames = new HashMap<>();
     /**
+     * v663：真实设备的父子关系（子 did → 父 did），只在米家没给 parentId 时用。
+     *
+     * <p>米家的按键/情景开关在上游都被当成独立 did，宿主 bean 的 {@code parentId}、
+     * {@code getParentId()}、{@code isSubDevice()} 三级都可能读不到，did 也不一定带
+     * 「父 did + .序号」的形状 —— 三条兜底全落空时，只能让用户在界面里指定一次。
+     * 这里存的就是那次指定；读侧优先级排在宿主 parentId 之后、did 形状兜底之前。
+     */
+    public Map<String, String> realParents = new HashMap<>();
+    /**
      * v658：真实设备列表里要不要把「按键」摊开显示。
      *
      * <p>多键开关的每个按键、情境面板的每个情景开关在米家里都是独立 did 的虚拟设备，
@@ -279,6 +288,22 @@ public class SimConfig {
         else realNames.put(did, n);
     }
 
+    /** v663：这台真实设备在本地指定的父设备 did；没指定返回空串。*/
+    public String realParent(String did) {
+        if (did == null || did.isEmpty() || realParents == null) return "";
+        String p = realParents.get(did);
+        return p == null ? "" : p.trim();
+    }
+
+    /** v663：写入/清除父子关系。父 did 为空即删除该条。*/
+    public void putRealParent(String did, String parentDid) {
+        if (did == null || did.isEmpty()) return;
+        if (realParents == null) realParents = new HashMap<>();
+        String p = parentDid == null ? "" : parentDid.trim();
+        if (p.isEmpty() || p.equals(did)) realParents.remove(did);
+        else realParents.put(did, p);
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", CURRENT_VERSION);
@@ -334,6 +359,15 @@ public class SimConfig {
                 }
             }
             if (names.length() > 0) o.put("realNames", names);
+        }
+        if (realParents != null && !realParents.isEmpty()) {
+            JSONObject parents = new JSONObject();
+            for (Map.Entry<String, String> e : realParents.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().trim().isEmpty()) {
+                    parents.put(e.getKey(), e.getValue().trim());
+                }
+            }
+            if (parents.length() > 0) o.put("realParents", parents);
         }
         // v658：默认 false 不写，保持 config.json 干净
         if (realShowSubKeys) o.put("realShowSubKeys", true);
@@ -401,6 +435,15 @@ public class SimConfig {
                 String did = it.next();
                 String n = names.optString(did, "").trim();
                 if (!did.isEmpty() && !n.isEmpty()) c.realNames.put(did, n);
+            }
+        }
+        JSONObject parents = o.optJSONObject("realParents");
+        if (parents != null) {
+            java.util.Iterator<String> it = parents.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String p = parents.optString(did, "").trim();
+                if (!did.isEmpty() && !p.isEmpty() && !p.equals(did)) c.realParents.put(did, p);
             }
         }
         c.realShowSubKeys = o.optBoolean("realShowSubKeys", false);

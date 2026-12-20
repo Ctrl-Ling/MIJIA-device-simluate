@@ -120,6 +120,25 @@ public final class CmdExecutor {
         String key = cmd.optString("key", "").trim();
         String mode = cmd.optString("mode", "local").trim().toLowerCase(java.util.Locale.ROOT);
 
+        // v663：moveRoom 要等宿主回调（转发 plugin service + 云端同步，可能几秒），
+        // 而 once() 是在 ContentObserver 的回调里跑的 —— 一直占着这条线程会把界面上的
+        // 后续命令全堵在 LOCK 后面。挪到工作线程执行，回执由那边写。
+        if ("moveRoom".equals(op)) {
+            sLastSeq = seq;
+            final Context workCtx = ctx;
+            final JSONObject workCmd = cmd;
+            final String workDid = did;
+            final String workKey = key;
+            final long workSeq = seq;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runMoveRoom(workCtx, workCmd, workDid, workKey, workSeq);
+                }
+            }, "mijia-move-room").start();
+            return;
+        }
+
         JSONObject ack = new JSONObject();
         try {
             ack.put("seq", seq);
@@ -155,7 +174,7 @@ public final class CmdExecutor {
 
     private static void exec(Context ctx, JSONObject cmd, String did, String op,
                              String key, String mode, JSONObject ack) throws Exception {
-        // v658：挪房间不按 did 单台发，也不带 key —— 先分流，别落到下面的 key 校验里
+        // v663：moveRoom 已经在 once() 里分流到工作线程（runMoveRoom），这里只是兜底
         if ("moveRoom".equals(op)) {
             moveRoom(ctx, cmd, ack);
             return;
@@ -277,6 +296,34 @@ public final class CmdExecutor {
         // 没有现值：只有 bool 属性才敢默认开
         MiotSpec.Prop p = spec == null ? null : spec.findProp(siid, piid);
         return p != null && p.isBool() ? Boolean.TRUE : null;
+    }
+
+    /**
+     * v663：工作线程里的 moveRoom —— 自己组回执、自己落盘，不回到 once() 的统一出口。
+     *
+     * <p>为什么要绕开统一出口：那条出口要求 exec() 同步返回，而这里要等宿主回调（最长
+     * 十几秒）。分开写还有一个好处：等待期间 cmdack.json 不会因为别的命令先执行而被覆盖
+     * 掉目标 seq 的回执。
+     */
+    private static void runMoveRoom(Context ctx, JSONObject cmd, String did, String key, long seq) {
+        JSONObject ack = new JSONObject();
+        try {
+            ack.put("seq", seq);
+            ack.put("did", did);
+            ack.put("op", "moveRoom");
+            ack.put("key", key);
+            ack.put("ts", System.currentTimeMillis());
+            moveRoom(ctx, cmd, ack);
+        } catch (Throwable t) {
+            Log.w(TAG + " moveRoom 执行异常: " + t);
+            putAck(ack, false, "exception");
+        }
+        boolean ok = ack.optBoolean("ok", false);
+        if (!ConfigChannel.writeCmdAck(ctx, ack.toString())) {
+            Log.w(TAG + " moveRoom 回执写入失败 seq=" + seq);
+        }
+        record(ctx, did, "moveRoom", key, cmd.opt("roomId"),
+                ok ? "ok" : ack.optString("error", "fail"));
     }
 
     /**

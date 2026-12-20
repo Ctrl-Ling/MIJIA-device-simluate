@@ -780,6 +780,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (cfg != null && !cfg.realShowSubKeys) {
             java.util.Set<String> present = new java.util.HashSet<String>();
             for (RealDeviceAdapter.Row r : inScope) present.add(r.did);
+            // v663：用户手动指定的父子关系排在宿主 parentId 之后、did 形状兜底之前 ——
+            // 三条自动路径都读不到时（附一百二十七 第四节），就靠这一条把按键收成一行。
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (!r.parentId.isEmpty()) continue;
+                String manual = cfg.realParent(r.did);
+                if (manual.isEmpty() || !present.contains(manual)) continue;
+                r.parentId = manual;
+                r.sub = true;
+            }
             // v661：清单里没有 parentId 时按 did 形状补父（米家的按键 did 常是「父 did + .序号」）。
             // 采集侧读不到 parentId 的机型靠这条兜底也能折叠，不必等宿主补字段。
             for (RealDeviceAdapter.Row r : inScope) {
@@ -1951,10 +1960,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         CharSequence[] labels = new CharSequence[list.size()];
         for (int i = 0; i < list.size(); i++) {
             RealDeviceAdapter.Row k = list.get(i);
-            String nm = cur == null ? "" : cur.realName(k.did);
-            if (nm.isEmpty()) nm = k.name;
             boolean iconed = cur != null && !cur.realIcon(k.did).isEmpty();
-            labels[i] = iconed ? nm + " · 已换图标" : nm;
+            labels[i] = iconed ? k.name + " · 已换图标" : k.name;
         }
         Ui.list(this, getString(R.string.title_entities, displayNameOf(parent)),
                 getString(R.string.msg_entities_note), labels, (dlg, which) -> {
@@ -1968,17 +1975,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (k == null || k.did.isEmpty()) return;
         SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
         String iconId = cur == null ? "" : cur.realIcon(k.did);
-        String alias = cur == null ? "" : cur.realName(k.did);
         final String changeIcon = getString(R.string.action_change_icon);
         final String restoreIcon = getString(R.string.action_restore_icon);
-        final String rename = getString(R.string.action_rename_real);
-        final String restoreName = getString(R.string.action_restore_real_name);
         final List<String> items = new ArrayList<String>();
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
-        items.add(rename);
-        if (!alias.isEmpty()) items.add(restoreName);
-        Ui.list(this, displayNameOf(k), items.toArray(new String[0]), (dlg, which) -> {
+        Ui.list(this, k.name, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
             if (changeIcon.equals(picked)) {
                 pendingRealIconDid = k.did;
@@ -1990,25 +1992,19 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 loadRealDevices();
                 Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
                         : Ui.saveFail(this, R.string.what_device_icon));
-            } else if (rename.equals(picked)) {
-                showRealRenameDialog(k);
-            } else if (restoreName.equals(picked)) {
-                if (cfg == null) return;
-                cfg.putRealName(k.did, "");
-                boolean ok = UiBackend.save(this, cfg);
-                loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_real_name_restored)
-                        : Ui.saveFail(this, R.string.what_device_name));
             }
         });
     }
 
-    /** 本模块显示名优先，其次米家原名。*/
+    /**
+     * v663：真实设备一律显示米家给的名字。
+     *
+     * <p>v656 曾给真实设备做过「本模块显示名」，但米家里的名字只有米家自己改得了，
+     * 只在模块里换个名字对用户没有意义 —— 用户明确要求撤掉这个功能，所以这里也不再读
+     * {@code realNames}（旧配置留着不删，只是不生效）。
+     */
     private String displayNameOf(RealDeviceAdapter.Row r) {
-        if (r == null) return "";
-        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        String alias = cur == null ? "" : cur.realName(r.did);
-        return alias.isEmpty() ? r.name : alias;
+        return r == null ? "" : r.name;
     }
 
     /**
@@ -2065,41 +2061,45 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String iconId = cur == null ? "" : cur.realIcon(r.did);
         final String changeIcon = getString(R.string.action_change_icon);
         final String restoreIcon = getString(R.string.action_restore_icon);
-        final String alias = cur == null ? "" : cur.realName(r.did);
-        final String rename = getString(R.string.action_rename_real);
-        final String restoreName = getString(R.string.action_restore_real_name);
         final List<String> items = new ArrayList<String>();
-        // v660：多实体设备（多键开关/情景面板）先给逐键维护入口，图标与名称都按子设备 did 落，
-        // 卡片大小只属于整台设备，所以这一层刻意不出现「卡片大小」
+        // v660：多实体设备（多键开关/情景面板）先给逐键维护入口，图标按子设备 did 落
         final boolean hasEntities = r.subCount > 0 && realSubsByParent.containsKey(r.did);
         final String manageEntities = hasEntities
                 ? getString(R.string.action_manage_entities, r.subCount) : "";
         if (hasEntities) items.add(manageEntities);
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
-        // v661：卡片大小从这条菜单撤掉 —— 真实设备的档位一律交回米家自己（长按卡片设大/小），
-        // 模块存一份本地档位只会把米家的动作盖掉，用户那边表现就是「怎么调都不变」。
+        // v663：卡片大小回来了 —— 真机也能设，但米家那边的写入会把这边的档位同步改掉
+        // （CardSizeHook 的 WRITE + comFlag 跟随），所以两边谁后改谁说了算。
+        final String cardSize = getString(R.string.action_card_size_real);
+        items.add(cardSize);
         // v658：移动到房间（同家庭，走米家自己的 moveDevicesToRoom）
         final String moveRoom = getString(R.string.action_move_room);
         items.add(moveRoom);
-        // v656：重命名只改本模块显示名（米家里的名字只有它自己能改）
-        items.add(rename);
-        if (!alias.isEmpty()) items.add(restoreName);
-        Ui.list(this, alias.isEmpty() ? r.name : alias, items.toArray(new String[0]), (dlg, which) -> {
+        // v663：重命名整条撤掉 —— 米家里的名字改不了，只改本模块显示名对用户没意义。
+        // 改为「归到父设备」：米家没给 parentId 时，按键默认每台一行，靠这一次指定收成一行。
+        final String pickParent = getString(R.string.action_pick_parent);
+        final String clearParent = getString(R.string.action_clear_parent);
+        final String parentDid = cur == null ? "" : cur.realParent(r.did);
+        items.add(pickParent);
+        if (!parentDid.isEmpty()) items.add(clearParent);
+        Ui.list(this, r.name, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
             if (hasEntities && manageEntities.equals(picked)) {
                 showEntityPanel(r);
+            } else if (cardSize.equals(picked)) {
+                showRealCardSizeMenu(r);
             } else if (moveRoom.equals(picked)) {
                 showMoveRealDeviceDialog(r);
-            } else if (rename.equals(picked)) {
-                showRealRenameDialog(r);
-            } else if (restoreName.equals(picked)) {
+            } else if (pickParent.equals(picked)) {
+                showRealParentPicker(r);
+            } else if (clearParent.equals(picked)) {
                 if (cfg == null) return;
-                cfg.putRealName(r.did, "");
+                cfg.putRealParent(r.did, "");
                 boolean ok = UiBackend.save(this, cfg);
                 loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_real_name_restored)
-                        : Ui.saveFail(this, R.string.what_device_name));
+                Toasts.show(this, ok ? getString(R.string.msg_parent_cleared)
+                        : Ui.saveFail(this, R.string.what_device_parent));
             } else if (changeIcon.equals(picked)) {
                 pendingRealIconDid = r.did;
                 realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
@@ -2192,18 +2192,32 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             } catch (Throwable ignored) {
             }
             String wait = seq > 0
-                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 12000L) : null;
+                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 15000L) : null;
             boolean ok = false;
             String err = "";
             if (wait != null) {
+                // v663：回执里的 ok / error 在嵌套的 ack 对象里，外层只有 matched/ok。
+                // v661 只读了外层 error（永远没有），所以任何失败都显示成「no-ack」，
+                // 连米家回的原话（比如 "roomId is empty" / "plugin service not connected"）
+                // 都被吞掉了 —— 这就是这个提示看不出原因的直接原因。
                 try {
-                    org.json.JSONObject ack = new org.json.JSONObject(wait);
-                    ok = ack.optBoolean("ok", false);
-                    err = ack.optString("error", "");
+                    org.json.JSONObject envelope = new org.json.JSONObject(wait);
+                    boolean matched = envelope.optBoolean("matched", envelope.has("ack"));
+                    org.json.JSONObject ack = envelope.optJSONObject("ack");
+                    if (ack == null) {
+                        ok = envelope.optBoolean("ok", false);
+                    } else {
+                        ok = ack.optBoolean("ok", false);
+                        err = ack.optString("error", "");
+                    }
+                    if (!ok && err.isEmpty()) {
+                        err = matched ? getString(R.string.err_move_no_reason) : "no-ack";
+                    }
                 } catch (Throwable ignored) {
                 }
             } else {
-                err = "no-ack";
+                // 连 Provider 都没回话：命令可能压根没写进去（模块进程被冻结）或 binder 挂了
+                err = getString(R.string.err_move_no_ack);
             }
             final boolean done = ok;
             final String reason = err;
@@ -4636,39 +4650,76 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /**
-     * v656：真实设备「重命名」—— 只写本模块的显示名（config.json 的 realNames）。
+     * v663：真实设备的卡片大小三档（写 {@code realCardSizes}，与宿主档位同为 0 中 / 1 小 / 2 大）。
      *
-     * <p>米家里的设备名归账号侧，模块没有合法入口改它（同 {@link RealIconHook} 的口径：
-     * 在显示处回答，不往宿主库里写）。所以这里改完只影响本模块这两段列表，
-     * 米家首页、通知、语音里仍然是原名 —— 弹窗里直说，免得以为改了真机。
+     * <p>与 v661 的区别：那一版为了不跟米家打架，把真机整条撤掉了。用户要的是<b>两边都能设</b> ——
+     * 模块设了就以模块的为准（米家没表态时），米家设了就以米家的为准并同步回模块。
+     * 两条读侧（{@code Device.getCardSize} / {@code CardScale$Companion}）都先看
+     * {@code Device.comFlag}，米家一旦置位就跟随，所以「谁后改谁生效」。
      */
-    private void showRealRenameDialog(final RealDeviceAdapter.Row r) {
+    private void showRealCardSizeMenu(final RealDeviceAdapter.Row r) {
         if (r == null || r.did.isEmpty()) return;
         SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        final EditText input = new UiInput(this);
-        input.setSingleLine(true);
-        String alias = cur == null ? "" : cur.realName(r.did);
-        input.setText(alias.isEmpty() ? r.name : alias);
-        input.setSelection(input.getText().length());
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.title_rename_real))
-                .setMessage(getString(R.string.msg_rename_real_scope))
-                .setView(input)
-                .setPositiveButton(R.string.action_save, (dlg, w) -> {
+        int now = cur == null ? -1 : cur.realCardSize(r.did);
+        final String[] sizes = getResources().getStringArray(R.array.card_sizes);
+        final String follow = getString(R.string.action_card_size_follow_host);
+        final String[] opts = new String[]{sizes[0], sizes[1], sizes[2], follow};
+        Ui.list(this, getString(R.string.title_card_size_real, r.name),
+                getString(R.string.msg_card_size_real_scope),
+                opts, (dlg, which) -> {
                     if (cfg == null) return;
-                    String to = input.getText().toString().trim();
-                    if (to.isEmpty()) {
-                        Toasts.show(this, getString(R.string.msg_name_empty));
-                        return;
-                    }
-                    cfg.putRealName(r.did, to.equals(r.name) ? "" : to);
+                    int target = which == 3 ? -1 : (which == 0 ? 2 : (which == 1 ? 0 : 1));
+                    cfg.putRealCardSize(r.did, target);
                     boolean ok = UiBackend.save(this, cfg);
                     loadRealDevices();
-                    Toasts.show(this, ok ? getString(R.string.msg_real_name_saved)
-                            : Ui.saveFail(this, R.string.what_device_name));
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
+                    Toasts.show(this, ok
+                            ? getString(target < 0 ? R.string.msg_card_size_followed
+                            : R.string.msg_card_size_saved, sizes[which == 3 ? 1 : which])
+                            : Ui.saveFail(this, R.string.what_device_card_size));
+                });
+    }
+
+    /**
+     * v663：把一台真实设备指定成某个设备的按键（写 {@code realParents}）。
+     *
+     * <p>为什么需要手动指定：米家的按键在上游是独立 did，宿主 bean 的 {@code parentId}、
+     * {@code getParentId()}、{@code isSubDevice()} 三级都可能读不到，did 也常常不带
+     * 「父 did + .序号」的形状（附一百二十七 第四节）。三条自动路径全落空时，
+     * 列表就只能每台一行 —— 这一次指定让折叠重新成立。
+     */
+    private void showRealParentPicker(final RealDeviceAdapter.Row r) {
+        if (r == null || r.did.isEmpty()) return;
+        List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
+        final List<String> ids = new ArrayList<String>();
+        final List<String> names = new ArrayList<String>();
+        for (RealDeviceAdapter.Row c : all) {
+            if (c == null || c.did.isEmpty() || c.did.equals(r.did)) continue;
+            // 不能把「自己名下已有的按键」再当父设备，否则两层互指，列表会互相吞
+            if (r.did.equals(c.parentId)) continue;
+            ids.add(c.did);
+            names.add(c.name + (c.roomId == null || c.roomId.isEmpty() ? ""
+                    : "  ·  " + roomNameOf(c.roomId)));
+        }
+        if (ids.isEmpty()) {
+            Toasts.show(this, R.string.msg_parent_no_candidate);
+            return;
+        }
+        Ui.list(this, getString(R.string.title_pick_parent, r.name),
+                getString(R.string.msg_pick_parent_scope),
+                names.toArray(new CharSequence[0]), (dlg, which) -> {
+                    if (cfg == null || which < 0 || which >= ids.size()) return;
+                    cfg.putRealParent(r.did, ids.get(which));
+                    boolean ok = UiBackend.save(this, cfg);
+                    loadRealDevices();
+                    Toasts.show(this, ok ? getString(R.string.msg_parent_saved, names.get(which))
+                            : Ui.saveFail(this, R.string.what_device_parent));
+                });
+    }
+
+    /** 房间 id → 显示名；没名字就回 id。*/
+    private String roomNameOf(String roomId) {
+        String n = realRoomNames.get(roomId);
+        return n == null || n.isEmpty() ? roomId : n;
     }
 
     /**

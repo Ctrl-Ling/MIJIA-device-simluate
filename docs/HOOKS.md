@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 18:10:00 +08:00
+  Last Modified At: 2026-12-21 22:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -169,6 +169,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十六 | v660：多实体设备收成一行、逐键维护、主设备图标联动子按键；`HookReport.once` 命中可观测性 | 见正文：`realSubsByParent`、`applyRealIcon` 联动规则、`#hit` 行与体检 ⑧d |
 | 附一百二十七 | v661：卡片大小整条交回米家；`Ui.list`「说明 + 选项」机型坑第三次踩；采集被转发开关门控 → 旧清单补不进 `parentId` | 见正文：`hostVerdict` 的 `comFlag` 让路、`HeaderListAdapter` 表头、`op=pingRealList` 一次性采集、`parentOfDid` 形状兜底 |
 | 附一百二十八 | v662：`Ui.HeaderListAdapter` 表头被回收给选项复用 → 两种 view type 分开回收 | 见正文：`getViewTypeCount()=2` / `getItemViewType(0)=0`，为什么只改 `getView` 不够 |
+| 附一百二十九 | v663：卡片大小四问（谁能设 / 米家改完怎么同步 / 为什么不能再整体让路）+ 移动房间 no-ack 的两层原因 + 按键折叠的手动父设备 | 见正文：`adoptHostSize`、`WRITE` 落 `realCardSizes`、插件通道 → 直连 `o0ooOO0`、`realParents` |
 
 ### D. 工具与早期记录
 
@@ -8700,3 +8701,73 @@ if (position == 0) {
 都要同时覆写 `getViewTypeCount` / `getItemViewType`。
 只改 `getView` 的写法在短列表里永远是绿的，属于「静态能判、真机难复现」的一类 ——
 以后看到 `position == 0` 分支就该顺手查一眼这两个方法在不在。
+
+## 附一百二十九：卡片大小「两边都能设」、移动房间 no-ack、按键手动归属（v663）
+
+### 一、卡片大小：v661 的「整条让路」是过头了
+
+用户这次把口径说全了：**模块要能改，米家的修改动作也要生效，且米家改完模块跟着变**。
+v661 为了止住「模块设定压住米家动作」，把真实设备整条交回米家（`cardSizeOverride` 直接
+`NO_OVERRIDE`），代价是模块再也改不了真机档位 —— 一半需求被砍掉。
+
+v663 的做法是「双向同步」，冲突在写侧消掉，而不是在读侧让路：
+
+| 时机 | 动作 |
+|---|---|
+| 模块设档位 | 写 `realCardSizes[did]`，读侧（`Device.getCardSize` / `CardScale$Companion` / `UIModel$DeviceModel.scale`）照旧覆盖 |
+| 米家设档位（`CardScaleApi` 写入口被 `WRITE` 钩到） | 把**同一个值**写进 `realCardSizes[did]` —— 之后读侧给出的就是米家刚设的那档 |
+| 读档位时发现 `Device.comFlag` 与本地不一致 | 以 `comFlag` 为准（`adoptHostSize`），异步回写本地；这条是给「写没被钩到」兜底的 |
+
+`comFlag` 的位语义是 601 字节码实测的（bit6 大 / bit11 小 / 两位都清 = 中），所以只要米家
+设过大或小，读侧一眼就能看出「宿主已经表过态」，不可能再把旧值顶回去；设成中卡片那段靠
+`WRITE` 落库，两条加起来覆盖三档。
+
+### 二、移动房间 no-ack：两层原因，第二层才是真因
+
+1. **显示层把原因吞了。** `ConfigChannel.controlWait` 返回的是信封
+   `{"seq","accepted","matched","ok","ack":{...}}`，真正的 `error` 在**嵌套的 `ack`** 里。
+   v661 在 UI 里读 `envelope.optString("error")`，永远是空串，于是任何失败都被统一成
+   `no-ack` —— 米家明明回了 `no such room` / `plugin service not connected`，用户也看不到。
+2. **执行层占着宿主的观察者线程。** `CmdExecutor.once()` 跑在 ContentObserver 的回调线程上，
+   而 `RoomMover` 要在里面等宿主回调最多 4 秒，且全程持着 `LOCK`。v663 把 `moveRoom`
+   整体挪到工作线程（`runMoveRoom` 自己写回执），等待期间不再堵住其它命令。
+
+顺带补了**第二条通道**。601 字节码（classes11.dex）把插件 API 的调用链读通了：
+
+```
+PluginHostApiImpl.moveDevicesToRoom(roomId, dids, cb)     ← 只是转发给 plugin service 进程
+  └─ IPluginRequest.moveDevicesToRoom → PluginService$1.moveDevicesToRoom
+       roomId 空 → "roomId is empty"
+       i37.OooOOOO(roomId) → null → "no such room"
+       Room.getParentid() 查 Home → null → "no such home"
+       OooOo00.o0000oo().o0ooOO0(Room, dids, Collections.emptyList(), q07)   ← 真正搬运
+```
+
+`q07` 只有两个方法：`onSuccess()` 与 `OooO00o(int, ek5)`。最后那一步在**米家主进程**里
+也能直接调（homeroom 单例与房间缓存主进程就有，首页房间 chip 就是它给的），所以插件通道
+失败时按同样的顺序反射调一次。两版形状不同，按形状各走一条：
+
+| 版本 | 单例 | 取 Room | 搬运 |
+|---|---|---|---|
+| 601（11.11.x） | `homeroom.OooOo00.o0000oo()` | 字段 `OooOoOO`（`i37`）的 `(String)→Room` 方法 | `(Room, List, List, iface) → void` |
+| 623（11.10.x） | `homeroom.HomeManager.o000OO00()` | `(String)→Room` 方法 | `(Home, Room, List, iface) → void` |
+
+623 这一版 `homeroom/OooOo00` 根本不存在（`grep -ac` 82 个 dex 全零），改叫 `HomeManager`；
+它的回调接口 `_m_j/eyb$o00Ooo` 与 601 的 `q07` 形状一致。两条路都用动态代理接回调，
+失败原因两边一起回给界面（`插件: …；直连: …`）。
+
+### 三、按键折叠：第三条兜底变成「手动指定」
+
+附一百二十七 第四节留的判定是「`parentId` / `getParentId()` / `isSubDevice()` 三级都空、
+did 也不带 `.序号` 时，只能靠用户手动指定」。v663 就补这一条：
+
+- 存储：`config.json#realParents`（子 did → 父 did）；
+- 读取优先级：宿主 `parentId` → **手动指定** → did 形状（`parentOfDid`）——手动排在形状前面，
+  因为形状那层是猜的，用户点的不是；
+- 入口：真实设备行菜单「归到父设备…／取消归属」，候选清单里剔掉自己和自己的子设备（避免两层互指）。
+
+### 四、撤掉真实设备重命名
+
+`realNames` 仍留在配置里（旧数据不删），但**不再被任何显示路径读**：列表、逐键面板、
+弹窗标题一律用米家原名。理由是用户的原话 —— 米家那边的名字改不了，只在模块里改个名
+对不上米家任何一处显示，留着反而让人以为改成功了。

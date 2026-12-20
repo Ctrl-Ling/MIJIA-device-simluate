@@ -5,6 +5,8 @@
  */
 package com.mijia.devicesim.hook;
 
+import android.content.Context;
+
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
@@ -135,9 +137,9 @@ public final class CardSizeHook {
 
         if (getter > 0 || resolve > 0 || write > 0 || model > 0) {
             HookReport.ok(GROUP, "install",
-                    "模拟设备卡片大小已接管：读档位=" + getter + " 解析=" + resolve
+                    "卡片大小已接管（模拟 + 真实）：读档位=" + getter + " 解析=" + resolve
                             + " 写入口=" + (write + writeFull) + " 首页模型=" + model
-                            + "（大/中/小三档，档位存模块配置）");
+                            + "（大/中/小三档，真机跟随米家的写入自动同步）");
         } else {
             HookReport.skip(GROUP, "install", "这一版没找到卡片大小的读写挂点，档位只能在模块里改");
         }
@@ -149,11 +151,16 @@ public final class CardSizeHook {
         @Override
         protected void afterHookedMethod(MethodHookParam param) {
             try {
-                int size = cardSizeOverride(HookUtil.readFieldQuiet(param.thisObject, "did"));
-                if (size == NO_OVERRIDE) return;
-                // v661：宿主已经表过态（comFlag 带大/小卡位）就让米家说了算
+                String did = (String) HookUtil.readFieldQuiet(param.thisObject, "did");
+                int size = cardSizeOverride(did);
+                // v663：米家已经表态（comFlag 带大/小卡位）时以它为真，并同步进本地档位；
+                // 这时直接放行，读值本来就是对的。米家没表态才轮到模块的档位。
                 int host = hostVerdict(param.thisObject);
-                if (host != NO_OVERRIDE && host != size) return;
+                if (host != NO_OVERRIDE) {
+                    adoptHostSize(did, host);
+                    return;
+                }
+                if (size == NO_OVERRIDE) return;
                 param.setResult(size);
             } catch (Throwable t) {
                 Log.v("读卡片大小异常: " + HookUtil.shortMsg(t));
@@ -170,11 +177,15 @@ public final class CardSizeHook {
                 if (param.args == null || param.args.length < 2) return;
                 Object dev = param.args[1];
                 if (dev == null) return;
-                int size = cardSizeOverride(HookUtil.readFieldQuiet(dev, "did"));
-                if (size == NO_OVERRIDE) return;
-                // v661：米家自己设过的档位优先，这里不再抢
+                String did = (String) HookUtil.readFieldQuiet(dev, "did");
+                int size = cardSizeOverride(did);
+                // v663：米家表过态就以 comFlag 为准（顺手同步本地档位），这里不抢
                 int host = hostVerdict(dev);
-                if (host != NO_OVERRIDE && host != size) return;
+                if (host != NO_OVERRIDE) {
+                    adoptHostSize(did, host);
+                    return;
+                }
+                if (size == NO_OVERRIDE) return;
                 Object scale = scaleFor(size);
                 if (scale != null) param.setResult(scale);
             } catch (Throwable t) {
@@ -213,7 +224,10 @@ public final class CardSizeHook {
                 for (Object dev : devices) {
                     String did = (String) HookUtil.readFieldQuiet(dev, "did");
                     SimDevice sim = cfg.findByDid(did);
-                    if (sim == null) continue;
+                    if (sim == null) {
+                        if (isRealDid(did)) cfg.putRealCardSize(did, size);
+                        continue;
+                    }
                     sim.cardSize = size;
                     applyComFlag(dev, size);
                     if (!dids.contains(did)) dids.add(did);
@@ -223,18 +237,26 @@ public final class CardSizeHook {
                 int simCount = 0;
                 for (String did : dids) {
                     SimDevice sim = cfg.findByDid(did);
-                    if (sim == null) continue;
+                    if (sim == null) {
+                        // v663：米家在改真实设备的档位 —— 立刻把同一个值同步进 realCardSizes，
+                        // 这样界面读到的就是米家刚设的那个（不回退、不打架）
+                        if (isRealDid(did) && cfg.realCardSize(did) != size) {
+                            cfg.putRealCardSize(did, size);
+                            changed = true;
+                        }
+                        continue;
+                    }
                     simCount++;
                     if (sim.cardSize != size) {
                         sim.cardSize = size;
                         changed = true;
                     }
                 }
-                if (simCount == 0) return;
                 if (changed) {
                     boolean ok = ConfigRepository.save(ConfigRepository.context(), cfg);
                     Log.d("卡片大小写入配置 did=" + dids + " size=" + size + " 落库=" + ok);
                 }
+                if (simCount == 0) return;
                 // 全是假 did：云端这一趟注定失败，直接按成功返回，别让菜单弹「设置失败」
                 if (simCount == dids.size()) {
                     Object unit = unitOrNull();
@@ -275,13 +297,17 @@ public final class CardSizeHook {
     /* ---------- 工具 ---------- */
 
     /**
-     * 档位的统一口径：只接管<b>模拟设备</b>（假 did，米家自己永远设不成）。
+     * 档位的统一口径：模拟设备读 {@link SimDevice#cardSize}，真实设备读
+     * {@code realCardSizes}（缺键 = 跟随米家）。
      *
-     * <p>v661：真实设备一律让路（{@link #NO_OVERRIDE}）。v653 让模块也能给真机存一份
-     * 本地档位，读侧一压就把米家自己的长按「設為大／小／中卡片」盖掉了：米家写进
-     * {@code comFlag} 的值是真的，但界面读的是模块存的那份，于是「怎么调都不变」。
-     * 用户要的优先级很明确 —— 米家的动作大于模块设定，所以真机这一层整体不碰，
-     * {@code realCardSizes} 里的旧值一并失效（不删库，只是不再读）。
+     * <p>v661 曾把真实设备整条让路，理由是模块存的档位会把米家的长按「設為大/小/中卡片」
+     * 盖掉。v663 改回「两边都能设」，但加了双向同步来消除冲突：
+     * <ul>
+     *   <li>米家写档位时 {@link #WRITE} 把同一个值落进 {@code realCardSizes}；</li>
+     *   <li>读档位时若 {@code Device.comFlag} 上的档位位与本地存的不一致（米家换了写法、
+     *       或者这次写没被钩到），以 comFlag 为准并回写本地 —— 见 {@link #adoptHostSize}。</li>
+     * </ul>
+     * 所以「米家改了，模块跟着变」，而模块自己设的档位在米家没表态时照样生效。
      */
     private static int cardSizeOverride(Object didObj) {
         String did = didObj instanceof String ? (String) didObj : null;
@@ -290,7 +316,43 @@ public final class CardSizeHook {
         if (cfg == null) return NO_OVERRIDE;
         SimDevice sim = cfg.findByDid(did);
         if (sim != null) return sim.cardSize;
-        return NO_OVERRIDE;
+        int real = cfg.realCardSize(did);
+        return real < 0 ? NO_OVERRIDE : real;
+    }
+
+    /** 这条 did 是真实设备（配置里没有对应的模拟设备记录）。*/
+    private static boolean isRealDid(String did) {
+        if (did == null || did.isEmpty()) return false;
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg == null) return false;
+        return cfg.findByDid(did) == null;
+    }
+
+    /**
+     * v663：米家已经把档位写进 {@code Device.comFlag} 时，把本地存的值对齐过去。
+     *
+     * <p>这就是用户要的「米家改完，模块自动同步」：不靠 WRITE 钩子一定命中，读取路径
+     * 每次看到 comFlag 与本地不一致就纠一次。写库只在真变了的时候做，且不阻塞读。
+     */
+    private static void adoptHostSize(String did, int host) {
+        if (!isRealDid(did)) return;
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg == null) return;
+        if (cfg.realCardSize(did) == host) return;
+        cfg.putRealCardSize(did, host);
+        Log.d("卡片大小跟随米家 did=" + did + " → " + host);
+        final SimConfig snapshot = cfg;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Context ctx = ConfigRepository.context();
+                    if (ctx != null) ConfigRepository.save(ctx, snapshot);
+                } catch (Throwable t) {
+                    Log.v("同步米家档位落库失败: " + HookUtil.shortMsg(t));
+                }
+            }
+        }, "card-size-sync").start();
     }
 
     /**
