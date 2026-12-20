@@ -113,6 +113,38 @@
             android:textSize="@dimen/text_13" />
     </LinearLayout>
 
+    <!-- v654：模拟设备也按「家庭 / 房间」两级筛，跟真实设备那两排同样的 chip、同样的规则。
+         chip 由代码按当前设备清单填；只有一个家庭（或房间只有一个）时整行收起，不占位置。 -->
+    <HorizontalScrollView
+        android:id="@+id/sim_home_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_6"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/sim_home_bar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <HorizontalScrollView
+        android:id="@+id/sim_room_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_6"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/sim_room_bar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
     <!-- 筛选分段：外层一颗白胶囊做壳（1dp 高光描边），里面四段等宽，中间不留缝。 -->
     <LinearLayout
         android:layout_width="match_parent"

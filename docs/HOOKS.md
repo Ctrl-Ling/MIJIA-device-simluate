@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 21:40:00 +08:00
+  Last Modified At: 2026-12-20 22:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -158,6 +158,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十五 | 真实设备房间多了划不动、一划就跳型号库 —— 横向手势被整页滑动抢走 | `TabSwipeLayout.onInterceptTouchEvent` 只要横向位移超过 slop 且大于纵向 1.6 倍就 return true，`HorizontalScrollView` 里的房间 chip 还没开始滚就被截走，抬手方向决定切到上一个/下一个 tab（型号库）。AOSP 的 `HorizontalScrollView` 自己不会 `requestDisallowInterceptTouchEvent`，所以在 `MainActivity.freeHorizontalRows` 里补齐：递归给每行挂 `OnTouchListener`，`ACTION_DOWN` 时 `canScrollHorizontally(±1)` 为真才 `getParent().requestDisallowInterceptTouchEvent(true)`；内容不溢出时照旧让整页滑动切 tab。注意该方法在 `ViewGroup` 上，`View` 变量要先 `getParent()` |
 | 附一百一十六 | v652 横向手势改在拦截层判定 —— v651 的 `OnTouchListener` 为何一场空 | 真因不是阈值也不是 `requestDisallowInterceptTouchEvent` 本身失灵，而是 v651 把声明挂在 `HorizontalScrollView` 的 `OnTouchListener` 上：chip 行里每颗 chip 都是带 `OnClickListener` 的 `TextView`，`ACTION_DOWN` 先被这个子 View 消费，`HorizontalScrollView` 不走到自己的 `onTouchEvent`，`OnTouchListener` 也就永远不回调 ⇒ 声明从未发出。v652 把判定上移一层：`TabSwipeLayout` 加 `blocked` + `hitsHorizontalScroller(ViewGroup,x,y)`，`ACTION_DOWN` 递归可见子树（跳过 GONE 页），落点命中 `canScrollHorizontally(±1)` 的 View 就整段手势不接管。附一百一十五一节末尾的「声明法」作废，只留 `freeHorizontalRows` 作为按在行内空白处的兜底 |
 | 附一百一十七 | 真实设备换图标与卡片大小 —— 在取值处回答，不写宿主库 | 真实设备的 bean 由米家自己造，模块不能改它的字段（那是往宿主库里写）。601 反汇编：`com.xiaomi.smarthome.device.Device` 里 `getIcon()`/`getLogo()` 原型都是 `()Ljava/lang/String;`、`setIcon(String)`、`getDid()` 同在该类；图标改由 `RealIconHook` 在这两个方法的 `before` 里 `setResult` 假 https（`IconStore.url`），后段复用 v643 的 `IconDrawHook`。卡片大小不改宿主 `comFlag`，只把 `CardSizeHook` 三个读点（`getCardSize` / `resolve` / 首页 UIModel 构造）改走 `cardSizeOverride`：模拟设备读 `SimDevice.cardSize`（0 也是权威档位），真实设备读 `config.json#realCardSizes`，缺键返回哨兵 `NO_OVERRIDE`（`Integer.MIN_VALUE`，因为 0 = 中卡片不能当空值） |
+| 附一百一十八 | 模拟设备列表的家庭 / 房间两级筛选（v654）—— 纯 UI，与真实设备同规则 | 真实设备那两排 chip 的数据来自 `realdevs.json`+`homes.json`；模拟设备这边全部读本模块自己的 `cfg.devices`：家庭取 `homeId`（空串 = 未归属，排在最后且不参与「只有一个家庭」的判定），房间取 `Consts.effectiveRoom(roomName)`，去重后按 `DeviceOrder.Layout#homeRank/roomRank` 排序 —— 与「房间视图」的组顺序同源。过滤放在 `DeviceAdapter.matches` 的最前面（先家庭、再房间、最后才是搜索词），`reloadKey` 拼上两个 id 让切 chip 一定重建列表；只有 ≤1 个真家庭时家庭行 `GONE`、房间 ≤1 个时房间行 `GONE`，选中项被删空则回退「全部」 |
 
 ### D. 工具与早期记录
 
@@ -8148,3 +8149,39 @@ case MotionEvent.ACTION_MOVE:
 - `MainActivity.showRealRowMenu`：菜单项按当前状态拼（已换图标才出现「恢复米家原图」），加「卡片大小」四档（跟随 / 中 / 小 / 大）；
 - 写入一律 `cfg.putRealIcon` / `cfg.putRealCardSize` + `UiBackend.save(this, cfg)` → `ConfigRepository.save` → Provider 通知 → 米家进程 `ContentObserver` 重载配置，不需要重启进程；
 - 生效观感：图标/卡片大小都在宿主下一次绑定时体现（回米家刷新一次列表），模块自己的清单会立刻更新缩略图。
+
+## 附一百一十八：模拟设备也按「家庭 / 房间」筛（v654）—— 纯 UI，与真实设备同规则
+
+用户要的是「真实设备那套 chip 搬到模拟设备这边」。真实设备面板的两排 chip（v646/v648）数据来自 `realdevs.json` 与 `homes.json`；模拟设备的一切都在本模块自己的配置里，所以这次没有任何注入层改动，全部落在 UI 与配置读取上。
+
+### 一、数据与顺序
+
+| 项 | 来源 | 说明 |
+|---|---|---|
+| 家庭列表 | `cfg.devices[].homeId`（只算 `enabled`） | 去重；空串 = 未归属，不生成 chip，但与「全部家庭」一起看得到那批设备 |
+| 家庭顺序 / 名字 | `DeviceOrder.Layout#homeRank` / `#homeName` | 与「房间视图」组头同一套依据（`homes.json` 里米家自己的顺序） |
+| 房间列表 | `Consts.effectiveRoom(roomName)` | 选了家庭就只列该家庭下的房间，没选则跨家庭并集去重 |
+| 房间顺序 | `DeviceOrder.Layout#roomRank(homeId, room)` | 同上 |
+
+两排顺序与「房间视图」的分组顺序同源，所以不会出现「chip 排第一、组头排第三」这种打架。
+
+### 二、收起规则
+
+- 「只有一个真家庭」时家庭行整行 `GONE`（此时选家庭没有筛选意义），`simHomeId` 一并清空；
+- 房间只剩一个时房间行 `GONE`，`simRoomId` 清空；
+- 当前选中的家庭/房间从清单里消失（改房间、删设备）后，下一次 `bindSimScopeChips` 自动退回「全部」再重绘。
+
+### 三、过滤与刷新
+
+`DeviceAdapter.matches` 里把两级筛选放在搜索词之前：
+
+```java
+if (!simHomeId.isEmpty() && !simHomeId.equals(home)) return false;
+if (!simRoomId.isEmpty() && !simRoomId.equals(Consts.effectiveRoom(d.roomName))) return false;
+```
+
+`reloadKey()` 末尾追加 `|simHomeId|simRoomId` —— 这份指纹决定「要不要整表重建」，不带上的话点 chip 只会重画同一批行。切 chip 后额外调一次 `refreshStatus()`，让计数行跟着变。
+
+### 四、与「房间视图」的关系
+
+两者不冲突也不互相替代：房间视图是把列表**分组**（组头 + 组内可拖），两级 chip 是把列表**筛小**。开着房间视图时筛完只剩一个家庭，组头会自动不写家庭名（`homesSeen.size() > 1` 的既有口径）。

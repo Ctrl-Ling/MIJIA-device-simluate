@@ -78,6 +78,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -110,6 +111,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v645：设备列表页顶栏两段 —— false=模拟设备（默认），true=真实设备（米家账号里的只读清单）。*/
     private boolean realScope = false;
     private RealDeviceAdapter realAdapter;
+    /** v654：模拟设备的家庭 / 房间两级筛选（空串 = 全部，与真实设备那两排同规则）。*/
+    private String simHomeId = "";
+    private String simRoomId = "";
     /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
     private String realHomeId = "";
     private String realRoomId = "";
@@ -788,6 +792,109 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
+    /**
+     * v654：模拟设备的「家庭 / 房间」两排 chip —— 与真实设备面板同一套交互、同一套规则。
+     *
+     * <p>数据全来自本模块自己的设备清单（{@code SimDevice#homeId} / {@code roomName}），
+     * 顺序与组头沿用 {@code DeviceOrder.Layout}（= homes.json 里米家自己的家庭/房间顺序），
+     * 所以这两排的先后跟「房间视图」的组顺序完全一致，不会出现两处排序打架。
+     *
+     * <p>只列「确实有设备」的家庭/房间：只有一个家庭时家庭行整行收起（选了也没得筛），
+     * 房间里只剩一个时房间行也收起；当前选中的家庭/房间若被删空，自动退回「全部」。
+     */
+    private void bindSimScopeChips() {
+        b.pageDevices.simHomeBar.removeAllViews();
+        b.pageDevices.simRoomBar.removeAllViews();
+        if (cfg == null) {
+            b.pageDevices.simHomeScroll.setVisibility(View.GONE);
+            b.pageDevices.simRoomScroll.setVisibility(View.GONE);
+            simHomeId = "";
+            simRoomId = "";
+            return;
+        }
+        // 家庭：去重后按 homeRank 排；空 homeId 记为「未归属」，排在最后
+        final java.util.LinkedHashSet<String> homes = new java.util.LinkedHashSet<String>();
+        for (SimDevice d : cfg.devices) {
+            if (!d.enabled) continue;
+            homes.add(d.homeId == null ? "" : d.homeId.trim());
+        }
+        final List<String> homeList = new ArrayList<String>(homes);
+        Collections.sort(homeList, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(orderLayout.homeRank(a), orderLayout.homeRank(b));
+            }
+        });
+        // 只有一个真家庭（未归属不算）时家庭行没有筛选意义，收起
+        int realHomes = 0;
+        for (String h : homeList) if (!h.isEmpty()) realHomes++;
+        if (realHomes <= 1) {
+            simHomeId = "";
+            b.pageDevices.simHomeScroll.setVisibility(View.GONE);
+        } else {
+            b.pageDevices.simHomeScroll.setVisibility(View.VISIBLE);
+            if (!simHomeId.isEmpty() && !homeList.contains(simHomeId)) simHomeId = "";
+            b.pageDevices.simHomeBar.addView(realChip(getString(R.string.real_home_all),
+                    simHomeId.isEmpty(), () -> {
+                        simHomeId = "";
+                        simRoomId = "";
+                        bindSimScopeChips();
+                        adapter.reload();
+                        refreshStatus();
+                    }));
+            for (final String id : homeList) {
+                if (id.isEmpty()) continue;
+                String name = orderLayout.homeName(id);
+                b.pageDevices.simHomeBar.addView(realChip(name == null || name.isEmpty() ? id : name,
+                        id.equals(simHomeId), () -> {
+                            simHomeId = id;
+                            simRoomId = "";
+                            bindSimScopeChips();
+                            adapter.reload();
+                            refreshStatus();
+                        }));
+            }
+        }
+
+        // 房间：跟着当前家庭走；家庭没选就列所有家庭下的房间（同名只留一个 chip）
+        final java.util.LinkedHashSet<String> rooms = new java.util.LinkedHashSet<String>();
+        for (SimDevice d : cfg.devices) {
+            if (!d.enabled) continue;
+            if (!simHomeId.isEmpty()) {
+                String home = d.homeId == null ? "" : d.homeId.trim();
+                if (!simHomeId.equals(home)) continue;
+            }
+            rooms.add(Consts.effectiveRoom(d.roomName));
+        }
+        final List<String> roomList = new ArrayList<String>(rooms);
+        Collections.sort(roomList, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(orderLayout.roomRank(simHomeId, a), orderLayout.roomRank(simHomeId, b));
+            }
+        });
+        if (roomList.size() <= 1) {
+            simRoomId = "";
+            b.pageDevices.simRoomScroll.setVisibility(View.GONE);
+            return;
+        }
+        b.pageDevices.simRoomScroll.setVisibility(View.VISIBLE);
+        if (!simRoomId.isEmpty() && !roomList.contains(simRoomId)) simRoomId = "";
+        b.pageDevices.simRoomBar.addView(realChip(getString(R.string.real_room_all),
+                simRoomId.isEmpty(), () -> {
+                    simRoomId = "";
+                    adapter.reload();
+                    refreshStatus();
+                }));
+        for (final String room : roomList) {
+            b.pageDevices.simRoomBar.addView(realChip(room, room.equals(simRoomId), () -> {
+                simRoomId = room;
+                adapter.reload();
+                refreshStatus();
+            }));
+        }
+    }
+
     /** 家庭 chip 行：全部家庭 + 每个家庭。只有一个家庭且没有「共享」跨家庭设备时不占位置。*/
     private void bindRealHomeChips() {
         LinearLayout bar = b.pageDevices.realHomeBar;
@@ -1233,6 +1340,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         cfg = UiBackend.config();
         b.pageMore.switchInject.setChecked(cfg.injectEnabled);
         applyHomeRoomOrder();
+        bindSimScopeChips();
         // v564：内容没变就别整表重建。从编辑页/详情页切回来时，以前每次都会
         // notifyDataSetChanged 一遍（所有行重新绑定 + 图标重新解码），设备多时回去那一下明显发涩。
         String key = reloadKey();
@@ -1249,7 +1357,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private String reloadKey() {
         if (cfg == null) return "";
         return cfg.updatedAt + "|" + cfg.devices.size() + "|" + cfg.injectEnabled
-                + "|" + filter + "|" + roomView + "|" + sortField + "|" + sortDesc;
+                + "|" + filter + "|" + roomView + "|" + sortField + "|" + sortDesc
+                + "|" + simHomeId + "|" + simRoomId;
     }
 
     /**
@@ -3721,6 +3830,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
          * 搜不到的时候最想按它们找。</p>
          */
         private boolean matches(SimDevice d) {
+            // v654：家庭 / 房间两级先过，再谈搜索词
+            if (!simHomeId.isEmpty()) {
+                String home = d.homeId == null ? "" : d.homeId.trim();
+                if (!simHomeId.equals(home)) return false;
+            }
+            if (!simRoomId.isEmpty() && !simRoomId.equals(Consts.effectiveRoom(d.roomName))) return false;
             if (filter == null || filter.isEmpty()) return true;
             String q = filter.toLowerCase(java.util.Locale.ROOT);
             String[] fields = {d.name, d.roomName, d.model, d.did};
