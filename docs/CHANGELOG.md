@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 18:30:00 +08:00
+  Last Modified At: 2026-12-20 19:00:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v651 | 2026-12-20 | 修横向 chip 行被整页滑动手势抢走：`TabSwipeLayout.onInterceptTouchEvent` 在横向位移超 slop 时就接管，`HorizontalScrollView` 里的房间 chip 因此划不动、反而切到型号库。新增 `MainActivity.freeHorizontalRows(View)`（递归遍历页面，给每个 `HorizontalScrollView` 挂 `OnTouchListener`：`ACTION_DOWN` 时若 `canScrollHorizontally(±1)` 就 `getParent().requestDisallowInterceptTouchEvent(true)`，内容不溢出则不声明），在 `setContentView` 后对 `shell`、以及 `ensureLibrary`/`ensureVoice` 懒加载的页根各跑一遍 |
 | v650 | 2026-12-20 | 型号库维度选择改形态：`showDimensionChooser` 由 `AlertDialog.setItems` 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（新布局 `popup_dimension_menu.xml`，`bg_glass_popup` 底、宽随按钮、行高 40dp、`showAsDropDown(anchor,0,6dp)`），三行只写「品牌 / 类型 / 子类」，当前 `filterDim` 那行 `accent_deep` + BOLD，点行先 `dismiss` 再进 `showBrandPicker`/`pickCategory`/`pickSubcategory`；按钮正文回到 `filter_dimension_label` 全称 + ` · N`，`filterDimName()` 与 `title_pick_dimension`、`dim_item_fmt` 两条文案删除 |
 | v649 | 2026-12-20 | 型号库维度丸精简 + 真实设备行去标签：`btn_filter_cycle` 不再写「品牌 / 类型 / 子类」全称，新增 `filterDim`（0/1/2）记住上次选的维度，按钮正文只写该维度名（`dim_brand`/`dim_cat`/`dim_sub`），末尾挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写 `filterDim`；`filter_dimension_label` 与 `real_device_tag` 两条文案删除，`item_real_device` 去掉 `real_type` 标签、第二行直接 `real_meta`（型号 · 房间 · 家庭） |
 | v648 | 2026-12-20 | 真实设备归属重对齐：`roomsArray` 追加房间 `dids`（来自 `Room.dids`，host 601 字节码确认 `Device` 无 homeId/roomId 字段），`MainActivity.parseRealHomes` 建 `realRoomByDid`/`realHomeOfRoom`，新增 `applyRoomDids` 在渲染前按 did 反查房间再反查家庭补齐（homeId 不认识或为空才覆盖），空态按 `realWithScope` 分「范围内没有设备」与「清单没带归属」（`hint_real_no_scope_data`）两种 |

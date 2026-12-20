@@ -30,11 +30,13 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
 
 import android.widget.AdapterView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -323,6 +325,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // 底部保持透明：窗口背景就是主题里的液态渐变，手势条那块不再盖白，直接透出背景
         setContentView(shell);
         EdgeToEdge.apply(this);
+        freeHorizontalRows(shell);
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
@@ -481,12 +484,36 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
+    /**
+     * v651：横向 chip 行（真实设备的家庭 / 房间）在 TabSwipeLayout 里会被整页滑动抢走手势 ——
+     * 房间多了划不动，手指一动反而切到型号库。规则：按下时若这一行内容确实超出可视宽度，
+     * 就 {@code requestDisallowInterceptTouchEvent(true)} 让外层不再接管，事件留在行里做滚动；
+     * 内容没超出（本来就能一眼看完）则照旧让整页滑动切 tab。
+     */
+    private void freeHorizontalRows(View root) {
+        if (root instanceof HorizontalScrollView) {
+            root.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN
+                        && (v.canScrollHorizontally(1) || v.canScrollHorizontally(-1))) {
+                    ViewParent p = v.getParent();
+                    if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                }
+                return false;
+            });
+            return;
+        }
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) root;
+        for (int i = 0; i < g.getChildCount(); i++) freeHorizontalRows(g.getChildAt(i));
+    }
+
     private View ensureLibrary() {
         if (libraryPage == null) {
             libraryPage = new DeviceLibraryPage(this, false, libraryImport, libraryExport, null);
             View v = libraryPage.create(savedState);
             b.pageLibrary.addView(v, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            freeHorizontalRows(v);
             RecyclerView list = libraryPage.list();
             if (list != null) tabs.bindHideOnScroll(list);
             invalidateOptionsMenu();
@@ -500,6 +527,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             View v = voicePage.create(savedState);
             b.pageVoice.addView(v, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            freeHorizontalRows(v);
             ScrollView sc = voicePage.scroll();
             if (sc != null) tabs.bindHideOnScroll(sc);
         }

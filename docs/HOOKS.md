@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 18:30:00 +08:00
+  Last Modified At: 2026-12-20 19:00:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -155,6 +155,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十二 | `Room.dids` 真有数据吗 —— `Room.parse` 与 `getDids` 的活跃度核对 | 601 `classes11.dex` 的 `Room.parse` 第一条指令就是 `const-string "dids"`，`0x008b` 判 null → `optJSONArray` → `new _m_j/grg(new CopyOnWriteArrayList())` → `iput-object Room.dids`（`field@58db`）→ 逐个 `optString(i)` 塞列表 ⇒ 解析路径必填 `dids`；但 `calls.tsv` 里 `Room.parse` 只有 **3** 处入边（多数 Room 走 DB/DAO），真正说明「手里的 Room 带名单」的是 `getDids` **84** 处、`setDids` **27** 处 —— v648 的假设成立；残余风险只剩「某次 getRoomList 返回的 Room 来自没落 dids 的旧行」，兜底仍是回米家重新归位一次 |
 | 附一百一十三 | v649 两颗按钮收口：维度丸只写一个词、真实设备行去掉「真机」 | 维度丸不再写「品牌 / 类型 / 子类」全称：新增 `filterDim`（0/1/2）记住上次维度，正文 = `dim_brand`/`dim_cat`/`dim_sub`，有筛选挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写；`real_type` 标签与 `real_device_tag` 一并删除，真实设备行第二行直接 `real_meta`（型号 · 房间 · 家庭）；44dp/34dp/32dp 三档高度口径未动 |
 | 附一百一十四 | v650 维度选择换形态：按钮下三行小卡，而不是系统列表 | 用户要「选项精简」指的是点开之后：旧 `AlertDialog` 三项带「· 全部品牌」摘要 + 标题 + 取消按钮。v650 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（`popup_dimension_menu.xml`，宽随按钮、行高 40dp、`bg_glass_popup` 底、当前 `filterDim` 行主色加粗），点行先 dismiss 再进维度多选；按钮正文回退成 `filter_dimension_label` 全称 + ` · N`，`filterDimName`/`title_pick_dimension`/`dim_item_fmt` 删除 |
+| 附一百一十五 | 真实设备房间多了划不动、一划就跳型号库 —— 横向手势被整页滑动抢走 | `TabSwipeLayout.onInterceptTouchEvent` 只要横向位移超过 slop 且大于纵向 1.6 倍就 return true，`HorizontalScrollView` 里的房间 chip 还没开始滚就被截走，抬手方向决定切到上一个/下一个 tab（型号库）。AOSP 的 `HorizontalScrollView` 自己不会 `requestDisallowInterceptTouchEvent`，所以在 `MainActivity.freeHorizontalRows` 里补齐：递归给每行挂 `OnTouchListener`，`ACTION_DOWN` 时 `canScrollHorizontally(±1)` 为真才 `getParent().requestDisallowInterceptTouchEvent(true)`；内容不溢出时照旧让整页滑动切 tab。注意该方法在 `ViewGroup` 上，`View` 变量要先 `getParent()` |
 
 ### D. 工具与早期记录
 
@@ -8002,3 +8003,53 @@ popup.showAsDropDown(b.btnFilterCycle, 0, Ui.dp(this, 6));
 - `filterDimName()` 删除（按钮不再写单词维度）；
 - `title_pick_dimension`（「要筛哪一类？」）与 `dim_item_fmt`（`%1$s · %2$s`）两条文案删除 —— 小卡里只有三个词，没有标题、没有摘要尾巴；
 - `filterDim` 字段保留，作用从「决定按钮正文」降级为「只给小卡标当前行」。
+
+
+## 附一百一十五：真实设备房间多了划不动、一划就跳型号库 —— 横向手势被整页滑动抢走
+
+### 一、抢手势的是我们自己写的 `TabSwipeLayout`
+
+四个 tab 页不是 `ViewPager`，而是同一 `FrameLayout` 里叠着、外面套一层 `ui/TabSwipeLayout` 实现「左右滑切页」。它的 `onInterceptTouchEvent`：
+
+```java
+case MotionEvent.ACTION_MOVE:
+    if (!dragging && e.getPointerCount() == 1) {
+        float dx = e.getX() - downX, dy = e.getY() - downY;
+        if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+            dragging = true;
+            return true;   // 从这里起整条手势归外层
+        }
+    }
+```
+
+真实设备的家庭 / 房间 chip 放在 `HorizontalScrollView`（`real_home_bar`、`real_room_bar`）里，房间一多就溢出。但手指在那一行往左划时：
+
+1. `HorizontalScrollView` 还没越过自己的 slop、没开始滚；
+2. 外层 `TabSwipeLayout` 先看到横向位移超过 slop，直接 `return true` 接管；
+3. 抬手时按位移方向回调 `onSwipeLeft/onSwipeRight` —— 往右划就是回上一个 tab，即型号库。
+
+AOSP 的 `HorizontalScrollView` 只在内部滚起来之后才处理事件，它**不会**像 `RecyclerView` 那样主动 `requestDisallowInterceptTouchEvent`，所以必须由我们用的人补这一步。
+
+### 二、v651 的补法
+
+`MainActivity.freeHorizontalRows(View root)`：递归遍历整棵页面树，遇到 `HorizontalScrollView` 就挂一条 `OnTouchListener`：
+
+```java
+root.setOnTouchListener((v, e) -> {
+    if (e.getActionMasked() == MotionEvent.ACTION_DOWN
+            && (v.canScrollHorizontally(1) || v.canScrollHorizontally(-1))) {
+        ViewParent p = v.getParent();
+        if (p != null) p.requestDisallowInterceptTouchEvent(true);
+    }
+    return false;
+});
+```
+
+- `ACTION_DOWN` 时就声明，才能让外层在后续 `ACTION_MOVE` 里跳过 `onInterceptTouchEvent`（该标志会在下一个 DOWN 自动清掉，不需要手动复位）；
+- `return false` 表示不消费，事件照常交给 `HorizontalScrollView` 自己滚；
+- 只有 `canScrollHorizontally` 为真（内容确实溢出）才声明 —— 内容一眼能看全的行仍然允许整页左右滑切 tab，不至于把切页手势废掉半屏；
+- 调用点三处：`setContentView` 之后对 `shell`（覆盖已建好的设备页 / 更多页）、`ensureLibrary()` 与 `ensureVoice()` 在把新页 `addView` 之后各跑一次（懒加载页当时还不存在）。
+
+### 三、踩到的编译坑
+
+`requestDisallowInterceptTouchEvent` 定义在 `ViewGroup` 上，`View` 没有 —— `v.requestDisallowInterceptTouchEvent(true)` 直接 `cannot find symbol`。要写成 `v.getParent().requestDisallowInterceptTouchEvent(true)`（`ViewParent` 接口里有这个方法），并 `import android.view.ViewParent`。

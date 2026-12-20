@@ -224,3 +224,10 @@
 - 数字：`check_version_consistency` 全绿（v650）；`check_hooks_index` 114/114；`check_control_height` 44dp 四处一致；`assembleDebug` BUILD SUCCESSFUL。
 - 结论：v649 把「选项精简」理解成「按钮精简」，方向错了；v650 让按钮保持三词全称、点开只给三个词，行高与药丸同档。
 - 下轮建议：等 v650 真机回执确认小卡位置/宽度；随后按用户之前的方向评估 v651（真实设备换图标 + 卡片大小按 did 覆盖）。
+
+## 第 75 轮 · 2026-12-20 19:00 · v651 插单：横向 chip 行手势被整页滑动抢走
+
+- 跑了什么：定位 `ui/TabSwipeLayout.onInterceptTouchEvent`（横向位移 > slop 且 > 纵向 1.6 倍即接管），确认 `HorizontalScrollView` 不会自己 `requestDisallowInterceptTouchEvent`；新增 `MainActivity.freeHorizontalRows(View)` 递归挂 `OnTouchListener`，按下时若 `canScrollHorizontally(±1)` 才声明独占，调用点 `shell` / `ensureLibrary` / `ensureVoice` 三处。
+- 数字：`check_version_consistency` 全绿（v651）；`check_hooks_index` 115/115；`assembleDebug testDebugUnitTest` BUILD SUCCESSFUL（中途踩 `requestDisallowInterceptTouchEvent` 在 ViewGroup 上、View 没有，改 `getParent()` + 补 `ViewParent` import）。
+- 结论：房间行划不动是手势归属问题，不是滚动容器测量问题；只在内容溢出时独占，切页手势整体保留。
+- 下轮建议：真机确认房间行能滚到最后一颗 chip、且行外区域仍可左右滑切 tab；若 chip 行仍想「多到只剩半颗也能滚」，可再考虑给行尾加渐隐。
