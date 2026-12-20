@@ -153,8 +153,17 @@ public final class CardSizeHook {
             try {
                 String did = (String) HookUtil.readFieldQuiet(param.thisObject, "did");
                 int size = cardSizeOverride(did);
-                // v663：米家已经表态（comFlag 带大/小卡位）时以它为真，并同步进本地档位；
-                // 这时直接放行，读值本来就是对的。米家没表态才轮到模块的档位。
+                if (Consts.isSimulatedDid(did)) {
+                    // v679：模拟设备的档位只听模块的。以前这里是「米家表过态就跟随」，
+                    // 而模块自己的写钩子会把档位写进米家那条 Device 的 comFlag ——
+                    // 于是模块里改回中/小之后，comFlag 里还留着「大」，米家永远「有话说」，
+                    // 模块设置就彻底失效（还被 adoptHostSize 反向覆盖）。假 did 的云端本来
+                    // 也不认，宿主那份表态没有权威性。
+                    if (size == NO_OVERRIDE) return;
+                    param.setResult(size);
+                    return;
+                }
+                // 真实设备：米家已经表态（comFlag 带大/小卡位）时以它为真，并同步进本地档位
                 int host = hostVerdict(param.thisObject);
                 if (host != NO_OVERRIDE) {
                     adoptHostSize(did, host);
@@ -179,7 +188,14 @@ public final class CardSizeHook {
                 if (dev == null) return;
                 String did = (String) HookUtil.readFieldQuiet(dev, "did");
                 int size = cardSizeOverride(did);
-                // v663：米家表过态就以 comFlag 为准（顺手同步本地档位），这里不抢
+                if (Consts.isSimulatedDid(did)) {
+                    // v679：同上 —— 模拟设备按模块档位直接给 CardScale，不等米家表态
+                    if (size == NO_OVERRIDE) return;
+                    Object mine = scaleFor(size);
+                    if (mine != null) param.setResult(mine);
+                    return;
+                }
+                // 真实设备：米家表过态就以 comFlag 为准（顺手同步本地档位），这里不抢
                 int host = hostVerdict(dev);
                 if (host != NO_OVERRIDE) {
                     adoptHostSize(did, host);

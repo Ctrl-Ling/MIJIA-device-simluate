@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十三 | v679：模拟设备卡片档位「模块优先」—— comFlag 自证循环让设置失效 | 见正文：`CardSizeHook` 的 `GET_CARD_SIZE`/`RESOLVE` 分流、`adoptHostSize` 只跟真 did、合并写准入放宽 |
 | 附一百四十二 | v678：删除失败的三个真因 —— 对象身份查找、宿主整份回写、0 台覆盖 | 见正文：`DeviceActions` 的 did 兜底、`CALL_MERGE_CONFIG`、`ConfigProvider` 的 0 台闸、`writeConfig` 的镜像守护、冷启动补读 |
 | 附一百四十一 | v677：Provider 0 台 + 镜像更新时改读镜像 —— 写盘失败不再让 15 台消失 | 见正文：`ConfigPreference.preferMirror`、`readConfigWithSource` 的镜像仲裁、`memoryOnly()` 的「未落盘」、`ConfigDoctor.repair` 的覆盖保护 |
 | 附一百四十 | v676：写入失败说人话 —— Provider/镜像两头原文、剩余空间、64KB 探针、序列化 0 台拒绝落盘 | 见正文：`ConfigChannel.lastPutError/lastMirrorError/freeBytes`、`ConfigRepository.save` 的序列化闸门、`Ui.saveFail` 带出原文 |
@@ -9301,3 +9302,22 @@ v675 之后现象变成「列表 15 台回来了，但删除说『配置通道�
 **配套：冷启动补读**。`reloadLocked` 读到「没读到」或「0 台但本进程刚才还有设备」时，退避 120ms / 320ms 再读两趟（最多两趟）。米家进程比 Provider 先起来的窗口里，这一步把「注入 0 台」压掉大半；用户真删空时不触发（内存里已经是 0 台）。
 
 **边界**。合并写不做删除，所以「同步删除米家侧已删」这类动作仍必须在模块界面里做（`DeviceActions.deleteMany`）。`indexOf` 的 did 兜底只影响删除定位，不改 `SimDevice` 的相等语义 —— 给它加 `equals` 会波及 `HashSet`/`contains` 的既有用法，风险不值得。
+
+## 附一百四十三：模拟设备卡片档位「模块优先」—— comFlag 自证循环（v679）
+
+**现象**。在模块里给模拟设备改「大卡片 / 小卡片 / 中卡片」，米家首页纹丝不动，改回中卡片也还是大。
+
+**链路**。三条钩子同时参与：`Device.getCardSize()` 读档位、`CardScale$Companion.OooO00o` 把档位解析成 `CardScale`、`UIModel$DeviceModel` 构造时兜一次。v663 给前两条定了优先级：**米家那条 `Device` 的 `comFlag` 只要带了 bit6/bit11（= 米家表过态），就以 comFlag 为准**，并通过 `adoptHostSize` 把米家的值反写进模块配置。
+
+**为什么会自证循环**。v632 的写入口（`CardScaleApi` 的三个形状）在拦下假 did 的请求时，会「落模块配置 + 顺手把这条 Device 的 comFlag 位改好」。于是用户在米家里设过一次大卡片之后，comFlag 就永久带着 bit6；此后模块里改成中/小，读取侧仍然认为「米家有话说」，`hostVerdict` 返回 2，直接放行宿主值 —— 用户看到的设置完全不生效；更糟的是 `adoptHostSize` 会把刚才那个值写回配置，把用户的修改抹掉。
+
+**为什么宿主那份表态对假 did 本来就不算数**。`CardScale$Companion` 的 Max 分支要过 `isTinyMaxScaleAvailable`（黑名单、车机、`SpecDevice`、云端大卡机型配置），假 did 一律落不进去；`CardScaleApi` 的请求发到云端也必然进 `fail_list`。宿主对假 did 的档位没有任何权威来源，它的 comFlag 只是被我们写进去的回声。
+
+**改法**。按 did 分流，不再按「谁先表态」：
+
+- `Consts.isSimulatedDid(did)` 为真 → 只认 `SimDevice.cardSize`：`GET_CARD_SIZE` 直接 `setResult`，`RESOLVE` 直接给 `scaleFor(size)`，不查 `hostVerdict`、不调 `adoptHostSize`；
+- 真实 did → 保持 v663 的「米家优先 + 反写本地」，这条是对的，真实设备的 comFlag 有云端依据。
+
+顺带把 `CALL_MERGE_CONFIG` 的 upsert 准入从 `SimDevice.isValid()` 放宽到「`did` 非空」：`isValid` 还要求 token/型号齐全，缺一样整台被跳过，卡在合并里的 `cardSize` 就跟着丢。
+
+**边界**。米家里给模拟设备设卡片大小仍然可用：写入口照旧落模块配置（现在这份就是权威），首页立刻按模块值渲染。真设备不受影响 —— 它们在米家里的档位依旧跟随米家。

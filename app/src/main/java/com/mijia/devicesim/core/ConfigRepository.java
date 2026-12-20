@@ -313,7 +313,8 @@ public final class ConfigRepository {
         try {
             org.json.JSONArray upsert = new org.json.JSONArray();
             for (SimDevice d : config.devices) {
-                if (d == null || !d.isValid()) continue;
+                // v679：不要求 isValid —— 只缺 cardSize 的设备也要能同步过去
+                if (d == null || d.did == null || d.did.trim().isEmpty()) continue;
                 try {
                     upsert.put(d.toJson());
                 } catch (Throwable ignored) {

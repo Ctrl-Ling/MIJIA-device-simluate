@@ -1282,7 +1282,9 @@ public class ConfigProvider extends ContentProvider {
                 java.util.List<com.mijia.devicesim.core.SimDevice> list =
                         com.mijia.devicesim.core.SimDevice.listFromJson(upsert);
                 for (com.mijia.devicesim.core.SimDevice d : list) {
-                    if (d == null || !d.isValid()) continue;
+                    // v679：这里只要求有 did。isValid 还要 token/型号齐全，缺一样就把这台整条丢掉，
+                    // 卡片档位跟着一起丢。合并写只补不删，放宽准入没有风险。
+                    if (d == null || d.did == null || d.did.trim().isEmpty()) continue;
                     com.mijia.devicesim.core.SimDevice have = base.findByDid(d.did);
                     if (have == null) {
                         base.devices.add(d);
