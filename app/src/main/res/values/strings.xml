@@ -472,6 +472,17 @@
     <string name="what_room">房间</string>
     <!-- v653：真实设备换图标（写 config 的 realIcons，不碰宿主库/云端）-->
     <string name="what_device_icon">设备图标</string>
+    <!-- v656：真实设备的本地重命名与本地排序 -->
+    <string name="action_rename_real">重命名（只改本模块显示）</string>
+    <string name="action_restore_real_name">恢复米家名称</string>
+    <string name="title_rename_real">重命名这台真实设备</string>
+    <string name="msg_rename_real_scope">只改模块里的显示名：米家首页、卡片、通知与语音里仍是原名。米家里的名字只有米家自己改得了。</string>
+    <string name="msg_name_empty">名字不能为空</string>
+    <string name="msg_real_name_saved">已改名（只在本模块生效）</string>
+    <string name="msg_real_name_restored">已恢复米家名称</string>
+    <string name="msg_real_order_saved">已保存本地顺序（米家里的顺序不变）</string>
+    <string name="what_device_name">设备名称</string>
+    <string name="what_real_order">真实设备顺序</string>
     <string name="action_change_icon">更换设备图标</string>
     <string name="action_restore_icon">恢复米家原图</string>
     <string name="msg_real_icon_saved">图标已换，回米家刷新一次列表就生效</string>

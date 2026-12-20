@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 23:55:00 +08:00
+  Last Modified At: 2026-12-21 00:30:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -161,6 +161,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十八 | 模拟设备列表的家庭 / 房间两级筛选（v654）—— 纯 UI，与真实设备同规则 | 真实设备那两排 chip 的数据来自 `realdevs.json`+`homes.json`；模拟设备这边全部读本模块自己的 `cfg.devices`：家庭取 `homeId`（空串 = 未归属，排在最后且不参与「只有一个家庭」的判定），房间取 `Consts.effectiveRoom(roomName)`，去重后按 `DeviceOrder.Layout#homeRank/roomRank` 排序 —— 与「房间视图」的组顺序同源。过滤放在 `DeviceAdapter.matches` 的最前面（先家庭、再房间、最后才是搜索词），`reloadKey` 拼上两个 id 让切 chip 一定重建列表；只有 ≤1 个真家庭时家庭行 `GONE`、房间 ≤1 个时房间行 `GONE`，选中项被删空则回退「全部」 |
 | 附一百一十九 | 图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项 | 体检页唯一按 group 名取数的地方是 `HealthCheck.java:754` 的 `"card-size"`；两条图标钩子只被 ⑧「钩子报告有没有 FAIL」泛判罩着 —— 挂不上会黄/红，但「挂上了却一次没命中」看不出来。601 字段表复核：`did`、`icon` 都在 `Device` 类自己的字段表里（plain dump 1783180 行起），所以 `RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。属可见性缺口、不是功能缺口，本轮只记录不改码 |
 | 附一百二十 | 设备行行首图标与「筛选过的维度不再重复」—— 本地解码优先，云端只是兜底 | `ui/RowIcon` 三级取值：`iconId`（用户换过，`IconStore`）→ `model`（`assets/icons/<model>.webp` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图交 `ModelIconLoader`；4MB `LruCache` + 2 线程后台解码、按 tag 核对防串图，取不到时 `INVISIBLE` 保行高。`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope` 让「已筛到具体值的那一维」不再写进第二行（用户四条口径：具体家庭+全部房间→只写房间；双具体→都不写；双全部→都写；全部家庭+具体房间→只写家庭）。模拟设备行右侧 `online_badge` 删除。附一百一十七 的换图标/卡片大小已获真机回执确认生效 |
+| 附一百二十一 | 真实设备「本地排序 + 本地重命名」—— 顺序与名字都只改本模块，不写米家 | `SimConfig` 增 `realOrder`（did 列表）与 `realNames`（did→别名），`toJson` 空表不写、`fromJson` 缺键即空；`RealDeviceAdapter.load` 按 `realRank` 稳定排序（未排过的排后面、保持米家原序），行内优先显示别名；`MainActivity.RealReorderCallback` 只接 UP/DOWN（`isLongPressDragEnabled=false`，按住 `real_drag` 才 `startDrag`），`clearView` 用 `mergeRealOrder` 把「当前可见行的先后」填回全序中属于可见集的那几个槽位，所以筛着房间拖也不会挤乱别的房间；重命名只写 `putRealName`，弹窗明说米家側不变 —— 与附一百一十七 同一口径：在显示处回答，不往宿主库里写 |
 
 ### D. 工具与早期记录
 
@@ -8275,3 +8276,43 @@ if (row == null || !"card-size".equals(row.optString("group"))) continue;
 ### 四、真机回执更新
 
 附一百一十七 的两项（`real-icon` 在 `Device#getIcon/#getLogo` 取值处回答、`card-size` 三处读点走 `cardSizeOverride`）**已由用户真机确认生效**，可以按已结案处理；附一百一十九 记的「体检页看不出图标链是否命中」仍然成立（这次没动体检页）。
+
+
+## 附一百二十一：真实设备的「本地排序 + 本地重命名」（v656）
+
+用户在 v655 收到了行首图标之后，提出两件事：① 模拟设备行里「排序把手 / 设备图」换位；② 真实设备也加同样的排序把手，顺序要与改后的模拟设备行一致。顺带把上一轮列出的「移动设备（排序）、重命名」补上。
+
+### 一、版式统一
+
+左起固定 `排序把手 → 设备图 → 名称`：
+
+- `item_device.xml`：把 v655 插在 `check` 后面的 `device_icon` 挪到 `drag_handle` 之后，并补 `layout_marginStart`（把手 28dp 宽，不加会贴死）。
+- `item_real_device.xml`：新增 `real_drag`，尺寸/字形/颜色与模拟设备那把完全一样（28×48dp、`drag_handle_glyph`、`@color/drag_handle`、`importantForAccessibility=no`）。
+
+### 二、真实设备的本地顺序：`realOrder`
+
+真实设备的排列原本是「`realdevs.json` 里米家写下的先后」，模块无从改也无法预知。v656 让用户自己排，但**只排本模块这一段**：
+
+- 存储：`SimConfig.realOrder`（did 列表，按拖出来的先后）。`toJson` 只在非空时写、`fromJson` 缺键即空表，老配置照常可读。
+- 排序：`RealDeviceAdapter.load` 末尾用 `Collections.sort(out, comparing(realRank))`。**稳定排序**是关键 —— 没排过的设备 `realRank` 都是 `Integer.MAX_VALUE`，彼此保持米家原顺序，不会因为「新采到一台」就整表重排。
+- 拖拽：`MainActivity` 给 `realList` 挂 `RealReorderCallback`；`SimpleCallback(UP|DOWN, 0)` + `isLongPressDragEnabled=false`，只有按住行首把手才 `startDrag`（与模拟列表同一套手势习惯：点行=菜单、按住把手=拖）。
+- 落库：`clearView` 时取 `realAdapter.dids()`（当前可见顺序），交 `mergeRealOrder` 并回全序，再 `UiBackend.save`。
+
+`mergeRealOrder` 为什么不能直接写可见顺序：筛着「主卧」拖三台，可见集只是全量的一小撮；直接落库会把没显示的几百台全丢掉。做法是先按 `realAll`（上次加载的全量）铺一遍，记下可见 did 所占的槽位下标（仍按全序升序），再把这些槽位依次填成用户拖出来的先后。效果是「可见的互相换位、不可见的各就各位」。
+
+### 三、本地重命名：`realNames`
+
+真实设备的名字在米家账号侧，模块没有合法入口改（与图标同一条推理链：真实设备 bean 是米家自己造的，写它等于往宿主内存里塞伪造数据 —— 属已否决方向）。
+
+所以 v656 只做**显示名**：
+
+- 存储 `SimConfig.realNames`（did → 别名），`putRealName(did, "")` 即删除、恢复米家原名。
+- 显示：`RealDeviceAdapter.onBindViewHolder` 用 `realName` 非空则覆盖 `r.name`；行菜单标题同步用别名。
+- 入口：真实设备行菜单新增「重命名（只改本模块显示）」，有别名时再多一项「恢复米家名称」。
+- 弹窗里明写「米家首页、卡片、通知与语音里仍是原名」，避免用户以为改了真机。
+
+### 四、边界与未做
+
+- 排序**只影响**「设备列表 → 真实设备」这一段，不影响米家、不影响 HA 桥接、不影响注入层。
+- 重命名的别名**只**用于本模块列表与行菜单标题；详情/日志仍用米家原名，避免排障时对不上号。
+- 上一轮列的三项里还剩：**移动设备（改到别的房间）** 需要写真机归属（高风险，必须单独确认）、**真机转发**入口要从编辑页搬到真实设备行（涉及转发开关的语义，等用户点头）。

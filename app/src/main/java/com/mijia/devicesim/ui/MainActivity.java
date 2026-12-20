@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 23:40:00 +08:00
+ * Last Modified At: 2026-12-21 00:30:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -112,6 +112,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private boolean realScope = false;
     private RealDeviceAdapter realAdapter;
     /** v654：模拟设备的家庭 / 房间两级筛选（空串 = 全部，与真实设备那两排同规则）。*/
+    /** v656：真实设备那一条列表的拖拽器（只改本地显示顺序，不碰米家）。*/
+    private ItemTouchHelper realTouchHelper;
+    /** v656：上一次加载到的全量真实设备（带筛选拖拽时用它把局部顺序并回全序）。*/
+    private List<RealDeviceAdapter.Row> realAll = new ArrayList<RealDeviceAdapter.Row>();
     private String simHomeId = "";
     private String simRoomId = "";
     /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
@@ -679,6 +683,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      */
     private void loadRealDevices() {
         List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
+        realAll = all;
         parseRealHomes();
         applyRoomDids(all);
         bindRealHomeChips();
@@ -993,8 +998,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v645：真实设备清单是另一条只读列表，独立 adapter；拖拽只挂在模拟设备那条上
         realAdapter = new RealDeviceAdapter();
         realAdapter.setOnRowAction(this::showRealRowMenu);
+        realAdapter.setOnDragStart(h -> {
+            if (realTouchHelper != null) realTouchHelper.startDrag(h);
+        });
         b.pageDevices.realList.setLayoutManager(new LinearLayoutManager(this));
         b.pageDevices.realList.setAdapter(realAdapter);
+        // v656：真实设备也能拖 —— 拖的是本模块自己的显示顺序（config.json 的 realOrder），
+        // 米家侧顺序不动（那部分只有米家自己能改，见附一百一十八）
+        realTouchHelper = new ItemTouchHelper(new RealReorderCallback());
+        realTouchHelper.attachToRecyclerView(b.pageDevices.realList);
         tabs.bindHideOnScroll(b.pageDevices.realList);
         styleScopeSegments();
     }
@@ -1731,13 +1743,28 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String iconId = cur == null ? "" : cur.realIcon(r.did);
         final String changeIcon = getString(R.string.action_change_icon);
         final String restoreIcon = getString(R.string.action_restore_icon);
+        final String alias = cur == null ? "" : cur.realName(r.did);
+        final String rename = getString(R.string.action_rename_real);
+        final String restoreName = getString(R.string.action_restore_real_name);
         final List<String> items = new ArrayList<String>();
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
         items.add(getString(R.string.action_card_size));
-        Ui.list(this, r.name, items.toArray(new String[0]), (dlg, which) -> {
+        // v656：重命名只改本模块显示名（米家里的名字只有它自己能改）
+        items.add(rename);
+        if (!alias.isEmpty()) items.add(restoreName);
+        Ui.list(this, alias.isEmpty() ? r.name : alias, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
-            if (changeIcon.equals(picked)) {
+            if (rename.equals(picked)) {
+                showRealRenameDialog(r);
+            } else if (restoreName.equals(picked)) {
+                if (cfg == null) return;
+                cfg.putRealName(r.did, "");
+                boolean ok = UiBackend.save(this, cfg);
+                loadRealDevices();
+                Toasts.show(this, ok ? getString(R.string.msg_real_name_restored)
+                        : Ui.saveFail(this, R.string.what_device_name));
+            } else if (changeIcon.equals(picked)) {
                 pendingRealIconDid = r.did;
                 realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
             } else if (restoreIcon.equals(picked)) {
@@ -4186,5 +4213,110 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         @Override
         public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
         }
+    }
+
+    /**
+     * v656：真实设备「重命名」—— 只写本模块的显示名（config.json 的 realNames）。
+     *
+     * <p>米家里的设备名归账号侧，模块没有合法入口改它（同 {@link RealIconHook} 的口径：
+     * 在显示处回答，不往宿主库里写）。所以这里改完只影响本模块这两段列表，
+     * 米家首页、通知、语音里仍然是原名 —— 弹窗里直说，免得以为改了真机。
+     */
+    private void showRealRenameDialog(final RealDeviceAdapter.Row r) {
+        if (r == null || r.did.isEmpty()) return;
+        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
+        final EditText input = new UiInput(this);
+        input.setSingleLine(true);
+        String alias = cur == null ? "" : cur.realName(r.did);
+        input.setText(alias.isEmpty() ? r.name : alias);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.title_rename_real))
+                .setMessage(getString(R.string.msg_rename_real_scope))
+                .setView(input)
+                .setPositiveButton(R.string.action_save, (dlg, w) -> {
+                    if (cfg == null) return;
+                    String to = input.getText().toString().trim();
+                    if (to.isEmpty()) {
+                        Toasts.show(this, getString(R.string.msg_name_empty));
+                        return;
+                    }
+                    cfg.putRealName(r.did, to.equals(r.name) ? "" : to);
+                    boolean ok = UiBackend.save(this, cfg);
+                    loadRealDevices();
+                    Toasts.show(this, ok ? getString(R.string.msg_real_name_saved)
+                            : Ui.saveFail(this, R.string.what_device_name));
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
+    }
+
+    /**
+     * v656：真实设备列表的本地排序（只有上下拖，没有左右滑）。
+     *
+     * <p>拖完只写 {@code config.json#realOrder}，米家侧一行不动：米家的设备顺序由账号决定，
+     * 模块没有入口去改（附一百一十八 已确认真实设备 bean 连归属字段都读不到）。
+     * 筛着家庭/房间拖也成立 —— 落库时把「可见这十几台的先后」并回全量顺序，
+     * 没显示出来的那些设备各自留在原来的槽位。
+     */
+    private class RealReorderCallback extends ItemTouchHelper.SimpleCallback {
+
+        RealReorderCallback() {
+            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
+        }
+
+        @Override
+        public boolean isLongPressDragEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
+                              @NonNull RecyclerView.ViewHolder to) {
+            int a = from.getAdapterPosition();
+            int c = to.getAdapterPosition();
+            if (a < 0 || c < 0) return false;
+            realAdapter.moveRow(a, c);
+            return true;
+        }
+
+        @Override
+        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
+            super.clearView(rv, vh);
+            if (cfg == null) return;
+            List<String> visible = realAdapter.dids();
+            if (visible.isEmpty()) return;
+            cfg.realOrder = mergeRealOrder(visible);
+            boolean ok = UiBackend.save(MainActivity.this, cfg);
+            Toasts.show(MainActivity.this, ok ? getString(R.string.msg_real_order_saved)
+                    : Ui.saveFail(MainActivity.this, R.string.what_real_order));
+        }
+
+        /** 只拖不滑：左右滑动手势一律不接（误触删行这种事故没有第二次机会）。*/
+        @Override
+        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
+        }
+    }
+
+    /**
+     * 把「当前可见行的顺序」并回全量顺序。
+     *
+     * <p>做法：先按全量清单（{@link #realAll} 的原始先后）铺一遍，再找出其中属于
+     * 可见集的下标（仍按全序升序），把这些槽位依次填成用户刚拖出来的先后。
+     * 这样筛着某个房间拖，也不会把别的房间的设备挤乱。
+     */
+    private List<String> mergeRealOrder(List<String> visible) {
+        List<String> full = new ArrayList<String>();
+        for (RealDeviceAdapter.Row r : realAll) {
+            if (r.did != null && !r.did.isEmpty() && !full.contains(r.did)) full.add(r.did);
+        }
+        List<Integer> slots = new ArrayList<Integer>();
+        for (int i = 0; i < full.size(); i++) {
+            if (visible.contains(full.get(i))) slots.add(Integer.valueOf(i));
+        }
+        for (int k = 0; k < slots.size() && k < visible.size(); k++) {
+            full.set(slots.get(k).intValue(), visible.get(k));
+        }
+        return full;
     }
 }

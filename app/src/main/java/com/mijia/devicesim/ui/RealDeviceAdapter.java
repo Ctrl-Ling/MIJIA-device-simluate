@@ -1,10 +1,11 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 23:40:00 +08:00
+ * Last Modified At: 2026-12-21 00:30:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -63,6 +64,17 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         onRowAction = l;
     }
 
+    /** v656：按住行首把手时由外界（MainActivity 的 ItemTouchHelper）接手拖拽。*/
+    interface OnDragStart {
+        void start(RecyclerView.ViewHolder holder);
+    }
+
+    private OnDragStart onDragStart;
+
+    void setOnDragStart(OnDragStart l) {
+        onDragStart = l;
+    }
+
     private final List<Row> items = new ArrayList<Row>();
     private Map<String, String> homeNames = new HashMap<String, String>();
     private Map<String, String> roomNames = new HashMap<String, String>();
@@ -114,6 +126,13 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         } catch (Throwable ignored) {
             // 半截清单：能读多少算多少
         }
+        // v656：按 config.json 的 realOrder 排；没排过的排在后面、彼此仍保持米家原顺序
+        // （Collections.sort 是稳定排序，realRank 相同的元素不会互相换位）
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg != null && !cfg.realOrder.isEmpty()) {
+            final SimConfig c = cfg;
+            java.util.Collections.sort(out, (a, b) -> Integer.compare(c.realRank(a.did), c.realRank(b.did)));
+        }
         return out;
     }
 
@@ -128,7 +147,9 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     @Override
     public void onBindViewHolder(@NonNull Holder h, int position) {
         Row r = items.get(position);
-        h.name.setText(r.name);
+        SimConfig cfg = ConfigRepository.current();
+        String alias = cfg == null ? "" : cfg.realName(r.did);
+        h.name.setText(alias.isEmpty() ? r.name : alias);
         h.meta.setText(metaOf(r));
         bindIcon(h, r);
         View.OnClickListener open = v -> {
@@ -184,17 +205,44 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         return items.size();
     }
 
-    static class Holder extends RecyclerView.ViewHolder {
+    /** v656：拖拽后行序变化，内部表跟着换位（否则下一次 bind 会把别的设备套到这一行上）。*/
+    void moveRow(int from, int to) {
+        if (from < 0 || to < 0 || from >= items.size() || to >= items.size()) return;
+        items.add(to, items.remove(from));
+        notifyItemMoved(from, to);
+    }
+
+    /** 当前可见行的 did 顺序（拖完写回 config 用）。*/
+    List<String> dids() {
+        List<String> out = new ArrayList<String>(items.size());
+        for (Row r : items) out.add(r.did);
+        return out;
+    }
+
+    class Holder extends RecyclerView.ViewHolder {
         final TextView name;
         final TextView meta;
-        /** v653：换过图标的行才显示；没换过整块 GONE。*/
+        /** v653 起：行首设备图（v656 起恒显示，换过的图标 → 型号内置 → 云端兜底）。*/
         final ImageView icon;
+        /** v656：行首排序把手，按住即拖。*/
+        final TextView drag;
 
+        @SuppressLint("ClickableViewAccessibility")
         Holder(View v) {
             super(v);
             name = v.findViewById(R.id.real_name);
             meta = v.findViewById(R.id.real_meta);
             icon = v.findViewById(R.id.real_icon);
+            drag = v.findViewById(R.id.real_drag);
+            if (drag != null) {
+                drag.setOnTouchListener((view, event) -> {
+                    if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
+                            && onDragStart != null) {
+                        onDragStart.start(Holder.this);
+                    }
+                    return false;
+                });
+            }
         }
     }
 }

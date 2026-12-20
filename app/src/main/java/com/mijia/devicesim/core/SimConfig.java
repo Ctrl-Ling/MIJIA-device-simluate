@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 21:10:00 +08:00
+ * Last Modified At: 2026-12-21 00:30:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -99,6 +99,19 @@ public class SimConfig {
      * 注意 0 是合法档位（中卡片），所以「没设过」只能靠缺键表达，不能用 0 当哨兵。
      */
     public Map<String, Integer> realCardSizes = new HashMap<>();
+    /**
+     * v656：真实设备清单的本地显示顺序（did 列表，按用户拖出来的先后）。
+     *
+     * <p>只影响本模块「设备列表 → 真实设备」那一段的排列，<b>不改米家里的顺序</b>：
+     * 米家的设备顺序由账号侧决定，模块没有任何合法入口去改它（附一百一十八 已确认
+     * 真实设备 bean 上的归属字段都读不到，写入更无从谈起）。空列表 = 按清单原顺序。
+     */
+    public List<String> realOrder = new ArrayList<>();
+    /**
+     * v656：真实设备在<b>本模块内</b>的显示名（did → 别名）。空/缺键 = 用米家给的名字。
+     * 同样不写米家账号 —— 米家里的名字只有它自己能改，这里只是让列表好认一点。
+     */
+    public Map<String, String> realNames = new HashMap<>();
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -235,6 +248,29 @@ public class SimConfig {
         else realCardSizes.put(did, Integer.valueOf(size));
     }
 
+    /** 真实设备在本地顺序里的位次；没排过返回 {@link Integer#MAX_VALUE}（排在后面）。*/
+    public int realRank(String did) {
+        if (did == null || did.isEmpty() || realOrder == null) return Integer.MAX_VALUE;
+        int i = realOrder.indexOf(did);
+        return i < 0 ? Integer.MAX_VALUE : i;
+    }
+
+    /** 真实设备的本地显示名；没改过返回空串（= 用米家原名）。*/
+    public String realName(String did) {
+        if (did == null || did.isEmpty() || realNames == null) return "";
+        String n = realNames.get(did);
+        return n == null ? "" : n.trim();
+    }
+
+    /** 写入/清除真实设备别名。空串即恢复米家原名。*/
+    public void putRealName(String did, String name) {
+        if (did == null || did.isEmpty()) return;
+        if (realNames == null) realNames = new HashMap<>();
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) realNames.remove(did);
+        else realNames.put(did, n);
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", CURRENT_VERSION);
@@ -275,6 +311,21 @@ public class SimConfig {
                 }
             }
             if (sizes.length() > 0) o.put("realCardSizes", sizes);
+        }
+        // v656：本地顺序与别名，同样空表不写
+        if (realOrder != null && !realOrder.isEmpty()) {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String did : realOrder) if (did != null && !did.isEmpty()) arr.put(did);
+            if (arr.length() > 0) o.put("realOrder", arr);
+        }
+        if (realNames != null && !realNames.isEmpty()) {
+            JSONObject names = new JSONObject();
+            for (Map.Entry<String, String> e : realNames.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().trim().isEmpty()) {
+                    names.put(e.getKey(), e.getValue().trim());
+                }
+            }
+            if (names.length() > 0) o.put("realNames", names);
         }
         return o;
     }
@@ -323,6 +374,23 @@ public class SimConfig {
                 String did = it.next();
                 int v = sizes.optInt(did, -1);
                 if (!did.isEmpty() && v >= 0) c.realCardSizes.put(did, Integer.valueOf(v));
+            }
+        }
+        // v656：真实设备本地顺序与别名（缺键即空，老配置照常可读）
+        org.json.JSONArray order = o.optJSONArray("realOrder");
+        if (order != null) {
+            for (int i = 0; i < order.length(); i++) {
+                String did = order.optString(i, "").trim();
+                if (!did.isEmpty() && !c.realOrder.contains(did)) c.realOrder.add(did);
+            }
+        }
+        JSONObject names = o.optJSONObject("realNames");
+        if (names != null) {
+            java.util.Iterator<String> it = names.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String n = names.optString(did, "").trim();
+                if (!did.isEmpty() && !n.isEmpty()) c.realNames.put(did, n);
             }
         }
         for (int i = 0; i < c.devices.size(); i++) {

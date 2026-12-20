@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 23:40:00 +08:00
+  Last Modified At: 2026-12-21 00:30:00 +08:00
 -->
 <!--
   设备行：皮肤跟编辑页输入框同一套（半透白 + 1dp 高光描边，按下更白），
@@ -34,21 +34,6 @@
         android:textSize="@dimen/text_18"
         android:visibility="gone" />
 
-    <!-- v655：行首设备图（与真实设备那一段同一套位置与尺寸）。
-         跟「换图标」是同一张图：选过图标就用选的那张，没选过按型号取内置图标包，
-         都取不到才回退米家云端产品图；异步解码，回来前留占位不跳行。 -->
-    <ImageView
-        android:id="@+id/device_icon"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_marginEnd="@dimen/space_2"
-        android:background="@drawable/bg_model_icon"
-        android:contentDescription="@null"
-        android:importantForAccessibility="no"
-        android:padding="4dp"
-        android:scaleType="fitCenter"
-        android:visibility="invisible" />
-
     <!-- v564：拖拽把手是纯手势面，读屏不该停在这；排序的无障碍替代在长按菜单的「上移/下移」 -->
     <TextView
         android:id="@+id/drag_handle"
@@ -60,6 +45,21 @@
         android:text="@string/drag_handle_glyph"
         android:textColor="@color/drag_handle"
         android:textSize="@dimen/text_20" />
+
+    <!-- v656：换位后，设备图排在排序把手之后 —— 真实设备那一段也是同一顺序，
+         左起固定是「排序把手 / 设备图 / 名称」，两段列表逐行对齐。 -->
+    <ImageView
+        android:id="@+id/device_icon"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="@dimen/space_2"
+        android:layout_marginEnd="@dimen/space_2"
+        android:background="@drawable/bg_model_icon"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:padding="4dp"
+        android:scaleType="fitCenter"
+        android:visibility="invisible" />
 
     <LinearLayout
         android:layout_width="0dp"

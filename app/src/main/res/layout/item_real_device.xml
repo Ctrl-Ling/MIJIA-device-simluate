@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 23:40:00 +08:00
+  Last Modified At: 2026-12-21 00:30:00 +08:00
 -->
 <!--
   v645/v646 真实设备行：骨架与 item_device 对齐 —— 名称 16sp 粗体主色、
@@ -19,6 +19,19 @@
     android:orientation="horizontal"
     android:paddingStart="@dimen/space_6"
     android:paddingEnd="@dimen/space_14">
+
+    <!-- v656：真实设备也露出排序把手 —— 顺序与模拟设备那一段一致（左起 把手 / 设备图 / 名称）。
+         这里拖的是<b>本模块自己的显示顺序</b>（config.json 的 realOrder），不改米家里的任何东西。 -->
+    <TextView
+        android:id="@+id/real_drag"
+        android:layout_width="28dp"
+        android:layout_height="48dp"
+        android:contentDescription="@null"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:text="@string/drag_handle_glyph"
+        android:textColor="@color/drag_handle"
+        android:textSize="@dimen/text_20" />
 
     <!-- v655：行首设备图恒显示（换过的图标 → 型号内置图标 → 云端产品图），
          样式与模拟设备那一段的 device_icon 完全一致：玻璃砖 + 4dp 内缩 -->
