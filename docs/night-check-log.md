@@ -287,3 +287,10 @@
 - **数字**：op 死分支 4 处（Provider 1 / CmdExecutor 3）；`optBoolean("ok")` 误判 1 处；`SimConfig` 新增 1 字段 + 2 方法；strings 472 条（+3）；`changelog.json` 119 条；`HOOKS` 131 节；六处版本 v665。
 - **结论**：「移动失败」与米家进程无关 —— `op` 先 `toLowerCase()` 却与驼峰 `"moveRoom"` 比较，命令从未写进 `cmd.json`，界面拿不到 seq 才报 no-ack；`"pingRealList"` 同型，v661 的补采一直是死的（这是 parentId 长期为空、按键每台一行的直接原因）。归并撤回补 `realSplit`，三条自动来源一起让路。
 - **下轮建议**：真机验两件事 —— ①移动后是否出现「正在移动到…→已移动到」；②打开真实设备页后 `realdevs.json` 是否出现 `parentId`、按键是否自动合并；③拆开一台按键、刷新、重启模块，确认不被吸回。若移动仍失败，看新提示里的括号原因（`no-did` / `write-failed` / 直连 `no such room`）。
+
+## v667 插单 · 2026-12-22 16:30 · 界面收口 + 「移动还是失败」的真病根 + 按键自动归并
+
+- **跑了什么**：按用户设计稿重排设备页（家庭/房间→下拉胶囊、排序+搜索并一条、撤销 ×→灰图标、底栏去选中胶囊、米家入口改右侧圆钮）；读 `CmdExecutor` 与 `RoomMover` 定位 `no-host-api` / `no such room`；`assembleDebug` + `testDebugUnitTest` + `assembleRelease` + `check_version_consistency --apk` + `check_hooks_index`。
+- **数字**：新增矢量图标 3 枚（`ic_chevron_down` / `ic_close_min` / `ic_mijia_logo`）、新增字符串 8 条（479 条）、删死方法 2 个（`realChip` / `setSortIcon`）、`changelog.json` 120 条、`HOOKS` 132 节、六处版本 v667。
+- **结论**：搬房间的命令这次真的进了 `cmd.json`，但被 `:plugin0` 子进程消费 —— `homeroom` 缓存与 `XmPluginHostApi.instance()` 只在主进程有货，于是两条通道各自报 no-host-api / no such room。现在 `moveroom`/`pingreallist` 在子进程直接让路、不写回执，留给主进程 bootstrap 执行；界面等待 15s→35s。按键自动归并新增名字规则「按键N-父名」（同房间才认）。
+- **下轮建议**：真机验三件事 —— ①移动：应先看到米家被拉起、约 5–15 秒后「已移动到」；若仍失败，把括号里两条错误码发我（能区分是主进程没起来还是 roomId 对不上）。②真实设备页：按键是否自动并进父设备行、下拉是否能选到各房间。③界面：底栏与米家圆钮的间距/高度是否合适，排序菜单三项是否都在。
