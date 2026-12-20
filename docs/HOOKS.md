@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 14:10:00 +08:00
+  Last Modified At: 2026-12-20 15:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -149,6 +149,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零六 | 设备图标那串 URL 宿主认不认 —— v642 为什么画不出来 | **不认 content://**。601 全部 12 个 dex 的 78 个 `Device.getIcon()` 调用点里，能定位到画图动作的全是 Fresco `SimpleDraweeView.setImageURI`（不是 Picasso）；`_m_j.ni4.o0000oo`（中央助手）先 `startsWith("http")`、`_m_j.w41 / _m_j.jia.onBindViewHolder` 先 `startsWith("https://")`，不满足就 `setImageURI(null)` 或换 `res://` 占位图。v643 改成给 `https://icon.mijia-sim.local/<id>` 过门 + 新挂点 `IconDrawHook` 在 `setImageURI` 处换回本地 `content://`（挂库类名，不挂混淆的 `_m_j` 助手） |
 | 附一百零七 | 「点重启」报成功、米家却还是旧样子 —— 到底是重启没生效还是配置没写进去 | **重启没生效**。旧命令把整段循环拼成 `... ; do am force-stop $p; done; echo 哨兵`，`am` 报错也只是 stderr，`;` 照样走到哨兵 ⇒ 模块一路报「已重启」，进程其实还活着。推理链：Hook 只认进程，冷启动一次就重读配置；「从最近任务划掉重开」有效而「点重启」无效，说明另一条路上进程根本没死。v644 逐包复查：`pm path` → `am force-stop` → `pidof` → `pm list users` 各 user 再停（分身/工作资料）→ `kill -9` → 再 `pidof`，按 MISSING/DEAD/ALIVE 汇总，ALIVE 直接报错列 pid |
 | 附一百零八 | 设备列表页要同时装「模拟设备」和「真实设备」，两者数据源差在哪 | 模拟设备是本模块配置里造出来、注入宿主的；真实设备只有宿主进程知道，模块能拿到的唯一一份是米家进程自己写的 `files/realdevs.json`（`DeviceListHook` 采集段，含 did/name/model/homeId/shared，受 `realDeviceBinding` 总开关门控）。所以真实设备面板做成**只读清单**：模块不碰宿主数据库、不改真设备名称型号，只负责如实列出来；顶栏两段切换只切可见性，模拟设备那块的数据/筛选/批量/拖拽一概不重建。v645 落地：`tab_devices`→「设备列表」、`seg_sim/seg_real`、`sim_panel/real_panel`、`ui/RealDeviceAdapter`、`item_real_device.xml` |
+| 附一百零九 | 真实设备列表怎么才和模拟设备长一致、家庭 / 房间筛选的数据从哪来 | 行样式差异源于两套各写各的 `item_*.xml`，v646 把 `item_real_device` 重写成 `item_device` 同构（64dp、`text_16` 粗体名 + 「真机」标签 + `text_13` 灰字）；房间筛选的数据前提是采集段把 `roomId` 落进 `realdevs.json`（旧清单无此字段，需装 v646 后回米家刷一次）；`homes.json` 只有家庭/房间名与顺序、没有设备映射，所以房间按设备自己的 `roomId` 分组；顶部两颗按钮就地覆盖到 34dp，不动 44dp 药丸 style |
 
 ### D. 工具与早期记录
 
@@ -7808,3 +7809,38 @@ mkdir -p /data/local/tmp/...; date +%s%3N > <flag>; for p in <包名...>; do am 
 真实设备要「换图标」，差的就是在这份清单上落一张 `did → 图标` 的映射（`IconStore` 已有图标文件与 Provider `openFile`），
 再在 Hook 侧把该 did 的 `Device.getIcon()` 返回值换成假 https 地址 —— 与模拟设备走同一条 `IconDrawHook` 转换链，
 不写宿主数据库。入口就挂在这一页的真实设备行上即可，改动不需要动真实设备面板的结构。
+
+---
+
+## 附一百零九：真实设备列表要和模拟设备长一样 —— 样式靠什么对齐、房间从哪来
+
+### 一、行样式「不像」是两套 XML 各写各的
+
+v645 的 `item_real_device.xml` 是照着「一行名称 + 一行型号」自己写的，`item_device.xml` 是另一套骨架（`minHeight`、内边距、字号、第二行标签）。
+同一个 `RecyclerView` 里两套骨架并排看，落差就在这几处。v646 直接把 `item_real_device.xml` 重写成 `item_device` 同构：
+`minHeight` 64dp、`paddingStart=space_6` / `paddingEnd=space_14`，名称 `text_16` 粗体主色，第二行一颗「真机」标签（`text_13` 粗体 `accent_deep`）+
+`real_meta`（`text_13` `ink_muted`，拼「型号 · 房间 · 家庭」）。**没有新增视觉语言**，就是把模拟设备那套搬过来。
+
+### 二、房间筛选卡在数据上：`realdevs.json` 原来没写 `roomId`
+
+采集段（`DeviceListHook.captureRealDevices`）一直能读到设备的 `roomId`，但只在 `homeId` 为空时借它反查家庭，**不落盘**。
+所以 v645 的真机清单只有 `homeId`，房间无处可来。v646 改为把 `roomId` 一并 `row.put("roomId", …)` 写进 `realdevs.json`。
+
+两点必须讲清：
+
+1. **旧清单没有这个字段**。真机上要先装 v646、再回米家刷一次列表（`realDeviceBinding` 开关打开），`realdevs.json` 才会带 `roomId`。
+   在此之前房间 chip 只剩「全部房间」，每台设备的房间名为空 —— 不报错，但也筛不动。
+2. **`homes.json` 里没有设备映射**。它只有 `[{id,name,rooms:[{id,name}]}]`，房间与设备的对应关系只在 `realdevs.json` 的 `roomId` 里。
+   所以房间筛选是「按设备自己的 `roomId` 分组」，不是读 `homes.json` 推断。
+
+### 三、筛选 chip 的取舍
+
+- 家庭按 `homes.json` 的顺序排（和米家在米家里看到的顺序一致），房间跟着所选家庭走；一个家庭都没有时家庭行整行收起（`View.GONE`），避免出现只有一颗「全部家庭」的空条。
+- chip 32dp，选中吃 `bg_seg_action` + 白字，未选 `bg_glass_pill` + `ink_muted` —— 与两段药丸同一套配色，只是小一号，不抢主切换的视觉。
+- 计数改「N / M 台真实设备」，`N` 是当前范围、`M` 是总数；范围里空了给 `hint_no_real_in_scope`（换个范围），与「开关没开」「列表还没刷」两条空态文案分开。
+
+### 四、模拟设备顶部两颗按钮压到 34dp
+
+`btn_add` / `btn_open_mijia` 原来是 `Widget.MijiaSim.Button.Pill` 的 44dp。v646 显式 `layout_height=34dp` + `minHeight/minWidth=0dp` +
+上下 `padding=0` + `text_13`，与上方 `seg_sim/seg_real` 同高。**注意**：这里是就地覆盖 style，不是改 style 本身 ——
+`check_control_height.py` 守的 44 处药丸语义不变，其他页面的按钮高度不受影响。

@@ -2,12 +2,12 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 13:40:00 +08:00
+  Last Modified At: 2026-12-20 14:35:00 +08:00
 -->
 <!--
-  v645 真实设备行：只读展示（昵称 + 型号 · did）。
-  皮肤与 item_device 的玻璃行一致，但不带拖拽条、三点菜单和开关 ——
-  真设备的名称、型号、开关都由米家自己管，模块这边只负责如实列出来。
+  v645/v646 真实设备行：骨架与 item_device 对齐 —— 名称 16sp 粗体主色、
+  第二行「真机」标签 + 型号/家庭/房间 13sp 灰字、行高 64dp、同一套玻璃底与内边距。
+  区别只在于没有拖拽条、三点菜单和开关：名称、型号、开关都归米家管，这里只如实列出。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -16,29 +16,57 @@
     android:background="@drawable/bg_row_input"
     android:gravity="center_vertical"
     android:minHeight="64dp"
-    android:orientation="vertical"
-    android:paddingStart="@dimen/space_14"
-    android:paddingTop="@dimen/space_8"
-    android:paddingEnd="@dimen/space_14"
-    android:paddingBottom="@dimen/space_8">
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/space_6"
+    android:paddingEnd="@dimen/space_14">
 
-    <TextView
-        android:id="@+id/real_name"
-        android:layout_width="match_parent"
+    <LinearLayout
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/ink"
-        android:textSize="@dimen/text_15"
-        android:textStyle="bold" />
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/space_6"
+        android:paddingTop="@dimen/space_6"
+        android:paddingEnd="@dimen/space_2"
+        android:paddingBottom="@dimen/space_6">
 
-    <TextView
-        android:id="@+id/real_sub"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/ink_muted"
-        android:textSize="@dimen/text_12" />
+        <TextView
+            android:id="@+id/real_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_16"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/real_type"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="@dimen/space_6"
+                android:maxLines="1"
+                android:text="@string/real_device_tag"
+                android:textColor="@color/accent_deep"
+                android:textSize="@dimen/text_13"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/real_meta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/ink_muted"
+                android:textSize="@dimen/text_13" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

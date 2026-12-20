@@ -80,22 +80,37 @@
             android:textColor="@color/ink"
             android:textSize="@dimen/text_14" />
 
+        <!-- v646：两颗按钮压到 34dp，和上面「模拟设备 / 真实设备」那颗两段药丸同高 -->
         <Button
             android:id="@+id/btn_add"
             style="@style/Widget.MijiaSim.Button.Pill"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="34dp"
             android:background="@drawable/bg_seg_action"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="@dimen/space_14"
+            android:paddingTop="0dp"
+            android:paddingEnd="@dimen/space_14"
+            android:paddingBottom="0dp"
             android:text="@string/action_add"
-            android:textColor="@color/on_accent" />
+            android:textColor="@color/on_accent"
+            android:textSize="@dimen/text_13" />
 
         <Button
             android:id="@+id/btn_open_mijia"
             style="@style/Widget.MijiaSim.Button.Pill"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="34dp"
             android:layout_marginStart="@dimen/space_6"
-            android:text="@string/action_open_mijia" />
+            android:minHeight="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="@dimen/space_14"
+            android:paddingTop="0dp"
+            android:paddingEnd="@dimen/space_14"
+            android:paddingBottom="0dp"
+            android:text="@string/action_open_mijia"
+            android:textSize="@dimen/text_13" />
     </LinearLayout>
 
     <!-- 筛选分段：外层一颗白胶囊做壳（1dp 高光描边），里面四段等宽，中间不留缝。 -->
@@ -450,6 +465,34 @@
             android:text="@string/count_real_placeholder"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_14" />
+
+        <!-- v646：家庭 / 房间两级筛选，chip 由代码按 homes.json 填，样式与模拟设备那排筛选一致 -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/real_home_bar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <HorizontalScrollView
+            android:id="@+id/real_room_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/real_room_bar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/real_list"

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 16:37:14 +08:00
+ * Last Modified At: 2026-12-20 14:30:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -1341,8 +1341,9 @@ public final class DeviceListHook {
 
                 // homeId：设备 bean 直读 → roomId 反查 → did 名单反查 → 保留旧值（不覆盖成空）
                 String homeId = firstNonEmpty(o, "homeId", "homeID", "houseId");
+                // v646：roomId 单独留存 —— 模块「真实设备」页要按家庭/房间切，而房间归属只有宿主知道
+                String roomId = firstNonEmpty(o, "roomId", "roomID");
                 if (homeId == null || homeId.isEmpty()) {
-                    String roomId = firstNonEmpty(o, "roomId", "roomID");
                     if (roomId != null && !roomId.isEmpty()) homeId = HomeScope.homeIdOfRoomId(roomId);
                 }
                 if (homeId == null || homeId.isEmpty()) homeId = HomeScope.homeIdOfDevice(did);
@@ -1368,6 +1369,7 @@ public final class DeviceListHook {
                 row.put("model", model == null ? "" : model);
                 row.put("name", name);
                 row.put("homeId", homeId == null ? "" : homeId);
+                row.put("roomId", roomId == null ? "" : roomId);
                 if (shared) row.put("shared", true);
 
                 // 已有且信息没变化就跳过；homeId 从空补成非空算变化（后来才读到家庭）

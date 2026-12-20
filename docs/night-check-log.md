@@ -182,3 +182,10 @@
 - 校验：`assembleDebug + testDebugUnitTest` 1m16s 通过；`check_version_consistency --apk`、`check_hooks_index` 107/107、`check_control_height` 全绿；release 9,791,384 B，md5 `4ad458207e637a130bdd4c3695600ae4`。
 - 下轮建议：真机回执看两段切换与真实设备清单；确认后下一步就在这一页接「真实设备换图标」（`did → 图标` 映射 + `Device.getIcon()` 返回假 https，走既有 `IconDrawHook`）。
 
+
+## 第 69 轮 · 2026-12-20 15:14 · v646 真实设备面板对齐 + 按钮压 34dp（用户插单）
+
+- 跑了什么：改 `item_real_device.xml`（重写成 `item_device` 同构）、`RealDeviceAdapter`（三级名字映射 + `metaOf`）、`DeviceListHook.captureRealDevices`（落 `roomId`）、`page_devices.xml`（家庭/房间 scroll 行、`btn_add`/`btn_open_mijia` 压 34dp）、`MainActivity`（`parseRealHomes`/`bindRealHomeChips`/`bindRealRoomChips`/`realChip` + 两级筛选）、`strings.xml`（5 条新文案）；版本同步六处到 v646 / code 646；写 HOOKS 附一百零九并加索引行。
+- 数字：`check_version_consistency` 全绿；`check_hooks_index` 109/109 对齐；`check_control_height` 44dp 四处仍一致；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m8s。
+- 结论：真实设备行样式差异是两套 `item_*.xml` 各写各的，搬同一套骨架即可；房间筛选的真正卡点是 `realdevs.json` 原来不写 `roomId`（已在采集段补），且 `homes.json` 没有设备映射，只能按设备自己的 `roomId` 分组。
+- 下轮建议：等用户装机回执；若真机 `realdevs.json` 仍无 `roomId`，去核 `captureRealDevices` 里 `roomId` 的读取点是否在该分支被提前置空。

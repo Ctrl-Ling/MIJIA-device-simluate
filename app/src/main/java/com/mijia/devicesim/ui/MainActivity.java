@@ -108,6 +108,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v645：设备列表页顶栏两段 —— false=模拟设备（默认），true=真实设备（米家账号里的只读清单）。*/
     private boolean realScope = false;
     private RealDeviceAdapter realAdapter;
+    /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
+    private String realHomeId = "";
+    private String realRoomId = "";
+    private final List<String> realHomeOrder = new ArrayList<String>();
+    private final Map<String, String> realHomeNames = new HashMap<String, String>();
+    private final Map<String, String> realRoomNames = new HashMap<String, String>();
+    /** 家庭 id → 该家庭的房间 id 顺序（房间 chip 按它排，和米家里一致）。*/
+    private final Map<String, List<String>> realRoomsByHome = new HashMap<String, List<String>>();
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
@@ -616,18 +624,157 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * 两种都给明确指路，不显示一片空白。
      */
     private void loadRealDevices() {
-        java.util.List<RealDeviceAdapter.Row> rows = RealDeviceAdapter.load(this);
-        realAdapter.submit(rows);
+        List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
+        parseRealHomes();
+        bindRealHomeChips();
+        bindRealRoomChips();
+
+        List<RealDeviceAdapter.Row> shown = new ArrayList<RealDeviceAdapter.Row>();
+        for (RealDeviceAdapter.Row r : all) {
+            if (!realHomeId.isEmpty() && !realHomeId.equals(r.homeId)) continue;
+            if (!realRoomId.isEmpty() && !realRoomId.equals(r.roomId)) continue;
+            shown.add(r);
+        }
+        realAdapter.submit(shown, realHomeNames, realRoomNames);
+
         boolean binding = cfg != null && cfg.realDeviceBinding;
-        if (rows.isEmpty()) {
+        boolean scoped = !realHomeId.isEmpty() || !realRoomId.isEmpty();
+        if (all.isEmpty()) {
             b.pageDevices.realCount.setText(R.string.count_real_placeholder);
             b.pageDevices.realEmpty.setText(binding
                     ? R.string.hint_no_real_device : R.string.hint_real_binding_off);
             b.pageDevices.realEmpty.setVisibility(View.VISIBLE);
         } else {
-            b.pageDevices.realCount.setText(rows.size() + " 台真实设备");
-            b.pageDevices.realEmpty.setVisibility(View.GONE);
+            b.pageDevices.realCount.setText(scoped
+                    ? shown.size() + " / " + all.size() + " 台真实设备"
+                    : all.size() + " 台真实设备");
+            boolean noneInScope = shown.isEmpty();
+            b.pageDevices.realEmpty.setText(R.string.hint_no_real_in_scope);
+            b.pageDevices.realEmpty.setVisibility(noneInScope ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /**
+     * 读 homes.json：家庭名、房间名、家庭顺序、每个家庭的房间顺序。
+     * 米家没写过这份清单时整块为空 —— 界面就只剩「全部家庭 / 全部房间」两颗，不硬凑分组。
+     */
+    private void parseRealHomes() {
+        realHomeOrder.clear();
+        realHomeNames.clear();
+        realRoomNames.clear();
+        realRoomsByHome.clear();
+        String json = com.mijia.devicesim.core.ConfigChannel.readHomes(this);
+        if (json == null || json.isEmpty()) return;
+        try {
+            org.json.JSONArray homes = new org.json.JSONArray(json);
+            for (int i = 0; i < homes.length(); i++) {
+                org.json.JSONObject h = homes.optJSONObject(i);
+                if (h == null) continue;
+                String id = h.optString("id").trim();
+                if (id.isEmpty()) continue;
+                String name = h.optString("name").trim();
+                realHomeOrder.add(id);
+                realHomeNames.put(id, name.isEmpty() ? id : name);
+                List<String> rooms = new ArrayList<String>();
+                org.json.JSONArray arr = h.optJSONArray("rooms");
+                if (arr != null) {
+                    for (int j = 0; j < arr.length(); j++) {
+                        org.json.JSONObject r = arr.optJSONObject(j);
+                        if (r == null) continue;
+                        String rid = r.optString("id").trim();
+                        if (rid.isEmpty() || rooms.contains(rid)) continue;
+                        String rname = r.optString("name").trim();
+                        rooms.add(rid);
+                        realRoomNames.put(rid, rname.isEmpty() ? rid : rname);
+                    }
+                }
+                realRoomsByHome.put(id, rooms);
+            }
+        } catch (Throwable ignored) {
+            // 半截清单：能读多少算多少
+        }
+    }
+
+    /** 家庭 chip 行：全部家庭 + 每个家庭。只有一个家庭且没有「共享」跨家庭设备时不占位置。*/
+    private void bindRealHomeChips() {
+        LinearLayout bar = b.pageDevices.realHomeBar;
+        bar.removeAllViews();
+        if (realHomeOrder.size() <= 1) {
+            bar.setVisibility(View.GONE);
+            realHomeId = "";
+            return;
+        }
+        bar.setVisibility(View.VISIBLE);
+        bar.addView(realChip(getString(R.string.real_home_all), realHomeId.isEmpty(), () -> {
+            realHomeId = "";
+            realRoomId = "";
+            loadRealDevices();
+        }));
+        for (final String id : realHomeOrder) {
+            String name = realHomeNames.get(id);
+            bar.addView(realChip(name == null || name.isEmpty() ? id : name,
+                    id.equals(realHomeId), () -> {
+                        realHomeId = id;
+                        realRoomId = "";
+                        loadRealDevices();
+                    }));
+        }
+    }
+
+    /** 房间 chip 行：跟着当前家庭走；家庭没选就列全部家庭下的房间。没有房间就整行收起。*/
+    private void bindRealRoomChips() {
+        LinearLayout bar = b.pageDevices.realRoomBar;
+        bar.removeAllViews();
+        List<String> rooms = new ArrayList<String>();
+        if (!realHomeId.isEmpty()) {
+            List<String> one = realRoomsByHome.get(realHomeId);
+            if (one != null) rooms.addAll(one);
+        } else {
+            for (String hid : realHomeOrder) {
+                List<String> one = realRoomsByHome.get(hid);
+                if (one == null) continue;
+                for (String rid : one) if (!rooms.contains(rid)) rooms.add(rid);
+            }
+        }
+        if (rooms.isEmpty()) {
+            b.pageDevices.realRoomScroll.setVisibility(View.GONE);
+            if (!realRoomId.isEmpty()) realRoomId = "";
+            return;
+        }
+        b.pageDevices.realRoomScroll.setVisibility(View.VISIBLE);
+        bar.addView(realChip(getString(R.string.real_room_all), realRoomId.isEmpty(), () -> {
+            realRoomId = "";
+            loadRealDevices();
+        }));
+        for (final String rid : rooms) {
+            String name = realRoomNames.get(rid);
+            bar.addView(realChip(name == null || name.isEmpty() ? rid : name,
+                    rid.equals(realRoomId), () -> {
+                        realRoomId = rid;
+                        loadRealDevices();
+                    }));
+        }
+    }
+
+    /** 家庭 / 房间筛选用的小药丸：选中吃主色实心 + 白字，未选中是玻璃底 + 灰字，32dp 高。*/
+    private TextView realChip(String text, boolean on, final Runnable click) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setBackgroundResource(on ? R.drawable.bg_seg_action : R.drawable.bg_glass_pill);
+        t.setTextColor(on ? getColor(R.color.on_accent) : getColor(R.color.ink_muted));
+        t.setClickable(true);
+        t.setFocusable(true);
+        int padH = Ui.dp(this, 12);
+        t.setPadding(padH, 0, padH, 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+        lp.rightMargin = Ui.dp(this, 6);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(v -> click.run());
+        return t;
     }
 
     /**

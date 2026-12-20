@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 13:45:00 +08:00
+ * Last Modified At: 2026-12-20 14:40:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -21,19 +21,21 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * v645：设备列表页「真实设备」那一段的只读清单。
  *
  * <p>数据只有一个来源：米家进程自己写下的 {@code files/realdevs.json}
  * （见 {@code DeviceListHook} 的采集段）。模块这边不改它、也不碰宿主数据库 ——
- * 这里做的只是把那份 JSON 按「昵称 + 型号 · did」摊成一列，让人能看见米家账号里
- * 到底有哪些真机。采集本身受「绑定真实设备」总开关控制，开关关着时这份清单就是空的，
- * 界面据此提示去看开关。
+ * 这里做的只是把那份 JSON 按「昵称 + 真机标签 + 型号/家庭/房间」摊成一列。
+ * 采集本身受「绑定真实设备」总开关控制，开关关着时这份清单就是空的，界面据此提示。
  *
- * <p>刻意不带拖拽、三点菜单和开关：名称、型号、开关都由米家自己管，
- * 模块对真设备只做「看得见」，改真设备的事另按需求接（换图标是下一步）。
+ * <p>v646：采集段开始一并写 {@code roomId}，这一页才有「家庭 / 房间」两级筛选 ——
+ * 家庭与房间的显示名仍从 {@code homes.json} 取，设备归属只认 realdevs 里那两列。
+ * 刻意不带拖拽、三点菜单和开关：名称、型号、开关都由米家管。
  */
 class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
 
@@ -43,14 +45,23 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         String name = "";
         String model = "";
         String homeId = "";
+        String roomId = "";
         boolean shared;
     }
 
     private final List<Row> items = new ArrayList<Row>();
+    private Map<String, String> homeNames = new HashMap<String, String>();
+    private Map<String, String> roomNames = new HashMap<String, String>();
 
-    void submit(List<Row> rows) {
+    /**
+     * 换一批判表。家庭名 / 房间名由调用方一起给（都来自 homes.json），
+     * 没有就给空表 —— 行里只显示型号，不会显示一串 id。
+     */
+    void submit(List<Row> rows, Map<String, String> homes, Map<String, String> rooms) {
         items.clear();
         if (rows != null) items.addAll(rows);
+        homeNames = homes == null ? new HashMap<String, String>() : homes;
+        roomNames = rooms == null ? new HashMap<String, String>() : rooms;
         notifyDataSetChanged();
     }
 
@@ -58,7 +69,9 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     static List<Row> load(Context ctx) {
         List<Row> out = new ArrayList<Row>();
         String json = ConfigChannel.readRealDevs(ctx);
-        if (json == null || json.isEmpty()) return out;
+        if (json == null || json.isEmpty()) {
+            return out;
+        }
         try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
@@ -70,11 +83,13 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
                 r.model = o.optString("model").trim();
                 r.name = o.optString("name").trim();
                 r.homeId = o.optString("homeId").trim();
+                r.roomId = o.optString("roomId").trim();
                 r.shared = o.optBoolean("shared", false);
                 if (r.name.isEmpty()) r.name = r.model.isEmpty() ? r.did : r.model;
                 out.add(r);
             }
         } catch (Throwable ignored) {
+            // 半截清单：能读多少算多少
         }
         return out;
     }
@@ -91,17 +106,24 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     public void onBindViewHolder(@NonNull Holder h, int position) {
         Row r = items.get(position);
         h.name.setText(r.name);
-        StringBuilder sub = new StringBuilder();
-        if (!r.model.isEmpty()) sub.append(r.model);
-        if (!r.did.isEmpty()) {
-            if (sub.length() > 0) sub.append("  ·  ");
-            sub.append(r.did);
-        }
-        if (r.shared) {
-            if (sub.length() > 0) sub.append("  ·  ");
-            sub.append("共享");
-        }
-        h.sub.setText(sub);
+        h.meta.setText(metaOf(r));
+    }
+
+    /** 第二行灰字：型号 · 房间 · 家庭（拿不到名字的那几项直接不写，不留空段）。*/
+    private String metaOf(Row r) {
+        StringBuilder sb = new StringBuilder();
+        append(sb, r.model);
+        String room = roomNames.get(r.roomId);
+        if (room == null && r.shared) room = "共享设备";
+        append(sb, room);
+        append(sb, homeNames.get(r.homeId));
+        return sb.toString();
+    }
+
+    private static void append(StringBuilder sb, String part) {
+        if (part == null || part.trim().isEmpty()) return;
+        if (sb.length() > 0) sb.append("  ·  ");
+        sb.append(part.trim());
     }
 
     @Override
@@ -111,12 +133,12 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
 
     static class Holder extends RecyclerView.ViewHolder {
         final TextView name;
-        final TextView sub;
+        final TextView meta;
 
         Holder(View v) {
             super(v);
             name = v.findViewById(R.id.real_name);
-            sub = v.findViewById(R.id.real_sub);
+            meta = v.findViewById(R.id.real_meta);
         }
     }
 }

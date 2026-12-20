@@ -106,8 +106,12 @@
     <!-- v645：设备列表页顶栏两段切换（模拟 / 真实） -->
     <string name="seg_sim_devices">模拟设备</string>
     <string name="seg_real_devices">真实设备</string>
+    <string name="real_device_tag">真机</string>
+    <string name="real_home_all">全部家庭</string>
+    <string name="real_room_all">全部房间</string>
     <string name="count_real_placeholder">—</string>
     <string name="hint_no_real_device">还没读到米家真实设备。\n回米家首页让设备列表刷新一次，再切回来。</string>
+    <string name="hint_no_real_in_scope">这个家庭 / 房间下没有真实设备。换个范围看看。</string>
     <string name="hint_real_binding_off">「绑定真实设备」开关关着，读不到真实设备清单。\n到「更多 → 更多开关」打开它，再重启一次米家。</string>
 
     <string name="label_master_switch">总开关：向米家注入模拟设备</string>
