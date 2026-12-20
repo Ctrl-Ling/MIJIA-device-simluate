@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-19 16:20:00 +08:00
+  Last Modified At: 2026-12-20 09:05:00 +08:00
 -->
 
 # 米家设备模拟 / MIJIA Device Simulator
@@ -170,6 +170,12 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 ## 版本历史（本 fork）
 
 最近 5 版；完整记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，App 内「关于 → 更新日志」读 `app/src/main/assets/changelog.json`。
+
+### 分支与上游 PR
+
+- 开发主线在 `feat/v433-order`；**提交到上游的 PR 用 head 分支 `feat/v558-upstream`**（快进推送，PR [#28](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/28) 从 v602 一路覆盖到当前版本）。
+- 两条分支的关系：`feat/v558-upstream` 是主线的祖先快照，推送用 `git push origin HEAD:feat/v558-upstream`。fork 上的同名 `feat/v433-order` 早已与本地分叉（远端停在 v587 一带），**不强推**，保持原样。
+- 每个版本先在本地出 release 包验收（签名、`check_version_consistency --apk`、单测、`check_hooks_index`），PR 里只推进源码与文档，不带 APK 产物（`app/build/` 已在 `.gitignore`）。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
