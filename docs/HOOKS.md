@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 10:06:00 +08:00
+  Last Modified At: 2026-12-20 10:33:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -142,6 +142,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）。v641 补掉「工厂最小高」与「LP 助手」两处漏判后：语音页 6 颗、体检页 6 颗（含 3 个动态挂法）全部 40dp，两页 12 颗同高。盲区照实写：跨类助手、字段转挂的认不出；宽度与间距一概不判 |
 | 附一百 | XML 侧的药丸高度，工具以前全盲 | `pill_height_audit.py` 加 `--res` 扫 `res/layout`（认 Pill style / bg_glass_pill，dimen 会解析真值）。查出一处真不一致：型号库搜索行的外层行、输入药丸、搜索药丸三处仍是 `@dimen/control_h`（44dp），而注释写着 40dp，同页另外 8 颗早已 40dp —— 已改齐。另 18 颗 44dp（编辑页 9 / 批量栏 7 / 详情页 1）属 v532 旧分层，未动，留待单独拍板 |
 | 附一百零一 | XML 药丸的 `wrap_content` 其实是 44dp | 药丸 style `Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 会把 `wrap_content` 顶住，上一版把它们当成「待定」。工具改为解析 style 最小高、按生效高度分组：39 颗其实是 9×40dp + 30×44dp。顺带记清「全 App 压到 40dp」的真正杠杆是 `Ui.pillButton` / `themes.xml` / `dimens.xml` 三行 44，需先拍板 |
+| 附一百零二 | `Ui.pillButton` 直接构造的 19 颗从没数过 | 工具第二轮扫 `Ui.pillButton(...)` / 局部 `pillButton("…")`，Java 侧从 19 颗变 **31 颗**：`40dp` 12 / `44dp` 16 / `38dp` 3。DeviceEditActivity 一页 44+38 并存（38 是行内次级动作，有意）；HaOverview 5 颗 `wrap_content` 实为 44（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。40dp 真实覆盖率只有 12/31 |
 
 ### D. 工具与早期记录
 
@@ -7468,3 +7469,46 @@ if '百' in s:
 - `values/` 解析 `@dimen` 时只认 `control_h` / `space_*` / `text_*` 三类名字（`DIMEN_RE` 的口径），别的 dimen 名会原样输出 `@dimen/xxx`。
 - 认的是声明与 style，不认代码里 `post { ... setHeight(...) }` 这种运行期改高的写法。
 - 宽度仍只作参考输出，不判「同页宽度是否一致」。
+
+---
+
+## 附一百零二：`Ui.pillButton` 直接构造的那 19 颗药丸，工具从来没数过 —— Java 侧真实是 31 颗三档
+
+附九十九～附一百零一 一路在数药丸，可工具只认一种写法：`Button x = button("标签")`（工厂调用）。而全仓 `pillButton(` 一共 **28** 处，工厂体内那种只有 9 处，剩下 19 处是**直接构造**：
+
+- `Ui.pillButton(this, "复制成文本")` —— HaOverviewActivity、DeviceDetailActivity、Ui.java 定义处；
+- 文件内局部包装 `pillButton("选择真设备")` —— DeviceEditActivity 自己有 `private Button pillButton(String label)`，转手调 `Ui.pillButton`。
+
+所以前三轮报的「Java 侧 12 颗全 40dp」只对**看得见的那 12 颗**成立 —— 体检页 6 + 语音页 6。另外 19 颗从未进过报告。
+
+### 一、口径补丁（`tools/pill_height_audit.py` 第二轮扫描）
+
+- 认两种写法：`Ui.pillButton(<ctx>, "…")` 与 `(?<![\w.])pillButton("…")`（局部包装），报告里标 `[pillButton]` / `[pillButton(局部)]`。
+- 高度仍按老规矩在 60 行窗口里找最后一个 `setLayoutParams` / `addView(var, lp)`；找不到就记 `未设(继承 Ui 44dp 最小高)` —— 依据是 `Ui.pillButton` 内部 `setMinimumHeight(44dp)`。
+- **只认带引号字面量或带括号的实参**：工厂体内的 `return Ui.pillButton(this, label)` 是裸标识符，跳过，否则工厂算一处、体内又算一处，同一颗报两遍。
+- 变量名取同一行 `Button x = …`；函数式重建（`Button chip = pillButton(domainLabel(d))`）实参是调用表达式、不是字面量，本轮不猜标签、也不计入（少算，不会多算）。
+
+### 二、重跑后的 Java 侧全谱（31 颗）
+
+| 高度 | 颗数 | 在哪 |
+|---|---|---|
+| `40dp` | 12 | VoiceRulesPage 6（刷新 / 生成 / 一键补齐 / 改 / 停用·启用 / 删）+ HealthActivity 6（重新体检 / 实时调试 / 指定目录 / 默认 / 打开 HA 映射总览 / 一键迁移选中） |
+| `44dp`（含 `wrap_content→44`） | 16 | DeviceEditActivity 9、HaOverviewActivity 6、HaSettingsSheet 1 |
+| `38dp` | 3 | DeviceEditActivity 映射行内的「校验这条规则 / 改挂实体… / 选择实体…」 |
+
+### 三、三处值得记的具体事实
+
+1. **DeviceEditActivity 一页里两种高度并存**：9 颗主操作药丸是 `@dimen/control_h`（44dp），而映射提案行里 3 颗缩进小药丸是 38dp —— 38dp 是 v514/v516/v533 有意做的「行内次级动作」，左缩进 `INDENT_SUB`、底部 `SPACE_S`，比主键矮一档是对的，**不建议拍平**。
+2. **HaOverviewActivity 5 颗是 `wrap_content`**（撤销上次批量复制 / 清除筛选 / 加载更多 / 校验映射 / 复制到同型号）：传给 `addView` 的 LP 是 `WRAP_CONTENT × WRAP_CONTENT`，但 `Ui.pillButton` 的最小高 44dp 会把它顶住 ⇒ 实际仍是 44dp。跟附一百零一 里 XML 那 13 颗同一个道理：`wrap_content` 在药丸身上永远不是「自然高度」。
+3. **HaSettingsSheet 的「测试连接」连 LP 都没设**（`bar.addView(btnTest)`），等于完全吃 44dp 最小高 —— 它是底部弹层里唯一那颗，和弹层里其它控件（文本框、下拉）是不同族的，看着会偏高。
+
+### 四、结论：40dp 的覆盖率其实只有 12/31
+
+之前几轮说的「Java 侧收干净了」是口径错觉 —— 收干净的只是**走工厂的那两个页面**。真正要「全 App 统一 40dp」，得同时动三处杠杆（附一百零一 已记：`Ui.pillButton` 的 44、`themes.xml` 的 `minHeight` 44、`dimens.xml` 的 `control_h` 44），而这一压会连带影响 16 颗 44dp（编辑页主键、HA 总览工具条、HA 设置弹层）与 XML 侧 30 颗。**仍然等拍板，本轮只把谱面补齐、不动代码。**
+
+### 五、盲区（Java 侧）
+
+- 只认**字面量标签**：`pillButton(domainLabel(d))`、`Ui.pillButton(ctx, someVar)` 这类实参是表达式的不计入（少算不多算）。
+- 只扫 `ui/` 目录一层 `.java`，子包里的构造点不在视野内。
+- 60 行窗口是经验值：药丸构造与 `addView` 之间夹了长段逻辑的会漏，报成「未设」而不是漏行。
+- 不判宽度、不判间距、不判是否同一行内并排。

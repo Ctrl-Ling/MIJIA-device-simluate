@@ -38,6 +38,14 @@ v638–v640 连续三轮都在改「按钮高度不齐」：先是顶部两颗 4
    「wrap_content」，看着像「待定」，实际运行时就是 44dp。现在从 styles/themes 里解析
    药丸 style 的最小高（没有就沿 parent 往上找，`@dimen` 会解析），`wrap_content` 的
    写成 `wrap_content→44dp`，**分组也按生效值算**。元素自带 `android:minHeight` 的优先用它。
+8. v642·第 62 轮补**直接构造点**：第一轮只认 `Button x = button("…")` 这种工厂调用，
+   于是 `Ui.pillButton(this, "复制成文本")` 与文件内局部包装 `pillButton("选择真设备")`
+   构造出来的药丸**一颗都看不见** —— 实测漏掉 19 处（DeviceEditActivity 12 / HaOverview 6 /
+   HaSettingsSheet 1），而全仓 `pillButton(` 站点一共 28 处。现在第二轮单独扫这两种写法，
+   报告里标 `[pillButton]` / `[pillButton(局部)]`；没写 LP 的记
+   `未设(继承 Ui 44dp 最小高)`，写了 38dp 这类非标高度的按现场值报（`H_CONTROL(44dp)` 亦然）。
+   只认带引号字面量或带括号的实参 —— 裸标识符（如工厂体内的 `Ui.pillButton(this, label)`）
+   视为转发，跳过，免得把工厂自己算一处、体内再算一处。
 
 用法
 ----
@@ -53,6 +61,11 @@ import re
 from collections import Counter, defaultdict
 
 BTN_RE = re.compile(r'(?:final\s+)?Button\s+(\w+)\s*=\s*button\("([^"]*)"\)')
+# v642·第 62 轮：直接 new 的药丸（不走 `button()` 工厂，而是 `Ui.pillButton(...)`
+# 或文件内同名的局部包装 `pillButton(...)`）。第一版工具只认工厂调用，这类一颗都看不见。
+PILL_UI_RE = re.compile(r'Ui\.pillButton\(\s*[^,()]+?\s*,\s*"([^"]*)"')
+PILL_LOCAL_RE = re.compile(r'(?<![\w.])pillButton\(\s*"([^"]*)"')
+PILL_VAR_RE = re.compile(r'(?:final\s+)?Button\s+(\w+)\s*=[^;]*$')
 LP_HEAD = 'new LinearLayout.LayoutParams('
 
 
@@ -297,6 +310,40 @@ def audit_file(path: str):
                 rows.append((i + 1, var, label, '未设(继承 44dp 最小高)'))
             continue
         rows.append((i + 1, var, label, norm_height(lp[1])))
+
+    # --- 第二轮：`Ui.pillButton(...)` / 局部 `pillButton("...")` 直接构造的药丸 ---
+    # 第一轮只认 `Button x = button("…")`，所以 HaOverviewActivity、DeviceDetailActivity、
+    # DeviceEditActivity 里那一堆动态药丸（复制成文本 / 清除筛选 / 加载更多 / 选真设备…）
+    # 从来没进过报告。这类默认高度 = `Ui.pillButton` 的最小高（44dp），除非后面又被 LP 改过。
+    for i, line in enumerate(lines):
+        if BTN_RE.search(line):
+            continue
+        m = PILL_UI_RE.search(line) or PILL_LOCAL_RE.search(line)
+        if not m:
+            continue
+        label = m.group(1)
+        vm = PILL_VAR_RE.search(line[:m.start()])
+        var = vm.group(1) if vm else ''
+        tag = 'pillButton' if PILL_UI_RE.search(line) else 'pillButton(局部)'
+        window = '\n'.join(lines[i:i + 60])
+        height = '未设(继承 Ui 44dp 最小高)'
+        if var:
+            anchors = []
+            for mm in re.finditer(rf'\b{re.escape(var)}\s*\.(?:setLayoutParams|setMinimumHeight)\s*\(', window):
+                anchors.append(mm.start())
+            for mm in re.finditer(rf'\b\w+\s*\.addView\(\s*{re.escape(var)}\b[^;]*?\)\s*;', window, re.S):
+                anchors.append(mm.end())
+            if anchors:
+                head = window[:max(anchors)]
+                lp = find_lp_before(head)
+                if lp is not None:
+                    height = norm_height(lp[1])
+                else:
+                    mm = re.search(rf'\b{re.escape(var)}\s*\.setMinimumHeight\(\s*([^)]+)\)', window)
+                    if mm:
+                        height = norm_height(mm.group(1))
+        rows.append((i + 1, var or '-', f'[{tag}] {label}', height))
+    rows.sort(key=lambda r: r[0])
     return rows
 
 

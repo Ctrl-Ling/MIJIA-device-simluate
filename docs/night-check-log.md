@@ -127,3 +127,11 @@
 - 发现：XML 侧那 13 颗 `wrap_content` 药丸其实都是 **44dp**（`Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 顶住），上一版把它们报成「待定」；按生效高度重算，XML 39 颗只有两档：`40dp` 9 颗（全在型号库）、`44dp` 30 颗。另：`check_hooks_index.py` 的 `cn2int` 把「一百零一」算成 100，会把自己写的 101 号误报成与「附一百」重复 —— 真重复与假重复同话术，红绿都不作数。
 - 结论：口径与事实写进 HOOKS 附一百零一（含三行杠杆：`Ui.pillButton` 44 / `themes.xml` minHeight 44 / `dimens.xml` control_h 44）；`cn2int` 修好，十例手验通过，索引复校 101/101 全绿。本轮只改 tools + docs，未进位、未出包、未 push。
 - 下轮建议：三行杠杆要不要动（全 App 药丸压 40dp）必须等用户拍板 —— 会连带压矮调试页/红外页/首页两颗入口键，44dp 又是无障碍下限；在此之前可转去看 HOOKS 里其它未结案悬案。
+
+## 第 62 轮 · 2026-12-20 10:33（日间自查第 5 轮）
+
+- 跑了什么：`git log/status`（HEAD `7ef8ee82`、干净）→ `check_version_consistency` → 离线 601/623 → 在线 601/623 → 推进项：`pill_height_audit.py` 补第二轮扫描（`Ui.pillButton(...)` 与局部包装 `pillButton("…")`）。
+- 关键数字：601 `361/163/65/214/115(17+109)/42/31/5/1/5/1`（CLOUD_ONLY 活跃 3·零入边 2）、623 `368/169/64/217/120(16+114)/42/32/4/1/4/1`（活跃 3·零入边 1）—— 零漂移；离线 601 命中 6 处零入边 0、623 命中 8 处零入边 0。药丸：Java 19 → **31** 颗（`40dp` 12 / `44dp` 16 / `38dp` 3），XML 仍 39 颗（9×40 + 30×44）。
+- 发现：前三轮报的「Java 侧 12 颗全 40dp」只是**走工厂的两个页面**；全仓 `pillButton(` 28 处里 19 处是直接构造，工具全盲。补上后可见：DeviceEditActivity 一页 44dp 9 颗 + 行内 38dp 3 颗（v514/v516/v533 有意做的次级动作，不该拍平）；HaOverview 5 颗 `wrap_content` 实为 44dp（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。
+- 结论：40dp 的真实覆盖率是 12/31，不是「全收干净」。要统一必须动三行杠杆（`Ui.pillButton` 44 / `themes.xml` minHeight 44 / `dimens.xml` control_h 44），影响面跨 16 颗 Java + 30 颗 XML，仍等用户拍板。本轮只改 tools + docs，未进位、未出包、未 push。
+- 下轮建议：谱面已完整，别再在药丸上打转；除非用户拍板三行杠杆，下一轮转去看离线/在线链路里真正未结案的项（如旧 schema `commonInfoData` fallback 是否该补，附五十六 记的「静态可补、无线索」）。
