@@ -343,3 +343,12 @@
 - **数字**：diff 2 个文件（`SameModelRemap.java` 方法体重写 + 注释，净 −12 行；`SameModelRemapTest.java` +36 行两条用例）；`testDebugUnitTest` 64 个测试类 / **497 条 / 0 失败 0 错误**（本轮 +2，`SameModelRemapTest` 6 条全绿）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）；未动读写落盘，无回读台数。
 - **结论**：真因是**同一字段两套解析**，且错的那套在 v683 新增代码里。后果不是文案问题：`planAll` 用 `entitiesOf(plan.json)` 累加 `assigned`，漏掉 caseMap 实体后，后一台设备会把前一台的模式互斥开关（如 `switch.客厅制热`）当成自己的候选写进去 —— 用户最初那句「动一台全体跟着动」正是从这条缝里复活，而且复制完的提示还是「已按各自实体匹配 8 台」，看不出问题。失败模式是「某台的计划少了一条 mode 映射」或「模式开关被两台共用」，只回退这一个方法即可，用户操作步骤不变（教训 3、10 三问均满足）。
 - **下轮建议**：`HaMapCopy`/`HaMapSection` 里若有对 `caseMap` 的其他读取，同样按字符串口径核一遍（`grep -rn 'optJSONArray("caseMap")'` 应为零）；`undo` 的回读与 `autoMatch` 的内联在线取仍挂着，下一轮优先挑 `undo`，因为它能靠「reload 后比对台数」形成可报数字的验证。
+
+## 2026-12-20 22:30 v683 后第 4 轮 · 撤销也要回读，别再拿快照条数报「已撤销 8 台」
+
+- **跑了什么**：基线核对（`git log -3` 顶端是 22:05 的 `aa88819a`，工作区干净）。先按上一条建议验证 `caseMap` 口径：`grep -rn 'optJSONArray("caseMap")' app/src/main|test` 只剩 `SameModelRemap` 里那句**注释**，`ui/`、`hook/` 侧读 caseMap 全是 `optString`/`p.caseMap` 字符串，无一漏网 —— 第 3 轮的修复面确认闭合。
+  再核 `ConfigRepository.reload()` 是不是真重读：`reloadLocked()` 确实走 `ConfigChannel.readConfigWithSource` 并带补读，v683 的回读核对不是拿内存糊自己，这条结论成立、不需要改。
+  本轮真因落在**撤销**这条支路：`HaMapBulk.undo` 写回快照后 `save` 返回 true 就收工，既没通知米家重读（覆盖路径通知了），`HaCopySection.undoLast` 又拿 `undo.size()`（快照条数）当结果报「已撤销 N 台」—— 设备已不在、只写进去一半，用户看到的都是全量成功。新增 `core/HaMapRestore.confirmed(snapshot, readBack)` 按回读内容逐台核（用 `HaMapCompare` 语义比较），`undoLast` 改成 save 后 `ConfigRepository.reload()` → 读回各台 haMap → 报「已撤销 N 台」或「只还原 N/M 台，剩下的写盘没生效」；`undo` 成功分支补 `ConfigChannel.notifyConfigChanged`。
+- **数字**：diff 4 个文件（`HaMapRestore.java` 新增 48 行、`HaMapRestoreTest.java` 新增 6 条用例、`HaCopySection.java` 撤销流程重写、`HaMapBulk.java` +5/−2）；`testDebugUnitTest` 65 个测试类 / **503 条 / 0 失败 0 错误**（本轮 +6）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）。回读校验的口径由 `HaMapRestoreTest` 钉死：全部一致→2、有一条读不到→1、内容不同→0、键序/空白不同→1、空快照或空回读→0、原来就没有映射（空串 vs 空白）→1。
+- **结论**：真因是**撤销支路没有按「写成功由回读证明」收尾**（教训 1），外加**通知入口漏挂**（教训 2 的同类：覆盖通知了、撤销没通知，米家会继续按被撤销的那份动，用户以为撤销没生效）。失败模式是「撤销后米家仍按旧映射动作」或「撤回台数偏乐观」；只回退这 4 个文件即可；没有让用户多点一步（撤销仍是原来那个按钮）。
+- **下轮建议**：`HaOverviewActivity` 那条同型号批量覆盖是否还有一份自己的「撤销」实现（若有，同样缺回读与通知，按本轮口径核对）；以及 `HaCopySection.autoMatch` 在本地没 spec 时的 toast 仍未内联在线取（教训 3），可先看 `DeviceEditActivity.fetchSpecThenRetry` 能否抽成共享工具，再决定动不动。

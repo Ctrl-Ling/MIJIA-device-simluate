@@ -150,7 +150,13 @@ final class HaMapBulk {
         }
         // 撤销同样是「结果立刻决定提示与回滚」，且只写一次，保持同步即可
         boolean saved = UiBackend.save(act, cfg);
-        if (!saved) UiBackend.revert(act);
-        return saved && n > 0;
+        if (!saved) {
+            UiBackend.revert(act);
+            return false;
+        }
+        // 夜间自查第 4 轮：撤销也必须通知米家重读 —— 覆盖时通知了、撤销时不通知，
+        // 米家侧会继续按被撤销掉的那份映射动，用户以为「撤销没生效」。
+        ConfigChannel.notifyConfigChanged(act);
+        return n > 0;
     }
 }

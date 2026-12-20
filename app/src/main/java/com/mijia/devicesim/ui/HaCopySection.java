@@ -19,6 +19,7 @@ import com.mijia.devicesim.bridge.HaEntity;
 import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.SameModelRemap;
 import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.HaMapRestore;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.HaEntityOwners;
 import com.mijia.devicesim.core.HaMapRefs;
@@ -319,12 +320,32 @@ final class HaCopySection {
         if (undo.isEmpty()) return;
         boolean ok = HaMapBulk.undo(act, undo);
         int n = undo.size();
+        // v683 自查第 4 轮：撤销的台数也由回读证明，不拿快照条数当结果
+        int restored = 0;
+        if (ok) {
+            ConfigRepository.reload();
+            SimConfig after = UiBackend.config();
+            Map<String, String> readBack = new LinkedHashMap<>();
+            if (after != null) {
+                for (String did : undo.keySet()) {
+                    SimDevice d = after.findByDid(did);
+                    // 读不到的设备不放进来，HaMapRestore 会按「没还原」计
+                    if (d != null) readBack.put(did, HaBridge.haMapOf(d));
+                }
+            }
+            restored = HaMapRestore.confirmed(undo, readBack);
+        }
         undo.clear();
         if (copyNote != null) copyNote.setVisibility(View.GONE);
         if (onChanged != null) onChanged.run();
-        Toasts.show(act, ok ? "已撤销 " + n + " 台"
-                : Ui.fail(act, com.mijia.devicesim.R.string.what_undo,
-                        com.mijia.devicesim.R.string.fail_channel));
+        if (!ok) {
+            Toasts.show(act, Ui.fail(act, com.mijia.devicesim.R.string.what_undo,
+                    com.mijia.devicesim.R.string.fail_channel));
+        } else if (restored == n) {
+            Toasts.show(act, "已撤销 " + restored + " 台");
+        } else {
+            Toasts.show(act, "只还原 " + restored + "/" + n + " 台，剩下的写盘没生效");
+        }
     }
 
     /** 算「当前 haMap 里哪些实体已被别的设备映射」，写进提醒行；没有就隐藏。*/
