@@ -81,6 +81,44 @@ public final class HaMapWrites {
         return out;
     }
 
+    /**
+     * 夜间自查第 19 轮：勾选列表里的 did 去空白、丢空、去重（保留顺序）。
+     *
+     * <p>{@code HaMapBulk.applyAsync} 以前直接拿 {@code targets.size()} 当「勾选了几台」：
+     * 同一个 did 出现两次、或某台 did 为空时，分母会虚高，而 {@link #live} 内部是去重的 ——
+     * 两头口径不一致，回执就会报「另 1 台」这种根本不存在的差额。</p>
+     */
+    public static List<String> uniqueDids(Iterable<String> dids) {
+        List<String> out = new ArrayList<String>();
+        if (dids == null) return out;
+        Set<String> seen = new LinkedHashSet<String>();
+        for (String raw : dids) {
+            String did = raw == null ? "" : raw.trim();
+            if (did.isEmpty() || !seen.add(did)) continue;
+            out.add(did);
+        }
+        return out;
+    }
+
+    /**
+     * 夜间自查第 19 轮：勾选的这批里，有几台已经不在当前清单里。
+     *
+     * <p>{@code HaMapBulk.applyAsync}（编辑页原样复制、总览页批量复制）以前只报「已复制到 N 台」：
+     * 勾了 8 台、中间删掉一台就只说 7 台，一个字不提少的那台 —— 用户只能自己猜是写盘没落地
+     * 还是设备被删。{@code applyManyAsync} 第 11 轮已经按原因分开报，这里把同一条口径
+     * 补到另一条入口（数与 {@link #live} 同源，不会再出现重复 did 凭空多算一台）。</p>
+     */
+    public static int missedCount(SimConfig cfg, Iterable<String> dids) {
+        List<String> asked = uniqueDids(dids);
+        return asked.size() - live(cfg, asked).size();
+    }
+
+    /** 成功回执里那半句「另 k 台已经不在当前清单里，没写」；没有差额时返回空串。*/
+    public static String skippedNote(int missing) {
+        if (missing <= 0) return "";
+        return "（另 " + missing + " 台已经不在当前清单里了，这次没写）";
+    }
+
     /** 值不可写时给用户看的原因原文（空值分不清是哪一种时给这一句，不用「操作失败」盖住）。*/
     public static String emptyValueNote(int asked) {
         return "要写的 HA 映射是空的（0 条规则），整份替换会清空原有映射 —— 这次没有写入"

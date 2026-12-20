@@ -339,4 +339,44 @@ public class HaMapWritesTest {
         assertEquals(1, q.missingCount());
         assertTrue(HaMapWrites.allMissingNote(q).contains("共 3 台"));
     }
+
+    // ---- 夜间自查第 19 轮：applyAsync 的差额（勾选里有已被删掉的台）也要报出来 ----
+
+    @Test
+    public void 差额_勾选里有已删的只数那几台() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        java.util.List<String> dids = java.util.Arrays.asList("1", "2", "9", null, "  ", "1");
+        // 去重去空后：1、2、9 共 3 台；配置里只有 1、2
+        assertEquals(3, HaMapWrites.uniqueDids(dids).size());
+        assertEquals(1, HaMapWrites.missedCount(cfg("1", "2"), dids));
+        // 与 live 同源：真能写 2 台
+        assertEquals(2, HaMapWrites.live(cfg("1", "2"), dids).size());
+        // 与 plan 的 missing 同口径
+        Map<String, String> req = m("1", j, "2", j, "9", j);
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1", "2"), req);
+        assertEquals(1, p.missingCount());
+        // 按「请求写的那批 did」比，不能拿 plan.byDid（那里面只剩能写的）
+        assertEquals(p.missingCount(), HaMapWrites.missedCount(cfg("1", "2"), req.keySet()));
+    }
+
+    @Test
+    public void 差额_同一did重复不算多台() {
+        java.util.List<String> dids = java.util.Arrays.asList("1", "1", " 1 ");
+        assertEquals(1, HaMapWrites.uniqueDids(dids).size());
+        assertEquals(0, HaMapWrites.missedCount(cfg("1"), dids));
+        // 配置 0 台时整批都算不在清单（第 18 轮的 0 台口径由 allMissingNote 负责，这里只数台数）
+        assertEquals(1, HaMapWrites.missedCount(cfg(), dids));
+    }
+
+    @Test
+    public void 差额_回执那半句只在不为零时出现() {
+        assertEquals("", HaMapWrites.skippedNote(0));
+        assertEquals("", HaMapWrites.skippedNote(-1));
+        String note = HaMapWrites.skippedNote(2);
+        assertTrue(note.contains("另 2 台"));
+        assertTrue(note.contains("不在当前清单里了"));
+        assertTrue(note.contains("没写"));
+        // 不能说成写盘没生效 —— 那会让人去查通道和磁盘
+        assertFalse(note.contains("写盘"));
+    }
 }

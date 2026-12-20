@@ -25,6 +25,7 @@ import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.HaMapCopy;
+import com.mijia.devicesim.core.HaMapWrites;
 import com.mijia.devicesim.core.HaMapRestore;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.SimConfig;
@@ -582,9 +583,11 @@ public class HaOverviewActivity extends SimActivity {
                 if (d != null) readBack.put(did, HaBridge.haMapOf(d));
             }
             int confirmed = HaMapCompare.count(want, readBack);
-            Toasts.show(this, confirmed == receipt.count
+            // 夜间自查第 19 轮：与编辑页同口径 —— 勾选里已被删掉的台数单独带一句，别让它在回执里消失
+            Toasts.show(this, (confirmed == receipt.count
                     ? "已复制到 " + confirmed + " 台，可撤销一次"
-                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效");
+                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效")
+                    + HaMapWrites.skippedNote(receipt.missing));
             reload();
         });
     }

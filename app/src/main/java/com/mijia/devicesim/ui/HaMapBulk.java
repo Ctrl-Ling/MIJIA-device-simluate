@@ -89,11 +89,16 @@ final class HaMapBulk {
         }
         // 夜间自查第 6 轮：勾选弹窗里的 targets 可能是重载前的旧实例 —— 直接写它们，
         // save 会把没变的配置原样写回、返回 ok，读回核对却是 0/N。按 did 认当前配置里的对象。
-        List<String> dids = new ArrayList<String>();
+        List<String> raw = new ArrayList<String>();
         for (SimDevice t : targets) {
             if (t == null || t.did == null) continue;
-            dids.add(t.did);
+            raw.add(t.did);
         }
+        // 夜间自查第 19 轮：先归一化再去数台数 —— live() 内部本来就去重，
+        // 这里不去重的话「另 k 台」会凭空多出重复项；顺便把这一轮真写了几台算清楚，
+        // 不再让被删掉的那几台在回执里消失（applyManyAsync 第 11 轮已是这个口径）。
+        List<String> dids = HaMapWrites.uniqueDids(raw);
+        final int missing = HaMapWrites.missedCount(cfg, dids);
         for (SimDevice live : HaMapWrites.live(cfg, dids)) {
             before.put(live.did, HaBridge.haMapOf(live));
             HaBridge.setHaMap(live, json);
@@ -104,7 +109,7 @@ final class HaMapBulk {
             // 前者是通道坏了，写成「列表过期、退回重进这一页」会把用户引去反复重进（教训 3、9）。
             ConfigRepository.noteUiFailure(HaMapWrites.allMissingNote(
                     dids.size(), cfg.devices == null ? 0 : cfg.devices.size()));
-            cb.done(new Receipt(false, 0, before));
+            cb.done(new Receipt(false, 0, before, missing));
             return;
         }
         final Map<String, String> snapshot = before;
@@ -116,7 +121,7 @@ final class HaMapBulk {
                 return;
             }
             ConfigChannel.notifyConfigChanged(act);
-            cb.done(new Receipt(true, snapshot.size(), snapshot));
+            cb.done(new Receipt(true, snapshot.size(), snapshot, missing));
         });
     }
 

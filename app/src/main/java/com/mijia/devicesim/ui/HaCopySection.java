@@ -319,9 +319,12 @@ final class HaCopySection {
                 copyNote.setText(HaMapCopy.appliedNote(confirmed));
                 copyNote.setVisibility(View.VISIBLE);
             }
-            Toasts.show(act, confirmed == receipt.count
+            // 夜间自查第 19 轮：勾选里已被删掉的台数（receipt.missing）以前在这一页直接消失，
+            // 勾 8 台只报「已复制到 7 台」，用户没法分清是写盘没落地还是设备被删
+            Toasts.show(act, (confirmed == receipt.count
                     ? "已复制到 " + confirmed + " 台，可撤销一次"
-                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效");
+                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效")
+                    + HaMapWrites.skippedNote(receipt.missing));
             if (confirmed > 0) remindChangeEntities(targets, json);
         });
     }
