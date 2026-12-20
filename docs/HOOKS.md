@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 17:10:00 +08:00
+  Last Modified At: 2026-12-20 17:55:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -152,6 +152,8 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零九 | 真实设备列表怎么才和模拟设备长一致、家庭 / 房间筛选的数据从哪来 | 行样式差异源于两套各写各的 `item_*.xml`，v646 把 `item_real_device` 重写成 `item_device` 同构（64dp、`text_16` 粗体名 + 「真机」标签 + `text_13` 灰字）；房间筛选的数据前提是采集段把 `roomId` 落进 `realdevs.json`（旧清单无此字段，需装 v646 后回米家刷一次）；`homes.json` 只有家庭/房间名与顺序、没有设备映射，所以房间按设备自己的 `roomId` 分组；顶部两颗按钮就地覆盖到 34dp，不动 44dp 药丸 style |
 | 附一百一十 | 型号库四排药丸压成两颗：范围循环换档、维度先问再选，动了哪些口径 | 范围三颗合成 `btn_scope_cycle`，点击 `(scope+1)%3`，固定文案 + 当前段 accent/BOLD 着色，条数撤出按钮避免字宽抖动；品牌/类型/子类合成 `btn_filter_cycle`，点击先弹维度选择（每项带当前摘要）再进老弹窗 `showBrandPicker`/`pickCategory`/`pickSubcategory`，有筛选挂 `· N` 转 accent，目录缺失时置灰；`filter_panel` 只剩数量/排序一行，收放动画口径不变 |
 | 附一百一十一 | 「全部家庭有设备、点进家庭全空」的根因与改法 | 601 字节码确认 `Device`（继承 Object）字段表里没有 homeId/roomId，v646 写进去的 roomId 恒为空串；可用归属在 `Room.dids`（`classes11.dex`，带 `getDids`）——v648 让 `roomsArray` 一并写 `dids`，界面按 did → 房间 → 家庭补齐，并在渲染前覆盖空/不认识的 homeId，空态按「带归属设备数」分流提示 |
+| 附一百一十二 | `Room.dids` 真有数据吗 —— `Room.parse` 与 `getDids` 的活跃度核对 | 601 `classes11.dex` 的 `Room.parse` 第一条指令就是 `const-string "dids"`，`0x008b` 判 null → `optJSONArray` → `new _m_j/grg(new CopyOnWriteArrayList())` → `iput-object Room.dids`（`field@58db`）→ 逐个 `optString(i)` 塞列表 ⇒ 解析路径必填 `dids`；但 `calls.tsv` 里 `Room.parse` 只有 **3** 处入边（多数 Room 走 DB/DAO），真正说明「手里的 Room 带名单」的是 `getDids` **84** 处、`setDids` **27** 处 —— v648 的假设成立；残余风险只剩「某次 getRoomList 返回的 Room 来自没落 dids 的旧行」，兜底仍是回米家重新归位一次 |
+| 附一百一十三 | v649 两颗按钮收口：维度丸只写一个词、真实设备行去掉「真机」 | 维度丸不再写「品牌 / 类型 / 子类」全称：新增 `filterDim`（0/1/2）记住上次维度，正文 = `dim_brand`/`dim_cat`/`dim_sub`，有筛选挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写；`real_type` 标签与 `real_device_tag` 一并删除，真实设备行第二行直接 `real_meta`（型号 · 房间 · 家庭）；44dp/34dp/32dp 三档高度口径未动 |
 
 ### D. 工具与早期记录
 
@@ -7905,3 +7907,58 @@ v648 做法：
 
 **为什么不在 Hook 侧直接写进 realdevs**：`realdevs` 采集发生在设备列表/映射被读时，`Room.dids` 发生在房间列表被读时，
 时序不保证；先在界面侧按 did 反查，等于把「最后知道的那份归属」用起来，且不改宿主任何数据、不新增文件。
+
+## 附一百一十二：`Room.dids` 真有数据吗 —— 解析路径与活跃度核对
+
+### 一、`Room.parse` 一定填 `dids`
+
+601 `classes11.dex` 的 `Room.parse(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/homeroom/model/Room;`（入口 `0x4ff078`，197 个指令单元）第一条就是 `const-string v0, "dids"`（string@9970）。`0x008b` 起：
+
+```
+0x008b  invoke-virtual {v12, v0}, JSONObject.isNull:(Ljava/lang/String;)Z
+0x0091  invoke-virtual {v12, v0}, JSONObject.optJSONArray:(Ljava/lang/String;)Lorg/json/JSONArray;
+0x0097  new-instance v0, L_m_j/grg;                        // CopyOnWriteArrayList 包装
+0x009e  invoke-direct {v0, v1}, L_m_j/grg;.<init>:(Ljava/util/concurrent/CopyOnWriteArrayList;)V
+0x00a1  iput-object v0, v10, Room;.dids:Ljava/util/List;    // field@58db
+0x00a4  invoke-virtual {v12}, JSONArray;.length:()I
+0x00aa  invoke-virtual {v12, v0}, JSONArray;.optString:(I)Ljava/lang/String;   // 逐个元素
+```
+
+即 JSON 里的 `dids` 是**字符串数组**（did 列表），解析后落进 `Room.dids`，类型 `java.util.List`、实现是 `_m_j/grg`（`CopyOnWriteArrayList` 子类）。`Room.<init>()`（`0x4ff4c4`）里 `dids` 也初始化成同类空表 —— 所以「字段非 null 但空」是正常状态，v648 的 `didsOf()` 空表时直接不写键，口径没问题。
+
+### 二、活跃度：`parse` 很冷，`getDids` 很热
+
+`/tmp/aud601/calls.tsv`（601 全 dex 的调用边计数）里：
+
+| 目标方法 | 入边调用点数 |
+|---|---|
+| `Room;.parse:(Lorg/json/JSONObject;)Lcom/xiaomi/smarthome/homeroom/model/Room;` | **3** |
+| `Room;.setDids:(Ljava/util/List;)V` | **27** |
+| `Room;.getDids:()Ljava/util/List;` | **84** |
+
+`parse` 只有 3 处，说明房间对象多数不是从这段 JSON 解析来的（更可能来自 DB/DAO 或其它构造），但 `getDids` 有 84 处读取、`setDids` 有 27 处写入 —— 宿主自己就靠这个字段做「按房间看设备」，因此 `getRoomList()` 交出来的 Room 在真机上是带名单的，v648 取 `Room.dids` 的方向成立。
+
+### 三、残余风险与兜底
+
+唯一没被静态证死的分支：某次 `getRoomList()` 返回的 Room 来自「早期写库时没落 dids」的行，此时 `dids` 是空表，界面侧反查不到归属 —— 表现仍是点进家庭为空。兜底不变：先在米家里把设备重新归一次位（触发宿主写 `dids`），再回模块刷新；`homes.json` 整份都没有 `dids` 键即可判定是这一种。
+
+## 附一百一十三：v649 两颗按钮的收口 —— 维度丸只写一个词、真实设备行去掉「真机」
+
+### 一、维度丸只写「上次用的那一个维度」
+
+v647 把三颗维度丸压成一颗后，按钮正文是固定全称「品牌 / 类型 / 子类」，7 个字 + 分隔符在右半幅里明显比左边「全部 / 收藏 / 最近」长，两侧视觉不平衡。v649 改成：
+
+- 新增 `filterDim`（0 品牌 / 1 类型 / 2 子类，默认 0），记住上次选的维度；
+- 正文 = `filterDimName(filterDim)`，即 `dim_brand` / `dim_cat` / `dim_sub` 之一；
+- 有筛选时挂 ` · N`，`filter_dimension_count` 由「全称 · %1$d」改为 `%1$s · %2$d`（先名字后条数，名字来自当前维度）；
+- 点开仍弹 `title_pick_dimension` 三项，选完先回写 `filterDim` 再进老的 `showBrandPicker` / `pickCategory` / `pickSubcategory`，并 `buildFilterBar()` 重画按钮 —— 所以「换维度」这件事从按钮文案变成了按钮文案 + 弹窗两项行为合一；
+- 布局里 `btn_filter_cycle` 的默认 `android:text` 从 `filter_dimension_label`（已删除）换成 `dim_brand`，首次绘制（目录未就绪、按钮置灰）也不会出现空白。
+
+### 二、真实设备行去掉「真机」标签
+
+`item_real_device.xml` 自 v646 起第二行是「真机」+ `型号 · 房间 · 家庭`，但这一段本来就只列真机，标签是冗余信息。v649 删掉 `real_type` 这个 `TextView`（和 `real_device_tag` 文案），第二行直接是 `real_meta`，与 `item_device` 的信息行一一对应；`RealDeviceAdapter` 本来就没绑定 `real_type`，代码侧无需改动。
+
+### 三、口径不变的边界
+
+- 模拟设备那段的 44dp 药丸、真实设备顶部 34dp 按钮高度、家庭/房间 chip 的 32dp 都没动（`check_control_height.py` 与 `pill_height_audit.py` 仍按原口径跑）。
+- 型号库「全部 / 收藏 / 最近」那颗的逻辑（`setScope((scope+1)%3)` + 分段着色）没动，只改了旁边那颗的文案口径。

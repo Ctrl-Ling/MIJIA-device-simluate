@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 17:05:00 +08:00
+  Last Modified At: 2026-12-20 17:50:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v649 | 2026-12-20 | 型号库维度丸精简 + 真实设备行去标签：`btn_filter_cycle` 不再写「品牌 / 类型 / 子类」全称，新增 `filterDim`（0/1/2）记住上次选的维度，按钮正文只写该维度名（`dim_brand`/`dim_cat`/`dim_sub`），末尾挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写 `filterDim`；`filter_dimension_label` 与 `real_device_tag` 两条文案删除，`item_real_device` 去掉 `real_type` 标签、第二行直接 `real_meta`（型号 · 房间 · 家庭） |
 | v648 | 2026-12-20 | 真实设备归属重对齐：`roomsArray` 追加房间 `dids`（来自 `Room.dids`，host 601 字节码确认 `Device` 无 homeId/roomId 字段），`MainActivity.parseRealHomes` 建 `realRoomByDid`/`realHomeOfRoom`，新增 `applyRoomDids` 在渲染前按 did 反查房间再反查家庭补齐（homeId 不认识或为空才覆盖），空态按 `realWithScope` 分「范围内没有设备」与「清单没带归属」（`hint_real_no_scope_data`）两种 |
 | v647 | 2026-12-20 | 型号库筛选区并丸：范围三颗（全部/收藏/最近）合成 `btn_scope_cycle`，点击 `(scope+1)%3` 顺序换档，文案固定、当前档 `SpannableString` 上 accent + BOLD 其余 ink（条数移出按钮，避免字宽抖动）；品牌/类型/子类三颗合成 `btn_filter_cycle`，点击先弹 `title_pick_dimension` 三项（每项带该维度当前摘要），选完进 `showBrandPicker`/`pickCategory`/`pickSubcategory`，有筛选时按钮挂 `· N` 并转 accent；两颗各占一半宽并排一行（40dp 玻璃药丸）；`filter_panel` 只剩「数量/同步日期 + 排序」一行，`buildFilterBar` 改为只画这颗维度丸 |
 | v646 | 2026-12-20 | 真实设备面板收口：`item_real_device` 换成与 `item_device` 同一套骨架（名称 `text_16` 粗体 + 「真机」标签 `accent_deep` + 型号/房间/家庭 `text_13` 灰字、`minHeight` 64dp、同一玻璃底与内边距）；`DeviceListHook.captureRealDevices` 采集段新增写 `roomId`（v646，原只用于反查 homeId），`RealDeviceAdapter` 随之暴露 homeId/roomId 并由 `MainActivity` 用 `homes.json` 的家庭名/房间名与顺序拼出两排筛选 chip（无房间整行收起、单家庭时家庭行收起）；计数改「N / M 台」；模拟设备顶部 `btn_add`/`btn_open_mijia` 由 44dp 药丸压到 34dp（`minHeight=0`、`text_13`），与 `seg_sim/seg_real` 同高 |

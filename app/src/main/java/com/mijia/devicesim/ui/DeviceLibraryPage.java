@@ -125,6 +125,11 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     private boolean sortDesc = true;
     /** 同步/恢复正在后台跑：两个按钮都先锁住，别点两下同时解 17MB。*/
     private boolean syncing = false;
+    /**
+     * v649：品牌 / 类型 / 子类那颗药丸上一次用的维度（0 品牌 / 1 类型 / 2 子类）。
+     * 按钮上只写这一个维度名，点开还是三选一 —— 两个字比「品牌 / 类型 / 子类」省一半宽。
+     */
+    private int filterDim = 0;
     /** 筛选面板是否展开；进页面默认展开，向下滑列表时自动收起，点摘要重新展开。*/
     private boolean filterExpanded = true;
     /** 面板收/放的过渡动画；正在跑时再次触发会先取消旧的。*/
@@ -821,8 +826,9 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         boolean ready = catalog != null;
         b.btnFilterCycle.setEnabled(ready);
         int n = selCats.size() + selSubs.size() + selBrands.size();
-        b.btnFilterCycle.setText(n == 0 ? getString(R.string.filter_dimension_label)
-                : getString(R.string.filter_dimension_count, n));
+        String name = getString(filterDimName(filterDim));
+        b.btnFilterCycle.setText(n == 0 ? name
+                : getString(R.string.filter_dimension_count, name, n));
         paintFilterState(b.btnFilterCycle, ready && n > 0);
     }
 
@@ -846,12 +852,21 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_pick_dimension)
                 .setItems(labels, (d, which) -> {
+                    filterDim = which;   // v649：按钮上从此只写这一维度的名字
                     if (which == 0) showBrandPicker();
                     else if (which == 1) pickCategory();
                     else pickSubcategory();
+                    buildFilterBar();
                 })
                 .setNegativeButton(Ui.cancelText(this), null)
                 .show();
+    }
+
+    /** 维度序号 → 文案资源（那颗药丸只写维度名，不写「全部 xx」）。*/
+    private static int filterDimName(int dim) {
+        if (dim == 1) return R.string.dim_cat;
+        if (dim == 2) return R.string.dim_sub;
+        return R.string.dim_brand;
     }
 
     /** 当前大类范围里出现过的子类 → 型号数；没选大类时就是全部子类。*/

@@ -92,8 +92,9 @@
             android:textSize="@dimen/text_14" />
     </LinearLayout>
 
-    <!-- v647：范围三颗（全部 / 收藏 / 最近）与筛选三颗（品牌 / 类型 / 子类）各收成一颗，
-         并排一行、各占一半宽；点一下顺序换档 / 换维度，不再占三行高。
+    <!-- v647：范围三颗（全部 / 收藏 / 最近）与筛选三颗（品牌 / 类型 / 子类）各收成一颗，并排一行。
+         v649：维度那颗不再写「品牌 / 类型 / 子类」全称，只写「上次用的那一个维度」，
+         点开仍是三选一；选过东西在末尾挂 · N。
          范围那颗用分段着色表示当前档（当前段 accent + 粗体，其余 ink），
          维度那颗点开先问「筛哪一类」，再进对应的多选弹窗。 -->
     <LinearLayout
@@ -125,7 +126,7 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="@string/filter_dimension_label"
+            android:text="@string/dim_brand"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13" />
     </LinearLayout>

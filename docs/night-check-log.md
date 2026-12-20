@@ -203,3 +203,17 @@
 - 数字：`check_version_consistency` 全绿；`check_hooks_index` 111/111 对齐；`check_control_height` 44dp 四处仍一致；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m6s。
 - 结论：「点家庭全空」不是筛选写错，是数据源为空 —— `Device` 类没有归属字段，v646 的 roomId 恒为 `""`；可靠归属只在 `Room.dids`。
 - 下轮建议：装机后先回米家首页刷一次房间列表，再看家庭 / 房间 chip 是否落到设备；若仍空，查 `Home.getRoomList()` 返回的 Room 是否真的带 dids（可能有房间懒加载）。
+
+## 第 72 轮 · 2026-12-20 17:30 · 自查：`Room.dids` 解析路径与活跃度核对
+
+- 跑了什么：`check_version_consistency` 全绿；601/623 离线体检与在线读者统计零漂移；`dexdump -d classes11.dex` 落 `Room` 类块（`/tmp/room.txt`），逐条读 `Room.parse`；从 `/tmp/aud601/calls.tsv` 数 `Room.parse` / `setDids` / `getDids` 的入边数。
+- 数字：在线读者 601 361 类 / FIELD 163 / GETTER 65 / PROP 115(17+109) / CLOUD 8 / CLOUD_ONLY 5；623 368 / 169 / 64 / 120(16+114) / CLOUD 7 / CLOUD_ONLY 4；`Room.parse` 入边 **3**、`setDids` **27**、`getDids` **84**。
+- 结论：`Room.parse` 第一条指令就是 `const-string "dids"`，`0x00a1` `iput-object Room.dids`（`field@58db`），随后 `optString(i)` 逐个塞进 `CopyOnWriteArrayList` ⇒ 解析路径必填；即便 `parse` 入边只有 3 处（Room 多数来自 DB/DAO），`getDids` 84 处读取足以说明「手里的 Room 带名单」，v648 假设成立。残余风险只剩「旧库行没落 dids」，兜底是回米家重新归位一次。
+- 下轮建议：等 v648/v649 真机回执；若家庭仍空，先看 `homes.json` 有没有 `dids` 键，再决定是否给 `getDids` 补一条采集钩子（不再依赖 `getRoomList` 时机）。
+
+## 第 73 轮 · 2026-12-20 17:55 · v649 插单：维度丸精简 + 真实设备行去「真机」
+
+- 跑了什么：`DeviceLibraryPage` 新增 `filterDim`，`btn_filter_cycle` 正文改成当前维度名（`dim_brand`/`dim_cat`/`dim_sub`），跳过维度时回写并在弹窗选完 `buildFilterBar()` 重画；`filter_dimension_count` 改成 `%1$s · %2$d`，删 `filter_dimension_label`；`item_real_device.xml` 删 `real_type` 标签与 `real_device_tag` 文案，第二行直接 `real_meta`。
+- 数字：`check_version_consistency` 全绿（v649）；`check_hooks_index` 113/113；`check_control_height` 44dp 四处不变。
+- 结论：两颗丸并排时右侧不再比左侧长一截；真实设备行与模拟设备信息行对齐，不再重复「这两台是真机」。
+- 下轮建议：v650 起评估真实设备的可编辑项 —— 卡片大小可走既有读取点按 did 覆盖（不写宿主库），改名/移房间先在模块内做别名与虚拟归组，真正写米家要另起版本单独确认。
