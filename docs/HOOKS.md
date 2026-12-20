@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 20:40:00 +08:00
+  Last Modified At: 2026-12-20 22:05:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -179,6 +179,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十六 | v671：「导入后仍为空白」的两处单点 —— 写只写 Provider（失败即什么都没存）、读把 Provider 的空串当成「0 台配置」从而跳过镜像 | 见正文：`writeConfig` 双写与返回口径、`readConfigWithSource` 的空串当 miss、`reloadLocked` 的镜像回灌自愈 |
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
+| 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
 
 ### D. 工具与早期记录
 
@@ -9219,3 +9220,26 @@ if (parsed == null || parsed.kind == ClipCandidate.NONE) {
 
 三处的共同点：都在「静默」——没有异常、没有失败返回，只是结果为空。这类问题只能靠
 「拿矛盾信号当断言」（原文非空 vs 解析为 0、写成功 vs 回读为 0）主动暴露。
+
+## 附一百三十九：四个通道 + 一次探针 —— 先把「写坏」和「读错」分开（v675）
+
+用户回执连续四版都是「导入识别出 15 台，列表还是 0 台」。到这一版不再猜，
+把「配置可能存在的地方」和「到底能不能落盘」一次性摊到界面上：
+
+- **四个通道各列一份**：Provider 的 `config.json`、本进程 `files/mijia_devicesim_config.json`
+  镜像、`/data/local/tmp/mijia_devicesim/config.json` 兜底文件、`devices.bak.1..3` 三代备份。
+  每份都报「字节数 + 能解析出几台」——这组数字本身就是断言：
+  盘上有 40KB / 15 台，界面却 0 台，问题必然在读路径，跟导入无关。
+- **落盘探针**（`CALL_PUT_PROBE`，只写几十字节的 `probe.json`）：成功 = Provider 侧文件系统没问题，
+  失败就把异常类名、消息、目标路径原样带回界面。以前这类失败只在 logcat 里，
+  用户看到的永远只有一句「保存失败」。
+- **一键修复**：取台数最多的那一份，写 Provider + 写镜像 + `reload()`，再报「重读几台、来源是什么」。
+  写不进 Provider 时用 `ConfigRepository.adoptInMemory` 把这份配置挂到内存里先显示出来，
+  并明确说「没落盘成功前别关应用」——先让用户能把数据「导出配置」捞出来，
+  而不是对着一个空白列表继续试。
+- **失败原因上桌面**：`providerPut` 改成 `providerPutError` 的包装（返回 null 才算成功），
+  错误文本挂在 `ConfigChannel.lastPutError()`，`ConfigRepository.save()` 存进 `lastSaveError()`，
+  导入失败与普通保存失败都把它拼进提示。
+
+教训：这类「数据其实还在、界面却是空」的问题，缺的从来不是修法，而是**观测**。
+把候选来源与写盘能力做成一个可点的面板，比再改一版读逻辑有效得多。

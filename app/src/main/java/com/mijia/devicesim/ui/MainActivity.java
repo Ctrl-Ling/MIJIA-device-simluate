@@ -978,6 +978,7 @@ import java.util.Set;
                 startActivity(new Intent(this, IrShellCommandActivity.class)));
         b.pageMore.rowHealth.setOnClickListener(v ->
                 startActivity(new Intent(this, HealthActivity.class)));
+        b.pageMore.rowConfigDoctor.setOnClickListener(v -> showConfigDoctor());
         b.pageMore.rowHaOverview.setOnClickListener(v ->
                 startActivity(new Intent(this, HaOverviewActivity.class)));
         b.pageMore.rowHaSettings.setOnClickListener(v ->
@@ -1233,6 +1234,46 @@ import java.util.Set;
         applyHomeRoomOrder();
         loadAndRefresh();
         Toasts.show(this, "已同步删除 " + hits.size() + " 台");
+    }
+
+    /**
+     * v675：配置自检与一键修复。
+     *
+     * <p>「导入说新增了 15 台、列表还是 0 台」这类问题，光看界面永远分不清是写坏了还是读错了。
+     * 这里把 Provider / 本机镜像 / adb 兜底 / 上一版备份四个通道各自的台数摆出来，
+     * 外加一次落盘探针，再给一个「用台数最多的那份写回去」的按钮。</p>
+     */
+    private void showConfigDoctor() {
+        Toasts.show(this, "正在检查配置通道…");
+        Bg.io("config-doctor", () -> {
+            final com.mijia.devicesim.core.ConfigDoctor.Scan scan =
+                    com.mijia.devicesim.core.ConfigDoctor.scan(this);
+            final String text = com.mijia.devicesim.core.ConfigDoctor.describe(scan);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                final androidx.appcompat.app.AlertDialog.Builder b =
+                        new androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle("配置自检")
+                                .setMessage(text)
+                                .setNegativeButton(Ui.cancelText(this), null);
+                if (scan.best != null) {
+                    b.setPositiveButton("用 " + scan.best.devices + " 台那份修复",
+                            (d, w) -> repairConfig(scan));
+                }
+                b.show();
+            });
+        });
+    }
+
+    private void repairConfig(final com.mijia.devicesim.core.ConfigDoctor.Scan scan) {
+        Bg.io("config-repair", () -> {
+            final String result = com.mijia.devicesim.core.ConfigDoctor.repair(this, scan);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                loadAndRefresh();
+                Ui.confirm(this, "修复结果", result, "知道了", null);
+            });
+        });
     }
 
     private void loadAndRefresh() {
@@ -2630,7 +2671,11 @@ import java.util.Set;
         // v548：语音表 / 房间 / 真设备绑定也要能一起退回去，只留设备快照等于半截撤销
         final String undoExtras = mode == 1 ? null : snapshotExtras().toString();
         if (!UiBackend.save(this, r.config)) {
-            Toasts.show(this, getString(R.string.msg_save_failed));
+            // v675：失败原因不再只报「保存失败」——Provider 拒写、Binder 异常、镜像也写不进去，
+            // 处理方式完全不同，把原文带出来才有下一步可走
+            String why = com.mijia.devicesim.core.ConfigRepository.lastSaveError();
+            Toasts.show(this, getString(R.string.msg_save_failed)
+                    + (why == null || why.isEmpty() ? "" : "：" + why));
             return;
         }
         if (mode == 0) {

@@ -133,16 +133,60 @@ public final class ConfigChannel {
     }
 
     public static boolean providerPut(Context ctx, String method, String arg, String payload) {
-        if (ctx == null) return false;
+        return providerPutError(ctx, method, arg, payload) == null;
+    }
+
+    /** v675：最近一次 Provider 写入失败的原因；成功时清空。界面失败提示直接用它。*/
+    private static volatile String sLastPutError;
+
+    public static String lastPutError() {
+        return sLastPutError;
+    }
+
+    /**
+     * v675：和 {@link #providerPut} 一样，但把失败原因带出来 —— 配置写了却没生效时，
+     * 「ok=false」这四个字帮不上忙，异常类名与消息才是唯一线索。
+     *
+     * @return null 表示写成功；否则是「异常类名: 消息」或者「服务端拒绝」
+     */
+    public static String providerPutError(Context ctx, String method, String arg, String payload) {
+        if (ctx == null) return "ctx 为空";
         try {
             Bundle in = new Bundle();
             in.putString(EXTRA_PAYLOAD, payload);
             if (arg != null) in.putString(EXTRA_ARG, arg);
             Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG), method, arg, in);
-            return out != null && out.getBoolean(EXTRA_OK, false);
+            if (out == null) return "Provider 返回 null（进程没起来或 authority 不匹配）";
+            if (out.getBoolean(EXTRA_OK, false)) {
+                sLastPutError = null;
+                return null;
+            }
+            String detail = out.getString(EXTRA_PAYLOAD);
+            String why = detail == null ? "服务端拒绝（鉴权或写入失败）" : detail;
+            sLastPutError = method + ": " + why;
+            Log.w("providerPut " + method + " 失败: " + why);
+            return why;
         } catch (Throwable t) {
+            sLastPutError = method + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
             Log.w("providerPut " + method + " 失败: " + t);
-            return false;
+            return sLastPutError;
+        }
+    }
+
+    /** v675：落盘探针，null=可写；否则是原因。用来区分「写不进去」和「读的路径不对」。*/
+    public static String probeProviderWrite(Context ctx) {
+        if (ctx == null) return "ctx 为空";
+        try {
+            Bundle in = new Bundle();
+            in.putString(EXTRA_PAYLOAD, "{\"probe\":1}");
+            Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG),
+                    Consts.CALL_PUT_PROBE, null, in);
+            if (out == null) return "Provider 返回 null";
+            if (out.getBoolean(EXTRA_OK, false)) return null;
+            String detail = out.getString(EXTRA_PAYLOAD);
+            return detail == null ? "未返回原因" : detail;
+        } catch (Throwable t) {
+            return t.getClass().getSimpleName() + ": " + t.getMessage();
         }
     }
 

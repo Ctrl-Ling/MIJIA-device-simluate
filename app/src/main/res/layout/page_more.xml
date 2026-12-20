@@ -150,6 +150,26 @@
             <View
                 style="@style/MenuDivider" />
 
+            <View
+                style="@style/MenuDivider" />
+
+            <!-- v675：设备列表空白时的一键自检与修复（看四个通道各有多少台、探针能不能落盘） -->
+            <LinearLayout
+                android:id="@+id/row_config_doctor"
+                style="@style/MenuRow">
+
+                <TextView
+                    style="@style/MenuRowLabel"
+                    android:text="@string/row_config_doctor" />
+
+                <ImageView
+                    style="@style/MenuRowChevron"
+                android:importantForAccessibility="no" />
+            </LinearLayout>
+
+            <View
+                style="@style/MenuDivider" />
+
             <TextView
                 style="@style/MenuGroupTitle"
                 android:text="@string/group_data" />

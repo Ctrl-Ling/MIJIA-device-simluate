@@ -131,6 +131,8 @@ public final class Consts {
     /* ---------- Provider call 方法名 ---------- */
     public static final String CALL_PING = "ping";    public static final String CALL_PUT_CONFIG = "putConfig";
     public static final String CALL_GET_CONFIG = "getConfig";
+    /** v675：只写一个 10 字节探针文件，验证 Provider 侧到底能不能落盘（配置读不到时用来分清读写哪一头坏）。*/
+    public static final String CALL_PUT_PROBE = "putProbe";
     public static final String CALL_PUT_STATE = "putState";
     public static final String CALL_GET_STATE = "getState";
     public static final String CALL_PUT_SPEC = "putSpec";

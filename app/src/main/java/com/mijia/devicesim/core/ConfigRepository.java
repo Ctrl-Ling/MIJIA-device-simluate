@@ -114,6 +114,22 @@ public final class ConfigRepository {
         return sBlind;
     }
 
+    /**
+     * v675：把一份配置直接挂到本进程内存里（不落盘）。
+     * 只在「Provider 写不进去 / 写进去读不回来」时给界面兜底用，免得用户连自己有几台设备都看不见。
+     */
+    public static void adoptInMemory(SimConfig cfg, String source) {
+        if (cfg == null) return;
+        synchronized (LOCK) {
+            sConfig = cfg;
+            sSource = source == null ? Consts.SOURCE_MIRROR : source;
+            sLoaded = true;
+            // 已经把一份具体内容摆上来了，就不再让 current() 反复去敲 Provider
+            sRetriedSinceEvent = true;
+        }
+        notifyListeners();
+    }
+
     public static Context context() {
         return sAppContext;
     }
@@ -301,9 +317,18 @@ public final class ConfigRepository {
             }
             Log.d("配置已保存，设备数=" + config.size());
         } else {
-            Log.w("配置写入失败：Provider 不可达（模块未安装完成或被禁用？）");
+            sLastSaveError = ConfigChannel.lastPutError();
+            Log.w("配置写入失败：" + (sLastSaveError == null
+                    ? "Provider 与本地镜像都没写进去" : sLastSaveError));
         }
         return ok;
+    }
+
+    /** v675：最近一次保存失败的原因（成功时为空）。界面失败提示用它说人话。*/
+    private static volatile String sLastSaveError;
+
+    public static String lastSaveError() {
+        return sLastSaveError;
     }
 
     /** v581：异步保存完成回调（在主线程回调）。*/

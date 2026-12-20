@@ -267,6 +267,14 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_PING:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, "1");
                     break;
+                case Consts.CALL_PUT_PROBE: {
+                    // v675：配置读不到时，必须能分清是「Provider 写不进去」还是「读的路径不对」。
+                    // 这里只写一个几十字节的探针文件，失败时把异常原样带回去给界面显示。
+                    String err = probeWrite();
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, err == null);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, err == null ? "ok" : err);
+                    break;
+                }
                 case Consts.CALL_GET_CONFIG: {
                     String cfgJson = read(FILE_CONFIG);
                     // v559：uid 1000（system / 超级小爱）能读整份配置，但读回来的 HA 长期令牌
@@ -1179,6 +1187,32 @@ public class ConfigProvider extends ContentProvider {
             Log.d("属性历史已压缩 " + (System.currentTimeMillis() - t0) + "ms -> " + f.length() + "B");
         } catch (Throwable t) {
             Log.w("历史压缩失败（保留原文件）: " + t);
+        }
+    }
+
+    /** v675：落盘探针。返回 null 表示写成功，否则返回「异常类名: 消息」。*/
+    private String probeWrite() {
+        File f = new File(root(), "probe.json");
+        try {
+            File dir = root();
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                return "files 目录建不出来: " + dir.getAbsolutePath();
+            }
+            byte[] body = ("{\"ts\":" + System.currentTimeMillis() + "}").getBytes(UTF8);
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(body);
+                out.flush();
+                try {
+                    out.getFD().sync();
+                } catch (Throwable ignored) {
+                }
+            }
+            long len = f.length();
+            if (len <= 0) return "写进去长度是 0: " + f.getAbsolutePath();
+            return null;
+        } catch (Throwable t) {
+            return t.getClass().getSimpleName() + ": " + t.getMessage()
+                    + " @ " + f.getAbsolutePath();
         }
     }
 
