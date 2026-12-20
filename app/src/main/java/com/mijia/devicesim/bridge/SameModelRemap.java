@@ -1,5 +1,6 @@
 package com.mijia.devicesim.bridge;
 
+import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -134,28 +135,20 @@ public final class SameModelRemap {
         return r.isEmpty() || n.contains(r) ? n : r + n;
     }
 
-    /** 一份 haMap 里用到的全部实体（含 caseMap 里承接的互斥实体）。*/
+    /**
+     * 一份 haMap 里用到的全部实体（含 caseMap 里承接的互斥实体）。
+     *
+     * <p>夜间自查第 3 轮：这里原先按 {@code o.optJSONArray("caseMap")} 取，而 caseMap 在配置里
+     * 一直是<b>字符串</b>（{@code "0=select.模式|select.select_option||option=智能,3=switch.睡眠|..."}，
+     * 见 {@code HaBridge.casesOf}）。于是这一路永远取不到 caseMap 里的实体，
+     * {@code planAll} 的 {@code assigned} 漏记它们，后一台设备可以把前一台的模式互斥开关
+     * 当成自己的，用户那句「动一台全体跟着动」就会从这条缝里复活。</p>
+     *
+     * <p>解析统一交给 {@link HaMapRefs#of(String)}（体检、归属统计用的是同一份解析），
+     * 不再这里另写一套。</p>
+     */
     public static Set<String> entitiesOf(String json) {
-        Set<String> out = new LinkedHashSet<String>();
-        try {
-            JSONArray a = new JSONArray(json);
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                String e = o.optString("entity", "").trim();
-                if (!e.isEmpty()) out.add(e);
-                JSONArray cm = o.optJSONArray("caseMap");
-                if (cm == null) continue;
-                for (int j = 0; j < cm.length(); j++) {
-                    JSONArray row = cm.optJSONArray(j);
-                    if (row == null || row.length() < 2) continue;
-                    String ce = row.optString(1, "").trim();
-                    if (!ce.isEmpty()) out.add(ce);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
+        return new LinkedHashSet<String>(HaMapRefs.of(json));
     }
 
     /** 摘要：给 Toast / 说明用。*/

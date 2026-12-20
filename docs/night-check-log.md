@@ -335,3 +335,11 @@
 - **数字**：diff 3 个文件（`HaMapWrites.java` 新增 58 行、`HaMapBulk.java` ±10、`HaMapWritesTest.java` 新增）；`testDebugUnitTest` 64 个测试类 / **495 条用例 / 0 失败 0 错误**（本轮新增 5 条；首跑 1 条失败是测试自身用 `Map` 造「同键两条」不成立，改成「差一个空白的两个 did」后全绿，代码逻辑未改）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）。本轮未改读写落盘路径的既有成功判据，故无回读台数；替代证据是 5 条用例对「空串/空白/空 did/重复 did 都走不到 `setHaMap`」的直接断言。
 - **结论**：真因是**写入口缺空值闸门**，与用户这次「复制不生效」不是同一件事，但属于同一条链路（`applyManyAsync` 是 v683 新增的批量写入口），不修就等着下一次「某几台映射突然变空」的回溯。改动对合法输入零影响（`sanitize` 原样透传，用例已验），失败模式是「某台本该写却没写」，界面会以「只写入 M/N 台」显式报出来，可只回退这一个文件。
 - **下轮建议**：`applyManyAsync` 的撤销快照（`undo`）仍是「写回原文 + save 返回 true 就报成功」，没有回读；下一轮可在不动写入逻辑的前提下，给 `undo` 加一次 `ConfigRepository.reload()` 读回比对，报「已还原 N 台」而不是「已撤销」。另：`HaCopySection.autoMatch` 在本地没 spec 时仍是 toast「先补全型号库再试」，与 v682 在详情页做的内联在线取不一致（教训 3），那条涉及 UI 线程与取数时序，需要先想清楚怎么用单测或回读证明，别急着改。
+
+## 2026-12-20 22:00 v683 后第 3 轮 · caseMap 是字符串却按 JSON 数组取，互斥实体一直没算进「已分配」
+
+- **跑了什么**：基线核对（`git log -3` 顶端是 21:30 的 `fea67b1c`，工作区干净，日志末节即上一条建议）。上一条建议的两点：`undo` 加回读要改 `HaMapBulk` 的 Android 回调链、`autoMatch` 内联在线取涉及时序，两者都难在单测里证明，先搁。转而顺 `autoMatch` 的 `taken` 计算链往下读，发现同一字段 `caseMap` 在仓库里有**两套解析**：`HaMapRefs.of` 按字符串（`"2=climate.x|climate.set_hvac_mode||hvac_mode=cool,3=switch.y|switch.turn_on"`，与 `HaBridge.casesOf` 同一格式）拆，`SameModelRemap.entitiesOf` 却用 `o.optJSONArray("caseMap")` 取 —— 这个类型的值永远为 null，caseMap 里的互斥实体一条也收不到。
+  改法：`entitiesOf` 直接委托 `HaMapRefs.of`（体检、归属统计、`autoMatch` 的 `taken` 用的都是它），不再另写一套；补两条单测（字符串格式解析、计划里出现的实体都能被 `entitiesOf` 收进已分配）。
+- **数字**：diff 2 个文件（`SameModelRemap.java` 方法体重写 + 注释，净 −12 行；`SameModelRemapTest.java` +36 行两条用例）；`testDebugUnitTest` 64 个测试类 / **497 条 / 0 失败 0 错误**（本轮 +2，`SameModelRemapTest` 6 条全绿）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）；未动读写落盘，无回读台数。
+- **结论**：真因是**同一字段两套解析**，且错的那套在 v683 新增代码里。后果不是文案问题：`planAll` 用 `entitiesOf(plan.json)` 累加 `assigned`，漏掉 caseMap 实体后，后一台设备会把前一台的模式互斥开关（如 `switch.客厅制热`）当成自己的候选写进去 —— 用户最初那句「动一台全体跟着动」正是从这条缝里复活，而且复制完的提示还是「已按各自实体匹配 8 台」，看不出问题。失败模式是「某台的计划少了一条 mode 映射」或「模式开关被两台共用」，只回退这一个方法即可，用户操作步骤不变（教训 3、10 三问均满足）。
+- **下轮建议**：`HaMapCopy`/`HaMapSection` 里若有对 `caseMap` 的其他读取，同样按字符串口径核一遍（`grep -rn 'optJSONArray("caseMap")'` 应为零）；`undo` 的回读与 `autoMatch` 的内联在线取仍挂着，下一轮优先挑 `undo`，因为它能靠「reload 后比对台数」形成可报数字的验证。

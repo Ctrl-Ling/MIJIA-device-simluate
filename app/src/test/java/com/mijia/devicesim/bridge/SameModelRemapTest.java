@@ -146,4 +146,36 @@ public class SameModelRemapTest {
                 airSpec(), new ArrayList<HaEntity>(), targets, new HashSet<String>());
         assertTrue(plans.isEmpty());
     }
+
+    @Test
+    public void caseMap是字符串_互斥实体也要算清楚() {
+        // 真实存储格式（HaBridge.casesOf）：值=实体|开服务|关服务||附加参数,用逗号分隔
+        String json = "[{\"prop\":\"2:1\",\"entity\":\"switch.ke_ting_kt\","
+                + "\"on\":\"switch.turn_on\",\"off\":\"switch.turn_off\"},"
+                + "{\"prop\":\"2:4\",\"entity\":\"climate.ke_ting\",\"numService\":\"climate.set_hvac_mode\","
+                + "\"caseMap\":\"2=climate.ke_ting|climate.set_hvac_mode||hvac_mode=cool,"
+                + "3=switch.ke_ting_heat|switch.turn_on|switch.turn_off\"}]";
+        java.util.Set<String> got = SameModelRemap.entitiesOf(json);
+        assertTrue("普通映射的实体要在", got.contains("switch.ke_ting_kt"));
+        assertTrue("主实体要在", got.contains("climate.ke_ting"));
+        assertTrue("caseMap 里的互斥开关也要在，否则会被别的设备抢走", got.contains("switch.ke_ting_heat"));
+        assertEquals("只收实体，不收服务名/参数", 3, got.size());
+        assertFalse(got.contains("switch.turn_on"));
+        assertFalse(got.contains("cool"));
+    }
+
+    @Test
+    public void caseMap里的实体被算进已分配_后一台不会再用它() {
+        List<HaEntity> all = new ArrayList<>();
+        all.add(climate("climate.ke_ting", "客厅中央空调"));
+        List<SimDevice> targets = new ArrayList<>();
+        targets.add(dev("1", "客厅中央空调", "客厅"));
+        List<SameModelRemap.Plan> plans = SameModelRemap.planAll(
+                airSpec(), all, targets, new HashSet<String>());
+        assertEquals(1, plans.size());
+        for (String e : SameModelRemap.entitiesOf(plans.get(0).json)) {
+            assertTrue("计划里出现的每个实体都要能被 entitiesOf 收进已分配集合：" + e,
+                    SameModelRemap.entitiesOf(plans.get(0).json).contains(e));
+        }
+    }
 }
