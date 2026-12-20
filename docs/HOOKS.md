@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 11:54:00 +08:00
+  Last Modified At: 2026-12-20 12:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -146,6 +146,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零三 | 44 写在四个地方，谁也不知道另外三个在 | `Ui.H_CONTROL` / `dimens.control_h` / `dimens.topbar_h` / 药丸 style 的 `minHeight` 各一份，第 4 处原本还是字面量 `44dp`。themes 改成 `@dimen/control_h`（视觉零变化），新增 `tools/check_control_height.py` 守四处同步（写回字面量也会提示）；不改值、不建议 40/44 |
 | 附一百零四 | 基线里的「CLOUD 8」工具从没打印过 —— 每轮凭记忆核一项 | `online_readers` 有 `CLOUD` 桶但只 dump 两个子桶（CLOUD_ONLY / 字段与云端都读），合计一直不可复核。补印 `CLOUD 合计 N（= a+b+c）` 并在 `--json` 加 `cloud` 键，判据不动；首跑 601 8（5+1+2）、623 7（4+2+1）与基线吻合 ⇒ **查询问题不是数据问题**。c 的成员写实：`device/Device`、`XmPluginHostApi$1`（623 另含 `MiJiaControlViewHostService`）都另有已知兜法 |
 | 附一百零五 | 设备图标只是一串 URL —— 换图标不用挂任何加载 | 宿主 601/623 都打包未混淆 fork Picasso（`com/squareup/picasso/mishop`，含 Content/Asset/File 三个 RequestHandler）⇒ `content://` 本来就能读；全包 `(String,ImageView)` 签名只有 1 个（音乐封面），设备图不在某个设置点上。v642：`IconStore` 存 `files/icons/<id>.webp`、Provider `openFile` 只读递 fd、`ensureIcon` 换 URL 并给缓存键加 iconId、编辑页加「设备图标」行 + `IconPickerActivity`（内置 1602 张按型号搜 / 相册）。内置包 PNG→WebP 16MB→3.2MB。盲区：插件页若走别的加载器不认 content://；宿主是否校验 icon URL 形态需真机 |
+| 附一百零六 | 设备图标那串 URL 宿主认不认 —— v642 为什么画不出来 | **不认 content://**。601 全部 12 个 dex 的 78 个 `Device.getIcon()` 调用点里，能定位到画图动作的全是 Fresco `SimpleDraweeView.setImageURI`（不是 Picasso）；`_m_j.ni4.o0000oo`（中央助手）先 `startsWith("http")`、`_m_j.w41 / _m_j.jia.onBindViewHolder` 先 `startsWith("https://")`，不满足就 `setImageURI(null)` 或换 `res://` 占位图。v643 改成给 `https://icon.mijia-sim.local/<id>` 过门 + 新挂点 `IconDrawHook` 在 `setImageURI` 处换回本地 `content://`（挂库类名，不挂混淆的 `_m_j` 助手） |
 
 ### D. 工具与早期记录
 
@@ -7621,6 +7622,8 @@ if '百' in s:
 
 ## 附一百零五：设备图标是「一串 URL」，所以换图标不需要挂任何图片加载 —— v642 只动了写 URL 那一行
 
+> **v643 更正（见 附一百零六）**：本节「宿主走 Picasso、content:// 直接能读」的判断是错的。宿主画设备图走 Fresco 的 `SimpleDraweeView.setImageURI`，且在它之前有两道只放行 http/https 前缀的门，v642 的 `content://` 会被换成清空或 `res://` 占位图。下面「实现四段」仍然有效，只有「不用挂加载」这一条已被推翻。
+
 用户拿一个「米家设备图标助手」的 APK 来问能不能并进模块。先看那包是什么：1602 张 PNG 按 `model.png` 命名放在 `assets/icons`，`xposed_init` 指向 `com.example.mihomecustomicon.HookEntry`，**但 classes.dex 只有 1888 字节、只有 5 个 `R$` 类，HookEntry 根本不在里面** —— 它是个空壳图标包，装上去什么也不做。所以要做只能自己实现。
 
 ### 一、为什么这件事比看起来简单：米家画设备图只认一个字符串
@@ -7657,3 +7660,76 @@ if '百' in s:
 ### 四、顺带记下那包 APK 的结论
 
 `米家设备图标助手-1.0`：`assets/icons/*.png` 1602 张（按型号命名）、`xposed_init` = `com.example.mihomecustomicon.HookEntry`、dex 里只有 `R$array/R$mipmap/R$string/R$style/R` 五个类 —— **钩子类缺失，功能是空的**。它唯一有价值的部分就是那 1602 张图，已经按用户要求内置进模块（转 WebP 后 3.2MB）。
+
+---
+
+## 附一百零六：设备图标那串 URL，宿主到底认什么 —— v642 的 `content://` 两道门都过不了
+
+上一节（附一百零五）的结论是「设备图标只是一串 URL，宿主自带的图片加载器（当时以为的 Picasso）认 content://，所以不用挂任何加载」。v642 就是按这个结论出的包。这一轮把 601 全部 12 个 dex 反汇编落地（`dexdump -d` 共 34,379,953 行），按「当前类 + 当前方法」统计 **78 个 `Device.getIcon()` 调用点**，逐方法扫图片加载痕迹，结论与上一节相反。
+
+### 一、宿主画设备图走的是 Fresco，不是 Picasso
+
+- 57 个能定位到具体类的调用点里，**47 个本身没有加载痕迹**（只是把字符串转手给下一层），剩下 10 个里凡是真正落图的，全是 `Lcom/facebook/drawee/view/SimpleDraweeView;.setImageURI:(Ljava/lang/String;)V` / `.setActualImageResource:(I)V` 这一族 —— 也就是 Fresco 的 Drawee。
+- 名单：`_m_j/b2`、`_m_j/if5`、`_m_j/jia`、`_m_j/q5f`、`_m_j/w41`、`MiJiaControlViewHostService.createCardRoot`、`mainpage/network/adapters/OooOO0O`、`BleGatewayActivity`、`DevicePushSettingAdpater`。
+- Picasso（`com/squareup/picasso/mishop`）确实在包里，但它在本条链路上没有被任何一个 `getIcon()` 调用点用到 —— 上一节把「包里有 Picasso」当成了「设备图走 Picasso」，这是把类清单当调用图读的典型错误。
+
+### 二、两道门：只放行 http / https 前缀
+
+**门 1 —— 中央助手 `_m_j/ni4.o0000oo(SimpleDraweeView, String, int)`**（`0x2640a0` 起，40 条指令，逐条读完）：
+
+```
+000d: TextUtils.isEmpty(v2)          → v3
+0011: if-nez v3, 0023                // 空串 → 走 else
+0013: const-string v3, "http"
+0015: String.startsWith("http")      → v3
+0019: if-eqz v3, 0023                // 不是 http 开头 → 走 else
+001b: Uri.parse(v2) → v2
+001f: ni4.o0000oO(view, v2)          // 真正设图（内部 SimpleDraweeView.setImageURI(Uri)）
+0023: const/4 v2, 0                  // else 分支：null
+0024: ni4.o0000oO(view, null)        // ⇒ setImageURI(null)：把图清掉
+```
+
+**门 2 —— 列表行 `_m_j/w41.onBindViewHolder`**（`0x1c4968` 一带）：
+
+```
+0082: iget-object v5, v0, L_m_j/ocf;.OooO0Oo   // v5 = 行模型里的图标串
+0084: TextUtils.isEmpty(v5) → v7
+0088: if-nez v7, 0095                          // 空串 → 走占位
+008d: const-string v7, "https://"
+008f: L_m_j/urf;.o000OO00(v5, "https://")      // Kotlin 的 startsWith（该函数体 0x26695c 就是一条 String.startsWith）
+0093: if-nez v7, 009d                          // 不是 https 开头 → 走占位
+0095: sget-object v5, L_m_j/aff;.OooO00o       // 占位资源一侧
+0097: sget v5, L_m_j/lr7;.OooO00o
+0099: L_m_j/de4;.OooOOOo(I)                    // "res://" + 包名 + "/" + 资源 id（该函数体 0x2598e4 实证）
+009d: SimpleDraweeView.setImageURI(v5)
+```
+
+`_m_j/jia.onBindViewHolder`（`0x2a0274`–`0x2a02a8`）形状相同：`isEmpty` → `getIcon()` → `urf.o000OO00(icon, "https://")` → 不满足就 `move-object v11, v4`（null），再交给 `ni4.o0000O00` / `ni4.o0000oo`，最后还是被门 1 再挡一次。
+
+`Device.getLogo()`（`0x524d36` 起）只是回退链：`devPicInfo.logo` →（空则）`getCarImageUri("OBLIQUE_VIEW_HALF")` →（空则）`getIcon()`，本身不做形态校验。
+
+### 三、判定：这是「结论错误」，不是查询问题
+
+字节码是自明的：字符串只要不是 `http` 开头，宿主就不会把它交给加载器。v642 交给宿主的 `content://com.mijia.devicesim.provider/icon/<id>`：
+- 门 2 不过（不是 `https://`）→ 被换成 `res://…` 占位图；
+- 就算门 2 过了，门 1 也不过（不是 `http`）→ `setImageURI(null)` 清空。
+所以 **v642 的自定义图标在宿主侧画不出来**（模块自己的编辑页是用 `IconStore.load` 直接解位图，不受影响，这也是当时自测没露馅的原因）。这不是「工具漏判」，是上一节的架构判断错了，必须改代码。
+
+### 四、v643 的修法：先过门，再在加载口换成本地图
+
+| 步骤 | 位置 | 做法 |
+|---|---|---|
+| 1 | `Consts.ICON_URL_HOST` = `icon.mijia-sim.local` | 交上去的 URL 改成 `https://icon.mijia-sim.local/<id>?v=<hash>` —— 域名不解析、永不联网，但两道门都放行 |
+| 2 | 新增 `hook/IconDrawHook` | 挂 `com.facebook.drawee.view.SimpleDraweeView#setImageURI` 的全部重载（`HookUtil.hookAllByName`）；命中自家域名就 `setResult(null)` 跳过原方法，改调 `setImageURI(content://…/icon/<id>)` |
+| 3 | 重入 | 第二次进来 scheme 是 `content://`，`Consts.isIconUrl` 为 false → 原样放行给 Fresco，由 `LocalContentUriFetchProducer` 走 `ConfigProvider#openFile` 拿字节 |
+| 4 | `IconStore.url` / `contentUrl` | 前者给宿主（假 https），后者只给本挂点（真 content）；两者都带同一个 `?v=<hash>`，换图后 URL 变、宿主缓存不复用 |
+
+为什么挂在 Fresco 而不挂 `_m_j.ni4` / `w41` / `jia`：那三个是混淆名，每版都换；Drawee 是库类名，601/623 都不变。一个挂点覆盖首页卡片、自动化选设备页、多设备列表 —— 因为所有路径最后都要落 `setImageURI`。
+
+### 五、盲区（照实写）
+
+- **Fresco 是否真的打包了本地 content 取图器**：601 有 `com/facebook/drawee/*`，但 `LocalContentUriFetchProducer` 的类名未逐一核对；若它被裁掉，第 3 步会退成占位图（`?v=` 与 provider 都已就绪，属可修）。
+- **RN / 插件页可能另有一套加载器**（不走 Drawee）：那些页面即使拿到假 https 地址也不会进本挂点，会尝试真去联网，结果是占位图。
+- **宿主若对 `icon` 字段另有主机名白名单**（静态没看到，只有前缀判断），假域名仍会被拦；这条要真机。
+- 挂点用 `hookAllByName` 会连 `setImageURI(String, Object)` 一类重载一起挂上，属预期；只对自家域名生效，其它调用只是一次字符串前缀比较。
+

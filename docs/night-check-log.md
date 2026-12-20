@@ -159,3 +159,10 @@
 - 关键数字：`assembleDebug` + `testDebugUnitTest` 59s 通过；`check_version_consistency --apk` 全绿；`check_hooks_index` 105/105；debug APK 23.7MB（其中图标 assets 3.1MB）。
 - 结论：换图标在静态链路成立且不需要挂图片加载 —— 宿主本来就把 `Device.icon` 当 URL 交给 Picasso，`content://` 是它的原生处理器。仍未 push、未动 PR。
 - 下轮建议：真机验证首页卡片 / 自动化选择页的图标替换是否生效（尤其 `content://` 是否被宿主校验拦截）；若不生效，退路是挂 Picasso 的请求入口把 `mijiasim://` 直接换成 Bitmap。
+
+## 第 66 轮 · 2026-12-20 12:45（日间自查：v642 图标链静态复核 → v643 修正）
+
+- 跑了什么：`git log/status`（HEAD `cee67a8c`、工作区干净）；把 601 全部 12 个 dex `dexdump -d` 落成 `/tmp/dump601.txt`（34,379,953 行），按「当前类 + 方法」统计 78 个 `Device.getIcon()` 调用点并逐个扫加载痕迹；逐条读 `Device.getLogo`、`_m_j/ni4.o0000oo`、`_m_j/ni4.o0000Ooo/o0000O00`、`_m_j/urf.o000OO00`、`_m_j/de4.OooOOOo`、`_m_j/w41.onBindViewHolder`、`_m_j/jia.onBindViewHolder` 的方法体。
+- 关键数字：78 个 `getIcon` 调用点 / 57 个可定位 / 47 个无直接加载痕迹 / 真正落图的全是 Drawee `SimpleDraweeView.setImageURI`（0 处走 Picasso）；门 1 `ni4.o0000oo` 在 `0x0013` 判 `startsWith("http")`，否则 `0x0023` 给 null 再 `setImageURI(null)`；门 2 `w41` 在 `0x008d` 判 `startsWith("https://")`，否则 `0x0099` 用 `de4.OooOOOo` 拼 `res://` 占位图（`jia` 同形）。
+- 结论：**v642 的 `content://` 两道门都过不了，自定义图标在宿主侧画不出来** —— 附一百零五「走 Picasso、不用挂加载」的判断是错的（类清单当调用图读），不是工具漏判。v643 修正：交给宿主的地址改 `https://icon.mijia-sim.local/<id>?v=<hash>` 过门，新增 `IconDrawHook` 挂 Fresco `SimpleDraweeView#setImageURI` 全部重载，命中自家域名就改调本地 `content://`（重入那一次 scheme 不同、原样放行给 Fresco）。`assembleDebug + testDebugUnitTest` 1m15s 通过，`check_version_consistency --apk` 全绿，`check_hooks_index` 106/106。本轮只本地提交，未 push、未动 PR、未出包。
+- 下轮建议：优先拍板「是否出 v643 release 包给真机验」（v642 那包图标基本不会显示）；若真机上仍失败，下一个证据点在 `LocalContentUriFetchProducer` 是否被打包（Fresco 本地 content 取图器）与 host 是否另有主机名白名单。

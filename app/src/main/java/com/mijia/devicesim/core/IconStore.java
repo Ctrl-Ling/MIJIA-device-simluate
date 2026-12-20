@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 12:10:00 +08:00
+ * Last Modified At: 2026-12-20 12:45:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -22,8 +22,11 @@ import java.util.Locale;
  * <p>米家画设备图只认一个东西：{@code Device.icon} 那串 URL（见 {@link MijiaIcons}）。
  * 以前那串永远是云端 product-center 的图，用户换不了；这里把「换图」拆成两步：
  * 选中的图落盘到模块自己的 {@code files/icons/&lt;id&gt;.webp}，然后让配置记住 id，
- * 注入层把 URL 换成 {@code content://com.mijia.devicesim.provider/icon/&lt;id&gt;}，
- * 由 {@code ConfigProvider#openFile} 把文件递给米家进程里的图片加载器。
+ * 注入层把 URL 换成本地地址，由 {@code ConfigProvider#openFile} 把文件递给米家进程里的图片加载器。
+ *
+ * <p>v643 修正：交给宿主的那串 URL 不能直接是 {@code content://} —— 宿主两处门只放 http/https
+ * 前缀（附一百零六）。现在给 {@code https://icon.mijia-sim.local/&lt;id&gt;}，
+ * 再由 {@code IconDrawHook} 在 {@code SimpleDraweeView.setImageURI} 处换成 content://。
  *
  * <p>为什么不直接写 {@code file://}：米家读的是 <b>它自己 uid</b> 的路径，模块私有目录
  * 它读不到；走 Provider 才有跨进程读权限，而且 Provider 本来就带调用方 uid 白名单。
@@ -254,8 +257,25 @@ public final class IconStore {
         }
     }
 
-    /** 米家要的 URL。末尾 ?v= 让换图后 URL 跟着变，宿主图片缓存不会继续用旧的。*/
+    /**
+     * 米家要的 URL（v643 改口径）。
+     *
+     * <p>v642 这里直接给 {@code content://}，静态复核发现走不通：宿主
+     * {@code _m_j.ni4.o0000oo} 先 {@code startsWith("http")}，不满足就 {@code setImageURI(null)}；
+     * {@code _m_j.w41 / _m_j.jia.onBindViewHolder} 只认 {@code "https://"} 前缀，否则换成
+     * {@code res://} 占位图（见 docs/HOOKS.md 附一百零六）。所以这里给 https 形状的地址，
+     * 由 {@link com.mijia.devicesim.hook.IconDrawHook} 在 {@code SimpleDraweeView.setImageURI}
+     * 处换成本地 {@code content://}（{@link #contentUrl}）。末尾 {@code ?v=} 让换图后 URL 跟着变，
+     * 宿主图片缓存不会继续用旧的。
+     */
     public static String url(String id) {
+        String safe = safeName(id);
+        if (safe.isEmpty()) return null;
+        return Consts.ICON_URL_PREFIX + safe + "?v=" + Integer.toHexString(safe.hashCode());
+    }
+
+    /** 真正递字节的本地地址：只给 {@link com.mijia.devicesim.hook.IconDrawHook} 用。*/
+    public static String contentUrl(String id) {
         String safe = safeName(id);
         if (safe.isEmpty()) return null;
         return Consts.PROVIDER_BASE + "/icon/" + safe + "?v=" + Integer.toHexString(safe.hashCode());

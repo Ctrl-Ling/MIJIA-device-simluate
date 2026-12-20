@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 16:36:40 +08:00
+ * Last Modified At: 2026-12-20 12:45:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -42,6 +42,36 @@ public final class Consts {
 
     public static final String PROVIDER_AUTHORITY = "com.mijia.devicesim.provider";
     public static final String PROVIDER_BASE = "content://" + PROVIDER_AUTHORITY;
+
+    /**
+     * v643：自定义设备图标交给宿主的那串 URL 用的「假主机」。
+     *
+     * <p>宿主画设备图前后有两道门，都只放行 http 开头的 URL（见 docs/HOOKS.md 附一百零六）：
+     * {@code _m_j.ni4.o0000oo} 里 {@code startsWith("http")}，否则 {@code setImageURI(null)}；
+     * {@code _m_j.w41 / _m_j.jia.onBindViewHolder} 里 {@code startsWith("https://")}，
+     * 否则换成 {@code res://} 占位图。所以 v642 直接给 {@code content://} 会被两道门全挡掉，
+     * 图根本到不了加载器。v643 改成先给一个 https 形状的地址（域名不解析、永不联网），
+     * 由 {@code IconDrawHook} 在 {@code SimpleDraweeView.setImageURI} 处换回本地 content://。
+     */
+    public static final String ICON_URL_HOST = "icon.mijia-sim.local";
+    public static final String ICON_URL_PREFIX = "https://" + ICON_URL_HOST + "/";
+
+    /** 这串 URL 是不是我们自己的图标地址（宿主真实图片不会命中这个域名）。*/
+    public static boolean isIconUrl(String url) {
+        return url != null && url.length() > ICON_URL_PREFIX.length()
+                && url.startsWith(ICON_URL_PREFIX);
+    }
+
+    /** 从图标 URL 取图标 id（去掉域名前缀与 {@code ?v=} 尾巴）。*/
+    public static String iconIdFromUrl(String url) {
+        if (!isIconUrl(url)) return null;
+        String rest = url.substring(ICON_URL_PREFIX.length());
+        int q = rest.indexOf('?');
+        if (q >= 0) rest = rest.substring(0, q);
+        int slash = rest.lastIndexOf('/');
+        if (slash >= 0) rest = rest.substring(slash + 1);
+        return rest.isEmpty() ? null : rest;
+    }
 
     /** 配置：设备清单（唯一数据源，界面写、Hook 读）。*/
     public static final String PATH_CONFIG = "/config";

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 11:55:00 +08:00
+  Last Modified At: 2026-12-20 12:32:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v643 | 2026-12-20 | 修 v642「图标不显示」：静态复核 601 全部 12 个 dex，确认宿主画设备图有两道门 ——`_m_j.ni4.o0000oo` 里 `startsWith("http")` 否则 `setImageURI(null)`，`_m_j.w41 / _m_j.jia.onBindViewHolder` 里 `startsWith("https://")` 否则换 `res://` 占位图，v642 交上去的 `content://` 两道门都过不了。改法：`Device.icon` 给 `https://icon.mijia-sim.local/<id>?v=…`（域名不解析）先过门，新增 `IconDrawHook` 挂 Fresco `SimpleDraweeView#setImageURI` 全部重载，命中自家域名就跳过原方法、改调本地 `content://…/icon/<id>`，字节仍由 `ConfigProvider#openFile` 递给米家；挂点选库类名而非混淆的 `_m_j` 助手，一个挂点覆盖首页卡片/自动化选设备页/多设备列表 |
 | v642 | 2026-12-20 | 模拟设备支持自定义图标：编辑页「设备图标」默认跟随型号，点开是内置 1602 张产品图（按型号命名、可搜），也可从相册选一张 —— 选中即落到 `files/icons/<id>`，注入层把 `Device.icon` 换成本模块 Provider 的 `content://…/icon/<id>?v=…`，由米家自己的图片加载器取图（Picasso 自带 content:// 处理器，不用挂加载代码）；内置包 PNG→WebP(q88)，16MB 压到 3.2MB |
 | v641 | 2026-12-20 | 体检页药丸高度统一到 40dp：「重新体检 / 实时调试 / 导出诊断包」三颗等分按钮、「指定目录 / 默认」两颗行内药丸（并补 8dp 间距）、说明卡底部「打开 HA 映射总览」整行药丸，以及动态生成的「一键迁移选中的转发目标」「清理 N 条失效…」全部 40dp —— 做法是连 `pillButton` 的 44dp 最小高一起改掉，不靠父容器 LP 硬切 |
 | v640 | 2026-12-20 | 语音指令表整页药丸高度收口到 40dp：「测试匹配」「编辑默认指令/保存默认指令」「编辑别名/保存别名」以及逐条维护的「改 / 停用·启用 / 删」全部从 44dp 压到 40dp，与「一键补齐缺失口令」同高 |

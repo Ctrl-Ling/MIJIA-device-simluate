@@ -1,5 +1,17 @@
 [
   {
+    "version": 643,
+    "versionName": "1.26.12201230-v643-release",
+    "date": "2026-12-20",
+    "label": "自定义图标真正画得出来：宿主只认 https 前缀，改在图片加载口换成本地图",
+    "items": [
+      "修 v642 的图标不显示：米家画设备图前后有两道门（ni4 里 startsWith(\"http\")、列表行里 startsWith(\"https://\")），非 http 一律换成清空或 res:// 占位图，v642 给的 content:// 到不了加载器",
+      "交给宿主的地址改成 https://icon.mijia-sim.local/<id>（域名不解析），过门后再由新挂点 IconDrawHook 在 SimpleDraweeView.setImageURI 换回本地 content://",
+      "只认自家域名，其它图片请求原样放行；换图仍带 ?v= 尾巴，宿主缓存不会继续用旧的",
+      "挂点选在 Fresco 的 DraweeView 而不是混淆过的 _m_j.ni4/w41/jia，一个挂点覆盖首页卡片、自动化选设备页、多设备列表"
+    ]
+  },
+  {
     "version": 642,
     "versionName": "1.26.12201155-v642-release",
     "date": "2026-12-20",

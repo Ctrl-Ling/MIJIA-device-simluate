@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 16:37:50 +08:00
+ * Last Modified At: 2026-12-20 12:45:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -164,6 +164,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             ControlCenterStateHook.install(lpparam);
             // 首页卡片大小三档（v632）：模拟设备没有 comFlag/云端大卡配置，档位由模块回答
             CardSizeHook.install(lpparam);
+            // v643：自定义设备图标最后一公里 —— 宿主两处门只放 https 前缀，给的假 https 地址
+            // 在这里被换成本地 content://（见 IconDrawHook 注释与 docs/HOOKS.md 附一百零六）
+            IconDrawHook.install(lpparam);
             // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
             // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
             // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。
