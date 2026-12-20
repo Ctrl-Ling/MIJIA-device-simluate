@@ -1,5 +1,16 @@
 [
   {
+    "version": 664,
+    "versionName": "1.26.12320360-v664-release",
+    "date": "2026-12-22",
+    "label": "623 直连搬房间：按 id 认房间，不按名字",
+    "items": [
+      "修 v663 直连通道在 623 上必然查不到房间：HomeManager 上三个同形状 (String)→Room 里，只有 o000OOO 比的是 Room.getId()，OoooOo0/OoooOoO 比的是房间名；v663 按「第一个同形状」挑，落到按名字那两个就恒返回空",
+      "现在一律先调用再拿返回值 Room.getId() 回验，对不上就换下一个，最后兜底遍历当前家庭 Home.getRoomList() 按 id 找 —— 不依赖反射顺序，也不依赖混淆名",
+      "失败时的提示会从「no such room（缓存里查不到）」变成真实原因（房间确实不存在 / 拿不到家庭对象 / 找不到搬运方法），便于继续定位"
+    ]
+  },
+  {
     "version": 663,
     "versionName": "1.26.12320360-v663-release",
     "date": "2026-12-21",

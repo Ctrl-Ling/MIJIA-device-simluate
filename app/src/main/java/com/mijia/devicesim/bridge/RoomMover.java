@@ -1,6 +1,6 @@
 /*
  * Author: Ctrl-Ling
- * Last Modified At: 2026-12-20 22:40:00 +08:00
+ * Last Modified At: 2026-12-22 01:05:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -138,17 +138,8 @@ public final class RoomMover {
             if (mgr == null) return "单例为空";
             Object repo = readField(mgr, "OooOoOO");
             if (repo == null) return "拿不到房间缓存";
-            Method findRoom = null;
-            for (Method m : repo.getClass().getMethods()) {
-                if (m.getParameterTypes().length != 1) continue;
-                if (!String.class.equals(m.getParameterTypes()[0])) continue;
-                Class<?> rt = m.getReturnType();
-                if (rt == null || !ROOM.equals(rt.getName())) continue;
-                findRoom = m;
-                break;
-            }
-            if (findRoom == null) return "缓存里没有按 id 取 Room 的方法";
-            Object room = findRoom.invoke(repo, roomId.trim());
+            Object room = roomById(repo, roomId.trim());
+            if (room == null) room = roomById(mgr, roomId.trim());
             if (room == null) return "no such room（缓存里查不到）";
             // (Room, List, List, 接口) → void
             Method move = null;
@@ -176,58 +167,29 @@ public final class RoomMover {
     }
 
     /**
-     * 623 形状（classes10.dex + index 实测）：
+     * 623 形状（classes25.dex 实测，v664 复核过 access 与语义）：
      * <pre>
-     *   HomeManager.o000OO00() : HomeManager
-     *   HomeManager.OoooOo0(String roomId) : Room
-     *   HomeManager.OooO0oo(String homeId) : Home
-     *   HomeManager.OoooO(Home, Room, List&lt;did&gt;, eyb$o00Ooo) : void
+     *   HomeManager.o000OO00() : HomeManager                        PUBLIC STATIC
+     *   HomeManager.o000OOO(String roomId) : Room                  PUBLIC，比 Room.getId()
+     *   HomeManager.OoooOo0 / OoooOoO(String) : Room               PUBLIC，比 Room.getName()（按名字！）
+     *   HomeManager.OooO0OO() : Home                               PUBLIC，当前家庭
+     *   HomeManager.OooO0oo(String homeId) : Home                  PUBLIC
+     *   HomeManager.OoooO(Home, Room, List&lt;did&gt;, eyb$o00Ooo) : void PUBLIC
      * </pre>
-     * 回调接口两版一样：onSuccess() + OooO00o(int, X)。
+     * v663 只挑「第一个 (String)→Room」，而反射顺序不保证：落到按名字那两个就永远查不到房间。
+     * 所以这里一律走 {@link #roomById}（拿 Room.getId() 回验），再不行遍历当前家庭的房间表。
      */
     private static String moveDirect623(ClassLoader cl, String roomId, List<String> dids) {
         try {
             Class<?> mgrCls = XposedHelpers.findClass(HOMEROOM_623, cl);
             Object mgr = XposedHelpers.callStaticMethod(mgrCls, "o000OO00");
             if (mgr == null) return "单例为空";
-            Method findRoom = null;
-            for (Method m : mgrCls.getMethods()) {
-                if (m.getParameterTypes().length != 1) continue;
-                if (!String.class.equals(m.getParameterTypes()[0])) continue;
-                Class<?> rt = m.getReturnType();
-                if (rt == null || !ROOM.equals(rt.getName())) continue;
-                findRoom = m;
-                break;
-            }
-            if (findRoom == null) return "没有按 id 取 Room 的方法";
-            Object room = findRoom.invoke(mgr, roomId.trim());
-            if (room == null) return "no such room（缓存里查不到）";
 
-            // Home：优先按 Room.getParentid() 查，查不到就用当前家庭
-            Object home = null;
-            try {
-                Object homeId = room.getClass().getMethod("getParentid").invoke(room);
-                if (homeId instanceof String && !((String) homeId).isEmpty()) {
-                    for (Method m : mgrCls.getMethods()) {
-                        if (m.getParameterTypes().length != 1) continue;
-                        if (!String.class.equals(m.getParameterTypes()[0])) continue;
-                        Class<?> rt = m.getReturnType();
-                        if (rt == null || !rt.getName().endsWith("model.Home")) continue;
-                        home = m.invoke(mgr, homeId);
-                        if (home != null) break;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            if (home == null) {
-                for (Method m : mgrCls.getMethods()) {
-                    if (m.getParameterTypes().length != 0) continue;
-                    Class<?> rt = m.getReturnType();
-                    if (rt == null || !rt.getName().endsWith("model.Home")) continue;
-                    home = m.invoke(mgr);
-                    if (home != null) break;
-                }
-            }
+            Object home = currentHome(mgr);
+            Object room = roomById(mgr, roomId.trim());
+            if (room == null) room = roomInHome(home, roomId.trim());
+            if (room == null) return "no such room（缓存里查不到）";
+            if (home == null) home = homeOfRoom(mgr, room);
             if (home == null) return "拿不到家庭对象";
 
             Method move = null;
@@ -251,6 +213,99 @@ public final class RoomMover {
             Log.v(TAG + " 直连(623) 不可用: " + msg(t));
             return "623:" + msg(t);
         }
+    }
+
+    /* ---------- 房间/家庭解析：只认回验过 id 的结果（v664） ---------- */
+
+    /**
+     * 在 {@code owner} 上试所有 {@code (String)→Room}：调完拿返回值 {@code Room.getId()}
+     * 与 roomId 比对，对上了才算。
+     *
+     * <p>为什么必须回验：同一形状在 623 的 {@code HomeManager} 上有三个，
+     * {@code o000OOO} 比 id、{@code OoooOo0}/{@code OoooOoO} 比<b>房间名</b>
+     * （classes25.dex {@code 0fcfa0} 与 {@code 0c2204} 都是
+     * {@code TextUtils.equals(参数, Room.getName())}）。按「第一个同形状」挑就有一半以上
+     * 概率挑到按名字的，房间 id 传进去恒返回 null。
+     */
+    private static Object roomById(Object owner, String roomId) {
+        if (owner == null || roomId == null || roomId.isEmpty()) return null;
+        for (Method m : owner.getClass().getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length != 1 || !String.class.equals(p[0])) continue;
+            Class<?> rt = m.getReturnType();
+            if (rt == null || !ROOM.equals(rt.getName())) continue;
+            try {
+                Object room = m.invoke(owner, roomId);
+                if (room != null && roomId.equals(idOf(room))) return room;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** 当前家庭（0 参、返回 model.Home 的方法）里的房间表按 id 找。*/
+    private static Object roomInHome(Object home, String roomId) {
+        if (home == null || roomId == null || roomId.isEmpty()) return null;
+        try {
+            Object list = home.getClass().getMethod("getRoomList").invoke(home);
+            if (!(list instanceof List)) return null;
+            for (Object o : (List<?>) list) {
+                if (o != null && roomId.equals(idOf(o))) return o;
+            }
+            Log.v(TAG + " 当前家庭房间表里没有 room=" + roomId);
+        } catch (Throwable t) {
+            Log.v(TAG + " 遍历家庭房间表失败: " + msg(t));
+        }
+        return null;
+    }
+
+    /** 当前家庭：先试 0 参 →Home，再试 Room.getParentid() → (String)→Home。*/
+    private static Object currentHome(Object mgr) {
+        for (Method m : mgr.getClass().getMethods()) {
+            if (m.getParameterTypes().length != 0) continue;
+            Class<?> rt = m.getReturnType();
+            if (rt == null || !rt.getName().endsWith("model.Home")) continue;
+            try {
+                Object home = m.invoke(mgr);
+                if (home != null) return home;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object homeOfRoom(Object mgr, Object room) {
+        Object homeId = null;
+        try {
+            homeId = room.getClass().getMethod("getParentid").invoke(room);
+        } catch (Throwable ignored) {
+        }
+        if (!(homeId instanceof String) || ((String) homeId).isEmpty()) return currentHome(mgr);
+        String want = (String) homeId;
+        for (Method m : mgr.getClass().getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length != 1 || !String.class.equals(p[0])) continue;
+            Class<?> rt = m.getReturnType();
+            if (rt == null || !rt.getName().endsWith("model.Home")) continue;
+            try {
+                Object home = m.invoke(mgr, want);
+                if (home != null && want.equals(idOf(home))) return home;
+            } catch (Throwable ignored) {
+            }
+        }
+        return currentHome(mgr);
+    }
+
+    /** Room/Home 的 id：{@code getId()}，兜底 {@code getRoomId()}。*/
+    private static String idOf(Object o) {
+        for (String n : new String[]{"getId", "getRoomId"}) {
+            try {
+                Object v = o.getClass().getMethod(n).invoke(o);
+                if (v instanceof String) return (String) v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
     }
 
     private static Object readField(Object owner, String name) {

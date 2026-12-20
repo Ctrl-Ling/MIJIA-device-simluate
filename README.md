@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v663**（`1.26.12320360-v663-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v664**（`1.26.12320360-v664-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v664 | 2026-12-22 | 修 v663 直连通道在 623 上的致命挑法：`HomeManager` 有三个同形状 `(String)→Room`，只有 `o000OOO` 比 `Room.getId()`，`OoooOo0`/`OoooOoO` 比的是**房间名**（classes25.dex `0fcfa0` / `0c2204` 都是 `TextUtils.equals(参数, Room.getName())`），而 v663 挑「第一个同形状」，反射顺序不保证 → 落到按名字的那两个就恒返回 null。改成「调用后拿返回值的 `getId()` 与 roomId 回验」，对不上换下一个，再兜底遍历当前家庭 `Home.getRoomList()` 按 id 找；失败提示也从「缓存里查不到」改为真实原因 |
 | v663 | 2026-12-21 | 用户四条回执。①**卡片大小两边都能设**：v661 把真实设备整条让路是过头了 —— `cardSizeOverride` 恢复读 `realCardSizes`，米家写档位时 `WRITE` 同步落库，读侧看到 `comFlag` 与本地不一致（说明米家改过、或这次写没被钩到）就以 comFlag 为准回写本地，谁后改谁生效；行菜单恢复「卡片大小」。②**移动房间失败的原因不再被吞**：`controlWait` 回执里 ok/error 在嵌套 ack 里，v661 只读了外层 error，任何失败都显示成 no-ack。改读嵌套 ack 并把米家原话带出来；同时把 `moveRoom` 从 ContentObserver 线程（宿主主线程）挪到工作线程，并补直连通道 `homeroom.OooOo00.o0000oo().o0ooOO0(Room,List,List,q07)`（按形状反射，插件通道没通也能搬）。③**按键折叠**新增 `realParents`（子 did → 父 did）+行菜单「归到父设备…/取消归属」，优先级排在宿主 parentId 之后、did 形状兜底之前。④**撤掉真实设备重命名**：`realNames` 不再读，菜单与逐键面板的改名项全删 |
 | v662 | 2026-12-21 | 修 v661 引入的回收串样：`Ui.HeaderListAdapter` 只在 `getView` 里给第 0 项改灰字与 20dp 内边距，而表头滚出屏幕后会被 ListView 回收给普通选项复用，被复用的房间项带着表头的字号与缩进出来。补 `getViewTypeCount()=2` / `getItemViewType(0)=0`，两种行各用各的回收池 |
 | v661 | 2026-12-21 | ①**卡片大小交回米家**：真实设备不再有任何本地档位覆盖（`CardSizeHook.cardSizeOverride` 对非模拟 did 直接 `NO_OVERRIDE`，`realCardSizes` 里的旧值一并失效、不删库），行菜单撤掉「卡片大小」一项；模拟设备那边新增 `hostVerdict()` —— 宿主 `Device.comFlag` 的 bit6/bit11 若已被米家置起（米家自己设过大/小卡），读档位与 `CardScale` 解析都让路，**米家的动作优先于模块设定**。②**修「移动到房间只剩取消」**：`Ui.list(msg, items, …)` 原来用 `setMessage`+`setItems`，v633 就发现部分机型只渲染说明、把列表项整块吞掉（当时导出弹窗改成两个按钮绕开），这次「移动到房间」又踩进去 —— 说明改成列表的不可点表头（`HeaderListAdapter`，第 0 项次要色、`isEnabled=false`），一次修好全部 18 处调用点。③**修「按键还是每台一行」**：采集链一直挂在 `bindingEnabled()`（真设备转发开关，默认关）后面，关着就永远吃老数据，v658 才加的 `parentId`/`isSub` 永远补不进 `realdevs.json`；现在打开真实设备页会发 `op=pingRealList` 请米家进程**补采一次**（`sForceCapture` 只放行一轮，15 秒内不重复发，采完自动刷一次列表），另外 `MainActivity.parentOfDid` 按 did 形状「父 did.序号」兜底认父（父必须出现在当前清单里才认）|
 | v660 | 2026-12-21 | 修「装了模块后米家里调不动卡片大小」：`CardSizeHook.cardSizeOverride` 对真实设备直接 `return cfg.realCardSize(did)`，而 `realCardSize` 用 -1 表示「没设过」、`CardSizeHook` 的哨兵是 `Integer.MIN_VALUE` —— -1 被当成合法档位回给了 `Device.getCardSize()`，所有真机卡片大小被钉在 -1，长按调大/调小都不变。改为 `real < 0 ? NO_OVERRIDE : real`。多实体设备（多键开关/情景面板）在设备列表只占一行：行菜单第一项「按键/情景开关（共 N 个）」进面板逐个换图标、改显示名，面板里刻意不给卡片大小；给主设备换图时同步给名下还没单独设过图标的按键（逐个设过的不动、恢复原图也不连带清）。图标库加品类筛选：按型号库的 `category` 反查（图标 id 就是型号名），一排胶囊 + 关键字搜索，标题下实时显示「当前 N / 全量 M 张」|
-| v659 | 2026-12-21 | 家庭/房间清单读不到时的兜底：`MainActivity.buildScopeFromDevices` 在 `realHomeOrder` 为空时用设备清单自带的 `homeId`/`roomId` 反推家庭与房间（名字先用 id），保证两排 chip 不会因为 `homes.json` 缺失而整块消失；`realWithScope == 0` 时计数行追加「家庭/房间还没采到，重启米家后进一次设备列表再回来」，把「本来没有」与「没采到」分开；`parseRealHomes` 真读到清单后整体覆盖这一层，不留脏值 |
 
 ## 环境与兼容性
 

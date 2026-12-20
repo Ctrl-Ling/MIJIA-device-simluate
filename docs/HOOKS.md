@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 22:40:00 +08:00
+  Last Modified At: 2026-12-22 01:05:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -170,6 +170,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十七 | v661：卡片大小整条交回米家；`Ui.list`「说明 + 选项」机型坑第三次踩；采集被转发开关门控 → 旧清单补不进 `parentId` | 见正文：`hostVerdict` 的 `comFlag` 让路、`HeaderListAdapter` 表头、`op=pingRealList` 一次性采集、`parentOfDid` 形状兜底 |
 | 附一百二十八 | v662：`Ui.HeaderListAdapter` 表头被回收给选项复用 → 两种 view type 分开回收 | 见正文：`getViewTypeCount()=2` / `getItemViewType(0)=0`，为什么只改 `getView` 不够 |
 | 附一百二十九 | v663：卡片大小四问（谁能设 / 米家改完怎么同步 / 为什么不能再整体让路）+ 移动房间 no-ack 的两层原因 + 按键折叠的手动父设备 | 见正文：`adoptHostSize`、`WRITE` 落 `realCardSizes`、插件通道 → 直连 `o0ooOO0`、`realParents` |
+| 附一百三十 | v664：623 的 `(String)→Room` 有三个同形状（`o000OOO` 按 `Room.getId()`，`OoooOo0`/`OoooOoO` 按 `Room.getName()`），v663 按「第一个同形状」挑会落到按名字的那两个 → 房间 id 恒查不到 | 见正文：`classes25.dex` `0fcfa0` / `0c2204` 的 `TextUtils.equals(参数, getName())`、601 `i37.OooOOOO` 调 `getId()` 的对照，以及 v664 的 `roomById` / `roomInHome` 回验写法 |
 
 ### D. 工具与早期记录
 
@@ -8771,3 +8772,92 @@ did 也不带 `.序号` 时，只能靠用户手动指定」。v663 就补这一
 `realNames` 仍留在配置里（旧数据不删），但**不再被任何显示路径读**：列表、逐键面板、
 弹窗标题一律用米家原名。理由是用户的原话 —— 米家那边的名字改不了，只在模块里改个名
 对不上米家任何一处显示，留着反而让人以为改成功了。
+
+## 附一百三十：623 的 `(String)→Room` 有三个同形状，只有一个是按房间 id 的（v664）
+
+### 一、v663 的挑法：按「第一个同形状」，等于抽签
+
+v663 的直连通道在 `RoomMover.moveDirect623` 里这么取房间：
+
+```java
+for (Method m : mgrCls.getMethods()) {
+    if (m.getParameterTypes().length != 1) continue;
+    if (!String.class.equals(m.getParameterTypes()[0])) continue;
+    Class<?> rt = m.getReturnType();
+    if (rt == null || !ROOM.equals(rt.getName())) continue;
+    findRoom = m;  break;          // ← 第一个 (String)→Room 就认
+}
+Object room = findRoom.invoke(mgr, roomId.trim());
+if (room == null) return "no such room（缓存里查不到）";
+```
+
+`Class.getMethods()` 的顺序**不保证**（javac 按源码顺序、dex 按方法表顺序，
+JVM 规范都没承诺）。于是「挑到哪个」完全看宿主的编译结果。
+
+### 二、623 上到底有几个：三个，且只有一个是按 id
+
+`classes25.dex` 里 `com.xiaomi.smarthome.homeroom.HomeManager` 声明了三个
+PUBLIC、同形状 `(Ljava/lang/String;)Lcom/xiaomi/smarthome/homeroom/model/Room;`：
+
+| 方法 | access | 实际做的事 | 比的是什么 |
+|---|---|---|---|
+| `o000OOO` | 0x0001 PUBLIC | `this.o0OOoO00.Oooo0oo(arg)` | `Room.getId()` |
+| `OoooOo0` | 0x0001 PUBLIC | `this.o0OOoO00.OooOo0o(arg)` | `Room.getName()` |
+| `OoooOoO` | 0x0001 PUBLIC | `this.o0OOoO00.o0OOO0o(arg)` | `Room.getName()` |
+
+证据（`dexdump -d classes25.dex`，行号为反汇编文本行）：
+
+- `0fcf7c`（`HomeManager.OoooOo0`）：`iget-object v0, v1, HomeManager.o0OOoO00`
+  → `invoke-virtual {v0, v2}, L_m_j/eyb;.OooOo0o:(Ljava/lang/String;)Room`
+- `0fcfa0`（`HomeManager.OoooOoO`）：同字段 → `HomeManager$OooOOOO.o0OOO0o(String)Room`
+- `0fcfe0`（`HomeManager.o000OOO`）：同字段 → `L_m_j/eyb;.Oooo0oo(String)Room`
+- `0c2204`（`_m_j/eyb.OooOo0o`）：`Room.getName()` + `TextUtils.equals(参数, 名字)`
+- `0fbaba`（`HomeManager$OooOOOO.o0OOO0o`）：遍历 `Home.getRoomList()`，
+  同样 `Room.getName()` + `TextUtils.equals(参数, 名字)`
+- `0c2400`（`_m_j/eyb.Oooo0oo`）：遍历 `_m_j/eyb.OooO0o0`（Map）的 values，
+  `Room.getId()` + `TextUtils.equals(参数, id)` ← **这才是按 id 的那个**
+
+对照 601 侧（`classes11.dex`）：`_m_j/i37.OooOOOO(String)` 在 `291488` 调的
+是 `Room.getId()`，所以 601 那条直连一直是对的 —— 这也解释了为什么这个坑
+只在 623 上出现。
+
+### 三、结论：房间 id 传进按名字的方法，恒为 null
+
+`homes.json` / 房间 chip 用的是房间 **id**。v663 若挑到 `OoooOo0` 或
+`OoooOoO`，`TextUtils.equals(roomId, 房间名)` 永远 false → 返回 null →
+直连恒报「no such room（缓存里查不到）」，而且**叠加在插件通道失败之后**，
+用户看到的就是「两条都不成」。
+
+### 四、v664 的改法：调用后回验，不信顺序、不信名字
+
+- `roomById(owner, roomId)`：遍历所有 `(String)→Room`，**调完拿返回值的
+  `Room.getId()` 与 roomId 比对**，对上了才采用；对不上就继续下一个。
+  这样 `o000OOO` 自然胜出，601 的 `OooOOOO` 也照样能用，不需要写死混淆名。
+- `roomInHome(home, roomId)`：还找不到就遍历当前家庭的
+  `Home.getRoomList()`，按 `Room.getId()` 找 —— 完全不依赖「有没有一个按 id
+  取房间的方法」，跨版本最稳。
+- `currentHome(mgr)`：0 参、返回类型以 `model.Home` 结尾的方法（623 是
+  `OooO0OO()`）；`homeOfRoom(mgr, room)`：`Room.getParentid()` →
+  `(String)→Home`，并用 `Home.getId()` 回验，取不到再退回当前家庭。
+- 601 侧同一套：`roomById(repo, …)` 再 `roomById(mgr, …)` 兜底。
+
+失败提示也随之变准：`不存在的房间` 与 `拿不到家庭对象`、`找不到 OoooO 形状的
+搬运方法` 分开报，不再一律「缓存里查不到」。
+
+### 五、可推广的判定（同类）
+
+凡是「按形状扫方法」的反射，只要**返回对象带 id/主键**，都应该**调用后回验**，
+而不是「形状对上就认」。`HomeManager` 这个例子说明：同一版本里可以同时存在
+多个签名完全一致、语义相反（按 id / 按名字）的方法，`getMethods()` 的顺序
+又没有任何规范保证 —— 形状扫描 + 回验，才是不随宿主更新翻车的写法。
+
+### 六、这一版没能确定的部分
+
+- 真正发出「移动到房间」网络请求后，宿主回调是走 `onSuccess()` 还是
+  `OooO00o(int, X)` 的 0 参数重载（`eyb$o00Ooo` 的方法表在 623 上是
+  `OooO00o()` 无参 + `OooO00o(int, ek5)` 失败两条，`Reply` 的兜底把无参
+  非 success 当成功）。仍需真机回执确认，静态不再重推。
+- `HomeManager.OoooO(Home, Room, List, cb)` 的 `List` 到底是 `List<String> did`
+  还是 `List<Device>`：参数擦除后只剩 `List`，只能等真机回执（若报类型错，
+  再按 `Oooooo(Room, List, List, cb)` 或 `OoooO00(String, List, String, cb)`
+  换路）。

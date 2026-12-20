@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 22:40:00 +08:00
+  Last Modified At: 2026-12-22 01:05:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v664 | 2026-12-22 | 修 v663 直连通道在 623 上的挑法错误：`com.xiaomi.smarthome.homeroom.HomeManager` 在 classes25.dex 里声明了三个 PUBLIC `(String)→Room` —— `o000OOO`（经 `_m_j/eyb.Oooo0oo`，比 `Room.getId()`）、`OoooOo0`（经 `eyb.OooOo0o`，比 `Room.getName()`）、`OoooOoO`（经 `HomeManager$OooOOOO.o0OOO0o`，也比 `Room.getName()`）。v663 按「第一个同形状」取方法，落到按名字那两个时房间 id 进去恒为 null，623 直连必然报「no such room」。现在 `roomById()` 调用后拿返回值 `Room.getId()` 与 roomId 回验，对不上换下一个；再兜底 `currentHome()` + `Home.getRoomList()` 按 id 找；家庭对象按 `Room.getParentid()` → `(String)→Home` 且用 `Home.getId()` 回验，取不到再退回当前家庭 |
 | v663 | 2026-12-21 | ①卡片大小改回「两边都能设」+ 双向同步：真机读 `realCardSizes`，米家写档位时同步落库，读侧发现 `comFlag` 与本地不一致就以 comFlag 为准回写（谁后改谁生效）。②移动房间：回执改读嵌套 `ack`（v661 读外层 error 永远为空，所以任何失败都显示 no-ack），并把执行挪到工作线程；新增直连 homeroom 单例的退化路径。③按键折叠新增手动父设备（`realParents`）。④撤掉真实设备重命名（`realNames` 不再读）|
 | v662 | 2026-12-21 | 修 v661 `Ui.HeaderListAdapter` 的回收串样：只重写 `getView` 给第 0 项改样式，表头被回收后会套到普通选项上（灰字 + 20dp 内边距）。补 `getViewTypeCount()/getItemViewType()` 分两种 view type，表头与选项各自回收；一屏放得下的弹窗看不出，设备/房间多的列表会明显错位 |
 | v661 | 2026-12-21 | 用户三条回执。①**卡片大小改由米家说了算**：v660 只修掉 `-1` 漏进读侧，真机上仍调不动，因为 v653 允许给真实设备存本地档位、读侧一压就把米家的写盖掉。现在真实设备整体不覆盖（`cardSizeOverride` 对非模拟 did 直接返回 `NO_OVERRIDE`，`realCardSizes` 旧值失效但不删库），行菜单撤掉「卡片大小」；模拟设备新增 `hostVerdict(Device)`，宿主 `comFlag` 的 bit6/bit11 已被置起时 `GET_CARD_SIZE`/`RESOLVE` 全部让路。②**移动到房间弹窗没有选项的真因**：`Ui.list(msg, items)` 用 `setMessage`+`setItems` 双设，部分机型只画说明、列表项整块不渲染（v633 在导出弹窗上撞过一次），改成「说明作不可点表头」的 `HeaderListAdapter`，18 处调用点一并修好。③**多实体设备仍每台一行**：`DeviceListHook.captureRealDevices` 被 `bindingEnabled()` 门控，转发开关关着就永远吃老清单，`parentId`/`isSub` 补不进去 —— 新增 `forceCaptureOnce()` + `op=pingRealList`（界面开真实设备页时 ping，只放行一轮采集），并加 `parentOfDid` 按「父 did.序号」形状兜底认父 |
