@@ -296,4 +296,47 @@ public class HaMapWritesTest {
         assertEquals(a, want.get("1"));
         assertFalse(want.containsKey("2"));
     }
+
+    /* ---------- 夜间自查第 18 轮：一台都没命中时先分「0 台配置」与「设备被删」 ---------- */
+
+    @Test
+    public void 归因_读到0台配置时不说成设备被删也不让你重进() {
+        // ConfigRepository.current() 读不到就补读两趟，最后给出 0 台的空配置 —— 通道坏了
+        // 在写入侧看到的就是 0 台。以前这条写成「列表数据过期，退回重进这一页再复制」。
+        String note = HaMapWrites.allMissingNote(3, 0);
+        assertTrue(note.contains("0 台"));
+        assertTrue(note.contains("3 台"));
+        assertTrue(note.contains("配置自检与修复"));
+        assertFalse(note.contains("列表数据过期"));
+        assertFalse(note.contains("重进"));
+    }
+
+    @Test
+    public void 归因_配置里有设备时才说这几台不在清单() {
+        String note = HaMapWrites.allMissingNote(3, 15);
+        assertTrue(note.contains("勾选的 3 台"));
+        assertTrue(note.contains("共 15 台"));
+        assertTrue(note.contains("列表数据过期"));
+        assertFalse(note.contains("配置自检与修复"));
+        // 一台都没要求写时不报原因
+        assertEquals("", HaMapWrites.allMissingNote(0, 0));
+        assertEquals("", HaMapWrites.allMissingNote(0, 15));
+    }
+
+    @Test
+    public void 归因_计划口径同样按0台分开报() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        // 当前配置 0 台、要写 2 台 → 计划里两台都算「不在清单」，但原因不能说成设备被删
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg(), m("7", j, "8", j));
+        assertTrue(p.empty());
+        assertEquals(2, p.missingCount());
+        assertEquals(0, p.total);
+        String note = HaMapWrites.allMissingNote(p);
+        assertTrue(note.contains("0 台配置"));
+        assertFalse(note.contains("列表数据过期"));
+        // 有设备时仍走旧口径（回归）
+        HaMapWrites.Plan q = HaMapWrites.plan(cfg("1", "2", "3"), m("7", j));
+        assertEquals(1, q.missingCount());
+        assertTrue(HaMapWrites.allMissingNote(q).contains("共 3 台"));
+    }
 }

@@ -100,7 +100,10 @@ final class HaMapBulk {
         }
         if (before.isEmpty()) {
             // 一台都不在当前清单里：照实说，不要用「配置通道不可用」盖过去
-            ConfigRepository.noteUiFailure("勾选的这几台已经不在当前清单里了（列表数据过期），退回重进这一页再复制");
+            // 夜间自查第 18 轮：先分清「这一趟读到 0 台配置」与「这几台被删了」——
+            // 前者是通道坏了，写成「列表过期、退回重进这一页」会把用户引去反复重进（教训 3、9）。
+            ConfigRepository.noteUiFailure(HaMapWrites.allMissingNote(
+                    dids.size(), cfg.devices == null ? 0 : cfg.devices.size()));
             cb.done(new Receipt(false, 0, before));
             return;
         }

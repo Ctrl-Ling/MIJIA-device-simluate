@@ -195,7 +195,28 @@ public final class HaMapWrites {
      */
     public static String allMissingNote(Plan plan) {
         if (plan == null || plan.missingCount() == 0) return "";
-        return "勾选的 " + plan.asked() + " 台已经都不在当前清单里了（现在共 " + plan.total
+        return allMissingNote(plan.asked(), plan.total);
+    }
+
+    /**
+     * 夜间自查第 18 轮：一台都没命中时的原因原文 —— 先分「配置本身是 0 台」还是「这几台被删了」。
+     *
+     * <p>{@code ConfigRepository.current()} 不会返回 null（读不到就补读两趟，最后按
+     * {@code SimConfig.parse(null)} 给出 0 台的空配置），所以「配置通道坏了、这次什么都没读到」
+     * 落在调用方眼里就是<b>0 台</b>，而不是 null。以前两条入口都把「一台都没命中」写成
+     * 「列表数据过期，退回重进这一页再复制 / 下拉刷新后再删」：真相是通道坏了却说成设备被删，
+     * 而且给的是「重进这一页」这种掩盖式兜底（教训 3、9），用户照做多少次都不会变。</p>
+     *
+     * @param asked 这次要求写几台
+     * @param total 当前配置里一共几台（0 表示这一趟没读到配置）
+     */
+    public static String allMissingNote(int asked, int total) {
+        if (asked <= 0) return "";
+        if (total <= 0) {
+            return "这次读到 0 台配置（要写的 " + asked + " 台一台都没核对上），所以没有写入 —— "
+                    + "去「配置自检与修复」看哪条通道坏了";
+        }
+        return "勾选的 " + asked + " 台已经都不在当前清单里了（现在共 " + total
                 + " 台，列表数据过期），这次没有写入";
     }
 }
