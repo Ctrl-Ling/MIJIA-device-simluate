@@ -147,4 +147,68 @@ public class SpecLookupTest {
         assertEquals(0, f.loads());
         assertEquals(0, f.fetches());
     }
+
+    // ---- 夜间自查第 12 轮：缓存键必须与读盘口径一致（去空白 + 忽略大小写）----
+
+    private static final String UPPER = MODEL.toUpperCase(java.util.Locale.ROOT);
+
+    @Test
+    public void 负缓存按忽略大小写共用() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 型号库里那条是大写：同一台设备不该再读一遍盘、更不该被当成另一个型号
+        assertNull(SpecRepository.lookup(UPPER, false, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
+    @Test
+    public void 正缓存按忽略大小写共用只读一次盘() {
+        Fake f = new Fake(SPEC);
+        assertNotNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.loads());
+        MiotSpec again = SpecRepository.lookup(UPPER, false, f);
+        assertNotNull(again);
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
+    @Test
+    public void 导入时大小写与设备型号不一致也能立刻生效() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        f.json = SPEC;
+        // 型号库里导入/删除/在线取落地时传进来的就是「库里那个名字」，大小写可能不同
+        SpecRepository.invalidate(UPPER);
+        MiotSpec spec = SpecRepository.lookup(MODEL, false, f);
+        assertNotNull(spec);
+        assertEquals(2, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
+    @Test
+    public void 在线取只发一次的判断也按忽略大小写() {
+        Fake f = new Fake(null);
+        SpecRepository.lookup(MODEL, true, f);
+        assertEquals(1, f.fetches());
+        // 换个大小写再点一下：不是「另一个型号」，不该再下一次 7MB 清单
+        SpecRepository.lookup(UPPER, true, f);
+        assertEquals(1, f.fetches());
+        assertEquals(1, f.loads());
+    }
+
+    @Test
+    public void 首尾空白不造出第二个型号() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(" " + MODEL + " ", false, f));
+        assertEquals(1, f.loads());
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 只有空白不是型号：不读盘、不发请求
+        assertNull(SpecRepository.lookup("   ", true, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+    }
 }
