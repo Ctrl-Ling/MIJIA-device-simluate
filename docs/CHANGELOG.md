@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v678 | 2026-12-20 | 「删除失败：配置通道不可用」与通道无关：`DeviceActions.deleteMany` 用 `cfg.devices.indexOf(d)` 定位，而 `SimDevice` 没有 `equals`，自检修复/`reload` 换掉配置对象后列表行里是旧实例，一台都找不到 → 直接返回 null，一次写盘都没发生。改为按 did 兜底查找，找不到时经 `ConfigRepository.noteUiFailure` 明说「已不在清单里」。同版三道防清空闸：`ConfigProvider` 非强制时拒绝用 0 台覆盖非空配置（`Consts.EXTRA_FORCE_EMPTY`）、`ConfigChannel.writeConfig` 拒绝 0 台覆盖非空镜像、宿主进程 `save` 降级为 `CALL_MERGE_CONFIG` 字段级合并（Provider 内读-改-写，只接受 cardSize 与新增设备）；`reloadLocked` 在「读到 0 台但本进程刚才还有设备 / 从未读到」时补读两趟 |
 | v677 | 2026-12-20 | 读取侧补一条真源仲裁：新增 `core/ConfigPreference`（`deviceCount`/`updatedAt`/`preferMirror`），`ConfigChannel.readConfigWithSource` 在「Provider 0 台、镜像有设备且 updatedAt 更晚」时改用镜像并记 `CONFIG_FROM_MIRROR`；`ConfigRepository` 加 `memoryOnly()`（仅内存未落盘）与拒写原因原文、保存成功清除标记；状态卡标「未落盘」；`ConfigDoctor.repair` 在内存台数更多时拒绝覆盖；补 `ConfigPreferenceTest` |
 | v676 | 2026-12-20 | 写盘失败可解释：`ConfigChannel.mirrorWrite` 记录失败原因、`freeBytes()` 报剩余空间、探针升到 64KB；`ConfigRepository.save` 增加「序列化出 0 台拒绝落盘」闸门；`Ui.saveFail` 与删除提示带出原文 |
 | v675 | 2026-12-20 | 配置自检与修复：新增 `core/ConfigDoctor.java`（扫描 Provider / 本机镜像 / adb 兜底 / 三代备份，按字节与解析台数对比，附落盘探针）；Provider 新增 `putProbe`；`ConfigChannel.providerPutError` 带出失败原文；「更多」页加入口，可一键把台数最多的一份写回 Provider 与镜像，写不进去则挂内存兜底 |

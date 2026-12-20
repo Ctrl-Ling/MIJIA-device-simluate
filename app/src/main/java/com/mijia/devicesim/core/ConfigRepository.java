@@ -294,6 +294,61 @@ public final class ConfigRepository {
      * 而备份那边因为 sLastWritten 是 null 直接跳过 —— 一次点击就静默清库。
      * 所以只要这台进程一次都没成功读到过配置，就不允许把空配置写盘。
      */
+    private static boolean isModuleProcess(Context ctx) {
+        try {
+            return ctx != null && Consts.MODULE_PACKAGE.equals(ctx.getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * v678：米家进程里的保存 —— 降级成「字段级合并」。
+     *
+     * <p>宿主内存里的配置不可信（冷启动常读到 0 台、或读到一份旧镜像），拿它整份覆盖
+     * 就等于用陈旧快照覆盖真配置。这里只把宿主真正会改的东西交上去：
+     * 每台设备的 {@code cardSize}、以及宿主新建的设备；删设备一律不认（删只在模块界面做）。
+     */
+    private static boolean saveFromHost(Context ctx, SimConfig config) {
+        try {
+            org.json.JSONArray upsert = new org.json.JSONArray();
+            for (SimDevice d : config.devices) {
+                if (d == null || !d.isValid()) continue;
+                try {
+                    upsert.put(d.toJson());
+                } catch (Throwable ignored) {
+                }
+            }
+            org.json.JSONObject sizes = new org.json.JSONObject();
+            if (config.realCardSizes != null) {
+                for (java.util.Map.Entry<String, Integer> e : config.realCardSizes.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) sizes.put(e.getKey(), e.getValue());
+                }
+            }
+            org.json.JSONObject payload = new org.json.JSONObject();
+            payload.put("upsert", upsert);
+            payload.put("realCardSizes", sizes);
+            boolean ok = ConfigChannel.mergeConfig(ctx, payload.toString());
+            if (ok) {
+                synchronized (LOCK) {
+                    sConfig = config;
+                    sSource = Consts.SOURCE_PROVIDER;
+                    sLoaded = true;
+                    sBlind = false;
+                }
+                Log.d("宿主侧改动已合并落盘：提交 " + upsert.length() + " 台（不删任何设备）");
+            } else {
+                sLastSaveError = "宿主合并写失败：" + ConfigChannel.lastPutError();
+                Log.w(sLastSaveError);
+            }
+            return ok;
+        } catch (Throwable t) {
+            sLastSaveError = "宿主合并写异常：" + t;
+            Log.w(sLastSaveError);
+            return false;
+        }
+    }
+
     private static boolean isBlindEmptyWrite(SimConfig config) {
         return sBlind && (config == null || config.devices == null || config.devices.isEmpty());
     }
@@ -302,6 +357,11 @@ public final class ConfigRepository {
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
         sLastSaveError = null;
+        // v678：宿主进程（米家）没有「整份写」的资格，只能提交改动。
+        // 这条堵的是实测里的清空链路：进入米家 → 卡片尺寸钩子 → save(宿主那份 0 台) → 全清。
+        if (!isModuleProcess(ctx)) {
+            return saveFromHost(ctx, config);
+        }
         if (isBlindEmptyWrite(config)) {
             sLastSaveError = "这次进程没读到过配置，为防清空被拒写（去「配置自检与修复」看哪条通道坏了）";
             Log.w("拒写空配置：" + sLastSaveError);
@@ -323,7 +383,7 @@ public final class ConfigRepository {
         }
         // v563：备份不再为拿旧内容读一趟 Provider，也不再在调用线程上做文件轮转
         backupAsync(ctx, sLastWritten, json);
-        boolean ok = ConfigChannel.writeConfig(ctx, json);
+        boolean ok = ConfigChannel.writeConfig(ctx, json, config.size() == 0);
         if (ok) {
             sLastWritten = json;
             sBlind = false;
@@ -350,6 +410,16 @@ public final class ConfigRepository {
 
     public static String lastSaveError() {
         return sLastSaveError;
+    }
+
+    /**
+     * v678：界面侧自己判定的失败原因（不是写盘失败，但用户看到的同样是「没成功」）。
+     *
+     * <p>以前这类失败一律掉进「配置通道不可用（模块未生效或被禁用）」，
+     * 把「一台都没找到」说成了「通道坏了」，指错方向。
+     */
+    public static void noteUiFailure(String reason) {
+        sLastSaveError = reason;
     }
 
     /** v581：异步保存完成回调（在主线程回调）。*/
@@ -502,8 +572,42 @@ public final class ConfigRepository {
     }
 
 
+    /** v678：这一趟读到的结果是不是「明显不合理」，值得补读。*/
+    private static boolean needsRetryRead(ConfigChannel.Payload p) {
+        if (p == null || !p.loaded()) {
+            // 从没读到过：冷启动，值得补
+            return !sLoaded;
+        }
+        if (ConfigPreference.deviceCount(p.json) > 0) return false;
+        // 读到 0 台：只有「本进程刚才还有设备」才说明这是异常，用户真删空时不补读
+        SimConfig before = sConfig;
+        return before != null && before.size() > 0;
+    }
+
     private static void reloadLocked() {
         ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(sAppContext);
+        // v678：冷启动第一趟常撞在「米家进程比 Provider 先起来」上，读到 0 台或读不到。
+        // 以前就这样认了 —— 米家侧于是注入 0 台（用户看到「模拟设备没被添加进来」），
+        // 界面上那份 0 台再被钩子回写，就成了「全部清空」。这里只在「明显不合理」时补读两趟：
+        // 本进程此前明明有设备，或者这一趟压根没读到。
+        if (needsRetryRead(p)) {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    Thread.sleep(attempt == 1 ? 120L : 320L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                ConfigChannel.Payload again = ConfigChannel.readConfigWithSource(sAppContext);
+                if (again == null) continue;
+                p = again;
+                if (!needsRetryRead(again)) {
+                    Log.d("配置补读第 " + attempt + " 趟成功："
+                            + ConfigPreference.deviceCount(again.json) + " 台");
+                    break;
+                }
+            }
+        }
         SwitchPerfProbe.onConfigReload(p.source);   // v421：切家庭窗口内的真实配置重载次数
         sSource = p.source;
         sLoaded = p.loaded();

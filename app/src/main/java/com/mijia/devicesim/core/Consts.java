@@ -24,6 +24,8 @@ public final class Consts {
     };
     /** 本模块自身包名，用于 LSPosed 里的「模块是否生效」自挂检测。*/
     public static final String MODULE_PACKAGE = "com.mijia.devicesim";
+    /** v678：Provider 写整份配置时的「允许写成 0 台」标记；只有模块自己的界面会带上。*/
+    public static final String EXTRA_FORCE_EMPTY = "forceEmpty";
     /** v469：万能遥控包名。只在这个进程里挂红外发射口，抓按键波形。*/
     public static final String IR_REMOTE_PACKAGE = "com.duokan.phone.remotecontroller";
     /** logcat / LSPosed 日志里的统一前缀，方便 {@code logcat | grep} 过滤。*/
@@ -130,6 +132,8 @@ public final class Consts {
 
     /* ---------- Provider call 方法名 ---------- */
     public static final String CALL_PING = "ping";    public static final String CALL_PUT_CONFIG = "putConfig";
+    /** v678：宿主进程（米家）只做字段级合并写，不整份覆盖。*/
+    public static final String CALL_MERGE_CONFIG = "mergeConfig";
     public static final String CALL_GET_CONFIG = "getConfig";
     /** v675：只写一个 10 字节探针文件，验证 Provider 侧到底能不能落盘（配置读不到时用来分清读写哪一头坏）。*/
     public static final String CALL_PUT_PROBE = "putProbe";

@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十二 | v678：删除失败的三个真因 —— 对象身份查找、宿主整份回写、0 台覆盖 | 见正文：`DeviceActions` 的 did 兜底、`CALL_MERGE_CONFIG`、`ConfigProvider` 的 0 台闸、`writeConfig` 的镜像守护、冷启动补读 |
 | 附一百四十一 | v677：Provider 0 台 + 镜像更新时改读镜像 —— 写盘失败不再让 15 台消失 | 见正文：`ConfigPreference.preferMirror`、`readConfigWithSource` 的镜像仲裁、`memoryOnly()` 的「未落盘」、`ConfigDoctor.repair` 的覆盖保护 |
 | 附一百四十 | v676：写入失败说人话 —— Provider/镜像两头原文、剩余空间、64KB 探针、序列化 0 台拒绝落盘 | 见正文：`ConfigChannel.lastPutError/lastMirrorError/freeBytes`、`ConfigRepository.save` 的序列化闸门、`Ui.saveFail` 带出原文 |
 
@@ -9286,3 +9287,17 @@ v675 之后现象变成「列表 15 台回来了，但删除说『配置通道�
 **配套两笔**。①`ConfigRepository.memoryOnly()`：`adoptInMemory` 之后界面有设备、盘上没有，状态卡在「保存时间」后面追加「（未落盘：N 台只在内存里，关掉应用就没了）」，保存成功后清除 —— 以前这一段和正常状态长得一模一样，用户以为已经存住了。②`ConfigDoctor.repair`：修复前先比「当前内存台数」，内存更多时拒绝用备份覆盖（备份可能是更早的一份），把台数差距写出来，避免自检顺手把刚改的东西回滚。
 
 **边界**。仲裁只解决「读得到哪一份」，不解决「为什么写不进 Provider」—— 后者仍要看 `lastPutError` / 64KB 探针 / 剩余空间这三样。写盘彻底失败时这份镜像就是唯一真源，卸载应用或清数据会连同镜像一起消失，所以「未落盘」提示必须显眼。
+
+## 附一百四十二：删除失败不是通道坏了 —— 对象身份查找、宿主整份回写、0 台覆盖（v678）
+
+**现象**。列表显示 14 台，点删除弹「删除失败：配置通道不可用（模块未生效或被禁用）」；用「配置自检与修复」把配置写回去一切正常，过一会儿又删不掉。写盘通道本身一直没坏：`配置自检` 的探针能过，导入能成功。
+
+**真因一：按对象身份找设备**。`DeviceActions.deleteMany` 用 `cfg.devices.indexOf(d)` 定位要删的那台，而 `SimDevice` **没有实现 `equals`** —— `indexOf` 比的是「同一个对象」。自检修复走 `adoptInMemory` / `reload` 会整份替换 `SimConfig`，列表适配器里攥着的仍是旧实例，于是 `indexOf` 全部返回 -1，`gone.isEmpty()` → `return null` → 上层按 `Ui.saveFail` 报错。**一次写盘都没发生**，`lastSaveError` 是空的，于是掉进 `fail_channel` 那句「模块未生效或被禁用」——把「没找到」说成了「通道坏了」。改法：`indexOf` 落空时按 `did` 再找一遍，并把找到的当前实例回填；仍然没有时用 `ConfigRepository.noteUiFailure` 明说「这几台已经不在当前清单里了（列表数据过期），下拉刷新后再删」。
+
+**真因二：宿主进程有整份写入权**。`com.xiaomi.smarthome` 在 Provider 的 `TRUSTED_PACKAGES` 里，`CALL_PUT_CONFIG` 对它放行。米家进程冷启动读不到配置时内存里是 0 台，而 `CardSizeHook`（卡片尺寸同步）只看「值变了没」，变的就 `ConfigRepository.save(ctx, cfg)` —— 那份 0 台整份写进 Provider，顺手把镜像也盖成 0 台。用户侧看到的就是「进米家 → 下滑刷新（卡片重绘）→ 回模块，设备和配置全清空」。改法：`ConfigRepository.save` 先判进程，非 `com.mijia.devicesim` 一律走新的 `CALL_MERGE_CONFIG`：载荷只有 `upsert`（宿主改过的设备，Provider 侧同 did 只覆盖 `cardSize`、没有的追加）与 `realCardSizes`，**不删任何设备**。合并在 Provider 进程内以盘上那份为基底读-改-写，宿主连「写少」的窗口都没有。
+
+**真因三：0 台覆盖没有闸**。补齐两道：`ConfigProvider` 的 `CALL_PUT_CONFIG` 在 `Consts.EXTRA_FORCE_EMPTY` 为假时，若来的是 0 台而盘上 >0 台，直接拒写并在 reply 里带 `blocked-empty:N`（`ConfigChannel.notePutBlockedEmpty` 计数 + 记一条 `PUT_BLOCKED_EMPTY` 事件）；`ConfigChannel.writeConfig` 同样拒绝用 0 台覆盖非空镜像（`mirrorKeptCount`）。只有模块自己的界面在用户真删空时传 `allowEmpty=true`，这条路径带 force 标记。
+
+**配套：冷启动补读**。`reloadLocked` 读到「没读到」或「0 台但本进程刚才还有设备」时，退避 120ms / 320ms 再读两趟（最多两趟）。米家进程比 Provider 先起来的窗口里，这一步把「注入 0 台」压掉大半；用户真删空时不触发（内存里已经是 0 台）。
+
+**边界**。合并写不做删除，所以「同步删除米家侧已删」这类动作仍必须在模块界面里做（`DeviceActions.deleteMany`）。`indexOf` 的 did 兜底只影响删除定位，不改 `SimDevice` 的相等语义 —— 给它加 `equals` 会波及 `HashSet`/`contains` 的既有用法，风险不值得。

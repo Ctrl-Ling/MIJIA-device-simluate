@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigPreference;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HomeLaunch;
 import com.mijia.devicesim.core.Log;
@@ -288,10 +289,34 @@ public class ConfigProvider extends ContentProvider {
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, cfgJson);
                     break;
                 }
-                case Consts.CALL_PUT_CONFIG:
+                case Consts.CALL_PUT_CONFIG: {
+                    // v678：整份配置的最后一道闸。米家进程（uid 白名单里有 com.xiaomi.smarthome）
+                    // 冷启动读不到配置时内存里是 0 台，它的卡片大小钩子照样会 save 一次 ——
+                    // 那次写入以前会把整份 15 台写成 0 台，顺手把镜像是也盖掉。
+                    // 这里直接按「盘上这份」比：非强制时，「0 台」不许覆盖「有设备」的配置。
+                    boolean force = extras != null
+                            && extras.getBoolean(Consts.EXTRA_FORCE_EMPTY, false);
+                    int incoming = ConfigPreference.deviceCount(payload);
+                    int existing = ConfigPreference.deviceCount(read(FILE_CONFIG));
+                    if (!force && incoming == 0 && existing > 0) {
+                        Log.w("Provider 拒绝用 0 台覆盖盘上的 " + existing + " 台（调用方 uid="
+                                + android.os.Binder.getCallingUid() + "）");
+                        ConfigChannel.notePutBlockedEmpty(existing);
+                        reply.putBoolean(ConfigChannel.EXTRA_OK, false);
+                        reply.putString(ConfigChannel.EXTRA_PAYLOAD, "blocked-empty:" + existing);
+                        break;
+                    }
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CONFIG, payload));
                     notify(Consts.PATH_CONFIG);
                     break;
+                }
+                case Consts.CALL_MERGE_CONFIG: {
+                    // v678：米家进程（宿主）不再整份覆盖配置，只提交「它改动的设备」。
+                    // 合并 base=盘上这份，在 Provider 内部读-改-写，宿主永远没法把清单写少。
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, mergeConfig(payload));
+                    notify(Consts.PATH_CONFIG);
+                    break;
+                }
                 case Consts.CALL_GET_STATE:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_STATE));
                     break;
@@ -1234,6 +1259,58 @@ public class ConfigProvider extends ContentProvider {
         } catch (Throwable t) {
             Log.e("Provider 读取失败 " + rel, t);
             return null;
+        }
+    }
+
+    /**
+     * v678：字段级合并写。
+     *
+     * <p>载荷：{@code {"upsert":[设备对象...], "realCardSizes":{did:size}}}。
+     * 以盘上那份为基底：同 did 只覆盖「宿主爱改的那几格」（cardSize），没有的 did 追加；
+     * 不删任何设备 —— 删设备的只有模块自己的界面。
+     */
+    private boolean mergeConfig(String payload) {
+        if (payload == null) return false;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(payload);
+            String cur = read(FILE_CONFIG);
+            com.mijia.devicesim.core.SimConfig base = com.mijia.devicesim.core.SimConfig.parse(cur);
+            if (base == null) base = new com.mijia.devicesim.core.SimConfig();
+            org.json.JSONArray upsert = o.optJSONArray("upsert");
+            int added = 0, touched = 0;
+            if (upsert != null) {
+                java.util.List<com.mijia.devicesim.core.SimDevice> list =
+                        com.mijia.devicesim.core.SimDevice.listFromJson(upsert);
+                for (com.mijia.devicesim.core.SimDevice d : list) {
+                    if (d == null || !d.isValid()) continue;
+                    com.mijia.devicesim.core.SimDevice have = base.findByDid(d.did);
+                    if (have == null) {
+                        base.devices.add(d);
+                        added++;
+                    } else {
+                        if (d.cardSize >= 0) have.cardSize = d.cardSize;
+                        if (d.enabled) have.enabled = true;
+                        touched++;
+                    }
+                }
+            }
+            org.json.JSONObject sizes = o.optJSONObject("realCardSizes");
+            if (sizes != null) {
+                java.util.Iterator<String> it = sizes.keys();
+                while (it.hasNext()) {
+                    String did = it.next();
+                    int v = sizes.optInt(did, -1);
+                    if (did != null && !did.isEmpty()) base.putRealCardSize(did, v);
+                }
+            }
+            base.version = com.mijia.devicesim.core.SimConfig.CURRENT_VERSION;
+            base.updatedAt = System.currentTimeMillis();
+            boolean ok = write(FILE_CONFIG, base.toJsonString());
+            Log.d("宿主合并写配置：新增 " + added + " 台、更新 " + touched + " 台，盘上共 " + base.size() + " 台，结果=" + ok);
+            return ok;
+        } catch (Throwable t) {
+            Log.w("宿主合并写配置失败: " + t);
+            return false;
         }
     }
 

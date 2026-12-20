@@ -8,6 +8,7 @@ import android.app.Activity;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.DeviceClone;
@@ -132,11 +133,28 @@ public final class DeviceActions {
         for (SimDevice d : devices) {
             if (d == null) continue;
             int i = cfg.devices.indexOf(d);
+            // v678：SimDevice 没有 equals，indexOf 是「同一个对象」才算命中。
+            // 自检修复/重载之后配置对象会被整份替换，列表行里攥着的还是旧实例，
+            // 于是这里一个都找不到、直接返回 null —— 界面却报「配置通道不可用」，
+            // 一次写盘都没发生。按 did 再找一遍，删的必须是当前清单里的那一台。
+            if (i < 0) {
+                for (int k = 0; k < cfg.devices.size(); k++) {
+                    SimDevice x = cfg.devices.get(k);
+                    if (x != null && x.did != null && x.did.equals(d.did)) {
+                        i = k;
+                        d = x;
+                        break;
+                    }
+                }
+            }
             if (i < 0) continue;
             gone.add(d);
             at.add(i);
         }
-        if (gone.isEmpty()) return null;
+        if (gone.isEmpty()) {
+            ConfigRepository.noteUiFailure("这几台已经不在当前清单里了（列表数据过期），下拉刷新后再删");
+            return null;
+        }
         // 从后往前删，前面记录的下标才不会因为删除而位移
         List<Integer> order = new ArrayList<Integer>(at);
         java.util.Collections.sort(order, java.util.Collections.reverseOrder());

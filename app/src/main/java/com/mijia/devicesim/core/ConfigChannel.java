@@ -136,6 +136,33 @@ public final class ConfigChannel {
         return providerPutError(ctx, method, arg, payload) == null;
     }
 
+    /** v678：写整份配置时可以声明「这次允许写成 0 台」（只有用户真的删空了才带上）。*/
+    public static boolean providerPutAllowEmpty(Context ctx, String method, String payload) {
+        return providerPutError(ctx, method, null, payload, true) == null;
+    }
+
+    /** v678：被 Provider 以「0 台不许覆盖 N 台」拦下的次数（进程内累计，诊断用）。*/
+    private static final java.util.concurrent.atomic.AtomicInteger sPutBlockedEmpty =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static void notePutBlockedEmpty(int existing) {
+        sPutBlockedEmpty.incrementAndGet();
+        CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PUT_BLOCKED_EMPTY",
+                "incoming=0", "existing=" + existing, 0, "provider-guard");
+    }
+
+    public static int putBlockedEmptyCount() {
+        return sPutBlockedEmpty.get();
+    }
+
+    /** v678：为了保住非空镜像，主动放弃「0 台覆盖」的次数。*/
+    private static final java.util.concurrent.atomic.AtomicInteger sMirrorKept =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static int mirrorKeptCount() {
+        return sMirrorKept.get();
+    }
+
     /** v675：最近一次 Provider 写入失败的原因；成功时清空。界面失败提示直接用它。*/
     private static volatile String sLastPutError;
 
@@ -150,11 +177,18 @@ public final class ConfigChannel {
      * @return null 表示写成功；否则是「异常类名: 消息」或者「服务端拒绝」
      */
     public static String providerPutError(Context ctx, String method, String arg, String payload) {
+        return providerPutError(ctx, method, arg, payload, false);
+    }
+
+    public static String providerPutError(Context ctx, String method, String arg, String payload,
+                                          boolean allowEmpty) {
         if (ctx == null) return "ctx 为空";
         try {
             Bundle in = new Bundle();
             in.putString(EXTRA_PAYLOAD, payload);
             if (arg != null) in.putString(EXTRA_ARG, arg);
+            // v678：允许 0 台写盘时带标记；Provider 侧只有见到它才放行「清空」
+            if (allowEmpty) in.putBoolean(Consts.EXTRA_FORCE_EMPTY, true);
             Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG), method, arg, in);
             if (out == null) return "Provider 返回 null（进程没起来或 authority 不匹配）";
             if (out.getBoolean(EXTRA_OK, false)) {
@@ -432,11 +466,66 @@ public final class ConfigChannel {
     }
 
     public static boolean writeConfig(Context ctx, String json) {
-        boolean ok = providerPut(ctx, Consts.CALL_PUT_CONFIG, null, json);
+        return writeConfig(ctx, json, false);
+    }
+
+    /**
+     * v678：整份配置写入。
+     *
+     * @param allowEmpty 允许把配置写成 0 台。只有模块自己的界面在用户真的删空时才传 true ——
+     *                   米家进程里那些「顺手存一下」的钩子永远不传，它们读到 0 台时写不进去。
+     */
+    public static boolean writeConfig(Context ctx, String json, boolean allowEmpty) {
+        boolean ok = providerPutError(ctx, Consts.CALL_PUT_CONFIG, null, json, allowEmpty) == null;
         sLastPutReachedProvider = ok;
-        boolean mirrored = mirrorWrite(ctx, Consts.MIRROR_CONFIG, json);
+        // v678：镜像是「最后一份能用的」，不许被一份 0 台盖掉。
+        // 这条堵的是：米家进程冷启动读不到配置 → 它的钩子回写 0 台 → 连镜像一起清空。
+        int incoming = ConfigPreference.deviceCount(json);
+        int existing = ConfigPreference.deviceCount(mirrorRead(ctx, Consts.MIRROR_CONFIG));
+        boolean mirrored;
+        if (incoming == 0 && existing > 0 && !allowEmpty) {
+            sMirrorKept.incrementAndGet();
+            sLastMirrorError = "这次是 0 台，镜像里 " + existing + " 台原样保留（没覆盖）";
+            mirrored = true;   // 旧镜像仍在，算「有一份能用的」
+            Log.w("镜像守护：拒绝用 0 台覆盖 " + existing + " 台");
+        } else {
+            mirrored = mirrorWrite(ctx, Consts.MIRROR_CONFIG, json);
+        }
         if (!ok && mirrored) Log.w("Provider 未收单，配置只写进了本地镜像（" + json.length() + " 字节）");
         return ok || mirrored;
+    }
+
+    /**
+     * v678：宿主进程（米家自己）的写入口 —— 只提交「它改动的那部分」。
+     *
+     * <p>整份覆盖在这里是致命的：米家进程冷启动没读到配置时内存里是 0 台，
+     * 它的卡片大小钩子照样会存一次，那份 0 台会顶掉 Provider 里真配置。
+     * 合并由 Provider 在自己的进程里读-改-写完成，宿主连「写少」这个机会都没有。
+     */
+    public static boolean mergeConfig(Context ctx, String payload) {
+        if (ctx == null || payload == null) return false;
+        try {
+            Bundle in = new Bundle();
+            in.putString(EXTRA_PAYLOAD, payload);
+            Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG),
+                    Consts.CALL_MERGE_CONFIG, null, in);
+            if (out == null) {
+                sLastPutError = Consts.CALL_MERGE_CONFIG + ": Provider 返回 null";
+                return false;
+            }
+            boolean ok = out.getBoolean(EXTRA_OK, false);
+            if (!ok) {
+                String detail = out.getString(EXTRA_PAYLOAD);
+                sLastPutError = Consts.CALL_MERGE_CONFIG + ": " + (detail == null ? "合并被拒" : detail);
+            } else {
+                sLastPutError = null;
+            }
+            return ok;
+        } catch (Throwable t) {
+            sLastPutError = Consts.CALL_MERGE_CONFIG + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
+            Log.w("宿主合并写失败: " + t);
+            return false;
+        }
     }
 
     public static String readState(Context ctx) {
