@@ -231,3 +231,10 @@
 - 数字：`check_version_consistency` 全绿（v651）；`check_hooks_index` 115/115；`assembleDebug testDebugUnitTest` BUILD SUCCESSFUL（中途踩 `requestDisallowInterceptTouchEvent` 在 ViewGroup 上、View 没有，改 `getParent()` + 补 `ViewParent` import）。
 - 结论：房间行划不动是手势归属问题，不是滚动容器测量问题；只在内容溢出时独占，切页手势整体保留。
 - 下轮建议：真机确认房间行能滚到最后一颗 chip、且行外区域仍可左右滑切 tab；若 chip 行仍想「多到只剩半颗也能滚」，可再考虑给行尾加渐隐。
+
+## 第 76 轮 · 2026-12-20 19:40 · 自查：三项全跑，零漂移，无新线索
+
+- 跑了什么：`git log/status`（HEAD `558b19e9` v651，工作区干净）；`check_version_consistency`；601/623 各跑一遍 `mijia_offline_audit` 与 `mijia_online_readers`（`--calls` + `--json`），三项集合逐类比对上一轮基线。
+- 数字（与基线逐项一致，零漂移）：601 类 361 / FIELD 163 / GETTER 65 / FIELD 系并集 214 / PROP 109+17=115 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（入边 5 处：0·1·0·13·1）；623 368 / 169 / 64 / 217 / 114+16=120 / 42 / 32 / 4 / 1 / CLOUD 7 / 1 / CLOUD_ONLY 4。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。
+- 结论：**本轮无新线索**。CLOUD_ONLY 五个类名与上一轮完全相同（`cy8.onReply` 0 入边、`gy8.OooO0O0` 1、`MiJiaFusionDeviceRender.getOnline` 0、`BaseControlCardItem.OooOO0O` 13、`mainpage/env/OooO00o.OooO` 1），没有新增缺口；工具侧 `dump()` 已按桶打印各类计数（FIELD/GETTER/PROP 三个数与基线口径一一对应），无漏判可修。剩余未决项（大卡格子内容、`Home.permitLevel`、`UIModel$DeviceModel` 序列化构造器、Fresco 打包、RN 插件页加载器）全部需要真机，静态不重推。
+- 下轮建议：等 v649–v651 的真机回执（维度小卡位置、房间行滚动、卡片大小与换图标需求确认）；若用户确认 v652 做真实设备换图标 + 卡片大小，则按「只覆盖读取点、不写宿主库」实现。
