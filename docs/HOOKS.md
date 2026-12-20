@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 14:20:00 +08:00
+  Last Modified At: 2026-12-20 23:55:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -160,6 +160,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十七 | 真实设备换图标与卡片大小 —— 在取值处回答，不写宿主库 | 真实设备的 bean 由米家自己造，模块不能改它的字段（那是往宿主库里写）。601 反汇编：`com.xiaomi.smarthome.device.Device` 里 `getIcon()`/`getLogo()` 原型都是 `()Ljava/lang/String;`、`setIcon(String)`、`getDid()` 同在该类；图标改由 `RealIconHook` 在这两个方法的 `before` 里 `setResult` 假 https（`IconStore.url`），后段复用 v643 的 `IconDrawHook`。卡片大小不改宿主 `comFlag`，只把 `CardSizeHook` 三个读点（`getCardSize` / `resolve` / 首页 UIModel 构造）改走 `cardSizeOverride`：模拟设备读 `SimDevice.cardSize`（0 也是权威档位），真实设备读 `config.json#realCardSizes`，缺键返回哨兵 `NO_OVERRIDE`（`Integer.MIN_VALUE`，因为 0 = 中卡片不能当空值） |
 | 附一百一十八 | 模拟设备列表的家庭 / 房间两级筛选（v654）—— 纯 UI，与真实设备同规则 | 真实设备那两排 chip 的数据来自 `realdevs.json`+`homes.json`；模拟设备这边全部读本模块自己的 `cfg.devices`：家庭取 `homeId`（空串 = 未归属，排在最后且不参与「只有一个家庭」的判定），房间取 `Consts.effectiveRoom(roomName)`，去重后按 `DeviceOrder.Layout#homeRank/roomRank` 排序 —— 与「房间视图」的组顺序同源。过滤放在 `DeviceAdapter.matches` 的最前面（先家庭、再房间、最后才是搜索词），`reloadKey` 拼上两个 id 让切 chip 一定重建列表；只有 ≤1 个真家庭时家庭行 `GONE`、房间 ≤1 个时房间行 `GONE`，选中项被删空则回退「全部」 |
 | 附一百一十九 | 图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项 | 体检页唯一按 group 名取数的地方是 `HealthCheck.java:754` 的 `"card-size"`；两条图标钩子只被 ⑧「钩子报告有没有 FAIL」泛判罩着 —— 挂不上会黄/红，但「挂上了却一次没命中」看不出来。601 字段表复核：`did`、`icon` 都在 `Device` 类自己的字段表里（plain dump 1783180 行起），所以 `RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。属可见性缺口、不是功能缺口，本轮只记录不改码 |
+| 附一百二十 | 设备行行首图标与「筛选过的维度不再重复」—— 本地解码优先，云端只是兜底 | `ui/RowIcon` 三级取值：`iconId`（用户换过，`IconStore`）→ `model`（`assets/icons/<model>.webp` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图交 `ModelIconLoader`；4MB `LruCache` + 2 线程后台解码、按 tag 核对防串图，取不到时 `INVISIBLE` 保行高。`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope` 让「已筛到具体值的那一维」不再写进第二行（用户四条口径：具体家庭+全部房间→只写房间；双具体→都不写；双全部→都写；全部家庭+具体房间→只写家庭）。模拟设备行右侧 `online_badge` 删除。附一百一十七 的换图标/卡片大小已获真机回执确认生效 |
 
 ### D. 工具与早期记录
 
@@ -8222,3 +8223,55 @@ if (row == null || !"card-size".equals(row.optString("group"))) continue;
 - 这不是功能缺口，是**可见性缺口**：钩子挂没挂上能看，生效没生效看不出。
 - 本轮**只记录、不改代码**（定时任务轮次不出包；且真机回执未到，先别把体检项定型）。
 - 若下轮要做，最小改动是加一条体检项：读 `icon-draw` 与 `real-icon` 两个 group 的 ok 行，再叠一句「本轮命中 N 次」（需要让 `RealIconHook` 把 `sHits` 写进 `HookReport`，目前它只在日志里）。
+
+
+## 附一百二十：设备行行首图标与「筛选过的维度不再重复」（v655）
+
+用户真机回执四条：① v653 的换图标、改卡片大小**都生效**；② 两个列表的行首能否加一张当前设备图；③ 模拟设备行右侧的在线提示没用，去掉；④ 行内第二行的家庭/房间要跟着 chip 筛选走。
+
+### 一、行首图标：三级取值，本地优先
+
+新增 `ui/RowIcon`，两段列表共用一套。取值顺序刻意「先近后远」：
+
+| 级 | 来源 | 何时命中 | 代价 |
+|---|---|---|---|
+| 1 | `IconStore.load(iconId)` | 用户换过图标（`SimDevice.iconId` / `cfg.realIcons`） | 本地文件解码 |
+| 2 | `IconStore.load(model)` | 没换过、但型号在 `assets/icons` 的 1602 张里 | 本地 assets 解码 |
+| 3 | `MijiaIcons.iconFor(model)` → `ModelIconLoader` | 前两级都没有 | 一次联网，之后走 `cacheDir/model_icons` 磁盘缓存 |
+
+为什么第 2 级要放在云端前面：内置图标包的命名就是型号（`<model>.webp`，与型号库同源），本地命中率很高，命中就省掉一次网络与 `LruCache` 之外的 IO；云端那张是「与米家首页完全一样」的图，只作兜底。
+
+几个实现约束：
+
+- **解码在后台**（2 线程、`NORM_PRIORITY-1`），结果回主线程前按 `iv.getTag()` 核对自己那一份 key，复用的 View 不会串图。
+- **内存 4MB `LruCache`**，键是 `i:<iconId>@px` 或 `m:<model>@px`（带尺寸，避免 40dp 与别处大图互占）。
+- **取不到不 GONE 而是 INVISIBLE**：行高与文字起始位置不随「有没有图」跳动；只有 id 与 model 都为空时才 GONE。
+- 交给云端兜底这一步在主线程调 `ModelIconLoader.load`，它自己排线程、自己按 tag 核对，与我们这层的 tag 规则兼容（新一帧 bind 会覆盖 tag）。
+
+布局：`item_device.xml` 新增 `device_icon`（40dp、`bg_model_icon` 玻璃砖、4dp 内缩、`fitCenter`），放在行首（勾选框与拖拽把手之前）；`item_real_device.xml` 的 `real_icon` 从「换过才显示」改成同一套样式并恒显示 —— v653 那种「一半行有图一半没图」的对齐问题顺带消掉。
+
+### 二、在线提示：删掉模拟设备行的 `online_badge`
+
+用户判断对：`online` 在模拟设备上只是「注入层认为它在不在线」的推断，真值取决于米家侧；行内真正要看的开关（enabled）就在右边。`item_device.xml` 删视图，`RowHolder.bind` 删对应两行 `setText/setTextColor`。真实设备那段本来就没有这一列。
+
+### 三、第二行自适应：筛到具体值的维度不再重复写
+
+口径来自用户四条，归并成一句：**哪个维度被筛到具体值，哪个维度就从第二行消失。**
+
+| 家庭 chip | 房间 chip | 行内第二行 |
+|---|---|---|
+| 具体 | 全部 | 型号 · 房间 |
+| 具体 | 具体 | 型号 |
+| 全部 | 全部 | 型号 · 家庭 X · 房间（旧行为） |
+| 全部 | 具体 | 型号 · 家庭 X |
+
+落地：
+
+- 模拟设备：`Labels.meta(ctx, d, showHome, showRoom)`，旧两参版本保留（转调全 true），`RowHolder.bind` 传 `simHomeId.isEmpty()` / `simRoomId.isEmpty()`。
+- 真实设备：`RealDeviceAdapter.setScope(homeFiltered, roomFiltered)`，`loadRealDevices` 里在 `submit` 之前按 `realHomeId/realRoomId` 是否为空置位；`metaOf` 里 `!roomFiltered` 才写房间、`!homeFiltered` 才写家庭。
+
+注意这里**只改显示**：chip 的筛选逻辑、`matches`、`reloadKey` 一字未动，所以切 chip 仍然走 `adapter.reload()` 重建；`setScope` 跟着 `loadRealDevices` 每次重算，不会出现「chip 全选但行里少一项」的错位。
+
+### 四、真机回执更新
+
+附一百一十七 的两项（`real-icon` 在 `Device#getIcon/#getLogo` 取值处回答、`card-size` 三处读点走 `cardSizeOverride`）**已由用户真机确认生效**，可以按已结案处理；附一百一十九 记的「体检页看不出图标链是否命中」仍然成立（这次没动体检页）。

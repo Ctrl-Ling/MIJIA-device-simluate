@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 13:50:00 +08:00
+ * Last Modified At: 2026-12-20 23:40:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -690,6 +690,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             if (!realRoomId.isEmpty() && !realRoomId.equals(r.roomId)) continue;
             shown.add(r);
         }
+        // v655：先告诉适配器当前筛选深度，行内第二行据此省掉重复的家庭/房间
+        realAdapter.setScope(!realHomeId.isEmpty(), !realRoomId.isEmpty());
         realAdapter.submit(shown, realHomeNames, realRoomNames);
 
         boolean binding = cfg != null && cfg.realDeviceBinding;
@@ -4062,13 +4064,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             boolean picked = selectionMode && selected.contains(d.did);
             i.deviceName.setText(d.name.isEmpty() ? "(未命名)" : d.name);
             i.deviceName.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
-            i.deviceMeta.setText(Labels.meta(MainActivity.this, d));
+            // v655：家庭/房间已被 chip 筛到具体值时，那一项不再重复写在行里
+            i.deviceMeta.setText(Labels.meta(MainActivity.this, d,
+                    simHomeId.isEmpty(), simRoomId.isEmpty()));
             i.deviceType.setText(Labels.typeRowLabel(MainActivity.this, d.type));
             i.deviceType.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
-            i.onlineBadge.setText(d.online
-                    ? getString(R.string.label_online) : getString(R.string.lbl_offline_word));
-            i.onlineBadge.setTextColor(ContextCompat.getColor(MainActivity.this,
-                    d.online ? R.color.accent : R.color.offline));
+            // v655：行首设备图（换过的图标 → 型号内置图标 → 云端产品图）
+            RowIcon.bind(i.deviceIcon, d.iconId, d.model, Ui.dp(MainActivity.this, 40));
 
             // 批量态：拖拽条让位给勾选框，三点与开关收起，避免误触改到单台
             i.check.setVisibility(selectionMode ? View.VISIBLE : View.GONE);

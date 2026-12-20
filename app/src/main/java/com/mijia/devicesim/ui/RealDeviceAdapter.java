@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 21:20:00 +08:00
+ * Last Modified At: 2026-12-20 23:40:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -18,7 +18,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
-import com.mijia.devicesim.core.IconStore;
 import com.mijia.devicesim.core.SimConfig;
 
 import org.json.JSONArray;
@@ -67,6 +66,15 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     private final List<Row> items = new ArrayList<Row>();
     private Map<String, String> homeNames = new HashMap<String, String>();
     private Map<String, String> roomNames = new HashMap<String, String>();
+    /** v655：家庭/房间是否已经筛到具体值 —— 筛到具体值的那一维不再写进行内第二行。*/
+    private boolean homeFiltered;
+    private boolean roomFiltered;
+
+    /** v655：与模拟设备那一段同一条规则，由调用方在提交前告知当前筛选状态。*/
+    void setScope(boolean homeFiltered, boolean roomFiltered) {
+        this.homeFiltered = homeFiltered;
+        this.roomFiltered = roomFiltered;
+    }
 
     /**
      * 换一批判表。家庭名 / 房间名由调用方一起给（都来自 homes.json），
@@ -136,36 +144,32 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     }
 
     /**
-     * v653：换过图标的真实设备在行首露出缩略图；没换过就整块收起来。
-     * 缩略图直接从 {@code files/icons} / assets 解码，不联网、不走宿主缓存。
+     * v655：行首设备图恒显示 —— 换过的图标优先，没换过按型号取内置图标包，
+     * 都取不到才回退米家云端产品图（{@link RowIcon} 里异步解码 + 内存缓存）。
+     * v653 是「换过才露一块、没换过整块 GONE」，同一份列表里一半有图一半没图，
+     * 现在统一成每行都有位置。
      */
     private void bindIcon(Holder h, Row r) {
         if (h.icon == null) return;
         SimConfig cfg = ConfigRepository.current();
         String id = cfg == null ? "" : cfg.realIcon(r.did);
-        if (id.isEmpty()) {
-            h.icon.setVisibility(View.GONE);
-            h.icon.setImageDrawable(null);
-            return;
-        }
         int px = Math.round(40f * h.icon.getResources().getDisplayMetrics().density);
-        android.graphics.Bitmap bmp = IconStore.load(h.icon.getContext(), id, px);
-        if (bmp == null) {
-            h.icon.setVisibility(View.GONE);
-            return;
-        }
-        h.icon.setImageBitmap(bmp);
-        h.icon.setVisibility(View.VISIBLE);
+        RowIcon.bind(h.icon, id, r.model, px);
     }
 
-    /** 第二行灰字：型号 · 房间 · 家庭（拿不到名字的那几项直接不写，不留空段）。*/
+    /**
+     * 第二行灰字：型号 · 房间 · 家庭（拿不到名字的那几项直接不写，不留空段）。
+     *
+     * <p>v655：已经筛到具体值的维度不再重复 —— 选具体家庭时只留房间，
+     * 家庭与房间都选具体时就只剩型号，两维都在「全部」时照旧全写。
+     */
     private String metaOf(Row r) {
         StringBuilder sb = new StringBuilder();
         append(sb, r.model);
         String room = roomNames.get(r.roomId);
         if (room == null && r.shared) room = "共享设备";
-        append(sb, room);
-        append(sb, homeNames.get(r.homeId));
+        if (!roomFiltered) append(sb, room);
+        if (!homeFiltered) append(sb, homeNames.get(r.homeId));
         return sb.toString();
     }
 

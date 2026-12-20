@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 21:20:00 +08:00
+  Last Modified At: 2026-12-20 23:40:00 +08:00
 -->
 <!--
   v645/v646 真实设备行：骨架与 item_device 对齐 —— 名称 16sp 粗体主色、
@@ -20,15 +20,19 @@
     android:paddingStart="@dimen/space_6"
     android:paddingEnd="@dimen/space_14">
 
-    <!-- v653：真实设备换图标后在这里露出缩略图；没换过就整块 GONE，行跟以前一样干净 -->
+    <!-- v655：行首设备图恒显示（换过的图标 → 型号内置图标 → 云端产品图），
+         样式与模拟设备那一段的 device_icon 完全一致：玻璃砖 + 4dp 内缩 -->
     <ImageView
         android:id="@+id/real_icon"
         android:layout_width="40dp"
         android:layout_height="40dp"
+        android:layout_marginEnd="@dimen/space_2"
+        android:background="@drawable/bg_model_icon"
         android:contentDescription="@null"
         android:importantForAccessibility="no"
-        android:scaleType="centerCrop"
-        android:visibility="gone" />
+        android:padding="4dp"
+        android:scaleType="fitCenter"
+        android:visibility="invisible" />
 
     <LinearLayout
         android:layout_width="0dp"
