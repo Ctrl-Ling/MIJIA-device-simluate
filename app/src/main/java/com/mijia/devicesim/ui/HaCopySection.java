@@ -16,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.bridge.HaEntity;
+import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.SameModelRemap;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.SpecRepository;
@@ -208,7 +209,7 @@ final class HaCopySection {
             if (after != null) {
                 for (Map.Entry<String, String> e : byDid.entrySet()) {
                     SimDevice d = after.findByDid(e.getKey());
-                    if (d != null && e.getValue().equals(HaBridge.haMapOf(d).trim())) confirmed++;
+                    if (d != null && HaMapCompare.same(e.getValue(), HaBridge.haMapOf(d))) confirmed++;
                 }
             }
             if (onChanged != null) onChanged.run();
@@ -254,7 +255,7 @@ final class HaCopySection {
             if (after != null) {
                 for (String did : receipt.before.keySet()) {
                     SimDevice d = after.findByDid(did);
-                    if (d != null && json.equals(HaBridge.haMapOf(d).trim())) confirmed++;
+                    if (d != null && HaMapCompare.same(json, HaBridge.haMapOf(d))) confirmed++;
                 }
             }
             if (onChanged != null) onChanged.run();
