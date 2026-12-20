@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v656**（`1.26.12210010-v656-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v657**（`1.26.12210130-v657-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v657 | 2026-12-21 | 修 v656 真实设备排序的合并基底：`mergeRealOrder` 原来拿 `realAll`（加载时顺序）当基底，先在「全部」拖过再筛到某房间拖一次，第二次合并会把前一次的结果按加载时顺序写回（等于悄悄撤销）。改为以 `cfg.realOrder` 为基底、只保留当前仍存在的 did，再把 `realAll` 里新出现（没排过）的按其原顺序补到末尾；可见集占那几个槽位填成新先后 |
 | v656 | 2026-12-21 | 行首顺序统一成「排序把手 → 设备图 → 名称」（`item_device.xml` 换位、`item_real_device.xml` 新增 `real_drag`）；真实设备也能拖：`SimConfig` 增 `realOrder`/`realNames`（空表不写、缺键即空表），`RealDeviceAdapter` 按 `realRank` 稳定排序并暴露 `moveRow/dids`，`MainActivity.RealReorderCallback` 拖完把「可见顺序」用 `mergeRealOrder` 并回全序后落库，筛着家庭/房间拖也不会挤乱别的房间；真实设备行菜单新增「重命名 / 恢复米家名称」，只改模块显示名 |
 | v655 | 2026-12-20 | 两个列表的行首都有设备图了：新增 `ui/RowIcon`（后台解码 + 4MB `LruCache`，取值顺序 换过的图标 → `assets/icons/<model>.webp` 内置包 → `MijiaIcons.iconFor` 云端产品图交 `ModelIconLoader`），`item_device.xml` 加 `device_icon`、`item_real_device.xml` 的 `real_icon` 由「换过才显示」改为恒显示并统一成同一套玻璃砖 + 4dp 内缩；模拟设备行右侧 `online_badge` 整块删掉；`Labels.meta` 增 `showHome/showRoom` 两参、`RealDeviceAdapter.setScope` 同步筛选深度，筛到具体值的那一维不再重复写进第二行 |
 | v654 | 2026-12-20 | 模拟设备列表也能按「家庭 / 房间」筛：`page_devices.xml` 的 `sim_panel` 加 `sim_home_scroll`/`sim_room_bar` 两排 chip（复用真实设备的 `realChip` 与 32dp 玻璃丸），`MainActivity.bindSimScopeChips` 从 `cfg.devices` 去重取家庭与房间、按 `DeviceOrder.Layout` 的 `homeRank`/`roomRank` 排序，`DeviceAdapter.matches` 前置两级过滤，`reloadKey` 带上两个 id；只有一个家庭 / 一个房间时对应行自动收起 |
 | v653 | 2026-12-20 | 真实设备可编辑（只改本地显示）：真实设备行点击弹菜单，`RealIconHook` 挂 `Device#getIcon()`/`#getLogo()` 在取值处回答 did→图标映射（假 https → `IconDrawHook` → 本地 `content://`），`CardSizeHook` 的读侧改走 `cardSizeOverride` 让 `realCardSizes` 压过真机 comFlag；两套映射都存 `config.json` 的 `realIcons`/`realCardSizes`，不写宿主库与云端 |
-| v652 | 2026-12-20 | 修「v651 之后房间多时还是划不动」：v651 依赖 `HorizontalScrollView` 的 `OnTouchListener` 在 `ACTION_DOWN` 里 `requestDisallowInterceptTouchEvent(true)`，但 chip 行里每颗 chip 都是可点的 `TextView`，DOWN 先被子 View 消费，行自己的 `onTouch` 从不执行，监听等于没挂。改为在 `TabSwipeLayout.onInterceptTouchEvent` 的 `ACTION_DOWN` 做命中判定：`hitsHorizontalScroller` 递归遍历可见子树，落点落在 `canScrollHorizontally(±1)` 的 View（含 `HorizontalScrollView`、横向列表）上就置 `blocked`，整段手势不接管、不跟手 |
 
 ## 环境与兼容性
 

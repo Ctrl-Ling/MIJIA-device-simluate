@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 00:30:00 +08:00
+  Last Modified At: 2026-12-21 01:30:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v657 | 2026-12-21 | 修 v656 `MainActivity.mergeRealOrder` 的基底选择：原实现用 `realAll`（本次加载的原始顺序）铺全序，只在「全部家庭」拖一次没问题，但「先在全部拖、再筛到某房间拖」的第二次合并会把第一次的先后按加载时顺序写回 —— 表现为前一次拖拽被悄悄撤销。改为以 `cfg.realOrder` 为基底（只保留 `realAll` 里确实还存在的 did），再把没排过的新 did 按其原始顺序补到末尾，最后把可见集所占槽位依次填成新先后；顺带把 `lastModified` 提醒写进注释 |
 | v656 | 2026-12-21 | 行首版式统一 + 真实设备本地排序与重命名：`item_device.xml` 把 `device_icon` 挪到 `drag_handle` 之后（左起 把手/设备图/名称），`item_real_device.xml` 新增同款 `real_drag`（28dp、`drag_handle_glyph`、`drag_handle` 色）；`SimConfig` 增 `List<String> realOrder` 与 `Map<String,String> realNames`（`toJson` 空表不写、`fromJson` 缺键即空，附 `realRank/realName/putRealName`）；`RealDeviceAdapter.load` 用 `Collections.sort` 按 `realRank` 稳定排序（未排过的排在后面且保持米家原序）、`onBindViewHolder` 优先显示别名、新增 `moveRow/dids` 与 `OnDragStart` 回调；`MainActivity` 给 `realList` 挂 `RealReorderCallback`（`ItemTouchHelper` 仅 UP/DOWN、`isLongPressDragEnabled=false`、按住把手 `startDrag`），`clearView` 时用 `mergeRealOrder` 把可见顺序并回全量顺序写 `config.json#realOrder`；真实设备行菜单新增「重命名（只改本模块显示）/ 恢复米家名称」，`showRealRenameDialog` 走 `putRealName` + `UiBackend.save`，弹窗明确说明米家侧不变 |
 | v655 | 2026-12-20 | 设备列表行首加设备图 + 行内第二行按筛选自适应：新增 `ui/RowIcon`（`LruCache` 4MB + 2 线程后台解码，tag 核对防串图，取不到时保持 `INVISIBLE` 不跳行），取值顺序 `iconId`（用户换过）→ `model`（`assets/icons` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图并交 `ModelIconLoader` 走磁盘缓存；`item_device.xml` 增 `device_icon` 40dp 玻璃砖（`bg_model_icon` + 4dp 内缩 + `fitCenter`），`item_real_device.xml` 的 `real_icon` 改同一套样式并恒显示；`online_badge` 从模拟设备行删除（`RowHolder.bind` 里对应两行代码一并去掉）；`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope(homeFiltered,roomFiltered)` 实现「筛到具体值的那一维不再写进行内」——具体家庭+全部房间只写房间、双具体只剩型号、全部+全部照旧全写、全部家庭+具体房间只写家庭 |
 | v654 | 2026-12-20 | 模拟设备列表加「家庭 / 房间」两级筛选（与真实设备面板同交互）：`page_devices.xml` 的 `sim_panel` 增加 `sim_home_scroll`/`sim_home_bar`、`sim_room_scroll`/`sim_room_bar` 两排 `HorizontalScrollView`；`MainActivity.bindSimScopeChips` 从 `cfg.devices`（只算启用设备）去重得家庭与房间，按 `DeviceOrder.Layout.homeRank/roomRank` 排序，`realChip` 复用同一套 32dp 玻璃 chip；`DeviceAdapter.matches` 在搜索词之前先过 `simHomeId`/`simRoomId`，`reloadKey` 带上两个 id 保证切 chip 必重建；只有一个家庭（未归属不计）时家庭行收起、房间只剩一个时房间行收起，当前选中项被删空自动退回「全部」；房间视图的分组顺序与两排 chip 顺序同源，不打架 |

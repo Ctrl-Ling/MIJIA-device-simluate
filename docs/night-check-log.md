@@ -245,3 +245,10 @@
 - 数字（与第 76 轮逐项一致，零漂移）：601 类 361 / FIELD 163 / GETTER 65 / FIELD 系并集 214 / PROP 109+17=115 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（入边 0·1·0·13·1）；623 368 / 169 / 64 / 217 / 114+16=120 / 42 / 32 / 4 / 1 / 7 / 1 / 4（入边 0·13·1·1+1）。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。索引 119/119、控件高度四处 44dp 一致、药丸盘点无异常。
 - 结论：CLOUD_ONLY 七个类名与上一轮完全相同，无新增缺口。改判口径无漏判可修，转去做一件本轮才有的静态复核：**图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项**——`HealthCheck.java:754` 只按 `"card-size"` 取 group，两条图标钩子只被 ⑧ 的 FAIL 泛判罩着，「挂上了却一次没命中」看不出来。顺带用 601 字段表证伪一个隐忧：`Device` 类字段表确有 `did`（plain dump 1783180 行起），`RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。详见 `docs/HOOKS.md` 附一百一十九。
 - 下轮建议：等 v653/v654 真机回执（真实设备换图标、卡片大小；模拟设备两排 chip 与横滑）。若回执确认「换了图标米家没变」，优先把 `RealIconHook.sHits` 写进 `HookReport` 并加一条体检项；未确认前不动体检布局。
+
+## 第 78 轮 · 2026-12-21 01:30 · 自查：三项零漂移；修 v656 真实排序合并基底（v657）
+
+- 跑了什么：`git log/status`（HEAD `96556726` v656，工作区干净）；`check_version_consistency`、`check_hooks_index`（121/121）、`check_control_height`（四处 44dp）全绿；601/623 各跑 `mijia_offline_audit`（`/tmp/aud601`、`/tmp/aud623`）+ `mijia_online_readers`（带 `--calls`/`--json`，日志 `/tmp/or601.log`、`/tmp/or623.log` 与 `/tmp/r601.json`、`/tmp/r623.json`）。
+- 数字（与第 77 轮逐项一致，零漂移）：601 类 361 / FIELD 163 / GETTER 65 / PROP 109+17=115 / 并集 214 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（`cy8` / `gy8` / `MiJiaFusionDeviceRender` / `BaseControlCardItem` / `mainpage/env/OooO00o`，入边 0·1·0·13·1）；623 368 / 169 / 64 / 114+16=120 / 217 / 42 / 32 / 4 / 1 / 7 / 1 / 4（`pdf` / `MiJiaFusionDeviceRender` / `BaseControlCardItem` / `HomeEnvChartDataManager$Companion`）。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。
+- 结论：CLOUD_ONLY 七个类名与上一轮完全相同，无新增缺口；工具口径无漏判可修。本轮唯一推进是通读 v656 新增代码，发现 `mergeRealOrder` 基底选错——用 `realAll`（加载时顺序）当基底，导致「先在全部家庭拖、再筛到某房间拖」时第二次合并把第一次的结果按加载时顺序写回，即前一次拖拽被静默撤销。改为以 `cfg.realOrder` 为基底（滤掉已不存在的 did、新 did 补末尾）后修复，v657 进位；`assembleDebug` + `testDebugUnitTest` 通过、`check_version_consistency` 全绿，按红线未出包。
+- 下轮建议：等 v656/v657 真机回执（把手换位后的对齐、真实设备拖拽与重命名、筛着房间拖会不会互相撤销）。剩下两项（真实设备改房间、真机转发入口搬家）在等用户点头，别再静态重推。

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 00:30:00 +08:00
+  Last Modified At: 2026-12-21 01:30:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -162,6 +162,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十九 | 图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项 | 体检页唯一按 group 名取数的地方是 `HealthCheck.java:754` 的 `"card-size"`；两条图标钩子只被 ⑧「钩子报告有没有 FAIL」泛判罩着 —— 挂不上会黄/红，但「挂上了却一次没命中」看不出来。601 字段表复核：`did`、`icon` 都在 `Device` 类自己的字段表里（plain dump 1783180 行起），所以 `RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。属可见性缺口、不是功能缺口，本轮只记录不改码 |
 | 附一百二十 | 设备行行首图标与「筛选过的维度不再重复」—— 本地解码优先，云端只是兜底 | `ui/RowIcon` 三级取值：`iconId`（用户换过，`IconStore`）→ `model`（`assets/icons/<model>.webp` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图交 `ModelIconLoader`；4MB `LruCache` + 2 线程后台解码、按 tag 核对防串图，取不到时 `INVISIBLE` 保行高。`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope` 让「已筛到具体值的那一维」不再写进第二行（用户四条口径：具体家庭+全部房间→只写房间；双具体→都不写；双全部→都写；全部家庭+具体房间→只写家庭）。模拟设备行右侧 `online_badge` 删除。附一百一十七 的换图标/卡片大小已获真机回执确认生效 |
 | 附一百二十一 | 真实设备「本地排序 + 本地重命名」—— 顺序与名字都只改本模块，不写米家 | `SimConfig` 增 `realOrder`（did 列表）与 `realNames`（did→别名），`toJson` 空表不写、`fromJson` 缺键即空；`RealDeviceAdapter.load` 按 `realRank` 稳定排序（未排过的排后面、保持米家原序），行内优先显示别名；`MainActivity.RealReorderCallback` 只接 UP/DOWN（`isLongPressDragEnabled=false`，按住 `real_drag` 才 `startDrag`），`clearView` 用 `mergeRealOrder` 把「当前可见行的先后」填回全序中属于可见集的那几个槽位，所以筛着房间拖也不会挤乱别的房间；重命名只写 `putRealName`，弹窗明说米家側不变 —— 与附一百一十七 同一口径：在显示处回答，不往宿主库里写 |
+| 附一百二十二 | v656 `mergeRealOrder` 的基底选错 —— 第二次拖拽会撤销第一次（v657 已修） | `mergeRealOrder` 原本拿 `realAll`（本次加载的原始顺序）铺全序，只拖一次没问题；「先全部拖动、再筛房间拖动」时，第二次合并按 `realAll` 写回，把第一次的先后还原成加载时顺序 ⇒ 前一次静默失效。改法：基底换成 `cfg.realOrder`（只保留 `realAll` 里仍存在的 did），没排过的按其原顺序补到末尾，再把可见集所占槽位填成新先后。静态可判：问题不在拖拽、不在落库，只在「合并的方向」 |
 
 ### D. 工具与早期记录
 
@@ -8316,3 +8317,51 @@ if (row == null || !"card-size".equals(row.optString("group"))) continue;
 - 排序**只影响**「设备列表 → 真实设备」这一段，不影响米家、不影响 HA 桥接、不影响注入层。
 - 重命名的别名**只**用于本模块列表与行菜单标题；详情/日志仍用米家原名，避免排障时对不上号。
 - 上一轮列的三项里还剩：**移动设备（改到别的房间）** 需要写真机归属（高风险，必须单独确认）、**真机转发**入口要从编辑页搬到真实设备行（涉及转发开关的语义，等用户点头）。
+
+
+## 附一百二十二：`mergeRealOrder` 的基底选错 —— 第二次拖拽会撤销第一次（v657）
+
+### 一、怎么暴露的
+
+第 78 轮自查通读了 v656 新增的两百来行（`realOrder`/`realNames`/`RealReorderCallback`/`mergeRealOrder`），在「落库口径」这一支发现一处时序问题，不需要真机就能判定。
+
+### 二、原缺陷
+
+v656 的合并是：
+
+```java
+// v656（错）
+for (RealDeviceAdapter.Row r : realAll) { ... }   // ← 基底 = 本次加载的原始顺序
+// 找出可见 did 在 full 里的槽位，把 visible 依次填进去
+```
+
+`realAll` 是 `loadRealDevices()` 时铺下的全量清单，只在这一刻刷新；拖完只写 `cfg.realOrder`、**不重新加载**（以免列表跳动）。于是：
+
+1. 在「全部家庭 / 全部房间」把 A、B 对调 → 落库 `realOrder = …B…A…`，`realAll` 仍是 `…A…B…`；
+2. 筛到「主卧」，拖 C、D → `mergeRealOrder` 拿 `realAll`（`…A…B…`）当基底，只是把 C、D 的槽位换成新先后；
+3. 结果 A、B 又按加载时顺序写回 ⇒ **第 1 步被静默撤销**，用户会以为「拖完过一会儿又变回去了」。
+
+因为落库成功、界面也没提示，这个 bug 只在「同一会话里换过筛选再拖」时出现，属于最难被相信的那类「我拖过啊」。
+
+### 三、修法
+
+基底换成**当前已有的全序**：
+
+```java
+// v657
+List<String> present = realAll 里仍存在的 did（去重保序）;
+List<String> full = cfg.realOrder 中 present 里的那些（去重保序）;
+for (String did : present) if (!full.contains(did)) full.add(did);   // 没排过的新 did 补末尾
+// 之后照旧：slots = full 里属于 visible 的下标（升序），逐槽填 visible
+```
+
+三个性质值得记下来：
+
+- **不会丢新设备**：`realOrder` 里没有、`realAll` 里有的 did，按原始顺序补到末尾，不会因为「没排过」被吞掉。
+- **不会留死 did**：`realOrder` 里已被米家删掉的 did 在这一步被滤掉（只保留 `present`）。
+- **仍与筛选无关**：可见集只决定「哪几个槽位被改写」，不可见的设备彼此相对位置不变。
+
+### 四、下一轮口径
+
+- 这个修法只在 `MainActivity` 内部，没动 `SimConfig`、没动适配器、没动注入层；v657 只跑 `assembleDebug` 与单测校验，按定时轮红线不出包。
+- 剩下两项仍等用户点头：真实设备「改到别的房间」（要写真机归属）与「真机转发入口搬到真实设备行」。

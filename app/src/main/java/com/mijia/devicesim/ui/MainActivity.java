@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-21 00:30:00 +08:00
+ * Last Modified At: 2026-12-21 01:30:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -4306,9 +4306,21 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * 这样筛着某个房间拖，也不会把别的房间的设备挤乱。
      */
     private List<String> mergeRealOrder(List<String> visible) {
-        List<String> full = new ArrayList<String>();
+        // v657：基底必须是「当前已有的全序」（cfg.realOrder），不能是 realAll 的加载时顺序。
+        // 用加载时顺序当基底会丢改动：先在「全部」里拖过 A/B，再筛到某个房间拖一次，
+        // 第二次合并会把 A/B 按加载时顺序写回去 —— 第一次的结果悄悄被撤销。
+        List<String> present = new ArrayList<String>();
         for (RealDeviceAdapter.Row r : realAll) {
-            if (r.did != null && !r.did.isEmpty() && !full.contains(r.did)) full.add(r.did);
+            if (r.did != null && !r.did.isEmpty() && !present.contains(r.did)) present.add(r.did);
+        }
+        List<String> full = new ArrayList<String>();
+        if (cfg != null && cfg.realOrder != null) {
+            for (String did : cfg.realOrder) {
+                if (did != null && present.contains(did) && !full.contains(did)) full.add(did);
+            }
+        }
+        for (String did : present) {
+            if (!full.contains(did)) full.add(did);
         }
         List<Integer> slots = new ArrayList<Integer>();
         for (int i = 0; i < full.size(); i++) {
