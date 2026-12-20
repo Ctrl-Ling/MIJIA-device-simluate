@@ -470,6 +470,21 @@
     <string name="fail_write">写不进这个位置</string>
     <string name="what_save">保存</string>
     <string name="what_room">房间</string>
+    <!-- v653：真实设备换图标（写 config 的 realIcons，不碰宿主库/云端）-->
+    <string name="what_device_icon">设备图标</string>
+    <string name="action_change_icon">更换设备图标</string>
+    <string name="action_restore_icon">恢复米家原图</string>
+    <string name="msg_real_icon_saved">图标已换，回米家刷新一次列表就生效</string>
+    <string name="msg_real_icon_restored">已恢复米家原图</string>
+    <!-- v653：真实设备卡片大小（写 realCardSizes，与宿主档位同为 0 中 / 1 小 / 2 大）-->
+    <string name="what_card_size">卡片大小</string>
+    <string name="action_card_size">卡片大小</string>
+    <string name="title_card_size">卡片大小</string>
+    <string name="opt_card_follow">跟随米家</string>
+    <string name="opt_card_mid">中卡片</string>
+    <string name="opt_card_small">小卡片</string>
+    <string name="opt_card_large">大卡片</string>
+    <string name="msg_real_card_size_saved">已记下，回米家刷新一次卡片列表就生效</string>
     <string name="what_model">型号</string>
     <string name="what_enable">启用状态</string>
     <string name="what_delete">删除</string>

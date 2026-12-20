@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 20:10:00 +08:00
+  Last Modified At: 2026-12-20 21:40:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v653 | 2026-12-20 | 真实设备可编辑（本地显示层）：`SimConfig` 增 `realIcons`/`realCardSizes`（按 did 存，缺键 = 跟随米家）；新增 `hook/RealIconHook` 挂 `com.xiaomi.smarthome.device.Device#getIcon()`/`#getLogo()`（601 反汇编两方法同在该类，原型 `()Ljava/lang/String;`），命中映射就返回 `IconStore.url` 的假 https，交 `IconDrawHook` 落地成本地 content://；`CardSizeHook` 三处读侧（`getCardSize` / `CardScale$Companion` 解析 / 首页 `UIModel` 构造函数）改走 `cardSizeOverride`，真实 did 读 `realCardSizes`；`RealDeviceAdapter` 行加缩略图与点击回调，`MainActivity` 新增真实设备行菜单（更换图标 / 恢复米家原图 / 卡片大小四档）与 `applyRealIcon`；写入口一律 `UiBackend.save` 落 `config.json`，不碰宿主库、不碰云端 |
 | v652 | 2026-12-20 | 修「v651 之后真实设备房间多时还是划不动、一划仍然切页」：真因是 v651 把手势声明挂在 `HorizontalScrollView` 的 `OnTouchListener` 上，而 chip 行里每颗 chip 都是带 `OnClickListener` 的 `TextView`，`ACTION_DOWN` 先被子 View 消费，`HorizontalScrollView` 自己的 `onTouch` 不执行 ⇒ `requestDisallowInterceptTouchEvent(true)` 从未发出。改法是把判定挪到拦截层：`TabSwipeLayout` 新增 `blocked` 与 `hitsHorizontalScroller(ViewGroup,x,y)`，`ACTION_DOWN` 时递归遍历可见子树（跳过 GONE 页），落点落在 `canScrollHorizontally(±1)` 的 View 上就整段手势不接管、不跟手、不切页；`MainActivity.freeHorizontalRows` 保留为「按在行内空白处」的兜底并在注释里写明分工 |
 | v651 | 2026-12-20 | 修横向 chip 行被整页滑动手势抢走：`TabSwipeLayout.onInterceptTouchEvent` 在横向位移超 slop 时就接管，`HorizontalScrollView` 里的房间 chip 因此划不动、反而切到型号库。新增 `MainActivity.freeHorizontalRows(View)`（递归遍历页面，给每个 `HorizontalScrollView` 挂 `OnTouchListener`：`ACTION_DOWN` 时若 `canScrollHorizontally(±1)` 就 `getParent().requestDisallowInterceptTouchEvent(true)`，内容不溢出则不声明），在 `setContentView` 后对 `shell`、以及 `ensureLibrary`/`ensureVoice` 懒加载的页根各跑一遍 |
 | v650 | 2026-12-20 | 型号库维度选择改形态：`showDimensionChooser` 由 `AlertDialog.setItems` 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（新布局 `popup_dimension_menu.xml`，`bg_glass_popup` 底、宽随按钮、行高 40dp、`showAsDropDown(anchor,0,6dp)`），三行只写「品牌 / 类型 / 子类」，当前 `filterDim` 那行 `accent_deep` + BOLD，点行先 `dismiss` 再进 `showBrandPicker`/`pickCategory`/`pickSubcategory`；按钮正文回到 `filter_dimension_label` 全称 + ` · N`，`filterDimName()` 与 `title_pick_dimension`、`dim_item_fmt` 两条文案删除 |

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-19 20:05:00 +08:00
+ * Last Modified At: 2026-12-20 21:30:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -149,9 +149,9 @@ public final class CardSizeHook {
         @Override
         protected void afterHookedMethod(MethodHookParam param) {
             try {
-                SimDevice sim = simOf(HookUtil.readFieldQuiet(param.thisObject, "did"));
-                if (sim == null) return;
-                param.setResult(sim.cardSize);
+                int size = cardSizeOverride(HookUtil.readFieldQuiet(param.thisObject, "did"));
+                if (size == NO_OVERRIDE) return;
+                param.setResult(size);
             } catch (Throwable t) {
                 Log.v("读卡片大小异常: " + HookUtil.shortMsg(t));
             }
@@ -167,9 +167,9 @@ public final class CardSizeHook {
                 if (param.args == null || param.args.length < 2) return;
                 Object dev = param.args[1];
                 if (dev == null) return;
-                SimDevice sim = simOf(HookUtil.readFieldQuiet(dev, "did"));
-                if (sim == null) return;
-                Object scale = scaleFor(sim.cardSize);
+                int size = cardSizeOverride(HookUtil.readFieldQuiet(dev, "did"));
+                if (size == NO_OVERRIDE) return;
+                Object scale = scaleFor(size);
                 if (scale != null) param.setResult(scale);
             } catch (Throwable t) {
                 Log.v("解析卡片大小异常: " + HookUtil.shortMsg(t));
@@ -250,9 +250,9 @@ public final class CardSizeHook {
                 Object data = param.args[0];
                 if (data == null) return;
                 String did = (String) HookUtil.readFieldQuiet(data, "did");
-                SimDevice sim = simOf(did);
-                if (sim == null) return;
-                Object scale = scaleFor(sim.cardSize);
+                int size = cardSizeOverride(did);
+                if (size == NO_OVERRIDE) return;
+                Object scale = scaleFor(size);
                 if (scale == null) return;
                 Object model = param.thisObject;
                 if (model == null) return;
@@ -267,6 +267,27 @@ public final class CardSizeHook {
     };
 
     /* ---------- 工具 ---------- */
+
+    /**
+     * v653：档位的统一口径 —— 先看模拟设备（{@link SimDevice#cardSize}，0 也是权威档位），
+     * 再看真实设备（config 的 {@code realCardSizes}，缺键才返回 {@link #NO_OVERRIDE}）。
+     *
+     * <p>真实设备的档位只改「显示」这一层：写的是模块配置，不碰 {@code comFlag}、不碰云端 ——
+     * 宿主自己那套「設為大卡片」对真机本来就能用，模块不接管它的写入口，只在设过本地档位时压过读侧。
+     */
+    private static int cardSizeOverride(Object didObj) {
+        String did = didObj instanceof String ? (String) didObj : null;
+        if (did == null || did.isEmpty()) return NO_OVERRIDE;
+        SimConfig cfg = ConfigRepository.current();
+        if (cfg == null) return NO_OVERRIDE;
+        SimDevice sim = cfg.findByDid(did);
+        if (sim != null) return sim.cardSize;
+        if (Consts.isSimulatedDid(did)) return NO_OVERRIDE;
+        return cfg.realCardSize(did);
+    }
+
+    /** 「没有本地档位」的哨兵：0 是合法档位（中卡片），不能拿它当空值。*/
+    private static final int NO_OVERRIDE = Integer.MIN_VALUE;
 
     private static SimDevice simOf(Object didObj) {
         String did = didObj instanceof String ? (String) didObj : null;

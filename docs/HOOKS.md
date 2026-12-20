@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 20:10:00 +08:00
+  Last Modified At: 2026-12-20 21:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -157,6 +157,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十四 | v650 维度选择换形态：按钮下三行小卡，而不是系统列表 | 用户要「选项精简」指的是点开之后：旧 `AlertDialog` 三项带「· 全部品牌」摘要 + 标题 + 取消按钮。v650 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（`popup_dimension_menu.xml`，宽随按钮、行高 40dp、`bg_glass_popup` 底、当前 `filterDim` 行主色加粗），点行先 dismiss 再进维度多选；按钮正文回退成 `filter_dimension_label` 全称 + ` · N`，`filterDimName`/`title_pick_dimension`/`dim_item_fmt` 删除 |
 | 附一百一十五 | 真实设备房间多了划不动、一划就跳型号库 —— 横向手势被整页滑动抢走 | `TabSwipeLayout.onInterceptTouchEvent` 只要横向位移超过 slop 且大于纵向 1.6 倍就 return true，`HorizontalScrollView` 里的房间 chip 还没开始滚就被截走，抬手方向决定切到上一个/下一个 tab（型号库）。AOSP 的 `HorizontalScrollView` 自己不会 `requestDisallowInterceptTouchEvent`，所以在 `MainActivity.freeHorizontalRows` 里补齐：递归给每行挂 `OnTouchListener`，`ACTION_DOWN` 时 `canScrollHorizontally(±1)` 为真才 `getParent().requestDisallowInterceptTouchEvent(true)`；内容不溢出时照旧让整页滑动切 tab。注意该方法在 `ViewGroup` 上，`View` 变量要先 `getParent()` |
 | 附一百一十六 | v652 横向手势改在拦截层判定 —— v651 的 `OnTouchListener` 为何一场空 | 真因不是阈值也不是 `requestDisallowInterceptTouchEvent` 本身失灵，而是 v651 把声明挂在 `HorizontalScrollView` 的 `OnTouchListener` 上：chip 行里每颗 chip 都是带 `OnClickListener` 的 `TextView`，`ACTION_DOWN` 先被这个子 View 消费，`HorizontalScrollView` 不走到自己的 `onTouchEvent`，`OnTouchListener` 也就永远不回调 ⇒ 声明从未发出。v652 把判定上移一层：`TabSwipeLayout` 加 `blocked` + `hitsHorizontalScroller(ViewGroup,x,y)`，`ACTION_DOWN` 递归可见子树（跳过 GONE 页），落点命中 `canScrollHorizontally(±1)` 的 View 就整段手势不接管。附一百一十五一节末尾的「声明法」作废，只留 `freeHorizontalRows` 作为按在行内空白处的兜底 |
+| 附一百一十七 | 真实设备换图标与卡片大小 —— 在取值处回答，不写宿主库 | 真实设备的 bean 由米家自己造，模块不能改它的字段（那是往宿主库里写）。601 反汇编：`com.xiaomi.smarthome.device.Device` 里 `getIcon()`/`getLogo()` 原型都是 `()Ljava/lang/String;`、`setIcon(String)`、`getDid()` 同在该类；图标改由 `RealIconHook` 在这两个方法的 `before` 里 `setResult` 假 https（`IconStore.url`），后段复用 v643 的 `IconDrawHook`。卡片大小不改宿主 `comFlag`，只把 `CardSizeHook` 三个读点（`getCardSize` / `resolve` / 首页 UIModel 构造）改走 `cardSizeOverride`：模拟设备读 `SimDevice.cardSize`（0 也是权威档位），真实设备读 `config.json#realCardSizes`，缺键返回哨兵 `NO_OVERRIDE`（`Integer.MIN_VALUE`，因为 0 = 中卡片不能当空值） |
 
 ### D. 工具与早期记录
 
@@ -8100,3 +8101,50 @@ case MotionEvent.ACTION_MOVE:
 ### 四、`freeHorizontalRows` 为什么还留着
 
 它挂在行自身的 `OnTouchListener` 上，只有手指按在**行内空白**（chip 之间、行尾留白）时才走到，那时子 View 不消费 DOWN、行自己拿到事件。分工：空白处由它声明，chip 上由拦截层命中判定兜住，两条路互不冲突。代码注释已写明这一点，避免下一轮又把它当成主修法。
+
+## 附一百一十七：真实设备可编辑（v653）—— 在取值处回答，不写宿主库
+
+### 一、为什么不在真机 Device 上写字段
+
+模拟设备的图标是 `DeviceBeanFactory` 造 bean 时直接写字段（v642），因为那颗 bean 是我们自己造的。真实设备的 `Device` 是米家从自己库里读出来的对象，改它的 `icon` 字段等于在宿主内存里伪造状态：既不持久（下次从库里重建就没了），也踩了「不往宿主数据库插伪造行」这条否决线。
+
+所以 v653 只做两件事：**在取值处回答**（图标）和**在读侧压过**（卡片大小），两处都在 `config.json` 里落自己的映射，米家账号、云端、设备本身一概不动。
+
+### 二、图标：`Device.getIcon()` / `getLogo()` 处 `setResult`
+
+601 反汇编（`classes10.dex`，`Device` 类块）：
+
+- `getDid()Ljava/lang/String;`
+- `getIcon()Ljava/lang/String;`（`PUBLIC DECLARED_SYNCHRONIZED`，56 个 code unit、4 段 catch —— 说明它自己会去查库/回退，不是纯字段读）
+- `getLogo()Ljava/lang/String;`
+- `setIcon(Ljava/lang/String;)V`
+
+`RealIconHook` 用 `HookUtil.hookAllByName` 把这两个名字的全部重载都挂上，`before` 里：
+
+1. 只处理无参重载（带参的不碰）；
+2. `did = readFieldQuiet(dev, "did")`，空就直接放行；
+3. `Consts.isSimulatedDid(did)` 为真也放行 —— 假设备的图标在造 bean 时已写进字段，这里再改会绕开 `DeviceBeanFactory` 的缓存口径（`model|iconId`）；
+4. 读 `cfg.realIcon(did)`，没设过放行；设过就把结果换成 `IconStore.url(iconId)` 那串假 https。
+
+后面这一段完全复用 v643 的链路：假 https 过宿主两道 `startsWith("http"/"https://")` 门 → `IconDrawHook` 在 `SimpleDraweeView.setImageURI` 处换成 `content://…/icon/<id>` → `ConfigProvider#openFile` 递字节。**真实设备与模拟设备从此共用同一条图片链**，不用新写任何加载代码。
+
+### 三、卡片大小：读侧三处改口径
+
+`CardSizeHook` 原来三处读点都走 `simOf(did)`（先 `isSimulatedDid` 再 `findByDid`），所以真机一律放行。v653 把它们统一换成 `cardSizeOverride(did)`：
+
+| 读点 | 位置 | 语义 |
+|---|---|---|
+| `Device.getCardSize()` | `GET_CARD_SIZE` after | 宿主问「这条设备几档」 |
+| `CardScale$Companion.OooO00o(Integer, Device, Z)` | `RESOLVE` before | 解析成 Min/Middle/Max |
+| 首页 `UIModel` 构造（两处分片重载） | `MODEL` after | 写进模型 `scale` 字段 |
+
+口径：先 `findByDid`（模拟设备，`cardSize` 的 0 也是权威档位，直接返回）；否则若不是假 did，读 `realCardSizes`，**缺键返回哨兵 `NO_OVERRIDE = Integer.MIN_VALUE`**。这里不能用 0 当空值 —— 宿主档位语义是 0 中 / 1 小 / 2 大，0 是合法档位（中卡片），用 0 表示「没设过」会让「显式设成中卡片」和「跟随米家」无法区分。
+
+写侧不动：米家自己的「設為大卡片」对真机本来就跑得通（云端认识真 did），模块不去拦 `CardScaleApi` 的真 did 分支。用户在模块里设过本地档位时，读侧本地值压过 `comFlag` —— 这是「本地覆盖」，选「跟随米家」即删键还原。
+
+### 四、UI 与落库
+
+- `RealDeviceAdapter`：行加 40dp 缩略图（只在设过图标时 `VISIBLE`，否则整块 `GONE` 保持原来的两行骨架），行点击/长按都回调 `OnRowAction`；
+- `MainActivity.showRealRowMenu`：菜单项按当前状态拼（已换图标才出现「恢复米家原图」），加「卡片大小」四档（跟随 / 中 / 小 / 大）；
+- 写入一律 `cfg.putRealIcon` / `cfg.putRealCardSize` + `UiBackend.save(this, cfg)` → `ConfigRepository.save` → Provider 通知 → 米家进程 `ContentObserver` 重载配置，不需要重启进程；
+- 生效观感：图标/卡片大小都在宿主下一次绑定时体现（回米家刷新一次列表），模块自己的清单会立刻更新缩略图。

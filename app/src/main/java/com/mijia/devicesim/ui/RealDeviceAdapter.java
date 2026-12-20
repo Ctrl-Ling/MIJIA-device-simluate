@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 14:40:00 +08:00
+ * Last Modified At: 2026-12-20 21:20:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -9,6 +9,7 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -16,6 +17,9 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.IconStore;
+import com.mijia.devicesim.core.SimConfig;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -47,6 +51,17 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         String homeId = "";
         String roomId = "";
         boolean shared;
+    }
+
+    /** v653：点一行弹「换图标」等操作的回调；行本身还是只读的，动作全在菜单里。*/
+    interface OnRowAction {
+        void onRow(Row row);
+    }
+
+    private OnRowAction onRowAction;
+
+    void setOnRowAction(OnRowAction l) {
+        onRowAction = l;
     }
 
     private final List<Row> items = new ArrayList<Row>();
@@ -107,6 +122,40 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         Row r = items.get(position);
         h.name.setText(r.name);
         h.meta.setText(metaOf(r));
+        bindIcon(h, r);
+        View.OnClickListener open = v -> {
+            int p = h.getAdapterPosition();
+            if (p == RecyclerView.NO_POSITION || onRowAction == null) return;
+            onRowAction.onRow(items.get(p));
+        };
+        h.itemView.setOnClickListener(open);
+        h.itemView.setOnLongClickListener(v -> {
+            open.onClick(v);
+            return true;
+        });
+    }
+
+    /**
+     * v653：换过图标的真实设备在行首露出缩略图；没换过就整块收起来。
+     * 缩略图直接从 {@code files/icons} / assets 解码，不联网、不走宿主缓存。
+     */
+    private void bindIcon(Holder h, Row r) {
+        if (h.icon == null) return;
+        SimConfig cfg = ConfigRepository.current();
+        String id = cfg == null ? "" : cfg.realIcon(r.did);
+        if (id.isEmpty()) {
+            h.icon.setVisibility(View.GONE);
+            h.icon.setImageDrawable(null);
+            return;
+        }
+        int px = Math.round(40f * h.icon.getResources().getDisplayMetrics().density);
+        android.graphics.Bitmap bmp = IconStore.load(h.icon.getContext(), id, px);
+        if (bmp == null) {
+            h.icon.setVisibility(View.GONE);
+            return;
+        }
+        h.icon.setImageBitmap(bmp);
+        h.icon.setVisibility(View.VISIBLE);
     }
 
     /** 第二行灰字：型号 · 房间 · 家庭（拿不到名字的那几项直接不写，不留空段）。*/
@@ -134,11 +183,14 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     static class Holder extends RecyclerView.ViewHolder {
         final TextView name;
         final TextView meta;
+        /** v653：换过图标的行才显示；没换过整块 GONE。*/
+        final ImageView icon;
 
         Holder(View v) {
             super(v);
             name = v.findViewById(R.id.real_name);
             meta = v.findViewById(R.id.real_meta);
+            icon = v.findViewById(R.id.real_icon);
         }
     }
 }

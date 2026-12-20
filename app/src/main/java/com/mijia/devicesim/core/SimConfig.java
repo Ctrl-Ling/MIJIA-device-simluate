@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 09:53:00 +08:00
+ * Last Modified At: 2026-12-20 21:10:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -85,6 +85,20 @@ public class SimConfig {
      * 先探活再决定是否拉起，米家在跑时什么也不做，不会抢屏幕。
      */
     public boolean autoLaunchHome = false;
+    /**
+     * v653：真实设备的「本地改写」，按 did 存，不写米家账号与云端 ——
+     *
+     * <p>did → 图标 id（{@link IconStore} 的 id，内置型号名或 {@code custom_} 前缀）。
+     * 空/缺键 = 跟随米家原图。注入层在 {@code Device.getIcon()} 处换成本模块的假 https 地址，
+     * 再由 {@code IconDrawHook} 落地成本地 content://，与模拟设备走同一条渲染链。
+     */
+    public Map<String, String> realIcons = new HashMap<>();
+    /**
+     * v653：did → 卡片大小档位，口径与宿主一致（0 中 / 1 小 / 2 大；<b>缺键 = 跟随米家</b>）。
+     * 与 {@link SimDevice#cardSize} 同义，只是键落在真实设备上 —— 真实设备没有 SimDevice 记录。
+     * 注意 0 是合法档位（中卡片），所以「没设过」只能靠缺键表达，不能用 0 当哨兵。
+     */
+    public Map<String, Integer> realCardSizes = new HashMap<>();
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -187,6 +201,40 @@ public class SimConfig {
         return (d != null && d.enabled && injectEnabled) ? d : null;
     }
 
+    /** 真实设备的自定义图标 id；没设过返回空串（= 跟随米家原图）。*/
+    public String realIcon(String did) {
+        if (did == null || did.isEmpty() || realIcons == null) return "";
+        String id = realIcons.get(did);
+        return id == null ? "" : id.trim();
+    }
+
+    /** 写入/清除真实设备图标。id 为空即删除该条（恢复跟随原图）。*/
+    public void putRealIcon(String did, String iconId) {
+        if (did == null || did.isEmpty()) return;
+        if (realIcons == null) realIcons = new HashMap<>();
+        String id = iconId == null ? "" : iconId.trim();
+        if (id.isEmpty()) realIcons.remove(did);
+        else realIcons.put(did, id);
+    }
+
+    /**
+     * 真实设备卡片大小档位；<b>没设过返回 -1</b>（= 跟随米家）。
+     * 0/1/2 分别对应 中/小/大，与 {@link com.mijia.devicesim.hook.CardSizeHook} 的档位语义一致。
+     */
+    public int realCardSize(String did) {
+        if (did == null || did.isEmpty() || realCardSizes == null) return -1;
+        Integer v = realCardSizes.get(did);
+        return v == null ? -1 : v.intValue();
+    }
+
+    /** 写入档位（0/1/2）；传负数即删除该条（恢复跟随米家）。*/
+    public void putRealCardSize(String did, int size) {
+        if (did == null || did.isEmpty()) return;
+        if (realCardSizes == null) realCardSizes = new HashMap<>();
+        if (size < 0) realCardSizes.remove(did);
+        else realCardSizes.put(did, Integer.valueOf(size));
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", CURRENT_VERSION);
@@ -209,6 +257,25 @@ public class SimConfig {
         o.put("haPollMs", haPollMs);
         // 只在有请求时才写，平时保持配置干净（避免每次保存都多一行 diff 噪音）
         if (haSyncReq > 0L) o.put("haSyncReq", haSyncReq);
+        // v653：真实设备改写按 did 存，空表不写，保持配置干净
+        if (realIcons != null && !realIcons.isEmpty()) {
+            JSONObject icons = new JSONObject();
+            for (Map.Entry<String, String> e : realIcons.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                    icons.put(e.getKey(), e.getValue());
+                }
+            }
+            if (icons.length() > 0) o.put("realIcons", icons);
+        }
+        if (realCardSizes != null && !realCardSizes.isEmpty()) {
+            JSONObject sizes = new JSONObject();
+            for (Map.Entry<String, Integer> e : realCardSizes.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue() >= 0) {
+                    sizes.put(e.getKey(), e.getValue().intValue());
+                }
+            }
+            if (sizes.length() > 0) o.put("realCardSizes", sizes);
+        }
         return o;
     }
 
@@ -239,6 +306,25 @@ public class SimConfig {
         c.haToken = o.optString("haToken", "");
         c.haPollMs = o.optLong("haPollMs", 1500L);
         c.haSyncReq = o.optLong("haSyncReq", 0L);
+        // v653：真实设备改写（缺键即空表，老配置照常可读）
+        JSONObject icons = o.optJSONObject("realIcons");
+        if (icons != null) {
+            java.util.Iterator<String> it = icons.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String id = icons.optString(did, "").trim();
+                if (!did.isEmpty() && !id.isEmpty()) c.realIcons.put(did, id);
+            }
+        }
+        JSONObject sizes = o.optJSONObject("realCardSizes");
+        if (sizes != null) {
+            java.util.Iterator<String> it = sizes.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                int v = sizes.optInt(did, -1);
+                if (!did.isEmpty() && v >= 0) c.realCardSizes.put(did, Integer.valueOf(v));
+            }
+        }
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
             if (d.sort == 0) d.sort = i + 1;

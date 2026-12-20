@@ -125,6 +125,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private final Map<String, List<String>> realRoomsByHome = new HashMap<String, List<String>>();
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
+    /** v653：真实设备换图标的选图回执 —— 发起时记 did，回来直接落到 config 的 realIcons。*/
+    private String pendingRealIconDid;
+    private final ActivityResultLauncher<Intent> realIconLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+                String did = pendingRealIconDid;
+                pendingRealIconDid = null;
+                if (did == null || did.isEmpty()) return;
+                if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
+                String id = r.getData().getStringExtra(IconPickerActivity.EXTRA_PICKED_ICON);
+                if (id == null) return;
+                applyRealIcon(did, id);
+            });
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
     private String pendingBlankDid;
     /** 批量操作模式：行改成勾选态，点行不再进编辑。*/
@@ -871,6 +883,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         tabs.bindHideOnScroll(b.pageDevices.deviceList);
         // v645：真实设备清单是另一条只读列表，独立 adapter；拖拽只挂在模拟设备那条上
         realAdapter = new RealDeviceAdapter();
+        realAdapter.setOnRowAction(this::showRealRowMenu);
         b.pageDevices.realList.setLayoutManager(new LinearLayoutManager(this));
         b.pageDevices.realList.setAdapter(realAdapter);
         tabs.bindHideOnScroll(b.pageDevices.realList);
@@ -1574,6 +1587,79 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     showUndoBar();
                     afterEdit("已删除「" + d.name + "」");
                 });
+    }
+
+    /**
+     * v653：把选中的图标落到 {@code config.json} 的 realIcons（空串 = 恢复米家原图）。
+     *
+     * <p>写的是模块自己的配置，不碰宿主库、不碰云端；生效路径是 {@code RealIconHook} 在
+     * {@code Device.getIcon()} 处回答 —— 所以只需要米家那边刷新一次列表，不用重启进程。
+     */
+    private void applyRealIcon(String did, String id) {
+        if (cfg == null || did == null || did.isEmpty() || id == null) return;
+        cfg.putRealIcon(did, id);
+        boolean ok = UiBackend.save(this, cfg);
+        loadRealDevices();
+        Toasts.show(this, ok
+                ? (id.trim().isEmpty()
+                        ? getString(R.string.msg_real_icon_restored)
+                        : getString(R.string.msg_real_icon_saved))
+                : Ui.saveFail(this, R.string.what_device_icon));
+    }
+
+    /**
+     * v653：真实设备行菜单。
+     *
+     * <p>真实设备的昵称、房间、开关都归米家自己管，模块只做「只影响显示的本地改写」：
+     * 换图标（{@code Device.getIcon()} 处回答）+ 卡片大小（{@code CardSizeHook} 按 did 覆盖）。
+     * 这两项都写进 {@code config.json} 的 realIcons / realCardSizes，不碰宿主库、不碰云端。
+     */
+    private void showRealRowMenu(RealDeviceAdapter.Row r) {
+        if (r == null || r.did.isEmpty()) return;
+        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
+        String iconId = cur == null ? "" : cur.realIcon(r.did);
+        final String changeIcon = getString(R.string.action_change_icon);
+        final String restoreIcon = getString(R.string.action_restore_icon);
+        final List<String> items = new ArrayList<String>();
+        items.add(changeIcon);
+        if (!iconId.isEmpty()) items.add(restoreIcon);
+        items.add(getString(R.string.action_card_size));
+        Ui.list(this, r.name, items.toArray(new String[0]), (dlg, which) -> {
+            String picked = items.get(which);
+            if (changeIcon.equals(picked)) {
+                pendingRealIconDid = r.did;
+                realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
+            } else if (restoreIcon.equals(picked)) {
+                if (cfg == null) return;
+                cfg.putRealIcon(r.did, "");
+                boolean ok = UiBackend.save(this, cfg);
+                loadRealDevices();
+                Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
+                        : Ui.saveFail(this, R.string.what_device_icon));
+            } else {
+                showRealCardSizeMenu(r);
+            }
+        });
+    }
+
+    /** v653：真实设备卡片大小 —— 三档 + 跟随米家，只写本地配置（读侧由 CardSizeHook 压过）。*/
+    private void showRealCardSizeMenu(final RealDeviceAdapter.Row r) {
+        if (cfg == null || r == null) return;
+        final int[] values = {-1, 0, 1, 2};
+        String[] labels = {
+                getString(R.string.opt_card_follow),
+                getString(R.string.opt_card_mid),
+                getString(R.string.opt_card_small),
+                getString(R.string.opt_card_large),
+        };
+        Ui.list(this, getString(R.string.title_card_size) + " · " + r.name, labels, (dlg, which) -> {
+            if (cfg == null) return;
+            cfg.putRealCardSize(r.did, values[which]);
+            boolean ok = UiBackend.save(this, cfg);
+            loadRealDevices();
+            Toasts.show(this, ok ? getString(R.string.msg_real_card_size_saved)
+                    : Ui.saveFail(this, R.string.what_card_size));
+        });
     }
 
     private void showRowMenu(SimDevice d) {

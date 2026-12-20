@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 12:45:00 +08:00
+ * Last Modified At: 2026-12-20 21:20:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -167,6 +167,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // v643：自定义设备图标最后一公里 —— 宿主两处门只放 https 前缀，给的假 https 地址
             // 在这里被换成本地 content://（见 IconDrawHook 注释与 docs/HOOKS.md 附一百零六）
             IconDrawHook.install(lpparam);
+            // v653：真实设备换图标 —— 在 Device.getIcon()/getLogo() 处回答本模块的图标映射
+            // （模拟设备那批是造 bean 时写字段，这里只碰真实 did，见 RealIconHook 注释）
+            RealIconHook.install(lpparam);
             // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
             // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
             // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。
