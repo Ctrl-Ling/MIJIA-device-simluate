@@ -78,6 +78,17 @@
      三条同时成立才判，避免把「读了显示、顺手也写一遍」的类误判成写侧。
      影响：601 CLOUD 9→8 / CLOUD_ONLY 6→5，623 不变（8 / 4，该版这一支已归 KEY_ONLY）。
 
+2026-12-20 口径补齐（日间自查第 7 轮，见 docs/HOOKS.md 附一百零四）：
+
+  9. 补打印「CLOUD 合计」一行：以前只 dump 了两个子桶（`CLOUD_ONLY` 与「字段与云端都读」），
+     合计 N 一直在基线里核对、工具却不打印 —— 每轮比较时这一项是**凭记忆**对的。
+     现在输出 `CLOUD 合计 N（= 只读云端 a + 字段与云端都读 b + 其它另有已知读法 c）`，
+     并在 `--json` 里补 `cloud` 键（全部命中 CLOUD 的类名，不只子桶）。
+     补印后首跑与基线吻合：601 CLOUD 8（5+1+2）、623 CLOUD 7（4+2+1）；
+     `c` 的成员是「还命中 ENTITY_FIELD / KEY_ONLY 等已知兜法」的类，601 为
+     `device/Device`（FIELD+KEY_ONLY）与 `device/api/XmPluginHostApi$1`（ENTITY_FIELD），
+     623 只剩 `XmPluginHostApi$1`。不改任何判据，只补输出面。
+
 用法：
     python3 tools/mijia_online_readers.py hookapk/mijia-11.11.601.apk
     python3 tools/mijia_online_readers.py <apk> --top 40 --json out.json
@@ -417,6 +428,14 @@ def main():
         dump("调属性仓库（合计）", "PROP", "（我们回答 TRUE，应全部覆盖）")
         dump("  ├ 含 prop.online 字面量", "PROP_ANCHOR", "（跨版本稳定锚点）")
         dump("  └ 调属性仓库类", "PROP_STORE", "（按类名，覆盖所有属性读取）")
+        # CLOUD 合计：此前只打印了两个子桶（CLOUD_ONLY / FIELD_AND_CLOUD），
+        # 合计 N 一直是基线里在核对、工具却不打印的数字（2026-12-20 补）。
+        _cloud_total = len(groups["CLOUD"])
+        _cloud_only = len(groups["CLOUD_ONLY"])
+        _cloud_field = len(groups["FIELD_AND_CLOUD"])
+        print("   CLOUD 合计 %d 个类（= 只读云端 %d + 字段与云端都读 %d + 其它另有已知读法 %d）"
+              % (_cloud_total, _cloud_only, _cloud_field,
+                 _cloud_total - _cloud_only - _cloud_field))
         dump("只读云端下发对象", "CLOUD_ONLY", "（没兜 —— 缺口候选）")
         if args.calls:
             edges = load_calls(args.calls)
@@ -452,6 +471,7 @@ def main():
         if args.json:
             out = {cls: {t: sorted(v) for t, v in slot.items()} for cls, slot in readers.items()}
             payload = {"apk": args.apk, "readers": out,
+                       "cloud": [c for c, _ in groups["CLOUD"]],
                        "cloud_only": [c for c, _ in groups["CLOUD_ONLY"]],
                        "entity_field": [c for c, _ in groups["ENTITY_FIELD"]],
                        "key_only": [c for c, _ in groups["KEY_ONLY"]],

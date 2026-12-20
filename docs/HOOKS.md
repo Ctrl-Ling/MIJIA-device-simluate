@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 11:07:00 +08:00
+  Last Modified At: 2026-12-20 11:39:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -144,6 +144,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零一 | XML 药丸的 `wrap_content` 其实是 44dp | 药丸 style `Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 会把 `wrap_content` 顶住，上一版把它们当成「待定」。工具改为解析 style 最小高、按生效高度分组：39 颗其实是 9×40dp + 30×44dp。顺带记清「全 App 压到 40dp」的真正杠杆是 `Ui.pillButton` / `themes.xml` / `dimens.xml` 三行 44，需先拍板 |
 | 附一百零二 | `Ui.pillButton` 直接构造的 19 颗从没数过 | 工具第二轮扫 `Ui.pillButton(...)` / 局部 `pillButton("…")`，Java 侧从 19 颗变 **31 颗**：`40dp` 12 / `44dp` 16 / `38dp` 3。DeviceEditActivity 一页 44+38 并存（38 是行内次级动作，有意）；HaOverview 5 颗 `wrap_content` 实为 44（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。40dp 真实覆盖率只有 12/31 |
 | 附一百零三 | 44 写在四个地方，谁也不知道另外三个在 | `Ui.H_CONTROL` / `dimens.control_h` / `dimens.topbar_h` / 药丸 style 的 `minHeight` 各一份，第 4 处原本还是字面量 `44dp`。themes 改成 `@dimen/control_h`（视觉零变化），新增 `tools/check_control_height.py` 守四处同步（写回字面量也会提示）；不改值、不建议 40/44 |
+| 附一百零四 | 基线里的「CLOUD 8」工具从没打印过 —— 每轮凭记忆核一项 | `online_readers` 有 `CLOUD` 桶但只 dump 两个子桶（CLOUD_ONLY / 字段与云端都读），合计一直不可复核。补印 `CLOUD 合计 N（= a+b+c）` 并在 `--json` 加 `cloud` 键，判据不动；首跑 601 8（5+1+2）、623 7（4+2+1）与基线吻合 ⇒ **查询问题不是数据问题**。c 的成员写实：`device/Device`、`XmPluginHostApi$1`（623 另含 `MiJiaControlViewHostService`）都另有已知兜法 |
 
 ### D. 工具与早期记录
 
@@ -7570,3 +7571,47 @@ if '百' in s:
 - 只校验这四个来源的**数值**，不校验「谁真的用了谁」：某个布局若绕过 `control_h` 直接写 `44dp`，本脚本看不见（归 `pill_height_audit.py`）。
 - `Ui.H_CONTROL_SM = 30`、`INDENT_SUB = 30`、`ICON_MD = 48` 这三个同族常量不在校验范围（30/48 没有 XML 侧对应物，暂无漂移风险）。
 - 不解析主题继承链：药丸 style 若改成继承某个带 minHeight 的父样式，本脚本不会跟上去（写法变了要改脚本）。
+
+---
+
+## 附一百零四：基线上那个「CLOUD 8」，工具其实从来没打印过 —— 每轮都在凭记忆核对一项
+
+第 10 轮起，每轮三项自检都要「逐项比对」十二个数：类 / FIELD / GETTER / PROP(锚点+仓库) / ENTITY / KEY_ONLY / INTENT / ENUM / **CLOUD** / JSON_WRITE / CLOUD_ONLY。这一轮把每个数挨个回工具输出对位时发现：**只有 CLOUD 这一项，`mijia_online_readers.py` 根本不打**。
+
+### 一、先判定：这是查询问题，不是数据问题
+
+判据很简单 —— 如果云端读的类真的多出一个，补印之后总数会**大于**基线；如果只是工具不打印，补印之后应**恰好等于**基线，且子桶能凑齐。
+
+补印（不改任何判据，只在 `只读云端下发对象` 之前加一行）后首跑：
+
+| apk | CLOUD 合计 | = 只读云端（CLOUD_ONLY） | + 字段与云端都读 | + 其它另有已知读法 |
+|---|---|---|---|---|
+| 601 | **8** | 5 | 1 | 2 |
+| 623 | **7** | 4 | 2 | 1 |
+
+与基线 8 / 7 完全吻合。**基线数字是对的，错的是「它不可复核」** —— 这一项每轮其实是拿上一轮的日志在自我确认，挡不住真实漂移。
+
+### 二、「其它另有已知读法」那两个是谁（这也是以前没写下来的）
+
+| apk | 类 | 还命中哪些桶 | 为什么不算缺口 |
+|---|---|---|---|
+| 601 / 623 | `com/xiaomi/smarthome/device/Device` | FIELD + KEY_ONLY | 云端读的正是 `Device.isOnline` 这个字段本身（它既是我们的注入点，也是宿主读云端结果落地的地方），字段这条路已兜 |
+| 601 / 623 | `device/api/XmPluginHostApi$1` | ENTITY_FIELD | 读的是派生实体的 `isOnline` 字段，写点来自 `Device`，属已兜的派生链（附四十二 一带） |
+| 623 | `fusion/MiJiaControlViewHostService` | FIELD（字段与云端都读） | 字段与云端都读，字段那条已覆盖 |
+
+所以三版 CLOUD 全集里**没有第四个「纯云端、无兜法」的类**，`CLOUD_ONLY` 5 / 4 就是全部缺口候选，与附五十五 之后的结论一致。
+
+### 三、为什么值得单独一轮（自查机制本身的问题）
+
+前三轮在追「同一个数字写在几处」（附九十九～一百零三：药丸高度、44 的四个副本），这一轮追的是**另一类副本**：基线数字写在日志里、可由工具复现的与不可复现的混在一起，人眼比较时不会区分。一个不可复核的基线项，比没有这一项更危险 —— 它给人一种「十二项都核过了」的错觉。
+
+改法刻意只做输出面：
+
+- 新增一行 `CLOUD 合计 N（= 只读云端 a + 字段与云端都读 b + 其它另有已知读法 c）`，三个子项都能在同一份 stdout 里对位；
+- `--json` 增 `cloud` 键（全部命中 CLOUD 的类名，不只是两个子桶），以后要比类名清单可直接 diff JSON；
+- 判据一行未动，所以两版其余十一个数复跑不变（本节表格之外不再重复列）。
+
+### 四、盲区
+
+- 只补了 CLOUD 这一项。`FIELD 系合计`、`PROP 合计` 本来就有打印；若以后再加身份桶，记得同步补「合计」行，否则又会出现不可复核项。
+- 补印不改 `CLOUD_ONLY` 的入边核查逻辑，「活跃 3 / 零入边 2」这类数字仍依赖 `--calls`，没传 `--calls` 时不会出现。
