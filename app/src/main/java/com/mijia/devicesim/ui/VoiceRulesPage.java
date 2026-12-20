@@ -763,16 +763,17 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         // v570：三颗按钮等宽。「改 / 停用 / 删」字数不同，用 wrap_content 时三颗各自宽窄不一，
         // 一屏里几十行的按钮位置全在跳；统一成同一宽度后右侧对齐。
         int btnW = Ui.dp(host, 52);
+        // v640：高度一并压到 40dp，整页药丸（含逐条维护的 改/停用/删）只剩这一种高度
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                btnW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                btnW, Ui.dp(host, 40));
         blp.leftMargin = Ui.dp(host, Ui.SPACE_S);
         edit.setLayoutParams(blp);
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
-                btnW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                btnW, Ui.dp(host, 40));
         blp2.leftMargin = Ui.dp(host, Ui.SPACE_S);
         toggle.setLayoutParams(blp2);
         LinearLayout.LayoutParams blp3 = new LinearLayout.LayoutParams(
-                btnW, ViewGroup.LayoutParams.WRAP_CONTENT);
+                btnW, Ui.dp(host, 40));
         blp3.leftMargin = Ui.dp(host, Ui.SPACE_S);
         del.setLayoutParams(blp3);
         top.addView(ph);
@@ -976,8 +977,10 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         c.addView(input);
 
         Button go = button("测试匹配");
+        // v640：高度写死 40dp，跟状态卡「一键补齐缺失口令」同高（原来 wrap_content 落回
+        // pillButton 的 44dp 最小高，一页里两种高度）
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40));
         goLp.leftMargin = Ui.dp(host, Ui.SPACE_XS);
         goLp.rightMargin = Ui.dp(host, Ui.SPACE_XS);
         goLp.topMargin = Ui.dp(host, Ui.SPACE_L);
@@ -1289,8 +1292,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 persistDefaults(input);
             }
         });
+        // v640：同样压到 40dp，与「一键补齐缺失口令」一致
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40));
         lp.topMargin = Ui.dp(host, Ui.SPACE_L);
         go.setLayoutParams(lp);
         c.addView(go);
@@ -1390,8 +1394,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         });
         // 别名卡是垂直 LinearLayout：用 MATCH_PARENT 宽度，别用 weight(1f)
         // （weight 参数是给横向按钮栏的，垂直布局里会把按钮压成 0 高度导致看不见）
+        // v640：高度压到 40dp，跟「一键补齐缺失口令」「测试匹配」等高
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 40));
         editLp.topMargin = Ui.dp(host, Ui.SPACE_XL); // 跟输入框拉开，参考卡片内各字段之间的间隔
         edit.setLayoutParams(editLp);
         c.addView(edit);
