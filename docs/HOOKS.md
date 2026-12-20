@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 08:44:00 +08:00
+  Last Modified At: 2026-12-20 09:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -133,12 +133,13 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十六 | 在线态「别的 key 写法」全集核查：`is_online` 等 9 种写法逐条落到背屏相机 / 控制中心 / 音箱 / 统计，首页链路**没有**第二套 key，读取器口径不需扩 | `is_online` 三条实质用途（`_m_j/vo2` 两个方法 = 背屏相机专用、`control` 两个 `onSuccess` = 控制中心在线表、`wn3` 13 参模型由 `bie.Oooooo` 建、唯一消费方 `control.OooOO0O`）；`online_status` 是统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名 |
 | 附九十七 | 11.10.623 上同一件事：在线态「别的 key 写法」是否同构，首页链路有没有多一套 | **完全同构**。623 上 `is_online` / `online_status` 收敛到 `const-string` 后只有 8 个方法，落点仍是背屏相机（`_m_j/fo1.OooO0O0` → `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`，与 601 `vo2.Oooo0oo` 逐条同构）、控制中心（`MijiaStateRequest` / `ControlViewHostService` / `_m_j/tlt` 返回 `ControlDataUtils$OooO00o` / `MiJiaControlViewHostService`）、音箱 widget（`SpeakerDeviceInfoEntity.parseFromJson`）、统计上报（`_m_j/fsr.Oooo0o`、RN `report.OooO0OO`）。`deviceOnline`/`onlineStatus` const-string 0 处。`JSON_KEY_CANDIDATE` 两版都不扩，这条线收口 |
 
-### G. UI 收口（v635–v637）
+### G. UI 收口（v635–v640）
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
 | 附八十三 | 设备编辑页底部「取消 / 保存」两颗药丸为什么像黏在一起 | 不是没设间距，是 `space_8` 在 3x 屏只有 24px、深绿底上两个半透白药丸看不出缝；v635 改 `space_12`、v636 加到 `space_16`，字号/高度/圆角/底色一律不动。同页「HA 映射设置 / 再次应用映射到同型号」那对创建时 `topMargin=0`，v636 补 10dp；其余药丸本来就带 `SPACE_L`/`SPACE_M` |
 | 附八十四 | 语音指令表页顶部那三颗（导出/导入/回退）与「更多」页重复，怎么收 | 只动入口不动数据：语音页撤掉三颗、只留「刷新」「生成语音指令表」，原位置留一行指路；「更多 → 导入 / 恢复上一版」先选范围（全部设备配置 / 语音指令表），转调 `VoiceRulesPage.importFromCenter()` / `rollbackFromCenter()`。导出/导入/回退各只剩一套实现 |
+| 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）：语音页 6 颗全 40dp（v639–v640 已收口）；体检页 6 颗仍是 `pillButton` 的 44dp 最小高（v584 有意设定，未改）。工具盲区照实写：走 `weight()` 助手或父容器二次 `addView` 的挂法只认到「继承 44dp」，宽度与间距它一概不判 |
 
 ### D. 工具与早期记录
 
@@ -7285,3 +7286,42 @@ python3 tools/check_hooks_index.py --strict-gaps   # 连断号也报错
 
 - **解决了**：索引与正文的「有无」对齐，一条命令可查，本轮已清零（97 节 / 98 个索引编号，多出来的 1 个是 `附二 / 附三` 这种一行两号）。
 - **没解决**：索引行的**结论摘要**和正文内容会不会脱节 —— 这个机器判不了（摘要是一句话人话，不是可从正文推导的字段）。历史上真出过一次：附八十 断言「写入口是 `CardScaleApi`」，与附八十五 冲突（第 42 轮发现并在附八十 尾部加了更正节）。所以「结论级矛盾」仍靠人读，工具只能保证你找得到那一节。
+
+## 附九十九：一页里到底有几种药丸高度 —— 用脚本数，别靠截图肉眼比（v640 之后）
+
+v638–v640 连着三轮都在改「按钮高度不齐」：顶部两颗 44dp 跟状态卡「一键补齐缺失口令」40dp 对不上 → 压到 40dp；接着「测试匹配 / 编辑默认指令 / 编辑别名」因为写的是 `wrap_content`、落回 `Ui.pillButton` 的 44dp 最小高，又比 40dp 高一截 → 再压。这类问题的共同点是：**编译能过、单测测不到、只能靠人拿真机截图一行行比**。
+
+新增 `tools/pill_height_audit.py`：
+
+```
+python3 tools/pill_height_audit.py                 # 扫 app/src/main/java/com/mijia/devicesim/ui
+python3 tools/pill_height_audit.py --dir <ui 目录>
+```
+
+### 一、口径（故意写窄，宁可漏报不误报）
+
+1. 只认 `Button x = button("标签")` 这种工厂调用，字符串标签直接当报告里的名字 —— 五份各写一遍的按钮工厂已经收口到 `Ui.pillButton`，所以这一条能覆盖页面级药丸。
+2. 在声明行之后 60 行窗口内找挂法：自己 `setLayoutParams(...)`、父容器 `addView(x, lp)` 都算；取**锚点之前最后一个** `new LinearLayout.LayoutParams(A, B)` 的 B 当高度（括号做深度计数，`dp(host, 40)` 这种嵌套括号不会切错）。
+3. 高度归一成三档：`40dp`（v639 起的页面标准）、`44dp` / `H_CONTROL`（`pillButton` 最小高，历史默认）、`wrap_content`（会落回 44dp，肉眼排查时最容易漏的一种）。
+4. 认不出来就照实写「未设（继承 44dp 最小高）」或「weight() 助手（高度 wrap→44dp）」，不猜成 40dp。
+
+### 二、本轮跑出来的清单
+
+| 文件 | 按钮 | 高度 |
+|---|---|---|
+| VoiceRulesPage | 刷新 / 生成语音指令表 / 一键补齐缺失口令 / 改 / 删 / 测试匹配（6 颗） | 全部 `Ui.dp(host, 40)` —— v639–v640 收口结果，工具复核一致 |
+| HealthActivity | 重新体检、实时调试 | `weight() 助手`，高度仍是 wrap → 44dp |
+| HealthActivity | 指定目录、默认、一键迁移选中的转发目标 | 未设 LayoutParams（继承 44dp） |
+| HealthActivity | 打开 HA 映射总览 | `wrap_content` → 44dp（v584 注释写明「沿用 pillButton 的 44dp 最小高」，是有意的） |
+
+结论分两层：
+
+- **语音页这条线真的收干净了**：6 颗全 40dp，不是「改完几颗、剩下几颗看着差不多」。
+- **体检页仍是 44dp**，而且是 v584 明确写下的选择（整行宽、热区大），本轮**没有**顺手改 —— 用户这轮的要求只到型号库与语音页；跨页统一 40dp 要不要做，得先问，不能自己把「有意设定」当缺陷改掉。
+
+### 三、工具的盲区（写在这里，免得下次误当全覆盖）
+
+- 只判高度，**不判宽度、不判间距**：v638 的统一宽度上限（屏宽 − 2×28dp）和 v635/v636 的间距收缩，它一点都看不出来。
+- 走 `Ui.weight(1f)` 这类助手、或由父容器在几十行外二次 `addView` 的挂法，只认到「继承 44dp」这一档；`HealthActivity` 三颗「未设」就属这一类（实际挂法在这几颗附近的 helper 里，本轮没继续追）。
+- 它数的是**源码里写了什么**，不是运行时撑出来多高：`TextView` 的最小高、按钮自带 `minHeight`、字号放大（系统字体 1.3x）都会让实际高度变，最终仍以真机截图为准。
+

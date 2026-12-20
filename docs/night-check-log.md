@@ -97,3 +97,10 @@
 
 - 601：类 361 / FIELD 163 / GETTER 65 / PROP 115(17+109) / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5；离线 12 dex / 1,096,141 方法 / 索引 82,569 类 / 546,100 方法 / 307,547 调用。
 - 623：类 368 / FIELD 169 / GETTER 64 / PROP 120(16+114) / ENTITY 42 / KEY_ONLY 32 / INTENT 4 / ENUM 1 / CLOUD 7 / JSON_WRITE 1 / CLOUD_ONLY 4；离线 82 dex / 6,074,476 方法 / 索引 133,068 类 / 851,003 方法 / 445,749 调用。
+
+## 第 58 轮 · 2026-12-20 08:39（日间自查第 1 轮）
+
+- 跑了什么：`git log/status`（HEAD `6b355607`，工作区干净、无上一轮残留）→ `check_version_consistency.py` → `mijia_offline_audit.py` 601/623 → `mijia_online_readers.py` 601/623 → 本轮推进项：新增 `tools/pill_height_audit.py`（药丸高度盘点）并记入 `docs/HOOKS.md` 附九十九。
+- 关键数字：601 类 361 / FIELD 163 / GETTER 65 / PROP 115(17+109) / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5；623 368 / 169 / 64 / 120(16+114) / 42 / 32 / 4 / 1 / 7 / 1 / 4 —— 与基准逐项一致，零漂移；两版离线防线均核心 2/2 · 加强 2/2，入边 6 处 / 零入边 0。
+- 结论：自检无新线索（不硬凑）。改判定口径的一处收获在「界面侧」：新增盘点脚本后确认语音页 6 颗药丸全 40dp（v639–v640 收口是真的干净），体检页 6 颗仍是 44dp 且属 v584 有意设定，本轮不动。工具盲区（宽度/间距不判、`weight()` 助手只认到继承 44dp）已写进附九十九。
+- 下轮建议：若用户要跨页统一药丸高度，先把体检页那 6 颗按 40dp 改（要动 Java → 进位版本 + `assembleDebug` 校验）；否则下一轮回到 `docs/HOOKS.md` 里需真机验证的未决项，静态上不再重推。
