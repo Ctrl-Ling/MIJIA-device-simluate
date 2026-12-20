@@ -490,6 +490,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * 就 {@code requestDisallowInterceptTouchEvent(true)} 让外层不再接管，事件留在行里做滚动；
      * 内容没超出（本来就能一眼看完）则照旧让整页滑动切 tab。
      */
+    /**
+     * v651 挂的兜底口子；v652 起真正的判定挪到 {@link TabSwipeLayout#onInterceptTouchEvent} 的命中判定
+     * （chip 里每颗按钮可点，DOWN 被子 View 消费，这里挂的 OnTouchListener 收不到 DOWN，挡不住拦截）。
+     * 保留它是为了让「按在行内空白处」也能声明手势，命中判定兜住 chip 上的那次。
+     */
     private void freeHorizontalRows(View root) {
         if (root instanceof HorizontalScrollView) {
             root.setOnTouchListener((v, e) -> {

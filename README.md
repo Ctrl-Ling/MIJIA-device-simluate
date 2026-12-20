@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v651**（`1.26.12201900-v651-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v652**（`1.26.12202010-v652-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v652 | 2026-12-20 | 修「v651 之后房间多时还是划不动」：v651 依赖 `HorizontalScrollView` 的 `OnTouchListener` 在 `ACTION_DOWN` 里 `requestDisallowInterceptTouchEvent(true)`，但 chip 行里每颗 chip 都是可点的 `TextView`，DOWN 先被子 View 消费，行自己的 `onTouch` 从不执行，监听等于没挂。改为在 `TabSwipeLayout.onInterceptTouchEvent` 的 `ACTION_DOWN` 做命中判定：`hitsHorizontalScroller` 递归遍历可见子树，落点落在 `canScrollHorizontally(±1)` 的 View（含 `HorizontalScrollView`、横向列表）上就置 `blocked`，整段手势不接管、不跟手 |
 | v651 | 2026-12-20 | 修真实设备「房间多了划不动、一划就跳型号库」：`MainActivity.freeHorizontalRows` 遍历页面里所有 `HorizontalScrollView`，按下时若内容确实超出宽度就 `requestDisallowInterceptTouchEvent(true)`，把手势留在行内做滚动；内容不超出时整页左右滑切 tab 照旧 |
 | v650 | 2026-12-20 | 型号库维度选择改成按钮下小卡：`品牌 / 类型 / 子类` 点开不再弹系统列表（原来每行还拖着「品牌 · 全部品牌」摘要），改为贴在按钮正下方的三行小卡（行高 40dp、当前维度主色加粗、点行先收起再进对应多选）；按钮正文回到三词全称，有筛选挂 `· N` |
 | v649 | 2026-12-20 | 型号库维度丸精简：`品牌/类型/子类` 全称改成只写上次用的那一个维度（默认品牌，点开仍是三选一，筛了东西挂 `· N`）；真实设备行去掉「真机」标签，第二行直接 `型号 · 房间 · 家庭` |
 | v648 | 2026-12-20 | 真实设备按房间归属重对齐：房间清单改写成带 did 名单（`Room.dids`），设备清单按 did 反查房间再反查家庭补齐 —— 修掉「全部家庭有设备、点进家庭全空」；旧清单里认不出的 homeId 一并重算，筛空分「范围内确实没有」与「清单没带归属」两种提示 |
-| v647 | 2026-12-20 | 型号库筛选收成两颗并排药丸：`全部/收藏/最近` 点一下顺序换档（当前档主色加粗），`品牌/类型/子类` 点开先选维度再进对应多选弹窗；筛选区由四行压到一行，收藏/最近条数移出按钮避免字宽抖动 |
 
 ## 环境与兼容性
 

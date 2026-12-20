@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 19:00:00 +08:00
+  Last Modified At: 2026-12-20 20:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -156,6 +156,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十三 | v649 两颗按钮收口：维度丸只写一个词、真实设备行去掉「真机」 | 维度丸不再写「品牌 / 类型 / 子类」全称：新增 `filterDim`（0/1/2）记住上次维度，正文 = `dim_brand`/`dim_cat`/`dim_sub`，有筛选挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写；`real_type` 标签与 `real_device_tag` 一并删除，真实设备行第二行直接 `real_meta`（型号 · 房间 · 家庭）；44dp/34dp/32dp 三档高度口径未动 |
 | 附一百一十四 | v650 维度选择换形态：按钮下三行小卡，而不是系统列表 | 用户要「选项精简」指的是点开之后：旧 `AlertDialog` 三项带「· 全部品牌」摘要 + 标题 + 取消按钮。v650 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（`popup_dimension_menu.xml`，宽随按钮、行高 40dp、`bg_glass_popup` 底、当前 `filterDim` 行主色加粗），点行先 dismiss 再进维度多选；按钮正文回退成 `filter_dimension_label` 全称 + ` · N`，`filterDimName`/`title_pick_dimension`/`dim_item_fmt` 删除 |
 | 附一百一十五 | 真实设备房间多了划不动、一划就跳型号库 —— 横向手势被整页滑动抢走 | `TabSwipeLayout.onInterceptTouchEvent` 只要横向位移超过 slop 且大于纵向 1.6 倍就 return true，`HorizontalScrollView` 里的房间 chip 还没开始滚就被截走，抬手方向决定切到上一个/下一个 tab（型号库）。AOSP 的 `HorizontalScrollView` 自己不会 `requestDisallowInterceptTouchEvent`，所以在 `MainActivity.freeHorizontalRows` 里补齐：递归给每行挂 `OnTouchListener`，`ACTION_DOWN` 时 `canScrollHorizontally(±1)` 为真才 `getParent().requestDisallowInterceptTouchEvent(true)`；内容不溢出时照旧让整页滑动切 tab。注意该方法在 `ViewGroup` 上，`View` 变量要先 `getParent()` |
+| 附一百一十六 | v652 横向手势改在拦截层判定 —— v651 的 `OnTouchListener` 为何一场空 | 真因不是阈值也不是 `requestDisallowInterceptTouchEvent` 本身失灵，而是 v651 把声明挂在 `HorizontalScrollView` 的 `OnTouchListener` 上：chip 行里每颗 chip 都是带 `OnClickListener` 的 `TextView`，`ACTION_DOWN` 先被这个子 View 消费，`HorizontalScrollView` 不走到自己的 `onTouchEvent`，`OnTouchListener` 也就永远不回调 ⇒ 声明从未发出。v652 把判定上移一层：`TabSwipeLayout` 加 `blocked` + `hitsHorizontalScroller(ViewGroup,x,y)`，`ACTION_DOWN` 递归可见子树（跳过 GONE 页），落点命中 `canScrollHorizontally(±1)` 的 View 就整段手势不接管。附一百一十五一节末尾的「声明法」作废，只留 `freeHorizontalRows` 作为按在行内空白处的兜底 |
 
 ### D. 工具与早期记录
 
@@ -8053,3 +8054,49 @@ root.setOnTouchListener((v, e) -> {
 ### 三、踩到的编译坑
 
 `requestDisallowInterceptTouchEvent` 定义在 `ViewGroup` 上，`View` 没有 —— `v.requestDisallowInterceptTouchEvent(true)` 直接 `cannot find symbol`。要写成 `v.getParent().requestDisallowInterceptTouchEvent(true)`（`ViewParent` 接口里有这个方法），并 `import android.view.ViewParent`。
+
+## 附一百一十六：v652 横向手势改在拦截层判定 —— v651 的 `OnTouchListener` 为何一场空
+
+### 一、v651 的声明从来没发出去
+
+v651 的假设是：`HorizontalScrollView` 收到 `ACTION_DOWN` 时会走自己的 `OnTouchListener`，在那里 `getParent().requestDisallowInterceptTouchEvent(true)`，父链（含 `TabSwipeLayout`）就会被打上 `FLAG_DISALLOW_INTERCEPT`，`onInterceptTouchEvent` 不再被调用。
+
+实际分发路径（`ViewGroup.dispatchTouchEvent`）：
+
+1. `ACTION_DOWN` 先进 `TabSwipeLayout`，`resetTouchState()` 清掉 `FLAG_DISALLOW_INTERCEPT`，`onInterceptTouchEvent(DOWN)` 返回 false，事件继续下发；
+2. 进 `HorizontalScrollView.dispatchTouchEvent` → 先给孩子（chip 行 `LinearLayout` → 那颗 `TextView`）；
+3. chip 挂了 `OnClickListener` ⇒ `clickable=true`，`TextView.onTouchEvent(DOWN)` 返回 true，**事件被子 View 消费**；
+4. `HorizontalScrollView` 因此不会再调 `super.dispatchTouchEvent` → 它的 `mOnTouchListener` 不执行。
+
+结论：只要手指落在 chip 上（用户要滑的就是 chip 行，必然落在 chip 上），v651 的声明一次都不会发出，`TabSwipeLayout` 在接着的 MOVE 里照旧按 `|dx| > slop && |dx| > 1.6|dy|` 接管，抬手切到型号库 —— 与用户回执完全吻合。`requestDisallowInterceptTouchEvent` 本身没坏，是调用点根本没被执行。
+
+### 二、v652 的改法：在拦截层做命中判定
+
+`TabSwipeLayout` 新增字段 `blocked` 与递归命中函数：
+
+```java
+case MotionEvent.ACTION_DOWN:
+    downX = e.getX();
+    downY = e.getY();
+    dragging = false;
+    blocked = hitsHorizontalScroller(this, e.getX(), e.getY());
+    break;
+case MotionEvent.ACTION_MOVE:
+    if (blocked) break;          // 整段手势让给子树
+    ...
+```
+
+`hitsHorizontalScroller` 从自己往下逐层算子 View 在本层坐标里的矩形（`child.getX() - parent.getScrollX()` 起算），只有落点在矩形内才继续：
+
+- 该 View 自身 `canScrollHorizontally(1) || canScrollHorizontally(-1)` 为真 ⇒ 判定命中（`HorizontalScrollView`、横向 `RecyclerView` 都算）；
+- 否则若是 `ViewGroup` 就带着「落点在本层里的相对坐标」递归下去。
+
+`getVisibility() != VISIBLE` 的分支直接跳过 —— 四个 tab 页是叠在同一个 `FrameLayout` 里靠可见性切换的，隐藏页里的横向行不能误拦。
+
+### 三、为什么判定放在 `ACTION_DOWN` 而不是 MOVE
+
+`canScrollHorizontally` 只反映「当前还能不能往这个方向滚」。若等到 MOVE 再判，行已经被子 View 滚到边界时判定会翻成 false，同一段手势中途从「滚行」切成「切页」，手感发飘。`ACTION_DOWN` 判一次、整段沿用，语义是「起手压在可横滚的行上，这一下就归行」。
+
+### 四、`freeHorizontalRows` 为什么还留着
+
+它挂在行自身的 `OnTouchListener` 上，只有手指按在**行内空白**（chip 之间、行尾留白）时才走到，那时子 View 不消费 DOWN、行自己拿到事件。分工：空白处由它声明，chip 上由拦截层命中判定兜住，两条路互不冲突。代码注释已写明这一点，避免下一轮又把它当成主修法。
