@@ -123,7 +123,8 @@ public final class CmdExecutor {
         // v663：moveRoom 要等宿主回调（转发 plugin service + 云端同步，可能几秒），
         // 而 once() 是在 ContentObserver 的回调里跑的 —— 一直占着这条线程会把界面上的
         // 后续命令全堵在 LOCK 后面。挪到工作线程执行，回执由那边写。
-        if ("moveRoom".equals(op)) {
+        // v665：op 已经是小写，比 camelCase 永远不会成立（v663 就是这么写的，两条分支都是死码）
+        if ("moveroom".equals(op)) {
             sLastSeq = seq;
             final Context workCtx = ctx;
             final JSONObject workCmd = cmd;
@@ -174,14 +175,14 @@ public final class CmdExecutor {
 
     private static void exec(Context ctx, JSONObject cmd, String did, String op,
                              String key, String mode, JSONObject ack) throws Exception {
-        // v663：moveRoom 已经在 once() 里分流到工作线程（runMoveRoom），这里只是兜底
-        if ("moveRoom".equals(op)) {
+        // v665：同上，比小写；这一支是 once() 之外的兜底（脚本直发 exec 时）
+        if ("moveroom".equals(op)) {
             moveRoom(ctx, cmd, ack);
             return;
         }
         // v661：模块界面打开「真实设备」页时 ping 一次，让清单采集无视转发开关跑一遍，
         // 把后来才加的 parentId / isSub 补进 realdevs.json（否则旧清单永远认不出按键）
-        if ("pingRealList".equals(op)) {
+        if ("pingreallist".equals(op)) {
             com.mijia.devicesim.hook.DeviceListHook.forceCaptureOnce();
             putAck(ack, true, "");
             return;

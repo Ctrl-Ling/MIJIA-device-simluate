@@ -643,10 +643,14 @@ public class ConfigProvider extends ContentProvider {
             // v658：op=moveRoom 是「把真实设备挪到另一个房间」——它按房间 + did 清单发，
             // 没有单台 did 也没有属性 key，走的是和脚本命令同一条 cmd.json 通道；
             // 真正的执行在米家进程的 CmdExecutor 里（反射宿主 moveDevicesToRoom）。
-            if ("moveRoom".equals(op)) {
+            // v665：op 在上面已经 toLowerCase 过，这里必须比小写 —— v663 比的是 "moveRoom"，
+            // 永远不成立，于是 moveRoom 掉进下面的 no-did 分支：返回里没有 seq，
+            // 界面拿不到 seq 就当成「命令没被米家进程收走」，实际是这条分支根本没进过。
+            if ("moveroom".equals(op) || "pingreallist".equals(op)) {
                 long seq = o.optLong("seq", 0L);
                 if (seq <= 0) seq = nextCmdSeq();
                 o.put("seq", seq);
+                if ("pingreallist".equals(op)) o.put("op", "pingRealList");
                 boolean ok = write(FILE_CMD, o.toString());
                 if (ok) {
                     notify(Consts.PATH_CMD);

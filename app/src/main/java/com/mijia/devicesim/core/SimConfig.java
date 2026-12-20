@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 整份配置 = 设备清单 + 全局开关。界面和 Hook 层读写的是同一份 JSON，
@@ -129,6 +130,15 @@ public class SimConfig {
      * （只列主设备，主设备行第二行标「含 N 键」），需要逐键改图标时再展开。
      */
     public boolean realShowSubKeys = false;
+    /**
+     * v665：这些真实设备 did <b>不参与自动合并</b>（用户从父设备行里拆出来过一次）。
+     *
+     * <p>为什么要单独记一份：折叠规则有三条自动来源 —— 宿主 {@code parentId}、
+     * 手动 {@code realParents}、did 形状（父 did + .序号）。只清 {@code realParents}
+     * 挡不住另外两条，拆开的按键下一次刷新又被吸回父设备行，用户看到的还是「撤回无效」。
+     * 拆开 = 往这里记一笔，折叠时三条来源全部让路，直到用户重新「归到父设备」或自己再收起。
+     */
+    public Set<String> realSplit = new java.util.LinkedHashSet<>();
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -304,6 +314,19 @@ public class SimConfig {
         else realParents.put(did, p);
     }
 
+    /** v665：这台真实设备是否被用户拆成了独立一行（不参与自动合并）。*/
+    public boolean isRealSplit(String did) {
+        return did != null && !did.isEmpty() && realSplit != null && realSplit.contains(did);
+    }
+
+    /** v665：记/取消「拆成独立一行」。*/
+    public void putRealSplit(String did, boolean split) {
+        if (did == null || did.isEmpty()) return;
+        if (realSplit == null) realSplit = new java.util.LinkedHashSet<>();
+        if (split) realSplit.add(did);
+        else realSplit.remove(did);
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", CURRENT_VERSION);
@@ -368,6 +391,14 @@ public class SimConfig {
                 }
             }
             if (parents.length() > 0) o.put("realParents", parents);
+        }
+        // v665：拆开过的设备 did 清单（不参与自动合并）
+        if (realSplit != null && !realSplit.isEmpty()) {
+            org.json.JSONArray split = new org.json.JSONArray();
+            for (String did : realSplit) {
+                if (did != null && !did.trim().isEmpty()) split.put(did.trim());
+            }
+            if (split.length() > 0) o.put("realSplit", split);
         }
         // v658：默认 false 不写，保持 config.json 干净
         if (realShowSubKeys) o.put("realShowSubKeys", true);
@@ -444,6 +475,13 @@ public class SimConfig {
                 String did = it.next();
                 String p = parents.optString(did, "").trim();
                 if (!did.isEmpty() && !p.isEmpty() && !p.equals(did)) c.realParents.put(did, p);
+            }
+        }
+        org.json.JSONArray split = o.optJSONArray("realSplit");
+        if (split != null) {
+            for (int i = 0; i < split.length(); i++) {
+                String did = split.optString(i, "").trim();
+                if (!did.isEmpty()) c.realSplit.add(did);
             }
         }
         c.realShowSubKeys = o.optBoolean("realShowSubKeys", false);

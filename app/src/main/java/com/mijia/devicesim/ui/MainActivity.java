@@ -734,9 +734,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
             } catch (Throwable ignored) {
             }
+            // v665：Provider 的 control() 回的是 {accepted,seq}，没有 ok 字段 ——
+            // v661 这里读 optBoolean("ok") 永远 false，于是「采完刷一次列表」从来没执行过。
             boolean ok = false;
             try {
-                if (reply != null) ok = new org.json.JSONObject(reply).optBoolean("ok", false);
+                if (reply != null) {
+                    org.json.JSONObject head = new org.json.JSONObject(reply);
+                    ok = head.optBoolean("accepted", false) || head.optLong("seq", 0L) > 0L;
+                }
             } catch (Throwable ignored) {
             }
             if (!ok) return;
@@ -784,6 +789,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 三条自动路径都读不到时（附一百二十七 第四节），就靠这一条把按键收成一行。
             for (RealDeviceAdapter.Row r : inScope) {
                 if (!r.parentId.isEmpty()) continue;
+                // v665：用户拆开过的设备不参与任何自动合并（三条来源一起让路）
+                if (cfg.isRealSplit(r.did)) continue;
                 String manual = cfg.realParent(r.did);
                 if (manual.isEmpty() || !present.contains(manual)) continue;
                 r.parentId = manual;
@@ -793,10 +800,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 采集侧读不到 parentId 的机型靠这条兜底也能折叠，不必等宿主补字段。
             for (RealDeviceAdapter.Row r : inScope) {
                 if (!r.parentId.isEmpty()) continue;
+                if (cfg.isRealSplit(r.did)) continue;
                 String guess = parentOfDid(r.did, present);
                 if (guess.isEmpty()) continue;
                 r.parentId = guess;
                 r.sub = true;
+            }
+            // v665：宿主 parentId 是第一条来源，拆开过的设备在这里也要从子行里摘掉
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (r.sub && cfg.isRealSplit(r.did)) {
+                    r.sub = false;
+                    r.parentId = "";
+                }
             }
             java.util.Map<String, Integer> subOf = new java.util.HashMap<String, Integer>();
             for (RealDeviceAdapter.Row r : inScope) {
@@ -1977,9 +1992,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String iconId = cur == null ? "" : cur.realIcon(k.did);
         final String changeIcon = getString(R.string.action_change_icon);
         final String restoreIcon = getString(R.string.action_restore_icon);
+        final String splitChild = getString(R.string.action_split_child);
         final List<String> items = new ArrayList<String>();
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
+        // v665：按键被收进父设备行之后，行本身在列表里就摸不到了 ——
+        // 唯一的撤回入口必须留在这里，否则「手滑归并一次就再也拆不开」。
+        items.add(splitChild);
         Ui.list(this, k.name, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
             if (changeIcon.equals(picked)) {
@@ -1992,6 +2011,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 loadRealDevices();
                 Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
                         : Ui.saveFail(this, R.string.what_device_icon));
+            } else if (splitChild.equals(picked)) {
+                if (cfg == null) return;
+                cfg.putRealParent(k.did, "");
+                cfg.putRealSplit(k.did, true);
+                boolean ok = UiBackend.save(this, cfg);
+                loadRealDevices();
+                Toasts.show(this, ok ? getString(R.string.msg_child_split)
+                        : Ui.saveFail(this, R.string.what_device_parent));
             }
         });
     }
@@ -2096,6 +2123,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             } else if (clearParent.equals(picked)) {
                 if (cfg == null) return;
                 cfg.putRealParent(r.did, "");
+                // v665：只清手动指定挡不住宿主 parentId 与 did 形状两条自动来源，
+                // 下一次刷新按键又被吸回父设备行 —— 用户说的「撤回无效」就是这个。
+                cfg.putRealSplit(r.did, true);
                 boolean ok = UiBackend.save(this, cfg);
                 loadRealDevices();
                 Toasts.show(this, ok ? getString(R.string.msg_parent_cleared)
@@ -2180,6 +2210,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         Bg.io("real-move-room", () -> {
             String reply = null;
             long seq = 0L;
+            // v665：Provider 拒收时（没有 seq）要把它给的原因原样带出来，
+            // 不能一律说成「命令没被米家进程收走」—— 上一版就是这么被误导了一整轮。
+            String reject = "";
             try {
                 org.json.JSONObject cmd = new org.json.JSONObject();
                 cmd.put("op", "moveRoom");
@@ -2188,7 +2221,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 arr.put(r.did);
                 cmd.put("dids", arr);
                 reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
-                if (reply != null) seq = new org.json.JSONObject(reply).optLong("seq", 0L);
+                if (reply != null) {
+                    org.json.JSONObject head = new org.json.JSONObject(reply);
+                    seq = head.optLong("seq", 0L);
+                    if (seq <= 0) {
+                        reject = head.optString("error", "");
+                        if (reject.isEmpty()) reject = "accepted=false";
+                    }
+                }
             } catch (Throwable ignored) {
             }
             String wait = seq > 0
@@ -2215,6 +2255,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     }
                 } catch (Throwable ignored) {
                 }
+            } else if (!reject.isEmpty()) {
+                // 命令被 Provider 当场拒收（没写进 cmd.json），原因就是它给的那个
+                err = getString(R.string.err_move_rejected, reject);
             } else {
                 // 连 Provider 都没回话：命令可能压根没写进去（模块进程被冻结）或 binder 挂了
                 err = getString(R.string.err_move_no_ack);
@@ -4709,6 +4752,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 names.toArray(new CharSequence[0]), (dlg, which) -> {
                     if (cfg == null || which < 0 || which >= ids.size()) return;
                     cfg.putRealParent(r.did, ids.get(which));
+                    cfg.putRealSplit(r.did, false);
                     boolean ok = UiBackend.save(this, cfg);
                     loadRealDevices();
                     Toasts.show(this, ok ? getString(R.string.msg_parent_saved, names.get(which))

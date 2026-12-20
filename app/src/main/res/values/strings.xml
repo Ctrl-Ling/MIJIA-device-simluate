@@ -581,6 +581,9 @@
     <string name="msg_move_room_fail">移动失败：%1$s</string>
     <string name="err_move_no_reason">米家回了失败但没给原因</string>
     <string name="err_move_no_ack">米家没回执：命令没被米家进程收走（进程没运行 / 模块没加载 / 被系统冻结）</string>
+    <string name="err_move_rejected">命令没写进队列（%1$s）</string>
+    <string name="action_split_child">拆成独立一行（不参与自动合并）</string>
+    <string name="msg_child_split">已拆成独立一行，刷新后不会再被合并</string>
     <string name="msg_move_no_rooms">还没读到家庭/房间清单，先在米家里进一次设备列表再回来</string>
     <string name="msg_move_same_room">已经在这个房间里了</string>
     <string name="what_real_sub_keys">按键显示</string>

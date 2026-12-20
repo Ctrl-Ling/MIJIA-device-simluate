@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 01:05:00 +08:00
+  Last Modified At: 2026-12-22 09:20:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v665 | 2026-12-22 | 「移动到房间」的致命大小写错误：`ConfigProvider.control()` 与 `CmdExecutor.once()/exec()` 都是 `String op = ...toLowerCase(Locale.ROOT)`，随后却与驼峰字面量 `"moveRoom"` / `"pingRealList"` 比较 —— 恒不成立，两条分支从未执行。于是 moveRoom 掉进 Provider 的 `did.isEmpty()` 分支返回 `{accepted:false,error:"no-did"}`（无 seq），界面 `seq=0` → `wait=null` → 只显示 `err_move_no_ack`「命令没被米家进程收走」，与真因无关。改法：三处一律比小写；`pingreallist` 在 Provider 里新增一条不需要 did 的通道（写 cmd.json + notify + maybeLaunchHome + 回 seq）。失败提示新增 `err_move_rejected`：Provider 拒收时把它的 `error` 原样带出。归并可撤回：`SimConfig.realSplit`（did 集合）记录「拆成独立一行」，折叠的三条来源（宿主 `parentId` / `realParents` / did 形状）全部让路；逐键面板 `showEntityActions` 新增拆开入口（按键折叠后行本身已不可见，这是唯一撤回点）；「取消归属」与「归到父设备」同步写/清 `realSplit`。另外修 `pingRealListCapture` 读 `optBoolean("ok")` —— Provider 回的是 `{accepted,seq}`，从来没有 `ok`，所以 v661 的「采完刷一次列表」也没生效 |
 | v664 | 2026-12-22 | 修 v663 直连通道在 623 上的挑法错误：`com.xiaomi.smarthome.homeroom.HomeManager` 在 classes25.dex 里声明了三个 PUBLIC `(String)→Room` —— `o000OOO`（经 `_m_j/eyb.Oooo0oo`，比 `Room.getId()`）、`OoooOo0`（经 `eyb.OooOo0o`，比 `Room.getName()`）、`OoooOoO`（经 `HomeManager$OooOOOO.o0OOO0o`，也比 `Room.getName()`）。v663 按「第一个同形状」取方法，落到按名字那两个时房间 id 进去恒为 null，623 直连必然报「no such room」。现在 `roomById()` 调用后拿返回值 `Room.getId()` 与 roomId 回验，对不上换下一个；再兜底 `currentHome()` + `Home.getRoomList()` 按 id 找；家庭对象按 `Room.getParentid()` → `(String)→Home` 且用 `Home.getId()` 回验，取不到再退回当前家庭 |
 | v663 | 2026-12-21 | ①卡片大小改回「两边都能设」+ 双向同步：真机读 `realCardSizes`，米家写档位时同步落库，读侧发现 `comFlag` 与本地不一致就以 comFlag 为准回写（谁后改谁生效）。②移动房间：回执改读嵌套 `ack`（v661 读外层 error 永远为空，所以任何失败都显示 no-ack），并把执行挪到工作线程；新增直连 homeroom 单例的退化路径。③按键折叠新增手动父设备（`realParents`）。④撤掉真实设备重命名（`realNames` 不再读）|
 | v662 | 2026-12-21 | 修 v661 `Ui.HeaderListAdapter` 的回收串样：只重写 `getView` 给第 0 项改样式，表头被回收后会套到普通选项上（灰字 + 20dp 内边距）。补 `getViewTypeCount()/getItemViewType()` 分两种 view type，表头与选项各自回收；一屏放得下的弹窗看不出，设备/房间多的列表会明显错位 |

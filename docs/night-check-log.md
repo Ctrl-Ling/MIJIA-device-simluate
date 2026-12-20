@@ -280,3 +280,10 @@
 - 数字（与第 79–81 轮基线逐项一致，零漂移）：601 方法 1,096,141 / 类 361 / FIELD 163 / GETTER 65 / PROP 115(17+109) / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5；623 方法 6,074,476 / 类 368 / FIELD 169 / GETTER 64 / PROP 120(16+114) / ENTITY 42 / KEY_ONLY 32 / INTENT 4 / ENUM 1 / CLOUD 7 / JSON_WRITE 1 / CLOUD_ONLY 4。离线：601 命中 6 处零入边 0、623 命中 8 处零入边 0，两版轮廓防线均 2/2 + 2/2。`check_hooks_index` 130/130；`check_version_consistency --apk` 全绿（v664）。
 - 结论：CLOUD_ONLY 七个类名与上一轮完全相同，无新增缺口。真缺口在 v663 自己身上：623 的 `HomeManager` 有三个同形状 PUBLIC `(String)→Room` —— `o000OOO`（经 `_m_j/eyb.Oooo0oo`，比 `Room.getId()`）、`OoooOo0`（经 `eyb.OooOo0o`，比 `Room.getName()`）、`OoooOoO`（经 `HomeManager$OooOOOO.o0OOO0o`，也比 `Room.getName()`）；v663 取「第一个形状对上的」，反射顺序无保证，落到按名字那两个时房间 id 恒 null → 623 直连恒报 no such room。601 的 `i37.OooOOOO` 在 `291488` 调的是 `getId()`，所以只有 623 坏。v664 改为「调用后拿 `Room.getId()` 与 roomId 回验」，再兜底遍历当前家庭 `Home.getRoomList()`；家庭对象用 `Room.getParentid()` → `(String)→Home` 且 `Home.getId()` 回验。
 - 下轮建议：等 v664 真机回执，重点看「移动到房间」失败提示是否仍是「直连: no such room（缓存里查不到）」；若变成「找不到 OoooO 形状的搬运方法」或类型错，说明 623 该走 `Oooooo(Room, List, List, cb)` 或 `OoooO00(String, List, String, cb)`（`List` 元素是 did 还是 Device 静态判不了）。v663 其余三条回执（卡片大小双向同步、按键归父后是否收一行、重命名是否已撤）仍缺。
+
+## v665 插单 · 2026-12-22 09:20 · 「移动还是失败」+「归并要自动、要能撤」
+
+- **跑了什么**：读 `ConfigProvider.control()` / `CmdExecutor.once()/exec()` / `MainActivity.pingRealListCapture`；改 op 归一后的比较、新增 `pingreallist` 免 did 通道、新增 `err_move_rejected`、新增 `SimConfig.realSplit` 与逐键面板拆开入口；`assembleDebug` + `testDebugUnitTest` + `check_version_consistency --apk` + `check_hooks_index`。
+- **数字**：op 死分支 4 处（Provider 1 / CmdExecutor 3）；`optBoolean("ok")` 误判 1 处；`SimConfig` 新增 1 字段 + 2 方法；strings 472 条（+3）；`changelog.json` 119 条；`HOOKS` 131 节；六处版本 v665。
+- **结论**：「移动失败」与米家进程无关 —— `op` 先 `toLowerCase()` 却与驼峰 `"moveRoom"` 比较，命令从未写进 `cmd.json`，界面拿不到 seq 才报 no-ack；`"pingRealList"` 同型，v661 的补采一直是死的（这是 parentId 长期为空、按键每台一行的直接原因）。归并撤回补 `realSplit`，三条自动来源一起让路。
+- **下轮建议**：真机验两件事 —— ①移动后是否出现「正在移动到…→已移动到」；②打开真实设备页后 `realdevs.json` 是否出现 `parentId`、按键是否自动合并；③拆开一台按键、刷新、重启模块，确认不被吸回。若移动仍失败，看新提示里的括号原因（`no-did` / `write-failed` / 直连 `no such room`）。

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 01:05:00 +08:00
+  Last Modified At: 2026-12-22 09:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -171,6 +171,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十八 | v662：`Ui.HeaderListAdapter` 表头被回收给选项复用 → 两种 view type 分开回收 | 见正文：`getViewTypeCount()=2` / `getItemViewType(0)=0`，为什么只改 `getView` 不够 |
 | 附一百二十九 | v663：卡片大小四问（谁能设 / 米家改完怎么同步 / 为什么不能再整体让路）+ 移动房间 no-ack 的两层原因 + 按键折叠的手动父设备 | 见正文：`adoptHostSize`、`WRITE` 落 `realCardSizes`、插件通道 → 直连 `o0ooOO0`、`realParents` |
 | 附一百三十 | v664：623 的 `(String)→Room` 有三个同形状（`o000OOO` 按 `Room.getId()`，`OoooOo0`/`OoooOoO` 按 `Room.getName()`），v663 按「第一个同形状」挑会落到按名字的那两个 → 房间 id 恒查不到 | 见正文：`classes25.dex` `0fcfa0` / `0c2204` 的 `TextUtils.equals(参数, getName())`、601 `i37.OooOOOO` 调 `getId()` 的对照，以及 v664 的 `roomById` / `roomInHome` 回验写法 |
+| 附一百三十一 | v665：`op` 先 `toLowerCase()` 再与驼峰 `"moveRoom"` / `"pingRealList"` 比较 → 三条分支全是死码，「移动到房间」从未写进 cmd.json（界面只能报 no-ack）；另一处 `optBoolean("ok")` 读 Provider 从不会给的键 | 见正文：三处的调用点、Provider 的 `did.isEmpty()` 兜底路径、`realSplit` 撤回设计 |
 
 ### D. 工具与早期记录
 
@@ -8861,3 +8862,68 @@ PUBLIC、同形状 `(Ljava/lang/String;)Lcom/xiaomi/smarthome/homeroom/model/Roo
   还是 `List<Device>`：参数擦除后只剩 `List`，只能等真机回执（若报类型错，
   再按 `Oooooo(Room, List, List, cb)` 或 `OoooO00(String, List, String, cb)`
   换路）。
+
+## 附一百三十一：「移动到房间」失败的真因是 `op` 大小写，不是米家收不到命令（v665）
+
+### 现象与误导
+
+v663 交付后用户回执：「移动还是失败」。界面 Toast 是 `err_move_no_ack`
+（「米家没回执：命令没被米家进程收走（进程没运行 / 模块没加载 / 被系统冻结）」），
+按这条文案排查会一路往「宿主进程没起来 / 模块没加载 / 被冻结」走 —— 本轮实测证明
+那三个方向和 bug 无关：命令压根没被写进 `cmd.json`。
+
+### 一条链上的三处死分支
+
+三处都是同一个写法错误：**先把 `op` 归一成小写，再拿驼峰字面量去比**。
+
+| 位置 | 归一 | 比较（改前） | 结果 |
+|---|---|---|---|
+| `ConfigProvider.control()` | `o.optString("op","set").trim().toLowerCase(Locale.ROOT)` | `if ("moveRoom".equals(op))` | 恒 false |
+| `CmdExecutor.once()` | 同样 `toLowerCase` | 第 126 行 `if ("moveRoom".equals(op))` 分流工作线程 | 恒 false |
+| `CmdExecutor.exec()` | 同上 | 第 178 行兜底 `if ("moveRoom".equals(op))` | 恒 false |
+| `CmdExecutor.exec()` | 同上 | `if ("pingRealList".equals(op))` | 恒 false |
+
+`moveRoom` 在 Provider 里没进专属分支，就落到后面按「普通控制命令」的校验：
+`did` 为空（搬房间只带 `roomId` + `dids`）→ `return cmdErr(r,"no-did")`，
+返回体 `{accepted:false,error:"no-did"}` **没有 seq**。界面 `moveRealDeviceTo` 的写法是
+`long seq = ...optLong("seq",0)`、`wait = seq > 0 ? controlWait(...) : null`，
+于是 `wait == null` → 直接取 `err_move_no_ack`。整条链上没有任何一步在看真因，
+v663 加的「读嵌套 ack」也就永远读不到东西。
+
+`pingRealList` 更彻底：它连 did 都没有，在 Provider 里同样撞 `no-did`，
+所以 v661 声称的「打开真实设备页就请宿主补采一次」从来没有发生过 ——
+这解释了为什么 `realdevs.json` 里的 `parentId`/`isSub` 长期为空、按键一直每台一行。
+
+### 第三个坑：`optBoolean("ok")`
+
+`MainActivity.pingRealListCapture` 判成功用的是 `optBoolean("ok")`，
+而 `ConfigProvider.control()` 的返回体从来只有 `{accepted, seq[, error]}`。
+即便 `ping` 通道修好，这一步也会把成功判成失败、跳过「采完刷一次列表」。
+v665 改成 `accepted || seq > 0`。
+
+### 改法与可推广判定
+
+1. 三处一律比小写（`moveroom` / `pingreallist`），并在 `ConfigProvider.control()` 里
+   把这两类「系统命令」提到 `did`/`key` 校验**之前**，写 `cmd.json` + `notify` +
+   `maybeLaunchHome` 再回 `seq`。
+2. 界面新增 `err_move_rejected`（「命令没写进队列（%1$s）」）：Provider 当场拒收时把它的
+   `error` 原样带出。以后同类问题第一眼就能看到 `no-did` / `write-failed`，
+   不用再从 no-ack 反推。
+3. 判定口径（可推广）：**任何 `toLowerCase` 之后参与 equals 的字面量必须也是小写**。
+   本轮之后 `grep -n 'toLowerCase' ` 附近若再出现驼峰字面量，直接按 bug 处理。
+
+### 归到父设备的「自动合并」与「撤回」
+
+用户要求两件事：合并要和米家一致（自动），且手动归并后能撤。v665 之后：
+
+- **自动**：`pingRealList` 复活 → 宿主 `parentId` 能补进 `realdevs.json`，折叠的第一条
+  来源（宿主 parentId）终于有数据；原来的两条兜底（`realParents` 手动、`parentOfDid`
+  的「父 did + .序号」形状）不变。
+- **撤回**：新增 `SimConfig.realSplit`（did 集合，写 `config.json`）。
+  只清 `realParents` 挡不住宿主 parentId 与 did 形状这两条自动来源 ——
+  拆开的下一次刷新又被吸回父设备行，用户感受到的就是「撤回无效」。
+  所以拆开 = 记一笔 `realSplit`，折叠时三条来源一起让路；
+  重新「归到父设备」时清掉这一笔。
+- **入口位置**：按键一旦被折叠，它那一行在列表里就不存在了，行菜单的「取消归属」摸不到。
+  所以撤回入口必须放进逐键面板（长按父设备行 → 管理 N 个按键 → 选按键 →
+  「拆成独立一行（不参与自动合并）」）；「取消归属」也同时写 `realSplit`。
