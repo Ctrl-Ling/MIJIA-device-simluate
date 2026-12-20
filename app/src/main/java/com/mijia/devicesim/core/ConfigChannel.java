@@ -618,15 +618,84 @@ public final class ConfigChannel {
         if (model == null || model.isEmpty()) return null;
         String name = "specs/" + safeFileName(model) + ".json";
         String root = rootFile(name);
-        if (root != null) return root;
-        String viaProvider = providerGet(ctx, Consts.CALL_GET_SPEC, model);
-        if (viaProvider != null) {
-            mirrorWrite(ctx, name, viaProvider);
-            return viaProvider;
+        // 夜间自查第 21 轮：root 命中就不打扰 Provider，否则这趟要能分清「应答了」与「没读到」。
+        Bundle reply = root == null ? specReply(ctx, model) : null;
+        boolean answered = reply != null;
+        String viaProvider = answered ? reply.getString(EXTRA_PAYLOAD) : null;
+        String viaMirror = null;
+        if (root == null && !answered) viaMirror = mirrorRead(ctx, name);
+        switch (specSource(root != null, answered, viaProvider != null, viaMirror != null)) {
+            case SPEC_SRC_ROOT:
+                return root;
+            case SPEC_SRC_PROVIDER:
+                mirrorWrite(ctx, name, viaProvider);
+                return viaProvider;
+            case SPEC_SRC_MIRROR:
+                Log.d("spec 走本进程镜像: " + model);
+                return viaMirror;
+            default:
+                if (answered) {
+                    // Provider 明确说「没有这份 spec」：本进程镜像里那份一定是过期的
+                    // （用户删了 / 换了），留着它就会让「删了还在」一直复活。
+                    int dropped = SpecMirror.purge(ctx.getFilesDir(), model);
+                    if (dropped > 0) Log.d("Provider 说没有，清掉过期镜像 " + dropped + " 份: " + model);
+                }
+                return null;
         }
-        String viaMirror = mirrorRead(ctx, name);
-        if (viaMirror != null) Log.d("spec 走本进程镜像: " + model);
-        return viaMirror;
+    }
+
+    /** 「Provider 应答了但内容为空」＝ 确实没有；这根线以前被 {@link #providerGet} 的 null 吞掉了。*/
+    static final int SPEC_SRC_NONE = 0;
+    static final int SPEC_SRC_ROOT = 1;
+    static final int SPEC_SRC_PROVIDER = 2;
+    static final int SPEC_SRC_MIRROR = 3;
+
+    /**
+     * 读 spec 三条来源的取舍表（纯函数，见 {@code SpecSourceTest}）：
+     * root 兜底 &gt; Provider 应答（有就给、没有就是没有） &gt; 只有连不上才退回镜像。
+     */
+    static int specSource(boolean hasRoot, boolean providerAnswered, boolean hasProviderJson,
+                          boolean hasMirror) {
+        if (hasRoot) return SPEC_SRC_ROOT;
+        if (providerAnswered) return hasProviderJson ? SPEC_SRC_PROVIDER : SPEC_SRC_NONE;
+        return hasMirror ? SPEC_SRC_MIRROR : SPEC_SRC_NONE;
+    }
+
+    /**
+     * 夜间自查第 21 轮：一次同步读取，并把「Provider 明确应答（payload 可能为空）」与
+     * 「压根没读到（进程没起来 / 超时 / 异常）」分开。
+     *
+     * <p>{@link #providerGet} 两种情况都回 null，读 spec 时就分不出「这份 spec 确实被删了」
+     * 和「模块 App 被 MIUI 摁着没起来」—— 前者绝不能用本进程镜像顶上（那就是「删了还在」），
+     * 后者必须用（冷启动全靠它）。返回 null 表示没读到；返回 Bundle（payload 可能是 null）
+     * 表示 Provider 答了这一趟。</p>
+     */
+    private static Bundle specReply(Context ctx, final String model) {
+        try {
+            Future<Bundle> f = PROVIDER_IO.submit(new Callable<Bundle>() {
+                @Override
+                public Bundle call() {
+                    try {
+                        Bundle in = new Bundle();
+                        in.putString(EXTRA_ARG, model);
+                        return ctx.getContentResolver().call(
+                                uri(Consts.PATH_CONFIG), Consts.CALL_GET_SPEC, model, in);
+                    } catch (Throwable t) {
+                        Log.v("spec 读取失败: " + t);
+                        return null;
+                    }
+                }
+            });
+            return f.get(PROVIDER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException te) {
+            CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PROVIDER_TIMEOUT",
+                    Consts.CALL_GET_SPEC, model, PROVIDER_TIMEOUT_MS, "provider-get-timeout");
+            Log.v("spec 读取超时 " + PROVIDER_TIMEOUT_MS + "ms，走镜像兜底");
+            return null;
+        } catch (Throwable t) {
+            Log.v("spec 读取失败: " + t);
+            return null;
+        }
     }
 
     public static boolean writeSpec(Context ctx, String model, String json) {
