@@ -150,6 +150,9 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         ScrollView sv = new ScrollView(this);
         // 背景交给窗口统一画（themes.xml 的 windowBackground = bg_liquid）：
         // 本页再铺一层会被按自身高度重新拉伸，色斑和渐变跟其他页对不上
+        // v638：侧边滚动条看着脏，整页滚动静默（其余页面的滚动条也是同轮撤掉的）
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setScrollbarFadingEnabled(true);
         mScroll = sv;
         mList = new LinearLayout(this);
         mList.setOrientation(LinearLayout.VERTICAL);
@@ -290,10 +293,26 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                 Toasts.show(this, "已刷新");
             });
         });
+        // v638：「生成语音指令表」只保留重新生成（整表覆盖）。原来它弹两选一，
+        // 而「只补齐缺失」在状态卡里本来就有专门的「一键补齐缺失口令」，同一件事两处入口。
         Button btnGen = button("生成语音指令表");
-        btnGen.setOnClickListener(v -> pickGenerateMode());
-        bar.addView(btnRefresh, weight(1f));
-        bar.addView(btnGen, weight(1f));
+        btnGen.setOnClickListener(v -> {
+            int cur = VoiceRuleStore.read(this).rules.size();
+            Ui.confirm(host, "重新生成语音指令表",
+                    "整表覆盖重写当前 " + cur + " 条口令（生成前自动备份）；"
+                            + "只想补新设备就回上面点「一键补齐缺失口令」。",
+                    "重新生成", () -> regenerate(false));
+        });
+        // v638：两颗都改成整行宽，与状态卡里的「一键补齐缺失口令」同宽同形；
+        // 原来各占一半、右边那颗还带着半截边距，一屏里三种宽度。
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 44));
+        bar.addView(btnRefresh, rlp);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 44));
+        glp.topMargin = Ui.dp(host, Ui.SPACE_SM);
+        bar.addView(btnGen, glp);
+        bar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.bottomMargin = Ui.dp(host, Ui.SPACE_L);
@@ -2096,16 +2115,6 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         }
     }
 
-    /** 生成按钮现在承载两种模式：整表重生成 / 只补缺失。*/
-    private void pickGenerateMode() {
-        int cur = VoiceRuleStore.read(this).rules.size();
-        // v473：补齐是安全且常用的那个动作，放第一；整表覆盖会重写全部口令，挪到第二
-        Ui.list(this, "生成语音指令表（当前 " + cur + " 条）", new String[]{
-                "只补齐缺失口令（保留现有，只追加新设备的）",
-                "重新生成（整表覆盖，生成前自动备份）"
-        }, (d, w) -> regenerate(w == 0));
-    }
-
     /** v569：供「更多 → 导出中心」直接调用，省得用户再在语音页里找一次导出按钮。*/
     void exportFromCenter() {
         pickExportFormat();
@@ -2373,7 +2382,8 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
         try {
             SimConfig cfg = ConfigRepository.current();
             String base = cfg == null ? null : cfg.haBaseUrl;
-            if (!TextUtils.isEmpty(base)) return base;
+            // v638：这一行是要被截图发出去的诊断文本，地址只留网段，后两段打码
+            if (!TextUtils.isEmpty(base)) return Ui.maskIp(base);
             // 兜底：老用户手动 push 的 ha.json（小文件，同步读一次不心疼）
             return TextUtils.isEmpty(ConfigChannel.rootFile("ha.json")) ? null : "ha.json";
         } catch (Throwable t) {

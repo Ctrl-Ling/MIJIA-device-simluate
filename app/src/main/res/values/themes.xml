@@ -23,6 +23,12 @@
         <item name="android:textColorSecondary">@color/ink_muted</item>
         <item name="android:textColorHint">@color/ink_muted</item>
 
+        <!-- v638：全局不要侧边滚动条。用户不喜欢滑动时右边浮一条灰杠；
+             这里把拇指画成透明做兜底（代码里 new ScrollView 的页面也一起收口），
+             需要的页面再在布局里单独开回。 -->
+        <item name="android:scrollbarThumbVertical">@android:color/transparent</item>
+        <item name="android:scrollbarThumbHorizontal">@android:color/transparent</item>
+
         <!-- 系统栏透明，让底下的色斑一直铺到屏幕边 -->
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

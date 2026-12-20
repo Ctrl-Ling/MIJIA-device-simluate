@@ -176,6 +176,20 @@ public final class Ui {
     public static final int SPACE_XL = 12;
 
     /**
+     * v638：把字符串里的 IPv4 打码成 {@code 192.168.•••.•••}（保留前两段，排障还看得出网段）。
+     *
+     * <p>为什么要它：用户反馈截图里会带出 HA 的局域网地址，问能不能在截图时自动打码。
+     * 系统截屏是别的进程拍的，应用既拦不到也改不了那张图（除非整屏 FLAG_SECURE，
+     * 那等于禁止截图）；能做的是<b>让界面上本来就不出现明文</b> —— 所有「展示用」的
+     * 地址统一过这里，输入框里仍留原文（要编辑）。</p>
+     */
+    public static String maskIp(String s) {
+        if (s == null || s.isEmpty()) return s;
+        return s.replaceAll("(\\d{1,3})\\.(\\d{1,3})\\.\\d{1,3}\\.\\d{1,3}",
+                "$1.$2.•••.•••");
+    }
+
+    /**
      * 药丸按钮（v532 收口）。
      *
      * <p>XML 侧由 {@code @style/Widget.MijiaSim.Button.Pill} 定义：13sp、最小高 44dp、
@@ -186,7 +200,22 @@ public final class Ui {
      * 现在照 style 逐项复现一份，四处统一调用这里。
      */
     public static android.widget.Button pillButton(Context ctx, CharSequence label) {
-        android.widget.Button b = new android.widget.Button(ctx);
+        // v638：药丸统一最大宽度 = 屏宽 − 2×28dp。
+        // 28 = 页面 14dp 内边距 + 卡片 14dp 内边距，也就是「一键补齐缺失口令」那条
+        // 卡片内通栏药丸的实际宽度。以前页面级按钮是 14dp 贴边、卡片内是 28dp，
+        // 同一屏里两种宽度；现在一律不超过这条线，超出部分由下面挂上时补的居中补齐。
+        final int cap = Math.max(0, ctx.getResources().getDisplayMetrics().widthPixels - 2 * dp(ctx, 28));
+        android.widget.Button b = new android.widget.Button(ctx) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int size = MeasureSpec.getSize(widthSpec);
+                int mode = MeasureSpec.getMode(widthSpec);
+                if (cap > 0 && mode != MeasureSpec.UNSPECIFIED && size > cap) {
+                    widthSpec = MeasureSpec.makeMeasureSpec(cap, mode);
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         b.setText(label);
         textSize(b, 13f);
         b.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill);
@@ -199,6 +228,25 @@ public final class Ui {
         int h = dp(ctx, 14), v = dp(ctx, 6);
         b.setPadding(h, v, h, v);
         b.setStateListAnimator(null);
+        // 被削窄之后不能贴左：父容器支持 gravity 就在挂上时补一份水平居中
+        b.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(android.view.View v) {
+                android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+                if (lp instanceof android.widget.LinearLayout.LayoutParams) {
+                    ((android.widget.LinearLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_HORIZONTAL;
+                    v.setLayoutParams(lp);
+                } else if (lp instanceof android.widget.FrameLayout.LayoutParams) {
+                    ((android.widget.FrameLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_HORIZONTAL;
+                    v.setLayoutParams(lp);
+                }
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(android.view.View v) {
+                // 无需处理
+            }
+        });
         return b;
     }
     /**

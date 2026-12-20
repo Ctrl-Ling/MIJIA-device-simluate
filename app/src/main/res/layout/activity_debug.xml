@@ -60,7 +60,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
         android:maxLines="10"
-        android:scrollbars="vertical"
+        android:scrollbars="none"
         android:textColor="@color/ink_muted"
         android:textSize="@dimen/text_11" />
 
@@ -147,7 +147,7 @@
         android:background="@drawable/bg_glass_card_soft"
         android:fontFamily="monospace"
         android:padding="@dimen/space_10"
-        android:scrollbars="vertical"
+        android:scrollbars="none"
         android:textColor="@color/ink_muted"
         android:textSize="@dimen/text_11" />
 

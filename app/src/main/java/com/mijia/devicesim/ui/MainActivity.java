@@ -1289,68 +1289,28 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 });
     }
 
-    /**
-     * v634：首页卡片大小也能在模块里改（用户不想进米家的长按菜单）。
-     *
-     * <p>档位落在 {@code SimDevice.cardSize}，注入设备 Bean 时同步写 comFlag 位，
-     * 米家进程里还有三处 hook 兜住；但宿主首页的布局模型是它自己建的，
-     * 改完要让它重建一次（划掉米家重开）才会重排，这里直说。
-     */
-    private void showCardSizeMenu(SimDevice d) {
-        String[] opts = {"大卡片（两格宽）", "中卡片（默认）", "小卡片（一格）"};
-        int cur = Labels.cardSizeIndex(d.cardSize);
-        Ui.list(this, "「" + d.name + "」的首页卡片大小\n当前：" + Labels.cardSizeName(d.cardSize), opts,
-                (dialog, which) -> {
-                    int size = Labels.cardSizeFromIndex(which);
-                    if (size == d.cardSize) return;
-                    d.cardSize = size;
-                    if (!ConfigRepository.save(this, cfg)) {
-                        d.cardSize = Labels.cardSizeFromIndex(cur);
-                        Toasts.show(this, Ui.saveFail(this, R.string.what_save));
-                        return;
-                    }
-                    adapter.reload();
-                    Toasts.show(this, "已设为" + Labels.cardSizeName(size)
-                            + "；回米家首页若没变，最近任务里划掉米家再打开一次");
-                });
-    }
-
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
-        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前，
-        // 顺序＝看 → 复制 → 导 → 查历史 → 重置 → 批量 → 删
-        // v549：「复制」与「复制到…」本来就是同一件事，旧入口走 copyAsNew 会绕过
-        // v547 的副本编号 / 实体后缀 / 共用提醒，这里只留统一入口。
-        // v562：「置顶」排在详情之后 —— 它是最轻的一个开关，不该跟复制/导出抢位置
-        // v564：房间视图里顺序由房间决定，移动项不出现（放上来也是白点）
-        // v565：房间视图里也给上移/下移（只在同一房间内换），原来这里整组不显示 ——
-        // 而这个视图恰恰是拖拽被禁掉的那个，等于房间内的顺序完全没法调。
+        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前。
+        // v638：置顶 / 上移 / 下移 / 卡片大小 / 多选 全部撤掉 ——
+        //   排序在列表里拖就是（右侧拖拽条），卡片大小在编辑页那个下拉里，
+        //   多选改成「长按行直接进选择态」，都不该在这里再摆一份入口。
         String[] items = {
                 getString(R.string.title_device_detail),
-                d.pinned ? getString(R.string.action_unpin) : getString(R.string.action_pin),
-                "首页卡片大小：" + Labels.cardSizeName(d.cardSize),
-                "上移一位" + (roomView ? "（同房间内）" : ""),
-                "下移一位" + (roomView ? "（同房间内）" : ""),
                 "复制到…（新设备 / 同型号已有）",
                 "导出此设备配置",
                 "属性历史",
                 getString(R.string.action_reset_state),
-                "多选（批量操作）",
                 getString(R.string.action_delete),
         };
         Ui.list(this, d.name + "\n" + d.did, items, (dialog, which) -> {
             if (which == 0) openDetail(d);
-            else if (which == 1) togglePin(d);
-            else if (which == 2) showCardSizeMenu(d);
-            else if (which == 3) moveDevice(d, -1);
-            else if (which == 4) moveDevice(d, 1);
-            else if (which == 5) showCopyMenu(d);
-            else if (which == 6) exportDevice(d);
-            else if (which == 7) showHistory(d);
-            else if (which == 8) confirmResetState(d);
-            else if (which == 9) enterSelection(d.did);
-            else if (which == 10) confirmDelete(d);
+            else if (which == 1) showCopyMenu(d);
+            else if (which == 2) exportDevice(d);
+            else if (which == 3) showHistory(d);
+            else if (which == 4) confirmResetState(d);
+            else if (which == 5) confirmDelete(d);
         });
     }
 
@@ -1617,7 +1577,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 却什么都不改，就是个假动作。宁可不动，把话说明白。
             if (orderBeforeSort == null) {
                 Toasts.show(this, "排序结果已经写进设备顺序，重启后回不到排之前的排列；"
-                        + "想调整位置请拖动，或长按行用「上移 / 下移」");
+                        + "想调整位置直接拖动行右侧把手");
                 return;
             }
             sortField = 0;
@@ -1645,78 +1605,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v563：实现搬到 {@link DeviceOrder#liftPinned}，详情页切置顶也走同一份。*/
     private List<SimDevice> liftPinned(List<SimDevice> src) {
         return DeviceOrder.liftPinned(src);
-    }
-
-    /**
-     * v564：上移 / 下移一位（拖拽的无障碍替代）。
-     *
-     * <p>为什么要有：拖动只认手指，TalkBack 用户完全排不了序；搜索态和房间视图里把手是藏起来的，
-     * 普通用户也拖不动；再加上「拖不准」这件小事。菜单里给两个明确的方向键，三种情况一起解决。</p>
-     *
-     * <p>只在同「置顶 / 非置顶」段内移动：跨段的移动会被 {@link #applyOrder} 的置顶优先规则
-     * 立刻拉回来，点了等于没反应。</p>
-     */
-    private void moveDevice(SimDevice d, int dir) {
-        if (cfg == null || d == null) return;
-        int i = cfg.devices.indexOf(d);
-        if (i < 0) return;
-        // 房间视图里只跟「同一个房间」的邻居换：跨房间换过去，分组顺序会把它拉回原房间，
-        // 看着就是点了没反应。
-        final String mine = roomView ? DeviceOrder.groupKey(d) : null;
-        int j = i + dir;
-        while (j >= 0 && j < cfg.devices.size()
-                && (cfg.devices.get(j).pinned != d.pinned
-                    || (mine != null && !mine.equals(DeviceOrder.groupKey(cfg.devices.get(j)))))) {
-            j += dir;
-        }
-        if (j < 0 || j >= cfg.devices.size()) {
-            Toasts.show(this, mine != null
-                    ? (dir < 0 ? "这个房间里的第一台了" : "这个房间里的最后一台了")
-                    : (dir < 0 ? "已经是第一台了" : "已经是最后一台了"));
-            return;
-        }
-        Collections.swap(cfg.devices, i, j);
-        // 手动改过顺序就不再是「按名称/时间排」的状态，与拖拽保持同一套语义
-        if (sortField != 0) {
-            sortField = 0;
-            sortDesc = false;
-            orderBeforeSort = null;
-            updateSortButtons();
-            saveSortState();
-        }
-        persistQuiet();
-        adapter.reload();
-        lastReloadKey = null;   // 顺序变了，下一次 loadAndRefresh 必须整表重建
-    }
-
-    /** 置顶 / 取消置顶：改一个字段、重排、落库；同一份配置在米家首页也会跟着挪到最前。*/
-    private void togglePin(SimDevice d) {
-        if (d == null || cfg == null) return;
-        // v565：置顶也进撤销栈。拖拽、排序、删除、重置都能退，唯独「置顶」点错了只能再点一次，
-        // 而它恰恰是最容易点错的那一类（行菜单第二项、手指刚好在那一带）。
-        final List<SimDevice> before = new ArrayList<>(cfg.devices);
-        String snapshot = null;
-        if (d.did != null) {
-            try {
-                snapshot = d.toJson().toString();
-            } catch (Throwable ignored) {
-                // 快照取不到就不带这条撤销；置顶本身照旧生效
-            }
-        }
-        final String devBefore = snapshot;
-        d.pinned = !d.pinned;
-        applyOrder(liftPinned(new ArrayList<>(cfg.devices)));
-        BatchUndo undo = new BatchUndo(d.pinned
-                ? "置顶「" + SimDevice.plainName(d.name, d.model) + "」"
-                : "取消置顶「" + SimDevice.plainName(d.name, d.model) + "」");
-        undo.order = before;
-        if (d.did != null && devBefore != null) undo.devicesBefore.put(d.did, devBefore);
-        pushUndo(undo);
-        showUndoBar();
-        updateSortButtons();
-        Toasts.show(this, d.pinned
-                ? "已置顶「" + SimDevice.plainName(d.name, d.model) + "」，排序时也留在最前"
-                : "已取消置顶「" + SimDevice.plainName(d.name, d.model) + "」");
     }
 
     /** 按 did 在配置里找一台（撤销插回前的重复检查用）。*/
@@ -3377,7 +3265,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     // v565：组内不再按名称重排。以前这里偷偷排一遍（理由是「组内拖不动，按名称
                     // 至少可预期」），结果房间视图显示的组内顺序和米家首页房间里的实际顺序是两回事：
                     // 底层顺序改了这边看不出来，这边看到的顺序米家又不认。现在只保留分组，
-                    // 组内保持底层顺序，和首页真正一致；要调就长按行「上移 / 下移」（同房间内）。
+                    // 组内保持底层顺序，和首页真正一致；要调就拖行右侧把手（同一房间内换位）。
                     for (Map.Entry<String, List<SimDevice>> e : groups.entrySet()) {
                         List<SimDevice> list = e.getValue();
                         String[] meta = groupMeta.get(e.getKey());
@@ -3626,9 +3514,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         private final ItemDeviceBinding i;
         private SimDevice device;
 
-        // v564：这个把手是「按住就拖」的手势面，本身不是可点控件；读屏用户走长按菜单里的
-        // 「上移 / 下移」，所以这里不需要 performClick，也把 lint 的 ClickableViewAccessibility
-        // 提示显式消掉（不是漏改）。
+        // v564：这个把手是「按住就拖」的手势面，本身不是可点控件，所以不需要 performClick，
+        // 也把 lint 的 ClickableViewAccessibility 提示显式消掉（不是漏改）。
+        // v638：菜单里的「上移 / 下移」撤了（用户只在列表里拖），把手是唯一排序入口。
         @android.annotation.SuppressLint("ClickableViewAccessibility")
         RowHolder(ItemDeviceBinding binding) {
             super(binding.getRoot());
@@ -3646,12 +3534,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 }
                 if (device != null) openEditor(device.did);
             });
+            // v638：长按整行 = 进入多选（原来长按弹行菜单，与右侧「⋮」两个手势进同一份菜单，
+            // 既重复又让人分不清该点哪儿；菜单只留「⋮」一个入口）。
             i.getRoot().setOnLongClickListener(v -> {
-                if (selectionMode) {
-                    if (device != null) toggleSelect(device.did);
-                } else if (device != null) {
-                    showRowMenu(device);
-                }
+                if (device == null) return true;
+                if (selectionMode) toggleSelect(device.did);
+                else enterSelection(device.did);
                 return true;
             });
             i.deviceMore.setOnClickListener(v -> {
