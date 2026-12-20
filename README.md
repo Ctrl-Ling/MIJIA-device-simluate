@@ -173,8 +173,8 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 ### 分支与上游 PR
 
-- 开发主线在 `feat/v433-order`；**提交到上游的 PR 用 head 分支 `feat/v558-upstream`**（快进推送，PR [#28](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/28) 从 v602 一路覆盖到当前版本）。
-- 两条分支的关系：`feat/v558-upstream` 是主线的祖先快照，推送用 `git push origin HEAD:feat/v558-upstream`。fork 上的同名 `feat/v433-order` 早已与本地分叉（远端停在 v587 一带），**不强推**，保持原样。
+- 开发主线在 `feat/v433-order`；**提交到上游的 PR 用 head 分支 `feat/v683-order`**（PR [#29](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/29)，从 v602 一路覆盖到当前版本）。旧的 `feat/v558-upstream` / PR #28 停在 v640，已由 #29 取代并关闭。
+- 两条分支的关系：`feat/v683-order` 是主线的一个快照分支，推送用 `git push origin HEAD:feat/v683-order`。本地的 `feat/v433-order` 与 fork 上的同名分支早已分叉（远端停在 v587 一带），**不强推**，保持原样。
 - 每个版本先在本地出 release 包验收（签名、`check_version_consistency --apk`、单测、`check_hooks_index`），PR 里只推进源码与文档，不带 APK 产物（`app/build/` 已在 `.gitignore`）。
 
 | 版本 | 日期 | 内容 |
