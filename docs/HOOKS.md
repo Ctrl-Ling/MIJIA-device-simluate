@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十四 | v680：导出前确认「真的有设备」—— 空备份比没有备份更糟 | 见正文：`exportGuardOk()`、`ConfigDoctor.scan()` 回报、`doExport` 入口拦截 |
 | 附一百四十三 | v679：模拟设备卡片档位「模块优先」—— comFlag 自证循环让设置失效 | 见正文：`CardSizeHook` 的 `GET_CARD_SIZE`/`RESOLVE` 分流、`adoptHostSize` 只跟真 did、合并写准入放宽 |
 | 附一百四十二 | v678：删除失败的三个真因 —— 对象身份查找、宿主整份回写、0 台覆盖 | 见正文：`DeviceActions` 的 did 兜底、`CALL_MERGE_CONFIG`、`ConfigProvider` 的 0 台闸、`writeConfig` 的镜像守护、冷启动补读 |
 | 附一百四十一 | v677：Provider 0 台 + 镜像更新时改读镜像 —— 写盘失败不再让 15 台消失 | 见正文：`ConfigPreference.preferMirror`、`readConfigWithSource` 的镜像仲裁、`memoryOnly()` 的「未落盘」、`ConfigDoctor.repair` 的覆盖保护 |
@@ -9321,3 +9322,19 @@ v675 之后现象变成「列表 15 台回来了，但删除说『配置通道�
 顺带把 `CALL_MERGE_CONFIG` 的 upsert 准入从 `SimDevice.isValid()` 放宽到「`did` 非空」：`isValid` 还要求 token/型号齐全，缺一样整台被跳过，卡在合并里的 `cardSize` 就跟着丢。
 
 **边界**。米家里给模拟设备设卡片大小仍然可用：写入口照旧落模块配置（现在这份就是权威），首页立刻按模块值渲染。真设备不受影响 —— 它们在米家里的档位依旧跟随米家。
+
+## 附一百四十四：导出前确认「真的有设备」—— 空备份比没有备份更糟（v680）
+
+**问题**。`exportJson` 的底座是 `UiBackend.config()`，也就是本进程内存里那份。前面那串「读配置读到 0 台」的问题里，界面会显示「共 0 台」，此时点导出，`toJson()` 照样生成一份**结构完整、`devices` 为空**的文件，`extras` 也照采（语音表、房间、图标、偏好都在），提示还是「已导出（完整备份）」。
+
+**为什么这比不导出更糟**。用户会把这份当保底：换机或出问题时先导入它 —— 结果设备一台不剩，而 `extras` 全在，看起来「恢复成功，只是设备没了」，反而把注意力从真问题（读通道）上引开。
+
+**改法**。`MainActivity.exportGuardOk()`，在 `doExport` 拿到 uri 之后、拼装之前：
+
+1. 内存台数 > 0 → 放行；
+2. 0 台 → `ConfigRepository.reload()`（内部带冷启动补读）再判一次；
+3. 仍 0 台 → `ConfigDoctor.scan()`，取 `best`（四通道里台数最多的一份）：
+   - `best.devices > 0`：拦下，提示「盘上还有一份 N 台（来源），去『配置自检与修复』点一下修复，再回来」；
+   - 否则：拦下并说明「盘上也没有能救的」，指向 LSPosed 作用域 / 米家进程 / 通道自检。
+
+**边界**。这条只管「整份导出」。批量导出（选中设备）不拦：用户选的是列表里看得见的行，本来就是 0 台就没得选。也**不自动**把 `best` 挂内存再导出 —— 导出的必须是用户此刻看到的那份，自动切换来源会让「我导出的到底是哪一份」变得不可说。

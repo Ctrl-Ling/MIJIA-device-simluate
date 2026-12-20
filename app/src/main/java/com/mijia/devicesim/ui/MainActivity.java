@@ -2288,6 +2288,9 @@ import java.util.Set;
 
     private void doExport(final Uri uri) {
         if (uri == null) return;
+        // v680：导出的就是内存里这份。读到 0 台时导出去是一份「看起来完整的空备份」，
+        // 用户会拿它当保底 —— 比不导出更糟。先确认这次导的东西真有设备。
+        if (!exportGuardOk()) return;
         final boolean redact = exportRedacted;
         // v569：拼装也挪到后台。exportJson 里是 2~3 次跨进程读附属表 + 整份 toString(2) + 脱敏正则，
         // 以前这一段压在主线程上，设备一多，从点「保存」到弹出系统文件框之间就明显顿一下。
@@ -2304,6 +2307,30 @@ import java.util.Set;
      * <p>整份配置导出（文件 / 剪贴板）与批量导出共用这条路径 —— 以前每处都自己
      * {@code exportJson()} 同步跑一遍，等于把最贵的那段留在 UI 线程。</p>
      */
+    /**
+     * v680：导出前的兜底检查。
+     *
+     * <p>内存 0 台时先重读一趟（放到后台，别卡住文件选择框）；仍然 0 台就拦下来，
+     * 并告诉用户盘上还有没有能救的 —— 有就让他去「配置自检与修复」，没有就说清楚。
+     */
+    private boolean exportGuardOk() {
+        SimConfig cur = UiBackend.config();
+        if (cur != null && cur.size() > 0) return true;
+        com.mijia.devicesim.core.ConfigRepository.reload();
+        cur = UiBackend.config();
+        if (cur != null && cur.size() > 0) return true;
+        final com.mijia.devicesim.core.ConfigDoctor.Scan scan =
+                com.mijia.devicesim.core.ConfigDoctor.scan(this);
+        final int best = scan.best == null ? 0 : scan.best.devices;
+        final String msg = best > 0
+                ? "当前读到 0 台，先别导出 —— 盘上还有一份 " + best + " 台（"
+                        + scan.best.label + "）。去「更多 → 配置自检与修复」点一下修复，再回来导出"
+                : "当前读到 0 台，盘上也没有能救的配置。先确认 LSPosed 里模块对米家已生效、"
+                        + "米家进程在跑，再到「配置自检与修复」看哪条通道坏了";
+        Ui.confirm(this, "这次导不了", msg, "去自检修复", null, () -> showConfigDoctor(), null);
+        return false;
+    }
+
     private void withExportJson(final boolean redact, final java.util.function.Consumer<String> then) {
         Bg.io("config-export", () -> {
             final String json = exportJson(redact);
