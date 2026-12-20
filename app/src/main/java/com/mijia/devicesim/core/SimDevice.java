@@ -78,6 +78,14 @@ public class SimDevice {
      * 由 {@code CardSizeHook} 在 {@code getCardSize()} 上回答。</p>
      */
     public int cardSize = 0;
+    /**
+     * v642：自定义设备图标 id（{@link IconStore}）。
+     *
+     * <p>空 = 跟型号走（云端 product-center 的图，见 {@link MijiaIcons}）；
+     * 非空 = 用 {@code files/icons/<id>.png}，注入层把它换成 Provider 的 content:// URL。
+     * 只作用于这一台设备，同型号的其它模拟设备不受影响。
+     */
+    public String iconId = "";
     /** 面板初始属性：键 "siid:piid"，值按 spec 的 format 给。*/
     public Map<String, Object> initialProps = new LinkedHashMap<>();
     /** 原样透传给 Device.extra 的字段（icon、partnerId 等）。*/
@@ -215,6 +223,7 @@ public class SimDevice {
         o.put("addedAt", addedAt);
         if (pinned) o.put("pinned", true);
         if (cardSize != 0) o.put("cardSize", cardSize);
+        if (iconId != null && !iconId.isEmpty()) o.put("iconId", iconId);
         o.put("props", new JSONObject(initialProps));
         o.put("extra", new JSONObject(extra));
         return o;
@@ -237,6 +246,7 @@ public class SimDevice {
         d.sort = o.optInt("sort");
         d.addedAt = o.optLong("addedAt", 0);
         d.pinned = o.optBoolean("pinned", false);
+        d.iconId = o.optString("iconId", "");
         int cs = o.optInt("cardSize", 0);
         d.cardSize = (cs == 1 || cs == 2) ? cs : 0;
         JSONObject props = o.optJSONObject("props");

@@ -82,6 +82,9 @@ public class ConfigProvider extends ContentProvider {
     /** v469：万能遥控按键抓到的红外波形（hook/IrCaptureHook 写，界面读）。*/
     private static final String FILE_IRCAP = "ircap.json";
     private static final String DIR_SPECS = "specs";
+    /** v642：自定义设备图标的 URI 段（{@code content://…/icon/<id>}）与磁盘目录（files/icons）。*/
+    private static final String PATH_ICON = "icon";
+    private static final String DIR_ICON = "icons";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
 
@@ -170,7 +173,47 @@ public class ConfigProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        String path = uri == null ? null : uri.getPath();
+        if (path != null && path.startsWith("/" + PATH_ICON + "/")) return "image/webp";
         return "application/json";
+    }
+
+    /**
+     * v642：把自定义设备图标（{@code content://…/icon/<id>}）递给米家进程的图片加载器。
+     *
+     * <p>为什么走 Provider：米家读的是它自己 uid 能访问的路径，模块私有目录里的
+     * {@code files/icons} 它读不到；{@code file://} 直接被 SELinux 挡回，只有跨进程
+     * 的文件描述符这条路是通的，而且本 Provider 已经在入口按 callingUid 做过白名单，
+     * 不会把图标目录开放给手机上任意 App。
+     *
+     * <p>只放行读：mode 含写标志直接拒绝。
+     */
+    @Override
+    public android.os.ParcelFileDescriptor openFile(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        String path = uri == null ? null : uri.getPath();
+        if (path == null || !path.startsWith("/" + PATH_ICON + "/")) {
+            throw new java.io.FileNotFoundException("未知路径: " + path);
+        }
+        boolean write = mode != null && (mode.contains("w") || mode.contains("a")
+                || mode.contains("t"));
+        if (write) throw new java.io.FileNotFoundException("图标只读: " + mode);
+        if (!callerTrusted("openFile:" + path)) {
+            throw new java.io.FileNotFoundException("调用方未授权: " + path);
+        }
+        String id = path.substring(path.lastIndexOf('/') + 1);
+        File f = new File(new File(getContext().getFilesDir(), DIR_ICON), id + ".webp");
+        if (!f.isFile()) throw new java.io.FileNotFoundException("没有这张图标: " + f);
+        return android.os.ParcelFileDescriptor.open(f,
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    /** 老 API 的加载器走这个入口（openFile 是它的默认实现，这里显式转发一下更直观）。*/
+    @Override
+    public android.content.res.AssetFileDescriptor openAssetFile(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        android.os.ParcelFileDescriptor pfd = openFile(uri, mode);
+        return pfd == null ? null : new android.content.res.AssetFileDescriptor(pfd, 0, -1);
     }
 
     @Override

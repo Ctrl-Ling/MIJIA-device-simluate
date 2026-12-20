@@ -151,3 +151,11 @@
 - 发现：判定为**查询/输出问题，不是数据问题** —— 若真有新增云端读类，补印后总数会 >8；实际恰好等于且子桶可凑齐。顺带把「其它另有已知读法」写实：`device/Device`（FIELD+KEY_ONLY，读的就是我们注入的字段）、`device/api/XmPluginHostApi$1`（ENTITY_FIELD 派生链）、623 另含 `fusion/MiJiaControlViewHostService`（字段与云端都读）。CLOUD_ONLY 5/4 仍是全部缺口候选。
 - 结论：前十轮「十二项都核过了」里有一项是不可复核的，现在变成可对位。工具判据一行未动，纯输出面 → 不进版本号、不出包、不 push。
 - 下轮建议：把 `night-check-log` 第 10 轮起的基线数与补印后的分项对齐一次（只改日志口径说明）；或转旧 schema `commonInfoData` fallback 悬案（附五十六，静态可补但无线索）。
+
+## 第 65 轮 · 2026-12-20 11:54（用户插单：设备图标自定义，v642）
+
+- 跑了什么：读用户发来的「米家设备图标助手-1.0」APK（aapt2 + dexdump + unzip）→ 判定为空壳图标包（1602 张 `assets/icons/<model>.png`，`xposed_init` 指向的 `HookEntry` 不在 dex 里，dex 仅 1888B / 5 个 `R$` 类）→ 反向确认宿主加载链（601 classes8 / 623 classes82 均有未混淆 fork Picasso `com/squareup/picasso/mishop`，含 Content/Asset/File 三个 RequestHandler；全包 `(String,ImageView)` 签名只有 1 个）→ 按用户选择「单台设备自选一张 + 内置图标包」实现 v642。
+- 改了什么：新增 `core/IconStore`（内置包列目录 / 复制到 `files/icons/<id>.webp` / 相册图缩 512 / 采样解码）、`ui/IconPickerActivity`（4 列网格 + 按型号搜 + 相册 + 恢复跟随型号）、Provider `openFile/openAssetFile` 只读递 fd、`SimDevice.iconId`、`ensureIcon` 换 URL 且缓存键加 iconId、编辑页「设备图标」行；内置 1602 张 PNG 转 WebP(q88)，16MB→3.2MB。
+- 关键数字：`assembleDebug` + `testDebugUnitTest` 59s 通过；`check_version_consistency --apk` 全绿；`check_hooks_index` 105/105；debug APK 23.7MB（其中图标 assets 3.1MB）。
+- 结论：换图标在静态链路成立且不需要挂图片加载 —— 宿主本来就把 `Device.icon` 当 URL 交给 Picasso，`content://` 是它的原生处理器。仍未 push、未动 PR。
+- 下轮建议：真机验证首页卡片 / 自动化选择页的图标替换是否生效（尤其 `content://` 是否被宿主校验拦截）；若不生效，退路是挂 Picasso 的请求入口把 `mijiasim://` 直接换成 Bitmap。

@@ -45,6 +45,13 @@
 
     <string name="label_did">设备 ID (did)</string>
     <string name="label_model">型号 (model)</string>
+    <string name="label_icon">设备图标</string>
+    <string name="title_icon_picker">选择图标</string>
+    <string name="hint_icon_search">搜型号，如 yeelink.light</string>
+    <string name="hint_icon_pick_note">内置 1602 张产品图，文件名就是型号；也可以从相册挑一张</string>
+    <string name="action_pick_icon">换图标</string>
+    <string name="action_icon_from_album">从相册选择</string>
+    <string name="action_icon_follow_model">跟随型号</string>
     <string name="label_name">设备名称</string>
     <string name="label_room">所属房间</string>
     <string name="label_home">所属家庭</string>

@@ -13,6 +13,7 @@ import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.DeviceBeanMirror;
 import com.mijia.devicesim.core.DeviceStateStore;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.IconStore;
 import com.mijia.devicesim.core.MijiaIcons;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
@@ -321,16 +322,23 @@ public final class DeviceBeanFactory {
     static void ensureIcon(Object bean, Context ctx, SimDevice cfg) {
         if (bean == null || cfg == null) return;
         String model = cfg.model == null ? "" : cfg.model;
-        if (cfg.did != null && model.equals(sIconDone.get(cfg.did))) return;
+        // v642：缓存键要多带一个 iconId —— 只比型号的话，同一型号下换了自定义图标不会重写字段，
+        // 米家继续显示上一张图（机型没变、只有图变了，正是这一版新加的场景）。
+        String iconId = cfg.iconId == null ? "" : cfg.iconId.trim();
+        String key = model + "|" + iconId;
+        if (cfg.did != null && key.equals(sIconDone.get(cfg.did))) return;
         try {
-            String url = MijiaIcons.iconFor(ctx, cfg.model);
+            // 自定义图标优先：走 Provider 的 content:// URL，由米家自己的图片加载器去取
+            // （它带 content:// 处理器，不需要我们挂任何加载代码）。空 = 还是跟型号走。
+            String url = iconId.isEmpty() ? MijiaIcons.iconFor(ctx, cfg.model) : IconStore.url(iconId);
             if (url == null) return;   // 目录还没就绪或这个型号没有图：不记标记，下次再试（只是一次查表）
             setIfPresent(bean, "icon", url);
             setIfPresent(bean, "deviceIconReal", url);
-            if (cfg.did != null) sIconDone.put(cfg.did, model);
+            if (cfg.did != null) sIconDone.put(cfg.did, key);
             synchronized (sIconLogged) {
-                if (sIconLogged.add(cfg.model)) {
-                    Log.d("设备图已补: " + cfg.model + " → " + url);
+                if (sIconLogged.add(key)) {
+                    Log.d("设备图已补: " + model + (iconId.isEmpty() ? "" : "（自定义 " + iconId + "）")
+                            + " → " + url);
                 }
             }
         } catch (Throwable t) {

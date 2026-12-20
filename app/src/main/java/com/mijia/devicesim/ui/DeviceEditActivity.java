@@ -168,6 +168,18 @@ public class DeviceEditActivity extends SimActivity {
                 }
             });
 
+    /**
+     * v642：从「选择图标」页回来。空串 = 恢复跟随型号；非空 = 内置型号名或 custom_ 前缀的自选图。
+     * 直接写进 dev（与名称/型号这些字段一致），保存时随配置落盘，返回时也会被未保存检测认到。
+     */
+    private final ActivityResultLauncher<Intent> iconPicker =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+                if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
+                String id = r.getData().getStringExtra(IconPickerActivity.EXTRA_PICKED_ICON);
+                dev.iconId = id == null ? "" : id.trim();
+                refreshIconRow();
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -190,6 +202,7 @@ public class DeviceEditActivity extends SimActivity {
         b.editDid.setText(dev.did + "　　" + getString(R.string.label_sort) + " " + dev.sort);
 
         fillIdentityFields();
+        refreshIconRow();
         setupTypeSpinner();
         setupCardSizeSpinner();
         setupForwardCard();
@@ -3070,6 +3083,23 @@ public class DeviceEditActivity extends SimActivity {
         }
     }
 
+    /**
+     * v642：图标行的三态显示 —— 跟随型号 / 内置某型号图 / 相册自选图。
+     * 缩略图走 IconStore.load（先 files 后 assets），与米家最终看到的那张是同一份字节。
+     */
+    private void refreshIconRow() {
+        if (b == null || b.editIconPreview == null) return;
+        String id = dev.iconId == null ? "" : dev.iconId.trim();
+        if (id.isEmpty()) {
+            b.editIconPreview.setImageDrawable(null);
+            b.editIconState.setText(R.string.action_icon_follow_model);
+            return;
+        }
+        b.editIconState.setText(id.startsWith("custom_") ? "自定义图片" : id);
+        android.graphics.Bitmap bmp = com.mijia.devicesim.core.IconStore.load(this, id, Ui.dp(this, 44));
+        b.editIconPreview.setImageBitmap(bmp);
+    }
+
     /** 子设备才有「父网关」这一栏，WiFi 独立设备留着只会让人误填。*/
     private void updateParentRowVisibility() {
         boolean sub = Consts.TYPE_ZIGBEE_SUB.equals(dev.type) || Consts.TYPE_BLE_MESH.equals(dev.type);
@@ -3084,6 +3114,8 @@ public class DeviceEditActivity extends SimActivity {
             i.putExtra(ModelLibraryActivity.EXTRA_PICK_MODE, true);
             modelPicker.launch(i);
         });
+        b.btnPickIcon.setOnClickListener(v ->
+                iconPicker.launch(new Intent(this, IconPickerActivity.class)));
         b.btnPickParent.setOnClickListener(v -> pickGateway());
         b.btnPickHome.setOnClickListener(v -> pickHome());
         b.btnPickRoom.setOnClickListener(v -> pickRoom());

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 11:39:00 +08:00
+  Last Modified At: 2026-12-20 11:54:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -145,6 +145,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零二 | `Ui.pillButton` 直接构造的 19 颗从没数过 | 工具第二轮扫 `Ui.pillButton(...)` / 局部 `pillButton("…")`，Java 侧从 19 颗变 **31 颗**：`40dp` 12 / `44dp` 16 / `38dp` 3。DeviceEditActivity 一页 44+38 并存（38 是行内次级动作，有意）；HaOverview 5 颗 `wrap_content` 实为 44（被 `Ui.pillButton` 最小高顶住）；HaSettingsSheet「测试连接」连 LP 都没设。40dp 真实覆盖率只有 12/31 |
 | 附一百零三 | 44 写在四个地方，谁也不知道另外三个在 | `Ui.H_CONTROL` / `dimens.control_h` / `dimens.topbar_h` / 药丸 style 的 `minHeight` 各一份，第 4 处原本还是字面量 `44dp`。themes 改成 `@dimen/control_h`（视觉零变化），新增 `tools/check_control_height.py` 守四处同步（写回字面量也会提示）；不改值、不建议 40/44 |
 | 附一百零四 | 基线里的「CLOUD 8」工具从没打印过 —— 每轮凭记忆核一项 | `online_readers` 有 `CLOUD` 桶但只 dump 两个子桶（CLOUD_ONLY / 字段与云端都读），合计一直不可复核。补印 `CLOUD 合计 N（= a+b+c）` 并在 `--json` 加 `cloud` 键，判据不动；首跑 601 8（5+1+2）、623 7（4+2+1）与基线吻合 ⇒ **查询问题不是数据问题**。c 的成员写实：`device/Device`、`XmPluginHostApi$1`（623 另含 `MiJiaControlViewHostService`）都另有已知兜法 |
+| 附一百零五 | 设备图标只是一串 URL —— 换图标不用挂任何加载 | 宿主 601/623 都打包未混淆 fork Picasso（`com/squareup/picasso/mishop`，含 Content/Asset/File 三个 RequestHandler）⇒ `content://` 本来就能读；全包 `(String,ImageView)` 签名只有 1 个（音乐封面），设备图不在某个设置点上。v642：`IconStore` 存 `files/icons/<id>.webp`、Provider `openFile` 只读递 fd、`ensureIcon` 换 URL 并给缓存键加 iconId、编辑页加「设备图标」行 + `IconPickerActivity`（内置 1602 张按型号搜 / 相册）。内置包 PNG→WebP 16MB→3.2MB。盲区：插件页若走别的加载器不认 content://；宿主是否校验 icon URL 形态需真机 |
 
 ### D. 工具与早期记录
 
@@ -7615,3 +7616,44 @@ if '百' in s:
 
 - 只补了 CLOUD 这一项。`FIELD 系合计`、`PROP 合计` 本来就有打印；若以后再加身份桶，记得同步补「合计」行，否则又会出现不可复核项。
 - 补印不改 `CLOUD_ONLY` 的入边核查逻辑，「活跃 3 / 零入边 2」这类数字仍依赖 `--calls`，没传 `--calls` 时不会出现。
+
+---
+
+## 附一百零五：设备图标是「一串 URL」，所以换图标不需要挂任何图片加载 —— v642 只动了写 URL 那一行
+
+用户拿一个「米家设备图标助手」的 APK 来问能不能并进模块。先看那包是什么：1602 张 PNG 按 `model.png` 命名放在 `assets/icons`，`xposed_init` 指向 `com.example.mihomecustomicon.HookEntry`，**但 classes.dex 只有 1888 字节、只有 5 个 `R$` 类，HookEntry 根本不在里面** —— 它是个空壳图标包，装上去什么也不做。所以要做只能自己实现。
+
+### 一、为什么这件事比看起来简单：米家画设备图只认一个字符串
+
+模板块早已在这条链上：`MijiaIcons`（12147 条型号 → product-center 图片 URL）由 `DeviceBeanFactory.ensureIcon` 写进 `Device.icon` 与 `Device.deviceIconReal`。换句话说 **「设备图标」在宿主眼里就是一串 URL**，画图的事它自己会做。
+
+那宿主的加载器认不认本地图？查两版：601 / 623 都打包了**未混淆的 fork Picasso**（`com/squareup/picasso/mishop`，601 在 classes8、623 在 classes82），类清单里 `ContentStreamRequestHandler`、`AssetRequestHandler`、`FileRequestHandler` 一个不少。也就是说 `content://` 本来就在它的处理范围内。
+
+反过来，全包按 `(String,ImageView)` 精确签名只搜到 **1 个**方法（`com/xiaomi/mico/music/MusicHelper.loadSectionCover`，音乐封面），设备图根本没有「逐点调用某个 load 方法」的形态 —— 这也解释了为什么去找「挂哪个 ImageView 设置点」是条死路：78 个 `Device.getIcon()` 调用点全都只是在拼参数，真正取图全在 Picasso 内部。
+
+### 二、v642 的实现（四段，全在模块侧）
+
+| 段 | 位置 | 做了什么 |
+|---|---|---|
+| 存储 | 新增 `core/IconStore` | 内置包列目录（`assets/icons`，id = 型号名）；选中后复制到 `files/icons/<id>.webp`；相册图缩到最长边 512 再存 `custom_<时间戳>`；缩略图按 px 采样解码 |
+| 出口 | `ConfigProvider#openFile` / `openAssetFile` | 认 `content://com.mijia.devicesim.provider/icon/<id>`，把 `files/icons/<id>.webp` 以只读 fd 递给米家；沿用原有 callingUid 白名单，写模式直接拒 |
+| 写入口 | `DeviceBeanFactory.ensureIcon` | `cfg.iconId` 非空时把 URL 换成上面那条（末尾 `?v=<hash>`）；缓存键从 `did→model` 改成 `did→model\|iconId` |
+| 界面 | 编辑页「设备图标」行 + `IconPickerActivity` | 三态显示（跟随型号 / 内置某型号 / 自定义图片）；选择页 4 列网格 + 按型号搜索 + 从相册选择 + 恢复跟随型号 |
+
+关键取舍：
+
+- **不走 `file://`**：米家读的是它自己 uid 能到的路径，模块私有目录它进不去（SELinux），只有跨进程 fd 这条路通。Provider 是现成的（本来就 exported + uid 白名单），加一个只读分支即可，不用新增组件。
+- **缓存键必须带 iconId**：旧键只比型号，同一型号下换图时 `ensureIcon` 会直接命中缓存返回，字段不重写，界面上等于没改。
+- **URL 带 `?v=<hash>`**：宿主 Picasso 有内存/磁盘缓存，URL 不变就一直给旧图。
+- **内置包转 WebP(q88)**：原包 1602 张 PNG 共 16MB，模块本身才 6MB；转完 3.2MB，设备图这个尺寸看不出差别。这条写在这里，免得以后有人「顺手换回 PNG」把体积再撑起来。
+
+### 三、盲区（写清，不假装修好了）
+
+- 宿主若有第二套加载器（插件页/RN 页可能走 Fresco 之类）不认 `content://`，那些页面的图标会退成占位图 —— 首页卡片、设备列表、自动化选择页走的是 Picasso，属已覆盖范围。
+- 没验证宿主是否对 `icon` 字段做 URL 形态校验（如必须以 `http` 开头）。静态上看 `getIcon()` 只是 `return this.icon`，没有校验点，但这条要真机才敢签字。
+- Provider 白名单依赖调用方 uid 落在米家包里；若某个进程换了 uid，会看到占位图而不是错误提示。
+- 图标只影响「画什么图」，不参与控制、在线态、卡片大小任何一条链路。
+
+### 四、顺带记下那包 APK 的结论
+
+`米家设备图标助手-1.0`：`assets/icons/*.png` 1602 张（按型号命名）、`xposed_init` = `com.example.mihomecustomicon.HookEntry`、dex 里只有 `R$array/R$mipmap/R$string/R$style/R` 五个类 —— **钩子类缺失，功能是空的**。它唯一有价值的部分就是那 1602 张图，已经按用户要求内置进模块（转 WebP 后 3.2MB）。

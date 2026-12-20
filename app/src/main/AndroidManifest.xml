@@ -110,6 +110,14 @@
             android:label="@string/title_model_library"
             android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
 
+        <!-- v642：选设备图标（内置图标包 / 相册） -->
+        <activity
+            android:name="com.mijia.devicesim.ui.IconPickerActivity"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:label="@string/title_icon_picker"
+            android:parentActivityName="com.mijia.devicesim.ui.MainActivity" />
+
         <!-- 设备详情：型号库 68 个原始字段 + 产品大图 -->
         <activity
             android:name="com.mijia.devicesim.ui.DeviceDetailActivity"
