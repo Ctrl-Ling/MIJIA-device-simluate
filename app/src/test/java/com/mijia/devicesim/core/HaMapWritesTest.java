@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -66,5 +67,49 @@ public class HaMapWritesTest {
                 " 9 ", "[{\"prop\":\"2:1\",\"entity\":\"b\"}]"));
         assertEquals(1, out.size());
         assertTrue(out.get("9").contains("\"a\""));
+    }
+
+    private static SimDevice dev(String did) {
+        SimDevice d = new SimDevice();
+        d.did = did;
+        d.model = "m." + did;
+        d.enabled = true;
+        return d;
+    }
+
+    @Test
+    public void 重载后的旧实例要按did找回新对象() {
+        SimConfig live = new SimConfig();
+        live.devices.add(dev("1"));
+        live.devices.add(dev("2"));
+        // 界面上攥着的旧实例：did 一样，但不是当前配置里的对象
+        SimDevice stale1 = dev("1");
+        SimDevice stale2 = dev("2");
+        java.util.List<SimDevice> got = HaMapWrites.live(live, m("1", "", "2", "").keySet());
+        assertEquals(2, got.size());
+        assertSame(live.devices.get(0), got.get(0));
+        assertSame(live.devices.get(1), got.get(1));
+        org.junit.Assert.assertNotSame(stale1, got.get(0));
+        org.junit.Assert.assertNotSame(stale2, got.get(1));
+    }
+
+    @Test
+    public void 已不在清单里的did一台都不返回() {
+        SimConfig live = new SimConfig();
+        live.devices.add(dev("1"));
+        assertEquals(0, HaMapWrites.live(live, m("7", "", "8", "").keySet()).size());
+        assertEquals(0, HaMapWrites.live(null, m("1", "").keySet()).size());
+        assertEquals(0, HaMapWrites.live(live, null).size());
+    }
+
+    @Test
+    public void 重复did与空白did只留一台() {
+        SimConfig live = new SimConfig();
+        live.devices.add(dev("1"));
+        live.devices.add(dev("2"));   // 清单里的 did 不带空格，输入侧的空白由 live 自己 trim
+        java.util.List<SimDevice> got = HaMapWrites.live(live, java.util.Arrays.asList("1", " 1 ", "", "  ", "2"));
+        assertEquals(2, got.size());
+        assertSame(live.devices.get(0), got.get(0));
+        assertSame(live.devices.get(1), got.get(1));
     }
 }

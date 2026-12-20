@@ -8,10 +8,12 @@ import android.app.Activity;
 
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HaMapWrites;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,13 +71,25 @@ final class HaMapBulk {
             return;
         }
 
-        for (SimDevice t : targets) {
-            if (t == null || t.did == null) continue;
-            before.put(t.did, HaBridge.haMapOf(t));
-            HaBridge.setHaMap(t, json);
-        }
         SimConfig cfg = UiBackend.config();
         if (cfg == null) {
+            cb.done(new Receipt(false, 0, before));
+            return;
+        }
+        // 夜间自查第 6 轮：勾选弹窗里的 targets 可能是重载前的旧实例 —— 直接写它们，
+        // save 会把没变的配置原样写回、返回 ok，读回核对却是 0/N。按 did 认当前配置里的对象。
+        List<String> dids = new ArrayList<String>();
+        for (SimDevice t : targets) {
+            if (t == null || t.did == null) continue;
+            dids.add(t.did);
+        }
+        for (SimDevice live : HaMapWrites.live(cfg, dids)) {
+            before.put(live.did, HaBridge.haMapOf(live));
+            HaBridge.setHaMap(live, json);
+        }
+        if (before.isEmpty()) {
+            // 一台都不在当前清单里：照实说，不要用「配置通道不可用」盖过去
+            ConfigRepository.noteUiFailure("勾选的这几台已经不在当前清单里了（列表数据过期），退回重进这一页再复制");
             cb.done(new Receipt(false, 0, before));
             return;
         }
