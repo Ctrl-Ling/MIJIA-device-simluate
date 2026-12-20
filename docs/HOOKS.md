@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 19:05:00 +08:00
+  Last Modified At: 2026-12-22 20:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -173,6 +173,9 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十 | v664：623 的 `(String)→Room` 有三个同形状（`o000OOO` 按 `Room.getId()`，`OoooOo0`/`OoooOoO` 按 `Room.getName()`），v663 按「第一个同形状」挑会落到按名字的那两个 → 房间 id 恒查不到 | 见正文：`classes25.dex` `0fcfa0` / `0c2204` 的 `TextUtils.equals(参数, getName())`、601 `i37.OooOOOO` 调 `getId()` 的对照，以及 v664 的 `roomById` / `roomInHome` 回验写法 |
 | 附一百三十一 | v665：`op` 先 `toLowerCase()` 再与驼峰 `"moveRoom"` / `"pingRealList"` 比较 → 三条分支全是死码，「移动到房间」从未写进 cmd.json（界面只能报 no-ack）；另一处 `optBoolean("ok")` 读 Provider 从不会给的键 | 见正文：三处的调用点、Provider 的 `did.isEmpty()` 兜底路径、`realSplit` 撤回设计 |
 | 附一百三十二 | v667：真实设备页界面收口（下拉胶囊 / 排序合并 / 底栏去胶囊 / 米家圆钮）+ 移动房间的真病根是「命令落进 `:plugin0` 子进程」+ 按键按名字自动归并 | 见正文：`inHostMainProcess()` 的判据与让路写法、`keyBaseName()` 正则与同房间约束 |
+| 附一百三十三 | v670：整份备份到底漏了什么 —— `extras.voicecmd` 是转发命令队列，不是语音指令表；自定义图标 / 型号收藏 / 设备库源 / 手动 spec / 界面偏好全都不在包里 | 见正文：`ConfigBundle` 的九个键、`IconStore.listCustom/readBytes/saveCustom`、老包（无 `schema`）怎么降级、撤销快照为何只收字符串域 |
+| 附一百三十四 | v670：真实设备页整段下线 —— 只读清单 + 换图标 / 卡片大小 / 别名 / 父子归并 / 拆行 / 移动到房间全删，界面、适配器、行菜单、24 个方法一起走 | 见正文：删的是「模块侧的改写入口」，转发真机（编辑页 `realDeviceBinding`）与配置里 `real*` 字段读取、钩子侧 `realIcons` / `realCardSizes` 读路径都不动 |
+| 附一百三十五 | v670：「配置突然全没了」的机制 —— 没读到配置时内存是空配置，随便一个保存动作就会把空配置写盘，而备份因 `sLastWritten==null` 直接跳过 | 见正文：`ConfigRepository.sBlind` 与 `isBlindEmptyWrite` 写保护、空态文案怎么区分「真没有设备」和「没读到配置」 |
 
 ### D. 工具与早期记录
 
@@ -8994,3 +8997,135 @@ did 形状（`父 did.序号`）。采集不到 `parentId` 的机型（`giot.swi
 换成 `ic_close_min` 灰图标；底栏撤掉 `tab_indicator` 选中胶囊（改为只把图标文字转绿），
 米家入口从顶栏药丸改为浮条右侧独立的 64dp 圆钮（`ic_mijia_logo`），
 两者同装 `bottom_dock`，一起被 `BottomTabs.hide()/show()` 收放。
+
+## 附一百三十三：整份备份的「完整性」是假的 —— `voicecmd` 不是语音表（v670）
+
+### 起因：用户问「备份能完整备份所有设置吗」
+
+按存储点逐项对了一遍，`config.json` 本身是干净的（`SimDevice.toJson` 十九个键全序列化，
+`extra` 里的 haMap / 转发规则也跟着走），问题全在 `extras` 那一层。
+
+### 病根一：`extras.voicecmd` 根本不是语音指令表
+
+| 文件 | 谁写 | 是什么 |
+|---|---|---|
+| `voice.json` | `VoiceRuleStore.write()`（语音页生成/维护） | **语音指令表**：phrase → service/entityId，用户几个月调出来的那张表 |
+| `voicecmd.json` | `LocalForwardDispatcher`（小爱进程） | 口令命中后**待执行的转发命令**，米家进程读完即消费，随时可能为空 |
+
+v555 打包 extras 时写的是 `putExtra(ex, "voicecmd", CALL_GET_VOICECMD)`，
+还原时又 `putVoicecmd` —— 于是「完整备份」里从来没有语音表；
+`applyExtras` 还弹「同时替换了 3 份附属数据（语音指令表 / 房间 / 真设备绑定）」，
+`strings.xml` 的用法第 ⑨ 条也写着「完整备份含语音表」。**数据与文案双双说谎。**
+
+### 病根二：五类设置压根不在任何包里
+
+| 设置 | 存放 | 换机后果 |
+|---|---|---|
+| 自定义图标 `custom_*.webp` | `files/icons/` | 配置里 `iconId` 还在，图片没了 → 设备图空白（读侧无存在性检查） |
+| 型号库收藏 / 最近 20 | `files/model-fav.json` | 清零 |
+| 设备库源 / 启动自动检查 / 上次来源 | prefs `catalog_updater` | 回到默认源，需重设 |
+| 手动导入的型号规格 | `specs/<model>.json`（Provider 根目录） | 云端拉不到的型号就没了 spec |
+| 界面偏好 / 更新检查开关 | prefs `main_view` / `update_check` / `ha_picker` | 排序、房间视图、HA 最近实体重置（无关紧要，但也是「设置」） |
+
+`rooms.json` 与 `realdevs.json` 本来就在包里，这次不动；`homes.json` 无写入者（遗留），不打包。
+
+### 改法：`core/ConfigBundle`，extras 升到 schema=2
+
+键位：`voice` / `voicecmd`（保留旧键，老版本仍能读）/ `rooms` / `realdevs` / `modelfav` /
+`catalog` / `icons` / `specs` / `prefs` / `meta`。三条纪律：
+
+1. **有就写、没有就不动**：老包缺哪个键跳过哪个，绝不用「空」去清用户现有数据。
+2. **旧包降级**：只有 `voicecmd` 的包按「转发命令」还原，并把 `legacyVoice` 带出来，
+   提示语必须写「旧格式，不含语音表」—— 不再谎报。
+3. **图标/规格是文件，走 base64 进 JSON**，保持「一个 JSON 文件拖回去就能导」的体验；
+   图标只写 `custom_*`，内置图来自 assets 不重复打包；同大小已存在就跳过。
+
+`IconStore` 新增 `listCustom` / `readBytes` / `saveCustom`（写入先落 `.tmp` 再改名，
+与 `ModelFavStore.save` 同一套防半截文件写法）。
+
+### 撤销快照只收字符串域
+
+导入的撤销（v547/v548）要把附属数据也退回去，但图标与规格是「增量写文件」：
+图标 id 带时间戳、重复的不会互相覆盖；spec 按型号覆盖且与型号库同源。
+所以 `ConfigBundle.snapshot` 只收 `voice/voicecmd/rooms/realdevs/modelfav/catalog` 六个字符串域，
+撤销时不做文件回滚 —— 多出来的图标无害，这一点写在这里免得下轮又当成 bug 查。
+
+### 顺带的文案修正
+
+- 导入确认框改成按包内实际内容列举（`ConfigBundle.describe`），老包直接写「不含语音表」；
+- 恢复完成的 Toast 按实际写入项报数（`Restored.summary`）；
+- 「只导语音表」那一档真的写 `voice.json` 了（以前写的是 `voicecmd.json`）；
+- `strings.xml` 用法第 ⑨ 条重写，把「脱敏版不带你什么」也说清楚。
+
+## 附一百三十四：真实设备页整段下线 —— 只删「改写入口」，不碰数据（v670）
+
+用户原话：「这个真实设备使用场景太小了，还是把这个真实设备界面的相关修改功能全部去掉吧」。
+那页从 v645 起长出来的东西太多：只读清单（`realdevs.json`）+ 换图标（`realIcons`）+
+卡片大小（`realCardSizes`）+ 别名（`realNames`，v663 已撤）+ 父子归并（`realParents`）+
+拆成独立行（`realSplit`）+ 移动到房间（`homeroom` 命令）。这些东西全是我方「改米家侧显示」
+的通道，一年用不上一次，留在界面上只会占位置、还会被当成模块的主要能力。
+
+删掉的：
+
+- `layout/page_devices.xml`：顶栏「模拟设备 / 真实设备」两段药丸、`real_panel` 整块
+  （`real_count` / `real_home_drop` / `real_room_drop` / `real_list` / `real_empty`）；
+- `ui/RealDeviceAdapter.java`：整文件（259 行）；
+- `MainActivity`：字段 `realScope`/`realAdapter`/`realTouchHelper`/`realAll`/`lastRealListPing`/
+  `realSubsByParent`/`realHomeId`/`realRoomId`/`realRoomByDid`/`realRoomLocalOverride`/
+  `realHomeOfRoom`/`realWithScope`/`realHomeOrder`/`realHomeNames`/`realRoomNames`/
+  `realRoomsByHome`/`pendingRealIconDid`/`realIconLauncher`；方法 `setDeviceScope`/
+  `styleScopeSegments`/`pingRealListCapture`/`loadRealDevices`/`buildScopeFromDevices`/`countSubs`/
+  `toggleRealSubKeys`/`parseRealHomes`/`applyRoomDids`/`bindRealHomeChips`/`bindRealRoomChips`/
+  `showEntityPanel`/`showEntityActions`/`displayNameOf`/`applyRealIcon`/`showRealRowMenu`/
+  `showMoveRealDeviceDialog`/`showMoveRoomPick`/`moveRealDeviceTo`/`showRealCardSizeMenu`/
+  `showRealParentPicker`/`roomNameOf`/`RealReorderCallback`/`mergeRealOrder`、内类 `RealReorderCallback`。
+
+保留的（重要，别顺手删）：
+
+- **转发真机**：编辑页 `realDeviceBinding` 那一套照旧 —— 模拟设备接管某台真机的上报，
+  这是模块的核心用法之一，和「真实设备清单页」是两件事；
+- 配置读取：`SimConfig` 里 `realIcons`/`realCardSizes`/`realParents`/`realOrder`/`realNames`
+  仍会被 `fromJson` 读进来、`toJson` 写回去。老用户的数据不会因为这一版丢掉字段
+  （界面上没有入口，但钩子侧 `RealIconHook` / `CardSizeHook` 还在按这些字段回话）；
+- 钩子侧：`RealIconHook`、`CardSizeHook` 对真实设备的读点、`DeviceListHook` 的 `parentId` 采集、
+  `CmdExecutor` 的 `moveroom` 分支都没删 —— 它们服务于「转发真机」和既有数据兼容。
+  这一版下线的是**界面入口**，不是钩子。
+
+教训（写下来免得下次再踩）：这次用脚本按「方法签名 + 花括号配对」批量删方法，
+配对器把字符串里的花括号也算进去了，结果连带吃掉了旁边 8 个无关成员
+（`restoreViewState`、`bindScopeDrop`、`ScopePick`、`parentOfDid`、`keyBaseName`、
+`confirmResetState`、`confirmDelete`、`ReorderCallback`）。**批量删代码之后一定要
+拿编译错误当清单逐个核对，不能只看「编译过了」** —— 那 8 个是被 `git show HEAD:` 逐个
+取回来才补上的。以后再删整段功能，先删调用点，再让编译器报孤儿方法，一次删一个。
+
+## 附一百三十五：为什么「配置会突然全没了」（v670 写保护）
+
+现象：17:55 打开模块，「共 0 台」，一台不剩。
+
+链路上没有任何一步「删设备」，真相是：
+
+1. 配置主通道是 `ConfigProvider`，它跑在**米家进程**里（`root()` = 米家自己的 `getFilesDir()`）；
+   模块进程只是通过 Binder 去读。米家进程没起、模块被冻结、Provider 没注册上，
+   这趟读就失败；
+2. 读失败时 `ConfigRepository.reloadLocked()` 不会报错，它把内存置成**空配置**
+   （`sLoaded=false`），界面于是显示「0 台」—— 看起来像被清空了，其实只是没看见；
+3. 这时候用户随手一个动作（拖排序、调一个开关、批量启停、改房间）都会走 `save()`：
+   它把**内存里的空配置**序列化写回 Provider —— 真数据被「0 台」盖掉；
+4. 更糟的是 `backupAsync(ctx, sLastWritten, json)`：`sLastWritten` 只在这台进程成功读到过
+   配置时才有值，`null` 就直接跳过备份 —— 连「恢复上一版」都没得恢复。
+
+修法（v670）：
+
+- `ConfigRepository` 新增 `sBlind`（上次读是不是一次都没读到）与 `isBlindEmptyWrite()`：
+  `save()` / `saveAsync()` 在「盲读 + 要写的配置是空的」时**直接拒绝**，日志写
+  「拒写空配置」，界面照常弹保存失败；
+- `sLoaded` 与 `sBlind` 分开：`saveAsync` 会乐观地把 `sLoaded` 置 true（界面立刻看到新值），
+  写保护只看 `sBlind`，不会被这个乐观赋值骗过去；
+- 保存成功后 `sBlind=false` —— 盘上已经是内存这一份，没有「未知数据」需要保护了；
+- 首页空态不再一律说「还没有设备」：`cfg.size()==0 && blindRead()` 时换成
+  「这里显示 0 台不是被删空，是这个进程一次都没读到配置」，并直接给出去
+  「更多 → 恢复上一版配置」/导入备份 json 的路。
+
+真正的恢复手段（数据在米家 files 目录里的 `config.json` 与 3 代 `config.bak.*`）：
+在米家活着的时候打开一次模块界面让它读到配置；或用「更多 → 恢复上一版配置」；
+或导入用户手上的导出 json。

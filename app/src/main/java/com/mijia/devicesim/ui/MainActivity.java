@@ -55,6 +55,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.ConfigBundle;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.CatalogUpdater;
@@ -96,7 +97,7 @@ import java.util.Set;
  * <p>行的交互：点整行 = 进编辑；按住左边 ≡ = 拖拽排序；长按整行 = 复制/删除/重置状态；
  * 行尾开关 = 启用/停用这一台（停用不删数据，随时开回来）。
  */
-public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
+    public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     private ActivityMainBinding b;
     /** 底部浮条：四个 tab 页都住在同一个窗口里，切页只切可见性。*/
@@ -108,60 +109,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 进程被回收后重建时留下的 bundle：懒建页面时转交，「全部导入」中断提示靠它。*/
     private Bundle savedState;
     private DeviceAdapter adapter;
-    /** v645：设备列表页顶栏两段 —— false=模拟设备（默认），true=真实设备（米家账号里的只读清单）。*/
-    private boolean realScope = false;
-    private RealDeviceAdapter realAdapter;
     /** v654：模拟设备的家庭 / 房间两级筛选（空串 = 全部，与真实设备那两排同规则）。*/
-    /** v656：真实设备那一条列表的拖拽器（只改本地显示顺序，不碰米家）。*/
-    private ItemTouchHelper realTouchHelper;
-    /** v656：上一次加载到的全量真实设备（带筛选拖拽时用它把局部顺序并回全序）。*/
-    private List<RealDeviceAdapter.Row> realAll = new ArrayList<RealDeviceAdapter.Row>();
-    /**
-     * v660：父设备 did → 被折起来的那几行按键。
-     *
-     * <p>用户要的是「设备列表只显示一台设备，点进去再逐键改图标/改名」——
-     * 折叠时把这些子行按父 did 收好，行菜单里的「管理 N 个按键」才拿得到名单。
-     */
-    /** v661：上次请米家进程补采清单的时间（15 秒内不重复发 ping）。*/
-    private long lastRealListPing;
-
-    private final java.util.Map<String, List<RealDeviceAdapter.Row>> realSubsByParent =
-            new java.util.HashMap<String, List<RealDeviceAdapter.Row>>();
     private String simHomeId = "";
     private String simRoomId = "";
-    /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
-    private String realHomeId = "";
-    private String realRoomId = "";
-    /** v648：did → 房间、房间 → 家庭，来自 homes.json 里房间的 {@code dids} 名单。*/
-    private final java.util.Map<String, String> realRoomByDid = new java.util.HashMap<String, String>();
-    /**
-     * v658：刚在本模块里挪过房间的 did → 目标房间。米家写回 homes.json 有几秒滞后，
-     * 这期间清单里还是旧房间，遮一下免得行内显示「挪完又跳回去」。等米家清单里的
-     * 归属跟目标一致了，这里就自动把这台摘掉。
-     */
-    private final java.util.Map<String, String> realRoomLocalOverride = new java.util.HashMap<String, String>();
-    private final java.util.Map<String, String> realHomeOfRoom = new java.util.HashMap<String, String>();
-    /** v648：这份清单里有多少台设备带了可用归属（家庭或房间），用来区分「筛空了」和「没采到」。*/
-    private int realWithScope;
-    private final List<String> realHomeOrder = new ArrayList<String>();
-    private final Map<String, String> realHomeNames = new HashMap<String, String>();
-    private final Map<String, String> realRoomNames = new HashMap<String, String>();
-    /** 家庭 id → 该家庭的房间 id 顺序（房间 chip 按它排，和米家里一致）。*/
-    private final Map<String, List<String>> realRoomsByHome = new HashMap<String, List<String>>();
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
-    /** v653：真实设备换图标的选图回执 —— 发起时记 did，回来直接落到 config 的 realIcons。*/
-    private String pendingRealIconDid;
-    private final ActivityResultLauncher<Intent> realIconLauncher =
-            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
-                String did = pendingRealIconDid;
-                pendingRealIconDid = null;
-                if (did == null || did.isEmpty()) return;
-                if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
-                String id = r.getData().getStringExtra(IconPickerActivity.EXTRA_PICKED_ICON);
-                if (id == null) return;
-                applyRealIcon(did, id);
-            });
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
     private String pendingBlankDid;
     /** 批量操作模式：行改成勾选态，点行不再进编辑。*/
@@ -639,7 +591,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private static final String KEY_Q_OPEN = "main.qOpen";
     private static final String KEY_SORT = "main.sortField";
     private static final String KEY_SORT_DESC = "main.sortDesc";
-    /** v563：排序字段也要跨进程重启活着 —— 顺序本身写进了 sort，chip 却回到「未排序」会自相矛盾。*/
     private static final String PREFS_VIEW = "main_view";
     private static final String KEY_ROOM = "main.roomView";
 
@@ -667,43 +618,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         updateSearchHit();
     }
 
-    /**
-     * v645：顶栏两段切换 —— 模拟设备 / 真实设备。
-     *
-     * <p>两块是同一个页面里互斥的两块面板：模拟设备那块整体收起（不动它的数据与状态，
-     * 切回来还是原样），真实设备面板顶上来。真实设备清单来自米家进程写的 realdevs.json，
-     * 每次切过来都重读一遍，米家刚刷完列表就能看见。
-     */
-    private void setDeviceScope(boolean real) {
-        realScope = real;
-        b.pageDevices.simPanel.setVisibility(real ? View.GONE : View.VISIBLE);
-        b.pageDevices.realPanel.setVisibility(real ? View.VISIBLE : View.GONE);
-        styleScopeSegments();
-        if (real) {
-            loadRealDevices();
-        } else {
-            adapter.reload();
-        }
-    }
-
-    /** 两段的外观：选中的那块吃主色底 + 白字，另一块透明玻璃底 + 灰字。*/
-    private void styleScopeSegments() {
-        b.pageDevices.segSim.setBackgroundResource(
-                realScope ? R.drawable.bg_pill_ripple : R.drawable.bg_seg_action);
-        b.pageDevices.segSim.setTextColor(realScope ? getColor(R.color.ink_muted) : getColor(R.color.on_accent));
-        b.pageDevices.segReal.setBackgroundResource(
-                realScope ? R.drawable.bg_seg_action : R.drawable.bg_pill_ripple);
-        b.pageDevices.segReal.setTextColor(realScope ? getColor(R.color.on_accent) : getColor(R.color.ink_muted));
-    }
-
-    /**
-     * v661：按 did 形状推断父设备 —— 米家给多键开关的按键造的 did 常是「父 did + .序号」。
-     *
-     * <p>只在父 did 确实出现在当前清单里时才认（{@code present} 里查得到），
-     * 所以普通 device did 里带点多段（如 {@code 12345.abc}）不会被误判成子设备。
-     *
-     * @return 父 did；推不出来或父不在清单里都返回空串
-     */
     private static String parentOfDid(String did, java.util.Set<String> present) {
         if (did == null || did.isEmpty() || present == null) return "";
         int dot = did.lastIndexOf('.');
@@ -716,358 +630,168 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         return present.contains(parent) ? parent : "";
     }
 
-    /**
-     * v661：打开「真实设备」页时，请米家进程补采一遍清单。
-     *
-     * <p>采集链挂在「绑定真实设备」开关后面（v353 为治卡顿加的），开关关着就永远吃老数据，
-     * 后来才加的 {@code parentId}/{@code isSub} 补不进去 —— 多键开关的按键于是每台一行。
-     * 这里通过桥接层发一条 {@code op=pingRealList}，让米家进程<b>只补一次</b>：
-     * 采集本身是只读旁路，不改宿主任何对象。15 秒内不重复发，采完自己刷一次列表。
-     */
-    private void pingRealListCapture() {
-        long now = System.currentTimeMillis();
-        if (now - lastRealListPing < 15000L) return;
-        lastRealListPing = now;
-        Bg.io("ping-real-list", () -> {
-            String reply = null;
-            try {
-                org.json.JSONObject cmd = new org.json.JSONObject();
-                cmd.put("op", "pingRealList");
-                reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
-            } catch (Throwable ignored) {
+
+    private interface ScopePick {
+        void onPick(String id);
+    }
+
+
+    private void bindScopeDrop(final TextView pill, final String label, final String allText,
+                               final List<String> ids, final List<String> names,
+                               final String selected, final ScopePick pick) {
+        if (pill == null) return;
+        pill.setVisibility(View.VISIBLE);
+        String current = allText;
+        int at = selected == null || selected.isEmpty() ? -1 : ids.indexOf(selected);
+        if (at >= 0) current = names.get(at);
+        pill.setText(getString(R.string.scope_drop_format, label, current));
+        pill.setOnClickListener(v -> {
+            // v668：这里原来用 PopupMenu —— 那是系统默认皮肤（直角、自带大留白、
+            // 跟模块的玻璃卡完全两套语言）。改用 Ui.list：跟行菜单、家庭/房间选择
+            // 同一套标题 + 列表弹窗，圆角与底色都跟模块一致。
+            String mark = "✓  ";
+            final CharSequence[] items = new CharSequence[ids.size() + 1];
+            items[0] = (at < 0 ? mark : "") + allText;
+            for (int i = 0; i < ids.size(); i++) {
+                String id = ids.get(i);
+                items[i + 1] = ((selected != null && id.equals(selected)) ? mark : "") + names.get(i);
             }
-            // v665：Provider 的 control() 回的是 {accepted,seq}，没有 ok 字段 ——
-            // v661 这里读 optBoolean("ok") 永远 false，于是「采完刷一次列表」从来没执行过。
-            boolean ok = false;
-            try {
-                if (reply != null) {
-                    org.json.JSONObject head = new org.json.JSONObject(reply);
-                    ok = head.optBoolean("accepted", false) || head.optLong("seq", 0L) > 0L;
-                }
-            } catch (Throwable ignored) {
-            }
-            if (!ok) return;
-            // 采集在米家进程里异步跑，等它写完 realdevs.json 再刷一次，新字段才显出来
-            runOnUiThread(() -> {
-                android.view.View anchor = b == null ? null : b.pageDevices.realList;
-                if (anchor != null) anchor.postDelayed(this::loadRealDevices, 1200L);
+            Ui.list(this, label, items, (d, which) -> {
+                d.dismiss();
+                pick.onPick(which == 0 ? "" : ids.get(which - 1));
             });
         });
     }
 
-    /**
-     * 读一遍真实设备清单并铺到面板上。空表分两种原因：开关关着（读不到）/ 开了但米家还没采到。
-     * 两种都给明确指路，不显示一片空白。
-     */
-    private void loadRealDevices() {
-        pingRealListCapture();
-        List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
-        realAll = all;
-        parseRealHomes();
-        // v659：homes.json 丢了/还没重建时（米家刚重启、归属扫描没跑完），家庭与房间两排
-        // 干脆整块消失，用户只看到一片没有筛选的清单。这里用设备清单自带的 homeId/roomId
-        // 反推一层兜底 —— 名字只能先拿 id 顶，至少先能按家庭/房间筛。
-        if (realHomeOrder.isEmpty()) buildScopeFromDevices(all);
-        applyRoomDids(all);
-        bindRealHomeChips();
-        bindRealRoomChips();
 
-        List<RealDeviceAdapter.Row> inScope = new ArrayList<RealDeviceAdapter.Row>();
-        for (RealDeviceAdapter.Row r : all) {
-            if (!realHomeId.isEmpty() && !realHomeId.equals(r.homeId)) continue;
-            if (!realRoomId.isEmpty() && !realRoomId.equals(r.roomId)) continue;
-            inScope.add(r);
-        }
-        // v658：子设备（多键开关的按键 / 情景开关）默认收进主设备那一行。
-        // 判定只用采集到的 parentId：父设备在不在当前清单里都试一次，父设备不在就自己单列，
-        // 免得账号里只剩子设备时整台消失。
-        int foldedSubs = 0;
-        List<RealDeviceAdapter.Row> shown = inScope;
-        realSubsByParent.clear();
-        if (cfg != null && !cfg.realShowSubKeys) {
-            java.util.Set<String> present = new java.util.HashSet<String>();
-            for (RealDeviceAdapter.Row r : inScope) present.add(r.did);
-            // v663：用户手动指定的父子关系排在宿主 parentId 之后、did 形状兜底之前 ——
-            // 三条自动路径都读不到时（附一百二十七 第四节），就靠这一条把按键收成一行。
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (!r.parentId.isEmpty()) continue;
-                // v665：用户拆开过的设备不参与任何自动合并（三条来源一起让路）
-                if (cfg.isRealSplit(r.did)) continue;
-                String manual = cfg.realParent(r.did);
-                if (manual.isEmpty() || !present.contains(manual)) continue;
-                r.parentId = manual;
-                r.sub = true;
-            }
-            // v661：清单里没有 parentId 时按 did 形状补父（米家的按键 did 常是「父 did + .序号」）。
-            // 采集侧读不到 parentId 的机型靠这条兜底也能折叠，不必等宿主补字段。
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (!r.parentId.isEmpty()) continue;
-                if (cfg.isRealSplit(r.did)) continue;
-                String guess = parentOfDid(r.did, present);
-                if (guess.isEmpty()) continue;
-                r.parentId = guess;
-                r.sub = true;
-            }
-            // v667：名字形状兜底 —— 米家把多键开关的每个按键摊成独立设备，
-            // 名字叫「按键2-离家传感器」「情景1-客厅」，而父设备就叫「离家传感器」「客厅」。
-            // 采集侧读不到 parentId 的机型（用户的 giot.switch.v54ksm 就是这样）靠这条
-            // 也能自动合并成一行，跟米家列表里看到的分组一致，不必手动归一次。
-            java.util.Map<String, String> didByName = new java.util.HashMap<String, String>();
-            java.util.Map<String, String> roomByName = new java.util.HashMap<String, String>();
-            for (RealDeviceAdapter.Row r : inScope) {
-                String n = r.name == null ? "" : r.name.trim();
-                if (n.isEmpty() || n.equals(r.did)) continue;
-                didByName.put(n, r.did);
-                roomByName.put(n, r.roomId == null ? "" : r.roomId);
-            }
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (!r.parentId.isEmpty()) continue;
-                if (cfg.isRealSplit(r.did)) continue;
-                String base = keyBaseName(r.name);
-                if (base == null) continue;
-                String parent = didByName.get(base);
-                if (parent == null || parent.equals(r.did)) continue;
-                // 同一个房间里才认：跨房间同名（「客厅」灯 vs「客厅」开关）不能乱并
-                String parentRoom = roomByName.get(base);
-                if (parentRoom != null && r.roomId != null && !r.roomId.isEmpty()
-                        && !parentRoom.isEmpty() && !parentRoom.equals(r.roomId)) continue;
-                r.parentId = parent;
-                r.sub = true;
-            }
-            // v665：宿主 parentId 是第一条来源，拆开过的设备在这里也要从子行里摘掉
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (r.sub && cfg.isRealSplit(r.did)) {
-                    r.sub = false;
-                    r.parentId = "";
-                }
-            }
-            java.util.Map<String, Integer> subOf = new java.util.HashMap<String, Integer>();
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (!r.sub || r.parentId.isEmpty() || !present.contains(r.parentId)) continue;
-                Integer c = subOf.get(r.parentId);
-                subOf.put(r.parentId, c == null ? 1 : c + 1);
-                // v660：按父 did 收好，供「管理 N 个按键」用
-                List<RealDeviceAdapter.Row> kids = realSubsByParent.get(r.parentId);
-                if (kids == null) {
-                    kids = new ArrayList<RealDeviceAdapter.Row>();
-                    realSubsByParent.put(r.parentId, kids);
-                }
-                kids.add(r);
-            }
-            shown = new ArrayList<RealDeviceAdapter.Row>(inScope.size());
-            for (RealDeviceAdapter.Row r : inScope) {
-                if (r.sub && !r.parentId.isEmpty() && present.contains(r.parentId)) {
-                    foldedSubs++;
-                    continue;
-                }
-                Integer c = subOf.get(r.did);
-                r.subCount = c == null ? 0 : c;
-                shown.add(r);
-            }
-        }
-        // v655：先告诉适配器当前筛选深度，行内第二行据此省掉重复的家庭/房间
-        realAdapter.setScope(!realHomeId.isEmpty(), !realRoomId.isEmpty());
-        realAdapter.submit(shown, realHomeNames, realRoomNames);
-
-        boolean binding = cfg != null && cfg.realDeviceBinding;
-        boolean scoped = !realHomeId.isEmpty() || !realRoomId.isEmpty();
-        realWithScope = 0;
-        for (RealDeviceAdapter.Row r : all) {
-            if (r.shared || !r.homeId.isEmpty() || !r.roomId.isEmpty()) realWithScope++;
-        }
-        if (all.isEmpty()) {
-            b.pageDevices.realCount.setText(R.string.count_real_placeholder);
-            b.pageDevices.realEmpty.setText(binding
-                    ? R.string.hint_no_real_device : R.string.hint_real_binding_off);
-            b.pageDevices.realEmpty.setVisibility(View.VISIBLE);
-        } else {
-            // v658：计数按「筛选后、折叠前」算，用户看到的仍是这个范围里有多少台设备；
-            // 被收起来的按键单独报一句，点这一行就能展开/收起
-            String head = scoped
-                    ? inScope.size() + " / " + all.size() + " 台真实设备"
-                    : all.size() + " 台真实设备";
-            boolean expanded = cfg != null && cfg.realShowSubKeys;
-            String tail = foldedSubs > 0
-                    ? " · 收起 " + foldedSubs + " 个按键（点此展开）"
-                    : (expanded && countSubs(all) > 0 ? " · 按键已展开（点此收起）" : "");
-            // v659：家庭/房间一个都没有时把原因写在计数行上 —— 以前这两排直接消失，
-            // 用户看不出是「本来没有」还是「没采到」，只能干等
-            if (realHomeOrder.isEmpty() && realWithScope == 0) {
-                tail = tail + " · " + getString(R.string.hint_real_scope_missing);
-            }
-            b.pageDevices.realCount.setText(head + tail);
-            b.pageDevices.realCount.setClickable(true);
-            b.pageDevices.realCount.setOnClickListener(v -> toggleRealSubKeys());
-            boolean noneInScope = shown.isEmpty();
-            // v648：筛空了有两种原因 —— 这个范围确实没设备，或者这批清单压根没带归属。
-            // 后一种要指路（回米家刷一次房间），否则用户只会看到一片空白反复切家庭。
-            b.pageDevices.realEmpty.setText(realWithScope == 0 && scoped
-                    ? R.string.hint_real_no_scope_data : R.string.hint_no_real_in_scope);
-            b.pageDevices.realEmpty.setVisibility(noneInScope ? View.VISIBLE : View.GONE);
-        }
-    }
-
-    /**
-     * v659：homes.json 读不到时的兜底 —— 从设备清单里的 homeId / roomId 反推家庭与房间。
-     *
-     * <p>只填「能确定的东西」：家庭顺序按清单出现顺序、名字先用 id；房间同理。
-     * 真正读到了 homes.json 时 {@link #parseRealHomes()} 会整体盖掉这一层，不会留脏值。
-     */
-    private void buildScopeFromDevices(List<RealDeviceAdapter.Row> rows) {
-        if (rows == null || rows.isEmpty()) return;
-        java.util.LinkedHashSet<String> homes = new java.util.LinkedHashSet<String>();
-        java.util.Map<String, List<String>> roomsByHome =
-                new java.util.HashMap<String, List<String>>();
-        for (RealDeviceAdapter.Row r : rows) {
-            String h = r.homeId == null ? "" : r.homeId;
-            String room = r.roomId == null ? "" : r.roomId;
-            if (h.isEmpty() && room.isEmpty()) continue;
-            if (!h.isEmpty()) homes.add(h);
-            if (room.isEmpty()) continue;
-            List<String> list = roomsByHome.get(h);
-            if (list == null) {
-                list = new ArrayList<String>();
-                roomsByHome.put(h, list);
-            }
-            if (!list.contains(room)) list.add(room);
-            realRoomNames.put(room, room);
-            realHomeOfRoom.put(room, h);
-            realRoomByDid.put(r.did, room);
-        }
-        for (String h : homes) {
-            realHomeOrder.add(h);
-            realHomeNames.put(h, h);
-            List<String> rooms = roomsByHome.get(h);
-            realRoomsByHome.put(h, rooms == null ? new ArrayList<String>() : rooms);
-        }
-        // 只要有家庭就说明这一层是有效的；一个都没有就让它保持空，界面按「没采到归属」提示
-    }
-
-    /** v658：清单里一共有几个子设备（按键），用来决定「点此收起」这句提示要不要出现。*/
-    private int countSubs(List<RealDeviceAdapter.Row> rows) {
-        int n = 0;
-        for (RealDeviceAdapter.Row r : rows) if (r.sub) n++;
-        return n;
-    }
-
-    /** v658：展开 / 收起真实设备里的「按键」行 —— 只改本模块配置，不动米家。*/
-    private void toggleRealSubKeys() {
-        if (cfg == null) return;
-        cfg.realShowSubKeys = !cfg.realShowSubKeys;
-        boolean ok = UiBackend.save(this, cfg);
-        loadRealDevices();
-        if (!ok) Toasts.show(this, Ui.saveFail(this, R.string.what_real_sub_keys));
-    }
-
-    /**
-     * 读 homes.json：家庭名、房间名、家庭顺序、每个家庭的房间顺序。
-     * 米家没写过这份清单时整块为空 —— 界面就只剩「全部家庭 / 全部房间」两颗，不硬凑分组。
-     */
-    private void parseRealHomes() {
-        // v658：先解析到临时结构，解析成功才整体替换。以前是先 clear 再读，米家进程那一瞬
-        // 读不到（Provider 超时 / 文件正在重写）就把家庭/房间全清空，两排 chip 整块消失 ——
-        // 用户看到的现象就是「改完图标点恢复原图，家庭房间筛选不见了」。
-        List<String> homeOrder = new ArrayList<String>();
-        Map<String, String> homeNames = new HashMap<String, String>();
-        Map<String, String> roomNames = new HashMap<String, String>();
-        Map<String, List<String>> roomsByHome = new HashMap<String, List<String>>();
-        Map<String, String> roomByDid = new HashMap<String, String>();
-        Map<String, String> homeOfRoom = new HashMap<String, String>();
-        String json = com.mijia.devicesim.core.ConfigChannel.readHomes(this);
-        if (json == null || json.isEmpty()) return;
-        try {
-            org.json.JSONArray homes = new org.json.JSONArray(json);
-            for (int i = 0; i < homes.length(); i++) {
-                org.json.JSONObject h = homes.optJSONObject(i);
-                if (h == null) continue;
-                String id = h.optString("id").trim();
-                if (id.isEmpty()) continue;
-                String name = h.optString("name").trim();
-                homeOrder.add(id);
-                homeNames.put(id, name.isEmpty() ? id : name);
-                List<String> rooms = new ArrayList<String>();
-                org.json.JSONArray arr = h.optJSONArray("rooms");
-                if (arr != null) {
-                    for (int j = 0; j < arr.length(); j++) {
-                        org.json.JSONObject r = arr.optJSONObject(j);
-                        if (r == null) continue;
-                        String rid = r.optString("id").trim();
-                        if (rid.isEmpty() || rooms.contains(rid)) continue;
-                        String rname = r.optString("name").trim();
-                        rooms.add(rid);
-                        roomNames.put(rid, rname.isEmpty() ? rid : rname);
-                        homeOfRoom.put(rid, id);
-                        // v648：房间自带的 did 名单 —— 设备 bean 上没有家庭/房间字段，
-                        // 这份名单是唯一可靠的「这台真机在哪个房间」来源
-                        org.json.JSONArray dids = r.optJSONArray("dids");
-                        if (dids != null) {
-                            for (int k = 0; k < dids.length(); k++) {
-                                String did = dids.optString(k, "").trim();
-                                if (!did.isEmpty()) roomByDid.put(did, rid);
-                            }
-                        }
+    private void confirmResetState(final SimDevice d) {
+        Ui.confirm(this, "重置实时状态",
+                "只清「" + d.name + "」在米家面板上被手动改过的值，回到配置初值；"
+                        + "不动配置、房间和 HA 映射，已绑定的真机也不受影响。"
+                        + "\n\n重置后可以点底部「撤销」整份还原。",
+                getString(R.string.action_reset_state), () -> {
+                    Map<String, Object> before = StateBridge.readDevice(this, d.did);
+                    // v567：与详情页共用 DeviceActions.resetState，失败原因只说一种
+                    String err = DeviceActions.resetState(this, d);
+                    if (err != null) {
+                        Toasts.show(this, err);
+                        return;
                     }
-                }
-                roomsByHome.put(id, rooms);
-            }
-        } catch (Throwable ignored) {
-            // 半截清单：能读多少算多少
-        }
-        // v658：一份家庭都没解析出来（空数组 / 半截）就保留上一次的结果 ——
-        // 宁可显示旧的筛选，也不要因为一次读空让整排 chip 消失。
-        if (homeOrder.isEmpty() && !realHomeOrder.isEmpty()) return;
-        realHomeOrder.clear();
-        realHomeOrder.addAll(homeOrder);
-        realHomeNames.clear();
-        realHomeNames.putAll(homeNames);
-        realRoomNames.clear();
-        realRoomNames.putAll(roomNames);
-        realRoomsByHome.clear();
-        realRoomsByHome.putAll(roomsByHome);
-        realRoomByDid.clear();
-        realRoomByDid.putAll(roomByDid);
-        realHomeOfRoom.clear();
-        realHomeOfRoom.putAll(homeOfRoom);
+                    BatchUndo undo = new BatchUndo("重置状态「" + d.name + "」");
+                    undo.stateBefore.put(d.did, before);
+                    pushUndo(undo);
+                    showUndoBar();
+                    Toasts.show(this, getString(R.string.msg_state_reset));
+                    refreshStatus();
+                }, null);
     }
 
-    /**
-     * v648：把 homes.json 房间里的 did 名单补到设备行上。
-     *
-     * <p>采集段读不到设备的家庭/房间（宿主 Device 类根本没有这两个字段），
-     * 所以 realdevs.json 里那两列常年是空的，表现就是「全部家庭能看到设备、
-     * 点进任何一个家庭都是空的」。这里按 did 反查房间、再按房间反查家庭补齐；
-     * 行对象本来就已经带出去渲染，就地改字段即可，不重写宿主任何数据。
-     */
-    private void applyRoomDids(List<RealDeviceAdapter.Row> rows) {
-        if (rows == null || rows.isEmpty()) return;
-        if (realRoomByDid.isEmpty() && realRoomLocalOverride.isEmpty()) return;
-        for (RealDeviceAdapter.Row r : rows) {
-            String room = realRoomByDid.get(r.did);
-            if (room == null) continue;
-            if (r.roomId.isEmpty()) r.roomId = room;
-            // 旧清单里的 homeId 可能是别的批次写下的 id，homes.json 里根本不认识它；
-            // 这种值留着也筛不出来，按 did 名单重算一次更靠谱
-            if (r.homeId.isEmpty() || !realHomeNames.containsKey(r.homeId)) {
-                String home = realHomeOfRoom.get(room);
-                if (home != null) r.homeId = home;
+
+    private void confirmDelete(final SimDevice d) {
+        Ui.confirm(this, null,
+                DeviceActions.deleteConfirmText(this, d),
+                getString(R.string.action_delete), () -> {
+                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d);
+                    if (receipt == null) {
+                        Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
+                        return;
+                    }
+                    if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
+                    final BatchUndo undo = new BatchUndo("删除「" + d.name + "」");
+                    undo.restoreVoice = receipt.voiceSnapshot;
+                    undo.voiceRemoved = receipt.voiceRemoved;
+                    undo.removed.add(receipt.device);
+                    undo.removedAt.add(receipt.index);
+                    applyHomeRoomOrder();
+                    refreshStatus();
+                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
+                    adapter.reload();
+                    pushUndo(undo);
+                    showUndoBar();
+                    afterEdit("已删除「" + d.name + "」");
+                });
+    }
+
+
+    private String keyBaseName(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\s*(按键|情景|开关|子键|键)\\s*\\d+\\s*[-－—_]\\s*(.+?)\\s*$")
+                .matcher(name);
+        if (!m.matches()) return null;
+        String base = m.group(2).trim();
+        return base.isEmpty() ? null : base;
+    }
+
+
+    private class ReorderCallback extends ItemTouchHelper.SimpleCallback {
+
+        ReorderCallback() {
+            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
+        }
+
+        @Override
+        public boolean isLongPressDragEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
+                              @NonNull RecyclerView.ViewHolder to) {
+            // 房间视图/批量模式/搜索过滤下，行与 cfg.devices 不是一一对应，拖拽一律不接
+            if (roomView || selectionMode || filtered()) return false;
+            // recyclerview 1.1.0 里还没有 getBindingAdapterPosition，用当时的等价 API
+            int a = from.getAdapterPosition();
+            int c = to.getAdapterPosition();
+            // v562：按 did 定位，而不是直接拿行下标去 swap。上面已经挡掉「行序≠配置序」的几种情况，
+            // 这里再按 did 找一次，是为了将来任何新增视图都不用重新审一遍这段。
+            SimDevice da = adapter.deviceAt(a);
+            SimDevice dc = adapter.deviceAt(c);
+            if (da == null || dc == null) return false;
+            int ia = cfg.devices.indexOf(da);
+            int ic = cfg.devices.indexOf(dc);
+            if (ia < 0 || ic < 0) return false;
+            Collections.swap(cfg.devices, ia, ic);
+            adapter.swapRows(a, c);
+            adapter.notifyItemMoved(a, c);
+            return true;
+        }
+
+        @Override
+        public void onSelectedChanged(RecyclerView.ViewHolder vh, int actionState) {
+            super.onSelectedChanged(vh, actionState);
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+                // 拖之前把顺序拍个快照：松手才发现挪错位置时，还能一键回到拖之前
+                dragStartOrder = cfg == null ? null : new ArrayList<SimDevice>(cfg.devices);
             }
         }
-        // v658：本地刚挪过的设备先按目标房间显示；米家清单追平后自动摘掉（见 loadRealDevices）
-        java.util.Iterator<java.util.Map.Entry<String, String>> it =
-                realRoomLocalOverride.entrySet().iterator();
-        while (it.hasNext()) {
-            java.util.Map.Entry<String, String> e = it.next();
-            String rid = e.getValue();
-            if (rid.equals(realRoomByDid.get(e.getKey()))) {
-                it.remove();
-                continue;
+
+        @Override
+        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
+            super.clearView(rv, vh);
+            // v563：拖完紧跟一条「刚改了：拖拽调整顺序」的撤销条，再弹「已保存」是同一件事说两遍，
+            // 还盖住撤销条。这里静默落库，反馈交给撤销条。
+            persistQuiet();
+            List<SimDevice> before = dragStartOrder;
+            dragStartOrder = null;
+            if (before != null && cfg != null && !before.equals(cfg.devices)) {
+                BatchUndo undo = new BatchUndo("拖拽调整顺序");
+                undo.order = before;
+                pushUndo(undo);
+                showUndoBar();
             }
-            for (RealDeviceAdapter.Row r : rows) {
-                if (!r.did.equals(e.getKey())) continue;
-                r.roomId = rid;
-                String home = realHomeOfRoom.get(rid);
-                if (home != null) r.homeId = home;
+            // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人
+            if (sortField != 0) {
+                sortField = 0;
+                sortDesc = false;
+                orderBeforeSort = null;
+                updateSortButtons();
+                saveSortState();
             }
+        }
+
+        @Override
+        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
         }
     }
 
@@ -1169,101 +893,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 });
     }
 
-    /** v667：一级筛选的「下拉胶囊」—— 一颗当前值，点开是全部选项（带勾选）。*/
-    private interface ScopePick {
-        void onPick(String id);
-    }
-
-    /**
-     * v667：把一组候选值塞进一颗胶囊。
-     *
-     * @param pill     目标胶囊；null（老布局/未注入）时静默跳过
-     * @param label    级别名（家庭 / 房间）
-     * @param allText  「全部」那一项的文字
-     * @param ids      候选值，第一项即「全部」用空串表示
-     * @param names    与 ids 一一对应的显示名
-     * @param selected 当前值，空串＝全部
-     */
-    private void bindScopeDrop(final TextView pill, final String label, final String allText,
-                               final List<String> ids, final List<String> names,
-                               final String selected, final ScopePick pick) {
-        if (pill == null) return;
-        pill.setVisibility(View.VISIBLE);
-        String current = allText;
-        int at = selected == null || selected.isEmpty() ? -1 : ids.indexOf(selected);
-        if (at >= 0) current = names.get(at);
-        pill.setText(getString(R.string.scope_drop_format, label, current));
-        pill.setOnClickListener(v -> {
-            // v668：这里原来用 PopupMenu —— 那是系统默认皮肤（直角、自带大留白、
-            // 跟模块的玻璃卡完全两套语言）。改用 Ui.list：跟行菜单、家庭/房间选择
-            // 同一套标题 + 列表弹窗，圆角与底色都跟模块一致。
-            String mark = "✓  ";
-            final CharSequence[] items = new CharSequence[ids.size() + 1];
-            items[0] = (at < 0 ? mark : "") + allText;
-            for (int i = 0; i < ids.size(); i++) {
-                String id = ids.get(i);
-                items[i + 1] = ((selected != null && id.equals(selected)) ? mark : "") + names.get(i);
-            }
-            Ui.list(this, label, items, (d, which) -> {
-                d.dismiss();
-                pick.onPick(which == 0 ? "" : ids.get(which - 1));
-            });
-        });
-    }
-
-    /** 真实设备的家庭下拉：全部家庭 + 每个家庭。只有一个家庭时不占位置。*/
-    private void bindRealHomeChips() {
-        if (realHomeOrder.size() <= 1) {
-            realHomeId = "";
-            b.pageDevices.realHomeDrop.setVisibility(View.GONE);
-            return;
-        }
-        List<String> names = new ArrayList<String>();
-        for (String id : realHomeOrder) {
-            String name = realHomeNames.get(id);
-            names.add(name == null || name.isEmpty() ? id : name);
-        }
-        bindScopeDrop(b.pageDevices.realHomeDrop, getString(R.string.scope_home),
-                getString(R.string.real_home_all), new ArrayList<String>(realHomeOrder), names,
-                realHomeId, id -> {
-                    realHomeId = id;
-                    realRoomId = "";
-                    loadRealDevices();
-                });
-    }
-
-    /** 真实设备的房间下拉：跟着当前家庭走；家庭没选就列全部家庭下的房间。没有房间就收起。*/
-    private void bindRealRoomChips() {
-        List<String> rooms = new ArrayList<String>();
-        if (!realHomeId.isEmpty()) {
-            List<String> one = realRoomsByHome.get(realHomeId);
-            if (one != null) rooms.addAll(one);
-        } else {
-            for (String hid : realHomeOrder) {
-                List<String> one = realRoomsByHome.get(hid);
-                if (one == null) continue;
-                for (String rid : one) if (!rooms.contains(rid)) rooms.add(rid);
-            }
-        }
-        TextView pill = b.pageDevices.realRoomDrop;
-        if (rooms.isEmpty()) {
-            if (pill != null) pill.setVisibility(View.GONE);
-            if (!realRoomId.isEmpty()) realRoomId = "";
-            return;
-        }
-        if (!realRoomId.isEmpty() && !rooms.contains(realRoomId)) realRoomId = "";
-        List<String> names = new ArrayList<String>();
-        for (String rid : rooms) {
-            String name = realRoomNames.get(rid);
-            names.add(name == null || name.isEmpty() ? rid : name);
-        }
-        bindScopeDrop(pill, getString(R.string.scope_room),
-                getString(R.string.real_room_all), rooms, names, realRoomId, id -> {
-                    realRoomId = id;
-                    loadRealDevices();
-                });
-    }
-
     /**
      * 列表装配 + 底部浮条的滚动收放：往下翻滑走、往上翻回来。
      * 点击 / 长按 / 拖拽排序照常，收放只动浮条自身，不拦事件。
@@ -1275,26 +904,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         touchHelper = new ItemTouchHelper(new ReorderCallback());
         touchHelper.attachToRecyclerView(b.pageDevices.deviceList);
         tabs.bindHideOnScroll(b.pageDevices.deviceList);
-        // v645：真实设备清单是另一条只读列表，独立 adapter；拖拽只挂在模拟设备那条上
-        realAdapter = new RealDeviceAdapter();
-        realAdapter.setOnRowAction(this::showRealRowMenu);
-        realAdapter.setOnDragStart(h -> {
-            if (realTouchHelper != null) realTouchHelper.startDrag(h);
-        });
-        b.pageDevices.realList.setLayoutManager(new LinearLayoutManager(this));
-        b.pageDevices.realList.setAdapter(realAdapter);
-        // v656：真实设备也能拖 —— 拖的是本模块自己的显示顺序（config.json 的 realOrder），
-        // 米家侧顺序不动（那部分只有米家自己能改，见附一百一十八）
-        realTouchHelper = new ItemTouchHelper(new RealReorderCallback());
-        realTouchHelper.attachToRecyclerView(b.pageDevices.realList);
-        tabs.bindHideOnScroll(b.pageDevices.realList);
-        styleScopeSegments();
     }
 
     /** 功能栏、批量栏、搜索框、「更多」页各行的点击与文本监听。*/
     private void bindActions() {
-        b.pageDevices.segSim.setOnClickListener(v -> setDeviceScope(false));
-        b.pageDevices.segReal.setOnClickListener(v -> setDeviceScope(true));
         b.pageDevices.btnAdd.setOnClickListener(v -> addBlank());
         b.btnMijiaEntry.setOnClickListener(v -> openMijiaApp());
         checkCatalogQuietly();
@@ -1843,8 +1456,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageDevices.deviceCount.setText(enabledN == cfg.size()
                 ? "共 " + cfg.size() + " 台"
                 : "共 " + cfg.size() + " 台 · 启用 " + enabledN);
+        boolean blind = cfg.size() == 0 && ConfigRepository.blindRead();
         b.pageDevices.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
-        b.pageDevices.emptyHint.setText(getString(R.string.hint_no_device)
+        b.pageDevices.emptyHint.setText(blind
+                // v670：这份「0 台」多半不是用户删空的，而是这个进程压根没读到配置。
+                // 直说清楚，并顺手指一条能找回的路，别让人以为数据被删了。
+                ? getString(R.string.hint_config_not_loaded)
+                : getString(R.string.hint_no_device)
                 + (isAnyPathActive() ? "" : "\n" + getString(R.string.msg_module_inactive)));
         refreshBatchBar();
     }
@@ -1931,397 +1549,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         Intent i = new Intent(this, DeviceEditActivity.class);
         i.putExtra(DeviceEditActivity.EXTRA_DID, did);
         editorLauncher.launch(i);
-    }
-
-    /**
-     * v559：单台「重置实时状态」以前点下去就执行、不留退路 —— 面板上手动调过的值
-     * （开关、温度、档位）一按全没，而且没有任何回退入口。现在先确认，并把重置前的
-     * 覆盖值存进撤销栈，点「撤销」就整份写回。
-     */
-    private void confirmResetState(final SimDevice d) {
-        Ui.confirm(this, "重置实时状态",
-                "只清「" + d.name + "」在米家面板上被手动改过的值，回到配置初值；"
-                        + "不动配置、房间和 HA 映射，已绑定的真机也不受影响。"
-                        + "\n\n重置后可以点底部「撤销」整份还原。",
-                getString(R.string.action_reset_state), () -> {
-                    Map<String, Object> before = StateBridge.readDevice(this, d.did);
-                    // v567：与详情页共用 DeviceActions.resetState，失败原因只说一种
-                    String err = DeviceActions.resetState(this, d);
-                    if (err != null) {
-                        Toasts.show(this, err);
-                        return;
-                    }
-                    BatchUndo undo = new BatchUndo("重置状态「" + d.name + "」");
-                    undo.stateBefore.put(d.did, before);
-                    pushUndo(undo);
-                    showUndoBar();
-                    Toasts.show(this, getString(R.string.msg_state_reset));
-                    refreshStatus();
-                }, null);
-    }
-
-    private void confirmDelete(final SimDevice d) {
-        Ui.confirm(this, null,
-                DeviceActions.deleteConfirmText(this, d),
-                getString(R.string.action_delete), () -> {
-                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d);
-                    if (receipt == null) {
-                        Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
-                        return;
-                    }
-                    if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
-                    final BatchUndo undo = new BatchUndo("删除「" + d.name + "」");
-                    undo.restoreVoice = receipt.voiceSnapshot;
-                    undo.voiceRemoved = receipt.voiceRemoved;
-                    undo.removed.add(receipt.device);
-                    undo.removedAt.add(receipt.index);
-                    applyHomeRoomOrder();
-                    refreshStatus();
-                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
-                    adapter.reload();
-                    pushUndo(undo);
-                    showUndoBar();
-                    afterEdit("已删除「" + d.name + "」");
-                });
-    }
-
-    /**
-     * v660：一台多实体设备（门口四开这类多键开关、情景面板）的按键清单。
-     *
-     * <p>用户的诉求是列表里只见一台设备，点进去再逐个按键维护 —— 所以图标、名称都按
-     * <b>子设备 did</b> 落进 {@code realIcons}/{@code realNames}，米家那边每个按键行
-     * 取图时各取各的。卡片大小属于整台设备，这一层不提供。
-     */
-    private void showEntityPanel(final RealDeviceAdapter.Row parent) {
-        if (parent == null) return;
-        List<RealDeviceAdapter.Row> kids = realSubsByParent.get(parent.did);
-        if (kids == null || kids.isEmpty()) {
-            Toasts.show(this, R.string.msg_entities_note);
-            return;
-        }
-        final List<RealDeviceAdapter.Row> list = new ArrayList<RealDeviceAdapter.Row>(kids);
-        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        CharSequence[] labels = new CharSequence[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            RealDeviceAdapter.Row k = list.get(i);
-            boolean iconed = cur != null && !cur.realIcon(k.did).isEmpty();
-            labels[i] = iconed ? k.name + " · 已换图标" : k.name;
-        }
-        Ui.list(this, getString(R.string.title_entities, displayNameOf(parent)),
-                getString(R.string.msg_entities_note), labels, (dlg, which) -> {
-                    if (which < 0 || which >= list.size()) return;
-                    showEntityActions(list.get(which));
-                });
-    }
-
-    /** v660：单个按键的动作 —— 换图标 / 恢复原图 / 重命名 / 恢复名称。故意没有「卡片大小」。*/
-    private void showEntityActions(final RealDeviceAdapter.Row k) {
-        if (k == null || k.did.isEmpty()) return;
-        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        String iconId = cur == null ? "" : cur.realIcon(k.did);
-        final String changeIcon = getString(R.string.action_change_icon);
-        final String restoreIcon = getString(R.string.action_restore_icon);
-        final String splitChild = getString(R.string.action_split_child);
-        final List<String> items = new ArrayList<String>();
-        items.add(changeIcon);
-        if (!iconId.isEmpty()) items.add(restoreIcon);
-        // v665：按键被收进父设备行之后，行本身在列表里就摸不到了 ——
-        // 唯一的撤回入口必须留在这里，否则「手滑归并一次就再也拆不开」。
-        items.add(splitChild);
-        Ui.list(this, k.name, items.toArray(new String[0]), (dlg, which) -> {
-            String picked = items.get(which);
-            if (changeIcon.equals(picked)) {
-                pendingRealIconDid = k.did;
-                realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
-            } else if (restoreIcon.equals(picked)) {
-                if (cfg == null) return;
-                cfg.putRealIcon(k.did, "");
-                boolean ok = UiBackend.save(this, cfg);
-                loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
-                        : Ui.saveFail(this, R.string.what_device_icon));
-            } else if (splitChild.equals(picked)) {
-                if (cfg == null) return;
-                cfg.putRealParent(k.did, "");
-                cfg.putRealSplit(k.did, true);
-                boolean ok = UiBackend.save(this, cfg);
-                loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_child_split)
-                        : Ui.saveFail(this, R.string.what_device_parent));
-            }
-        });
-    }
-
-    /**
-     * v667：从「按键2-离家传感器」里取出父设备名「离家传感器」。
-     *
-     * <p>米家把多键开关的按键摊成独立设备，显示名是「按键序号-父设备名」，
-     * 序号段可能是 按键/情景/开关/键/子键 + 数字。取不到父名返回 null（不参与猜测）。
-     */
-    private String keyBaseName(String name) {
-        if (name == null) return null;
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("^\\s*(按键|情景|开关|子键|键)\\s*\\d+\\s*[-－—_]\\s*(.+?)\\s*$")
-                .matcher(name);
-        if (!m.matches()) return null;
-        String base = m.group(2).trim();
-        return base.isEmpty() ? null : base;
-    }
-
-    /**
-     * v663：真实设备一律显示米家给的名字。
-     *
-     * <p>v656 曾给真实设备做过「本模块显示名」，但米家里的名字只有米家自己改得了，
-     * 只在模块里换个名字对用户没有意义 —— 用户明确要求撤掉这个功能，所以这里也不再读
-     * {@code realNames}（旧配置留着不删，只是不生效）。
-     */
-    private String displayNameOf(RealDeviceAdapter.Row r) {
-        return r == null ? "" : r.name;
-    }
-
-    /**
-     * v653：把选中的图标落到 {@code config.json} 的 realIcons（空串 = 恢复米家原图）。
-     *
-     * <p>写的是模块自己的配置，不碰宿主库、不碰云端；生效路径是 {@code RealIconHook} 在
-     * {@code Device.getIcon()} 处回答 —— 所以只需要米家那边刷新一次列表，不用重启进程。
-     *
-     * <p>v660：给一台多实体设备的主设备换图时，顺带把它名下<b>还没单独设过图标</b>的按键
-     * 一起写上。米家的列表把按键当独立设备各占一行，「只改主设备」在米家里看着就像没生效 ——
-     * 逐个设过图的按键不动（尊重用户单独的选择），恢复原图也不连带清（避免把逐键设置误删）。
-     */
-    private void applyRealIcon(String did, String id) {
-        if (cfg == null || did == null || did.isEmpty() || id == null) return;
-        cfg.putRealIcon(did, id);
-        int touchedSubs = 0;
-        String trimmed = id.trim();
-        if (!trimmed.isEmpty()) {
-            List<RealDeviceAdapter.Row> kids = realSubsByParent.get(did);
-            if (kids != null) {
-                for (RealDeviceAdapter.Row k : kids) {
-                    if (k == null || k.did.isEmpty() || !k.sub) continue;
-                    if (!cfg.realIcon(k.did).isEmpty()) continue;
-                    cfg.putRealIcon(k.did, trimmed);
-                    touchedSubs++;
-                }
-            }
-        }
-        boolean ok = UiBackend.save(this, cfg);
-        loadRealDevices();
-        String msg;
-        if (!ok) {
-            msg = Ui.saveFail(this, R.string.what_device_icon);
-        } else if (trimmed.isEmpty()) {
-            msg = getString(R.string.msg_real_icon_restored);
-        } else if (touchedSubs > 0) {
-            msg = getString(R.string.msg_real_icon_saved_with_subs, touchedSubs);
-        } else {
-            msg = getString(R.string.msg_real_icon_saved);
-        }
-        Toasts.show(this, msg);
-    }
-
-    /**
-     * v653：真实设备行菜单。
-     *
-     * <p>真实设备的昵称、房间、开关都归米家自己管，模块只做「只影响显示的本地改写」：
-     * 换图标（{@code Device.getIcon()} 处回答）+ 卡片大小（{@code CardSizeHook} 按 did 覆盖）。
-     * 这两项都写进 {@code config.json} 的 realIcons / realCardSizes，不碰宿主库、不碰云端。
-     */
-    private void showRealRowMenu(RealDeviceAdapter.Row r) {
-        if (r == null || r.did.isEmpty()) return;
-        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        String iconId = cur == null ? "" : cur.realIcon(r.did);
-        final String changeIcon = getString(R.string.action_change_icon);
-        final String restoreIcon = getString(R.string.action_restore_icon);
-        final List<String> items = new ArrayList<String>();
-        // v660：多实体设备（多键开关/情景面板）先给逐键维护入口，图标按子设备 did 落
-        final boolean hasEntities = r.subCount > 0 && realSubsByParent.containsKey(r.did);
-        final String manageEntities = hasEntities
-                ? getString(R.string.action_manage_entities, r.subCount) : "";
-        if (hasEntities) items.add(manageEntities);
-        items.add(changeIcon);
-        if (!iconId.isEmpty()) items.add(restoreIcon);
-        // v663：卡片大小回来了 —— 真机也能设，但米家那边的写入会把这边的档位同步改掉
-        // （CardSizeHook 的 WRITE + comFlag 跟随），所以两边谁后改谁说了算。
-        final String cardSize = getString(R.string.action_card_size_real);
-        items.add(cardSize);
-        // v658：移动到房间（同家庭，走米家自己的 moveDevicesToRoom）
-        final String moveRoom = getString(R.string.action_move_room);
-        items.add(moveRoom);
-        // v663：重命名整条撤掉 —— 米家里的名字改不了，只改本模块显示名对用户没意义。
-        // 改为「归到父设备」：米家没给 parentId 时，按键默认每台一行，靠这一次指定收成一行。
-        final String pickParent = getString(R.string.action_pick_parent);
-        final String clearParent = getString(R.string.action_clear_parent);
-        final String parentDid = cur == null ? "" : cur.realParent(r.did);
-        items.add(pickParent);
-        if (!parentDid.isEmpty()) items.add(clearParent);
-        Ui.list(this, r.name, items.toArray(new String[0]), (dlg, which) -> {
-            String picked = items.get(which);
-            if (hasEntities && manageEntities.equals(picked)) {
-                showEntityPanel(r);
-            } else if (cardSize.equals(picked)) {
-                showRealCardSizeMenu(r);
-            } else if (moveRoom.equals(picked)) {
-                showMoveRealDeviceDialog(r);
-            } else if (pickParent.equals(picked)) {
-                showRealParentPicker(r);
-            } else if (clearParent.equals(picked)) {
-                if (cfg == null) return;
-                cfg.putRealParent(r.did, "");
-                // v665：只清手动指定挡不住宿主 parentId 与 did 形状两条自动来源，
-                // 下一次刷新按键又被吸回父设备行 —— 用户说的「撤回无效」就是这个。
-                cfg.putRealSplit(r.did, true);
-                boolean ok = UiBackend.save(this, cfg);
-                loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_parent_cleared)
-                        : Ui.saveFail(this, R.string.what_device_parent));
-            } else if (changeIcon.equals(picked)) {
-                pendingRealIconDid = r.did;
-                realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
-            } else if (restoreIcon.equals(picked)) {
-                if (cfg == null) return;
-                cfg.putRealIcon(r.did, "");
-                boolean ok = UiBackend.save(this, cfg);
-                loadRealDevices();
-                Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
-                        : Ui.saveFail(this, R.string.what_device_icon));
-            }
-        });
-    }
-
-    /**
-     * v658：把真实设备挪到别的房间。先选家庭（只有一个就跳过），再选房间。
-     *
-     * <p>只做<b>同家庭内换房间</b>：米家的设备归属挂在家庭账号上，「换家庭」意味着重新
-     * 绑定/重新分享，没有给插件的入口。跨家庭这里如实不给选项，而不是做个假成功。
-     */
-    private void showMoveRealDeviceDialog(final RealDeviceAdapter.Row r) {
-        if (r == null || r.did.isEmpty()) return;
-        final List<String> homeIds = new ArrayList<String>();
-        final List<String> labels = new ArrayList<String>();
-        for (String hid : realHomeOrder) {
-            List<String> rooms = realRoomsByHome.get(hid);
-            if (rooms == null || rooms.isEmpty()) continue;
-            homeIds.add(hid);
-            String hn = realHomeNames.get(hid);
-            labels.add((hn == null || hn.isEmpty() ? hid : hn) + "  ·  " + rooms.size() + " 个房间");
-        }
-        if (homeIds.isEmpty()) {
-            Toasts.show(this, R.string.msg_move_no_rooms);
-            return;
-        }
-        if (homeIds.size() == 1) {
-            showMoveRoomPick(r, homeIds.get(0));
-            return;
-        }
-        Ui.list(this, getString(R.string.title_move_room) + "  ·  " + r.name,
-                getString(R.string.msg_move_room_scope),
-                labels.toArray(new CharSequence[0]), (dlg, which) -> {
-                    if (which < 0 || which >= homeIds.size()) return;
-                    showMoveRoomPick(r, homeIds.get(which));
-                });
-    }
-
-    private void showMoveRoomPick(final RealDeviceAdapter.Row r, final String homeId) {
-        List<String> rooms = realRoomsByHome.get(homeId);
-        if (rooms == null || rooms.isEmpty()) {
-            Toasts.show(this, R.string.msg_move_no_rooms);
-            return;
-        }
-        final List<String> ids = new ArrayList<String>();
-        final List<String> names = new ArrayList<String>();
-        for (String rid : rooms) {
-            if (rid.equals(r.roomId)) continue;      // 已经在这个房间，不用再选
-            String rn = realRoomNames.get(rid);
-            ids.add(rid);
-            names.add(rn == null || rn.isEmpty() ? rid : rn);
-        }
-        if (ids.isEmpty()) {
-            Toasts.show(this, R.string.msg_move_same_room);
-            return;
-        }
-        Ui.list(this, getString(R.string.title_move_room) + "  ·  " + r.name,
-                getString(R.string.msg_move_room_hint),
-                names.toArray(new CharSequence[0]), (dlg, which) -> {
-                    if (which < 0 || which >= ids.size()) return;
-                    moveRealDeviceTo(r, ids.get(which), names.get(which));
-                });
-    }
-
-    /** 发一条 op=moveRoom 命令，等米家进程回执；成功就把本地房间先改过去。*/
-    private void moveRealDeviceTo(final RealDeviceAdapter.Row r, final String roomId,
-                                  final String roomName) {
-        Toasts.show(this, getString(R.string.msg_move_room_working, roomName));
-        Bg.io("real-move-room", () -> {
-            String reply = null;
-            long seq = 0L;
-            // v665：Provider 拒收时（没有 seq）要把它给的原因原样带出来，
-            // 不能一律说成「命令没被米家进程收走」—— 上一版就是这么被误导了一整轮。
-            String reject = "";
-            try {
-                org.json.JSONObject cmd = new org.json.JSONObject();
-                cmd.put("op", "moveRoom");
-                cmd.put("roomId", roomId);
-                org.json.JSONArray arr = new org.json.JSONArray();
-                arr.put(r.did);
-                cmd.put("dids", arr);
-                reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
-                if (reply != null) {
-                    org.json.JSONObject head = new org.json.JSONObject(reply);
-                    seq = head.optLong("seq", 0L);
-                    if (seq <= 0) {
-                        reject = head.optString("error", "");
-                        if (reject.isEmpty()) reject = "accepted=false";
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            String wait = seq > 0
-                    // v667：命令可能落在子进程被跳过、等米家主进程起来才执行，
-                    // 15 秒常常等不到（冷启动 + 钩子装配 + 搬房间本身），放宽到 35 秒。
-                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 35000L) : null;
-            boolean ok = false;
-            String err = "";
-            if (wait != null) {
-                // v663：回执里的 ok / error 在嵌套的 ack 对象里，外层只有 matched/ok。
-                // v661 只读了外层 error（永远没有），所以任何失败都显示成「no-ack」，
-                // 连米家回的原话（比如 "roomId is empty" / "plugin service not connected"）
-                // 都被吞掉了 —— 这就是这个提示看不出原因的直接原因。
-                try {
-                    org.json.JSONObject envelope = new org.json.JSONObject(wait);
-                    boolean matched = envelope.optBoolean("matched", envelope.has("ack"));
-                    org.json.JSONObject ack = envelope.optJSONObject("ack");
-                    if (ack == null) {
-                        ok = envelope.optBoolean("ok", false);
-                    } else {
-                        ok = ack.optBoolean("ok", false);
-                        err = ack.optString("error", "");
-                    }
-                    if (!ok && err.isEmpty()) {
-                        err = matched ? getString(R.string.err_move_no_reason) : "no-ack";
-                    }
-                } catch (Throwable ignored) {
-                }
-            } else if (!reject.isEmpty()) {
-                // 命令被 Provider 当场拒收（没写进 cmd.json），原因就是它给的那个
-                err = getString(R.string.err_move_rejected, reject);
-            } else {
-                // 连 Provider 都没回话：命令可能压根没写进去（模块进程被冻结）或 binder 挂了
-                err = getString(R.string.err_move_no_ack);
-            }
-            final boolean done = ok;
-            final String reason = err;
-            runOnUiThread(() -> {
-                if (done) {
-                    realRoomLocalOverride.put(r.did, roomId);
-                    Toasts.show(this, getString(R.string.msg_move_room_done, roomName));
-                    loadRealDevices();
-                } else {
-                    Toasts.show(this, getString(R.string.msg_move_room_fail,
-                            reason.isEmpty() ? "no-ack" : reason));
-                }
-            });
-        });
     }
 
     private void showRowMenu(SimDevice d) {
@@ -3340,41 +2567,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         return redact ? HealthCheck.redactConfig(json) : json;
     }
 
+    /**
+     * v670：附属数据改成一份全量包（见 {@link ConfigBundle}）。
+     *
+     * <p>v555–v669 这里只带 {@code voicecmd / rooms / realdevs}，其中 {@code voicecmd} 是转发命令队列
+     * 而非语音指令表 —— 「完整备份」其实漏了语音表、自定义图标、型号收藏、设备库源与规格。
+     * 现在统一交给 ConfigBundle 采集，旧三个键仍然照写（老版本>=v555 读得懂）。
+     */
     private JSONObject bundleExtras(boolean redact) {
-        JSONObject ex = new JSONObject();
-        putExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
-        putExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
-        if (!redact) putExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
-        return ex.length() > 0 ? ex : null;
+        return ConfigBundle.collect(this, redact);
     }
 
-    /** v548：撤销用的附属数据快照。与导出不同，空值也记成 [] —— 撤销时要把导入写进去的内容清掉。*/
+    /** v548：撤销用的附属数据快照（含语音表 / 收藏 / 设备库源），撤销时要把导入写进去的内容清掉。*/
     private JSONObject snapshotExtras() {
-        JSONObject ex = new JSONObject();
-        snapshotExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
-        snapshotExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
-        snapshotExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
-        return ex;
-    }
-
-    private void snapshotExtra(JSONObject ex, String key, String getMethod) {
-        String payload = ConfigChannel.providerGet(this, getMethod, null);
-        // 读失败（null）就不记这一 key：撤销时宁可保留导入值，也不能把原本有内容的表清空
-        if (payload == null) return;
-        if (payload.trim().isEmpty()) payload = "[]";
-        try {
-            ex.put(key, payload);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void putExtra(JSONObject ex, String key, String getMethod) {
-        String payload = ConfigChannel.providerGet(this, getMethod, null);
-        if (payload == null || payload.trim().isEmpty() || "[]".equals(payload.trim())) return;
-        try {
-            ex.put(key, payload);
-        } catch (Throwable ignored) {
-        }
+        return ConfigBundle.snapshot(this);
     }
 
     /** 导入完设备后还原附属数据；失败只提示不阻断（设备已经落地了）。*/
@@ -3418,31 +2624,46 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     /** 只替换语音指令表，房间与真设备绑定保持当前值。*/
     private void applyExtrasVoiceOnly() {
-        JSONObject ex = pendingExtras;
+        final JSONObject ex = pendingExtras;
         pendingExtras = null;
         if (ex == null) return;
-        if (restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD) > 0) {
-            Toasts.show(this, "已替换语音指令表（房间 / 真设备绑定没动）");
-        } else {
-            Toasts.show(this, "这份备份里没有语音指令表，已按只导设备处理");
-        }
+        Bg.io("extras-voice-only", () -> {
+            final ConfigBundle.Restored r = ConfigBundle.restoreVoiceOnly(this, ex);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (r.voice > 0) {
+                    Toasts.show(this, "已替换语音指令表（房间 / 真设备绑定没动）");
+                    if (voicePage != null) voicePage.onShown();
+                } else if (r.legacyVoice) {
+                    Toasts.show(this, "这份是旧格式备份：只带转发命令，没有语音表；"
+                            + "语音表要用新包（v670 起）或「导出语音指令表」单独备份");
+                } else {
+                    Toasts.show(this, "这份备份里没有语音指令表，已按只导设备处理");
+                }
+            });
+        });
     }
 
     private void applyExtras() {
-        JSONObject ex = pendingExtras;
+        final JSONObject ex = pendingExtras;
         pendingExtras = null;
         if (ex == null) return;
-        int n = 0;
-        n += restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
-        n += restoreExtra(ex, "rooms", Consts.CALL_PUT_ROOMS);
-        n += restoreExtra(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
-        if (n > 0) Toasts.show(this, "同时替换了 " + n + " 份附属数据（语音指令表 / 房间 / 真设备绑定）");
-    }
-
-    private int restoreExtra(JSONObject ex, String key, String putMethod) {
-        String payload = ex.optString(key, "");
-        if (payload == null || payload.trim().isEmpty()) return 0;
-        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
+        Bg.io("extras-restore", () -> {
+            final ConfigBundle.Restored r = ConfigBundle.restore(this, ex);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String s = r.summary();
+                if (s.isEmpty()) {
+                    Toasts.show(this, "这份备份没带附属数据，只导入了设备");
+                    return;
+                }
+                Toasts.show(this, "同时恢复了：" + s
+                        + (r.legacyVoice ? "（旧格式，语音表未随包）" : ""));
+                if (r.voice > 0 && voicePage != null) voicePage.onShown();
+                // 界面偏好（排序 / 房间视图）要重建列表才看得到
+                if (r.prefs > 0) adapter.reload();
+            });
+        });
     }
 
     private void applyMerge(final MergeResult r, boolean redacted) {
@@ -3471,15 +2692,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         final boolean hasExtras = pendingExtras != null && pendingExtras.length() > 0;
         if (hasExtras) {
-            msg.append("\n\n备份里还带了附属数据（语音指令表 / 房间 / 真设备绑定），默认整份替换；"
-                    + "只想要其中一部分，按下面选。");
+            String desc = ConfigBundle.describe(pendingExtras);
+            msg.append("\n\n备份里还带了附属数据（").append(desc.isEmpty() ? "无" : desc).append("），"
+                    + "默认整份替换；只想要其中一部分，按下面选。");
         }
         AlertDialog.Builder ib = new AlertDialog.Builder(this)
                 .setTitle("增量导入配置")
                 .setMessage(msg.toString());
         if (hasExtras) {
             ib.setItems(new String[]{
-                    "全部导入：设备 + 语音表 + 房间 + 真设备绑定",
+                    "全部导入：设备 + 上面列的全部附属数据",
                     "只导设备：附属数据保持现状",
                     "只导语音表：房间 / 真设备绑定保持现状"},
                     (d, which) -> commitImport(r, which));
@@ -4179,24 +3401,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         showUndoBar();
     }
 
-    /** 把快照里的附属数据原样写回（包括 []，用来清掉导入写进去的内容）。*/
+    /** 把快照里的附属数据原样写回（包括空值，用来清掉导入写进去的内容）。*/
     private int restoreSnapshotExtras(String json) {
         if (json == null || json.trim().isEmpty()) return 0;
-        int n = 0;
         try {
-            JSONObject ex = new JSONObject(json);
-            n += restoreExtraRaw(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
-            n += restoreExtraRaw(ex, "rooms", Consts.CALL_PUT_ROOMS);
-            n += restoreExtraRaw(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
+            return ConfigBundle.restoreSnapshot(this, new JSONObject(json));
         } catch (Throwable ignored) {
+            return 0;
         }
-        return n;
-    }
-
-    private int restoreExtraRaw(JSONObject ex, String key, String putMethod) {
-        String payload = ex.optString(key, null);
-        if (payload == null) return 0;
-        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
     }
 
     /** v547：撤销导入 —— 用导入前的整份快照覆盖回去，再落盘重载。*/
@@ -4693,230 +3905,4 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
-    /** 只处理上下拖动；左右滑动手势留空，避免误删。*/
-    private class ReorderCallback extends ItemTouchHelper.SimpleCallback {
-
-        ReorderCallback() {
-            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
-        }
-
-        @Override
-        public boolean isLongPressDragEnabled() {
-            return false;
-        }
-
-        @Override
-        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
-                              @NonNull RecyclerView.ViewHolder to) {
-            // 房间视图/批量模式/搜索过滤下，行与 cfg.devices 不是一一对应，拖拽一律不接
-            if (roomView || selectionMode || filtered()) return false;
-            // recyclerview 1.1.0 里还没有 getBindingAdapterPosition，用当时的等价 API
-            int a = from.getAdapterPosition();
-            int c = to.getAdapterPosition();
-            // v562：按 did 定位，而不是直接拿行下标去 swap。上面已经挡掉「行序≠配置序」的几种情况，
-            // 这里再按 did 找一次，是为了将来任何新增视图都不用重新审一遍这段。
-            SimDevice da = adapter.deviceAt(a);
-            SimDevice dc = adapter.deviceAt(c);
-            if (da == null || dc == null) return false;
-            int ia = cfg.devices.indexOf(da);
-            int ic = cfg.devices.indexOf(dc);
-            if (ia < 0 || ic < 0) return false;
-            Collections.swap(cfg.devices, ia, ic);
-            adapter.swapRows(a, c);
-            adapter.notifyItemMoved(a, c);
-            return true;
-        }
-
-        @Override
-        public void onSelectedChanged(RecyclerView.ViewHolder vh, int actionState) {
-            super.onSelectedChanged(vh, actionState);
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
-                // 拖之前把顺序拍个快照：松手才发现挪错位置时，还能一键回到拖之前
-                dragStartOrder = cfg == null ? null : new ArrayList<SimDevice>(cfg.devices);
-            }
-        }
-
-        @Override
-        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
-            super.clearView(rv, vh);
-            // v563：拖完紧跟一条「刚改了：拖拽调整顺序」的撤销条，再弹「已保存」是同一件事说两遍，
-            // 还盖住撤销条。这里静默落库，反馈交给撤销条。
-            persistQuiet();
-            List<SimDevice> before = dragStartOrder;
-            dragStartOrder = null;
-            if (before != null && cfg != null && !before.equals(cfg.devices)) {
-                BatchUndo undo = new BatchUndo("拖拽调整顺序");
-                undo.order = before;
-                pushUndo(undo);
-                showUndoBar();
-            }
-            // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人
-            if (sortField != 0) {
-                sortField = 0;
-                sortDesc = false;
-                orderBeforeSort = null;
-                updateSortButtons();
-                saveSortState();
-            }
-        }
-
-        @Override
-        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
-        }
-    }
-
-    /**
-     * v663：真实设备的卡片大小三档（写 {@code realCardSizes}，与宿主档位同为 0 中 / 1 小 / 2 大）。
-     *
-     * <p>与 v661 的区别：那一版为了不跟米家打架，把真机整条撤掉了。用户要的是<b>两边都能设</b> ——
-     * 模块设了就以模块的为准（米家没表态时），米家设了就以米家的为准并同步回模块。
-     * 两条读侧（{@code Device.getCardSize} / {@code CardScale$Companion}）都先看
-     * {@code Device.comFlag}，米家一旦置位就跟随，所以「谁后改谁生效」。
-     */
-    private void showRealCardSizeMenu(final RealDeviceAdapter.Row r) {
-        if (r == null || r.did.isEmpty()) return;
-        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
-        int now = cur == null ? -1 : cur.realCardSize(r.did);
-        final String[] sizes = getResources().getStringArray(R.array.card_sizes);
-        final String follow = getString(R.string.action_card_size_follow_host);
-        final String[] opts = new String[]{sizes[0], sizes[1], sizes[2], follow};
-        Ui.list(this, getString(R.string.title_card_size_real, r.name),
-                getString(R.string.msg_card_size_real_scope),
-                opts, (dlg, which) -> {
-                    if (cfg == null) return;
-                    int target = which == 3 ? -1 : (which == 0 ? 2 : (which == 1 ? 0 : 1));
-                    cfg.putRealCardSize(r.did, target);
-                    boolean ok = UiBackend.save(this, cfg);
-                    loadRealDevices();
-                    Toasts.show(this, ok
-                            ? getString(target < 0 ? R.string.msg_card_size_followed
-                            : R.string.msg_card_size_saved, sizes[which == 3 ? 1 : which])
-                            : Ui.saveFail(this, R.string.what_device_card_size));
-                });
-    }
-
-    /**
-     * v663：把一台真实设备指定成某个设备的按键（写 {@code realParents}）。
-     *
-     * <p>为什么需要手动指定：米家的按键在上游是独立 did，宿主 bean 的 {@code parentId}、
-     * {@code getParentId()}、{@code isSubDevice()} 三级都可能读不到，did 也常常不带
-     * 「父 did + .序号」的形状（附一百二十七 第四节）。三条自动路径全落空时，
-     * 列表就只能每台一行 —— 这一次指定让折叠重新成立。
-     */
-    private void showRealParentPicker(final RealDeviceAdapter.Row r) {
-        if (r == null || r.did.isEmpty()) return;
-        List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
-        final List<String> ids = new ArrayList<String>();
-        final List<String> names = new ArrayList<String>();
-        for (RealDeviceAdapter.Row c : all) {
-            if (c == null || c.did.isEmpty() || c.did.equals(r.did)) continue;
-            // 不能把「自己名下已有的按键」再当父设备，否则两层互指，列表会互相吞
-            if (r.did.equals(c.parentId)) continue;
-            ids.add(c.did);
-            names.add(c.name + (c.roomId == null || c.roomId.isEmpty() ? ""
-                    : "  ·  " + roomNameOf(c.roomId)));
-        }
-        if (ids.isEmpty()) {
-            Toasts.show(this, R.string.msg_parent_no_candidate);
-            return;
-        }
-        Ui.list(this, getString(R.string.title_pick_parent, r.name),
-                getString(R.string.msg_pick_parent_scope),
-                names.toArray(new CharSequence[0]), (dlg, which) -> {
-                    if (cfg == null || which < 0 || which >= ids.size()) return;
-                    cfg.putRealParent(r.did, ids.get(which));
-                    cfg.putRealSplit(r.did, false);
-                    boolean ok = UiBackend.save(this, cfg);
-                    loadRealDevices();
-                    Toasts.show(this, ok ? getString(R.string.msg_parent_saved, names.get(which))
-                            : Ui.saveFail(this, R.string.what_device_parent));
-                });
-    }
-
-    /** 房间 id → 显示名；没名字就回 id。*/
-    private String roomNameOf(String roomId) {
-        String n = realRoomNames.get(roomId);
-        return n == null || n.isEmpty() ? roomId : n;
-    }
-
-    /**
-     * v656：真实设备列表的本地排序（只有上下拖，没有左右滑）。
-     *
-     * <p>拖完只写 {@code config.json#realOrder}，米家侧一行不动：米家的设备顺序由账号决定，
-     * 模块没有入口去改（附一百一十八 已确认真实设备 bean 连归属字段都读不到）。
-     * 筛着家庭/房间拖也成立 —— 落库时把「可见这十几台的先后」并回全量顺序，
-     * 没显示出来的那些设备各自留在原来的槽位。
-     */
-    private class RealReorderCallback extends ItemTouchHelper.SimpleCallback {
-
-        RealReorderCallback() {
-            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
-        }
-
-        @Override
-        public boolean isLongPressDragEnabled() {
-            return false;
-        }
-
-        @Override
-        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
-                              @NonNull RecyclerView.ViewHolder to) {
-            int a = from.getAdapterPosition();
-            int c = to.getAdapterPosition();
-            if (a < 0 || c < 0) return false;
-            realAdapter.moveRow(a, c);
-            return true;
-        }
-
-        @Override
-        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
-            super.clearView(rv, vh);
-            if (cfg == null) return;
-            List<String> visible = realAdapter.dids();
-            if (visible.isEmpty()) return;
-            cfg.realOrder = mergeRealOrder(visible);
-            boolean ok = UiBackend.save(MainActivity.this, cfg);
-            Toasts.show(MainActivity.this, ok ? getString(R.string.msg_real_order_saved)
-                    : Ui.saveFail(MainActivity.this, R.string.what_real_order));
-        }
-
-        /** 只拖不滑：左右滑动手势一律不接（误触删行这种事故没有第二次机会）。*/
-        @Override
-        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
-        }
-    }
-
-    /**
-     * 把「当前可见行的顺序」并回全量顺序。
-     *
-     * <p>做法：先按全量清单（{@link #realAll} 的原始先后）铺一遍，再找出其中属于
-     * 可见集的下标（仍按全序升序），把这些槽位依次填成用户刚拖出来的先后。
-     * 这样筛着某个房间拖，也不会把别的房间的设备挤乱。
-     */
-    private List<String> mergeRealOrder(List<String> visible) {
-        // v657：基底必须是「当前已有的全序」（cfg.realOrder），不能是 realAll 的加载时顺序。
-        // 用加载时顺序当基底会丢改动：先在「全部」里拖过 A/B，再筛到某个房间拖一次，
-        // 第二次合并会把 A/B 按加载时顺序写回去 —— 第一次的结果悄悄被撤销。
-        List<String> present = new ArrayList<String>();
-        for (RealDeviceAdapter.Row r : realAll) {
-            if (r.did != null && !r.did.isEmpty() && !present.contains(r.did)) present.add(r.did);
-        }
-        List<String> full = new ArrayList<String>();
-        if (cfg != null && cfg.realOrder != null) {
-            for (String did : cfg.realOrder) {
-                if (did != null && present.contains(did) && !full.contains(did)) full.add(did);
-            }
-        }
-        for (String did : present) {
-            if (!full.contains(did)) full.add(did);
-        }
-        List<Integer> slots = new ArrayList<Integer>();
-        for (int i = 0; i < full.size(); i++) {
-            if (visible.contains(full.get(i))) slots.add(Integer.valueOf(i));
-        }
-        for (int k = 0; k < slots.size() && k < visible.size(); k++) {
-            full.set(slots.get(k).intValue(), visible.get(k));
-        }
-        return full;
-    }
 }

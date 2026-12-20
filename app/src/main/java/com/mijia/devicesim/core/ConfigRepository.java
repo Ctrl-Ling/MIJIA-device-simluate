@@ -37,6 +37,13 @@ public final class ConfigRepository {
     private static volatile String sSource = Consts.SOURCE_NONE;
     /** 是否真读到过内容（镜像也算）。*/
     private static volatile boolean sLoaded;
+    /**
+     * v670：上次读配置时「一次都没读到」（Provider 不可达、本地也没镜像）。
+     *
+     * <p>和 {@link #sLoaded} 分开记：保存/异步保存会乐观地把 sLoaded 置 true，
+     * 但「这台进程到底看没看见过真数据」不能因此被抹掉 —— 写保护只看这个。
+     */
+    private static volatile boolean sBlind;
     /** 自上次「数据可能变了」的事件以来，是否已经重试过：避免热路径反复敲 Provider。*/
     private static volatile boolean sRetriedSinceEvent;
     private static final Object LOCK = new Object();
@@ -97,6 +104,14 @@ public final class ConfigRepository {
     /** 是否真读到过一份配置（Provider / adb 兜底 / 本地镜像任一）。*/
     public static boolean loaded() {
         return sLoaded;
+    }
+
+    /**
+     * v670：上次读配置是否「一次都没读到」。界面用它区分「真没有设备」和「没读到配置」——
+     * 后者显示「共 0 台」并不代表用户把设备删光了，此时保存会被写保护挡下。
+     */
+    public static boolean blindRead() {
+        return sBlind;
     }
 
     public static Context context() {
@@ -247,9 +262,25 @@ public final class ConfigRepository {
         }
     }
 
+    /**
+     * v670：没见过真数据时，拒绝用「0 台」覆盖米家进程里的配置。
+     *
+     * <p>Provider 不可达且本地无镜像时内存里是空配置，界面显示「共 0 台」。这时候
+     * 用户随手一个动作（拖排序、批量启停、改一下开关）就会走保存：写入把真配置盖成空的，
+     * 而备份那边因为 sLastWritten 是 null 直接跳过 —— 一次点击就静默清库。
+     * 所以只要这台进程一次都没成功读到过配置，就不允许把空配置写盘。
+     */
+    private static boolean isBlindEmptyWrite(SimConfig config) {
+        return sBlind && (config == null || config.devices == null || config.devices.isEmpty());
+    }
+
     /** 界面保存入口：写盘 + 让本进程立刻看到。*/
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
+        if (isBlindEmptyWrite(config)) {
+            Log.w("拒写空配置：这次进程没读到过配置，写入会把米家进程里的设备清空");
+            return false;
+        }
         config.version = SimConfig.CURRENT_VERSION;
         config.updatedAt = System.currentTimeMillis();
         // v484：结构可能被原地改过（批量启停、改房间），显式让启用列表缓存失效；
@@ -261,6 +292,7 @@ public final class ConfigRepository {
         boolean ok = ConfigChannel.writeConfig(ctx, json);
         if (ok) {
             sLastWritten = json;
+            sBlind = false;
             synchronized (LOCK) {
                 sConfig = config;
                 sSource = Consts.SOURCE_PROVIDER;
@@ -292,6 +324,11 @@ public final class ConfigRepository {
      */
     public static void saveAsync(Context ctx, SimConfig config, SaveCb cb) {
         if (ctx == null || config == null) {
+            if (cb != null) cb.done(false);
+            return;
+        }
+        if (isBlindEmptyWrite(config)) {
+            Log.w("拒写空配置（异步）：这次进程没读到过配置，写入会把米家进程里的设备清空");
             if (cb != null) cb.done(false);
             return;
         }
@@ -424,6 +461,7 @@ public final class ConfigRepository {
         SwitchPerfProbe.onConfigReload(p.source);   // v421：切家庭窗口内的真实配置重载次数
         sSource = p.source;
         sLoaded = p.loaded();
+        sBlind = !sLoaded;
         SimConfig parsed = SimConfig.parse(p.json);
         repairAutoNames(parsed);
         repairFixedTypes(parsed);

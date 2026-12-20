@@ -11,9 +11,11 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -279,6 +281,65 @@ public final class IconStore {
         String safe = safeName(id);
         if (safe.isEmpty()) return null;
         return Consts.PROVIDER_BASE + "/icon/" + safe + "?v=" + Integer.toHexString(safe.hashCode());
+    }
+
+    /**
+     * 已落盘的自定义图标 id（{@code custom_*}，已排序）。
+     *
+     * <p>v670：整份备份要把这些文件一起带走 —— 配置里只记了 id，文件不跟包走的话，
+     * 换机后 {@code iconId} 指向不存在的图，设备图就空了。
+     */
+    public static List<String> listCustom(Context ctx) {
+        List<String> out = new java.util.ArrayList<>();
+        File[] files = dir(ctx).listFiles((d, name) -> name.startsWith(CUSTOM_PREFIX) && name.endsWith(EXT));
+        if (files == null) return out;
+        for (File f : files) {
+            String id = f.getName().substring(0, f.getName().length() - EXT.length());
+            if (f.isFile() && f.length() > 0) out.add(id);
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    /** 读一张自定义图标的原始字节；读不到返回 null。备份用。*/
+    public static byte[] readBytes(Context ctx, String id) {
+        File f = file(ctx, id);
+        if (!f.isFile() || f.length() == 0) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream((int) f.length());
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return bo.toByteArray();
+        } catch (Throwable t) {
+            Log.w("图标读取失败 " + id + ": " + t);
+            return null;
+        }
+    }
+
+    /**
+     * 把备份里的字节写回 {@code files/icons}。
+     *
+     * <p>只写 {@code custom_*}：内置图来自 assets，包里再塞一份没有意义，也不该让备份去覆盖它。
+     * 同名文件已存在且大小一致就跳过（重复导入同一份备份不会反复写盘）。
+     */
+    public static boolean saveCustom(Context ctx, String id, byte[] bytes) {
+        String safe = safeName(id);
+        if (!safe.startsWith(CUSTOM_PREFIX) || bytes == null || bytes.length == 0) return false;
+        File dst = new File(dir(ctx), safe + EXT);
+        if (dst.isFile() && dst.length() == bytes.length) return true;
+        File tmp = new File(dst.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(bytes);
+            out.flush();
+        } catch (Throwable t) {
+            tmp.delete();
+            Log.w("图标写回失败 " + safe + ": " + t);
+            return false;
+        }
+        if (tmp.renameTo(dst)) return true;
+        tmp.delete();
+        return false;
     }
 
     /** 删除一张自定义图标（内置的删不掉，删了下次还能复制回来，只是浪费一次 IO）。*/
