@@ -179,6 +179,43 @@ public final class SpecRepository {
         sFetchTried.clear();
     }
 
+    private static volatile boolean sWatchingSpec;
+
+    /**
+     * 夜间自查第 20 轮：米家进程侧的 spec 正缓存需要一条<b>跨进程</b>作废入口。
+     *
+     * <p>Provider 每次 {@code CALL_PUT_SPEC} / {@code CALL_DELETE_SPEC} 都会
+     * {@code notify(PATH_SPEC)}，可米家进程里的 {@link ConfigRepository} 只注册了
+     * {@code PATH_CONFIG} 这一个观察者 —— 于是用户在模块界面重新导入 / 换掉 / 删掉某型号的 spec，
+     * 只有模块进程走 {@code invalidate}，米家进程的 {@code sCache} 里那份旧的照样命中：
+     * 面板、自动化选项全按旧 spec 渲染，直到米家进程重启（正是红线「只在重启后生效」，同 v681）。
+     * 这里补上观察者，收到 PATH_SPEC 变化就把三份缓存一起清掉，下一趟自然重读 Provider。</p>
+     *
+     * <p>只清不清空磁盘、不改任何写入路径；装不上时记一笔并返回 false，不影响启动。</p>
+     */
+    public static boolean watchSpecChanges(Context ctx) {
+        if (ctx == null) return false;
+        if (sWatchingSpec) return true;
+        try {
+            android.database.ContentObserver observer = new android.database.ContentObserver(
+                    new android.os.Handler(android.os.Looper.getMainLooper())) {
+                @Override
+                public void onChange(boolean selfChange, android.net.Uri uri) {
+                    // 型号库里哪一条变了从 notify 上看不出来，整份作废最省事：
+                    // 下一次取 spec 会重新走 Provider（并顺手刷新本进程镜像）。
+                    clearCache();
+                }
+            };
+            ctx.getContentResolver().registerContentObserver(
+                    ConfigChannel.uri(Consts.PATH_SPEC), false, observer);
+            sWatchingSpec = true;
+            return true;
+        } catch (Throwable t) {
+            Log.e("spec 变更监听装不上：模块界面改过 spec 后要等米家进程重启才生效", t);
+            return false;
+        }
+    }
+
     /** 某个型号的 spec 变了（在线取到 / 重新导入 / 删除），丢掉它的缓存。*/
     public static void invalidate(String model) {
         // 夜间自查第 12 轮：按归一化键删 —— 导入 / 删除 / 还原 / 在线取落地都走这里，

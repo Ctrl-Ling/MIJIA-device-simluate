@@ -188,6 +188,56 @@ public class SpecLookupTest {
         assertEquals(0, f.fetches());
     }
 
+    // ---- 夜间自查第 20 轮：米家进程侧的正缓存要有跨进程作废入口 ----
+
+    /** 造一份「服务条数可控」的合法 spec：用来分辨读到的是旧那份还是新那份。*/
+    private static String specWith(int services) {
+        StringBuilder sb = new StringBuilder("{\"type\":\"urn:miot-spec-v2:device:air-conditioner:"
+                + "0000A004:xiaomi-ua3:1\",\"model\":\"" + MODEL + "\",\"services\":[");
+        for (int i = 0; i < services; i++) {
+            if (i > 0) sb.append(',');
+            sb.append("{\"iid\":").append(2 + i)
+                    .append(",\"type\":\"urn:miot-spec-v2:service:air-conditioner:00007801:xiaomi-ua3:")
+                    .append(1 + i).append(":1\",\"properties\":[{\"iid\":1,"
+                    + "\"type\":\"urn:miot-spec-v2:property:on:00000006:xiaomi-ua3:1\","
+                    + "\"format\":\"bool\",\"access\":[\"read\",\"write\"]}]}");
+        }
+        return sb.append("]}").toString();
+    }
+
+    @Test
+    public void 写后立刻读_收到spec变更后读到的是新内容() {
+        Fake f = new Fake(specWith(1));
+        MiotSpec old = SpecRepository.lookup(MODEL, false, f);
+        assertNotNull(old);
+        assertEquals(1, old.services.size());
+        assertEquals(1, f.loads());
+        // 用户在模块界面重导/换掉了这份 spec：Provider 里已经是新文件
+        f.json = specWith(3);
+        // 没有作废入口时，米家侧继续命中旧那份 —— 面板与自动化都是旧的，直到进程重启
+        assertEquals(1, SpecRepository.lookup(MODEL, false, f).services.size());
+        assertEquals(1, f.loads());
+        // 观察者收到 PATH_SPEC 的 notify 后做的就是这个
+        SpecRepository.clearCache();
+        MiotSpec fresh = SpecRepository.lookup(MODEL, false, f);
+        assertNotNull(fresh);
+        assertEquals(3, fresh.services.size());
+        assertEquals(2, f.loads());
+    }
+
+    @Test
+    public void 作废时负缓存与已试过在线取一并清掉() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.fetches());
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.fetches());   // 试过就不在热路径上反复发
+        SpecRepository.clearCache();
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(2, f.fetches());   // 作废后重新放行一趟
+        assertEquals(2, f.loads());
+    }
+
     @Test
     public void 在线取只发一次的判断也按忽略大小写() {
         Fake f = new Fake(null);

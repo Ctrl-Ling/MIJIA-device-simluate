@@ -351,6 +351,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
                     bindingWasOn[0] = on;
                 }
             });
+            // 夜间自查第 20 轮：Provider 每次 put/delete spec 都 notify PATH_SPEC，但上面那个
+            // 观察者只盯 PATH_CONFIG —— 给米家进程侧的 spec 正缓存补上跨进程作废入口，
+            // 否则模块界面换了同型号 spec 后，这边仍按旧 spec 渲染面板与自动化直到进程重启。
+            com.mijia.devicesim.core.SpecRepository.watchSpecChanges(ctx);
             // v374：先装上监听端，再补一次冷启动的残留检查
             HaSyncWatchdog.install(ctx);
             bindingWasOn[0] = DeviceListHook.bindingEnabled();
