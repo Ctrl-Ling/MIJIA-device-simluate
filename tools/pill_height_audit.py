@@ -17,6 +17,11 @@ v638–v640 连续三轮都在改「按钮高度不齐」：先是顶部两颗 4
    - `40dp`  —— v639 起的页面级标准（Ui.dp(host, 40)）；
    - `44dp / H_CONTROL` —— Ui.pillButton 的最小高，历史上是页面按钮默认值；
    - `wrap_content` —— 会落回 44dp，视觉上跟写死 44dp 一样，但排查时看不出来。
+6. v641·第 60 轮再补一处：**XML 侧**。型号库那页的药丸是写在
+   `res/layout/*.xml` 里的（`style="@style/Widget.MijiaSim.Button.Pill"` 或
+   `android:background="@drawable/bg_glass_pill"`），旧版只扫 Java 工厂，那页一直是空白。
+   现在顺带扫 `res/layout`：`android:layout_height` 归一成 dp，`@dimen/control_h`
+   会解析到 `values/dimens.xml` 的真实值（44dp），不把 dimen 名当答案照抄。
 4. 只报告，不判定对错：同一页里 44dp 可能是对话框按钮、32dp 可能是行内 chip，
    要人来定。工具的价值是把「一页里有几种高度」摊开。
 5. v641 补两处漏判（HealthActivity 从 44 压到 40 时暴露的）：
@@ -135,6 +140,59 @@ def resolve_lp_var(head: str, lpvar: str, helpers):
     return None
 
 
+DIMEN_RE = re.compile(
+    r'<dimen\s+name="(control_h|space_\w+|text_\w+)"[^>]*>\s*([0-9.]+)dp\s*</dimen>')
+XML_VIEW_RE = re.compile(
+    r'<(Button|androidx\.appcompat\.widget\.AppCompatButton|TextView)\b([^>]*?)/?>', re.S)
+ATTR_RE = re.compile(r'android:(layout_width|layout_height|layout_weight|id|minHeight)="([^"]*)"')
+
+
+def load_dimens(res_dir: str):
+    out = {}
+    for name in ('dimens.xml',):
+        path = os.path.join(res_dir, 'values', name)
+        if not os.path.exists(path):
+            continue
+        for m in DIMEN_RE.finditer(open(path, encoding='utf-8').read()):
+            out[m.group(1)] = f'{m.group(2)}dp'
+    return out
+
+
+def norm_xml_height(expr: str, dimens) -> str:
+    e = expr.strip()
+    m = re.fullmatch(r'@dimen/(\w+)', e)
+    if m:
+        return dimens.get(m.group(1), f'@dimen/{m.group(1)}')
+    return norm_height(e)
+
+
+def audit_xml(layout_dir: str, dimens):
+    """扫 XML 里的药丸：靠样式名或玻璃底认出，高度按 layout_height 归一。"""
+    per_file = {}
+    for name in sorted(os.listdir(layout_dir)):
+        if not name.endswith('.xml'):
+            continue
+        src = open(os.path.join(layout_dir, name), encoding='utf-8').read()
+        rows = []
+        for m in XML_VIEW_RE.finditer(src):
+            attrs = dict(ATTR_RE.findall(m.group(2)))
+            blob = m.group(2)
+            if 'Widget.MijiaSim.Button.Pill' not in blob and 'bg_glass_pill' not in blob:
+                continue
+            if not ('style=' in blob or 'background=' in blob):
+                continue
+            line = src.count('\n', 0, m.start()) + 1
+            rid = attrs.get('id', '').replace('@+id/', '') or m.group(1)
+            w = attrs.get('layout_width', '?')
+            h = norm_xml_height(attrs.get('layout_height', '?'), dimens)
+            if 'layout_weight' in attrs:
+                w = f'{w}+weight={attrs["layout_weight"]}'
+            rows.append((line, rid, h, w))
+        if rows:
+            per_file[name] = rows
+    return per_file
+
+
 def audit_file(path: str):
     src = open(path, encoding='utf-8').read()
     lines = src.split('\n')
@@ -185,6 +243,8 @@ def audit_file(path: str):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--dir', default='app/src/main/java/com/mijia/devicesim/ui')
+    ap.add_argument('--res', default='app/src/main/res',
+                    help='资源根目录；给空串可跳过 XML 侧')
     args = ap.parse_args()
 
     total = 0
@@ -210,7 +270,25 @@ def main():
     for h, n in agg.most_common():
         where = [f'{name}:{ln}' for name, rows in per_file.items() for (ln, _, _, hh) in rows if hh == h]
         print(f'  {h:<18} {n} 个   ' + ', '.join(where))
-    print('\n只报告，不判定对错：同一页 44dp 可能是对话框按钮，32dp 可能是行内 chip。')
+    if args.res:
+        dimens = load_dimens(args.res)
+        xml_per_file = audit_xml(os.path.join(args.res, 'layout'), dimens)
+        n_xml = sum(len(v) for v in xml_per_file.values())
+        print(f'\nXML 药丸清单（{args.res}/layout）：{n_xml} 个\n')
+        for name, rows in xml_per_file.items():
+            print(f'== {name}')
+            for ln, rid, h, w in rows:
+                print(f'  {ln:5d}  {h:<18} {rid}  宽 {w}')
+            print()
+        if n_xml:
+            agg = Counter(h for rows in xml_per_file.values() for (_, _, h, _) in rows)
+            print('按高度分组（XML 侧）：')
+            for h, n in agg.most_common():
+                where = [f'{name}:{ln}' for name, rows in xml_per_file.items()
+                         for (ln, _, hh, _) in rows if hh == h]
+                print(f'  {h:<18} {n} 个   ' + ', '.join(where))
+
+    print('\n只报告，不判定对错：同一页 44dp 可能是对话框按钮、32dp 可能是行内 chip。')
 
 
 if __name__ == '__main__':

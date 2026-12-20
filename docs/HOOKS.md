@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 09:17:00 +08:00
+  Last Modified At: 2026-12-20 09:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -140,6 +140,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十三 | 设备编辑页底部「取消 / 保存」两颗药丸为什么像黏在一起 | 不是没设间距，是 `space_8` 在 3x 屏只有 24px、深绿底上两个半透白药丸看不出缝；v635 改 `space_12`、v636 加到 `space_16`，字号/高度/圆角/底色一律不动。同页「HA 映射设置 / 再次应用映射到同型号」那对创建时 `topMargin=0`，v636 补 10dp；其余药丸本来就带 `SPACE_L`/`SPACE_M` |
 | 附八十四 | 语音指令表页顶部那三颗（导出/导入/回退）与「更多」页重复，怎么收 | 只动入口不动数据：语音页撤掉三颗、只留「刷新」「生成语音指令表」，原位置留一行指路；「更多 → 导入 / 恢复上一版」先选范围（全部设备配置 / 语音指令表），转调 `VoiceRulesPage.importFromCenter()` / `rollbackFromCenter()`。导出/导入/回退各只剩一套实现 |
 | 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）。v641 补掉「工厂最小高」与「LP 助手」两处漏判后：语音页 6 颗、体检页 6 颗（含 3 个动态挂法）全部 40dp，两页 12 颗同高。盲区照实写：跨类助手、字段转挂的认不出；宽度与间距一概不判 |
+| 附一百 | XML 侧的药丸高度，工具以前全盲 | `pill_height_audit.py` 加 `--res` 扫 `res/layout`（认 Pill style / bg_glass_pill，dimen 会解析真值）。查出一处真不一致：型号库搜索行的外层行、输入药丸、搜索药丸三处仍是 `@dimen/control_h`（44dp），而注释写着 40dp，同页另外 8 颗早已 40dp —— 已改齐。另 18 颗 44dp（编辑页 9 / 批量栏 7 / 详情页 1）属 v532 旧分层，未动，留待单独拍板 |
 
 ### D. 工具与早期记录
 
@@ -7336,3 +7337,54 @@ v641 改完体检页后先跑了一次工具，6 颗仍报 44dp —— 代码明
 - 兜底档读到的是「工厂最小高」，不是真实撑起的高度：动态按钮若在别处又 `setMinimumHeight` 覆盖，工具看不出来。
 - 它数的是**源码里写了什么**，不是运行时撑出来多高：`TextView` 的最小高、按钮自带 `minHeight`、字号放大（系统字体 1.3x）都会让实际高度变，最终仍以真机截图为准。
 
+
+---
+
+## 附一百：XML 侧的药丸高度 —— 型号库「搜索」那颗一直是 44dp，注释写着 40dp（v641 之后）
+
+附九十九 只扫 Java 工厂，`res/layout` 里的药丸一律看不见。可用户最早抱怨「型号库页面按钮样式太多了」的那页，九颗按钮全写在 `activity_model_library.xml` 里 —— 也就是说，工具当时对这一页是**全盲**，v639 的「全页统一 40dp」只能靠肉眼截图验收。
+
+### 一、先补工具：XML 侧怎么认
+
+`tools/pill_height_audit.py` 新增 `--res`（默认 `app/src/main/res`），按两条认出药丸、一条解析高度：
+
+1. 认药丸：标签是 `Button` / `AppCompatButton` / `TextView`，且属性串里出现 `style="@style/Widget.MijiaSim.Button.Pill"` 或 `android:background="@drawable/bg_glass_pill"`。只认这两条是因为 v532 收口后代码侧统一走 `Ui.pillButton`，XML 侧统一走这个 style / drawable，其余控件不该算。
+2. 高度：取 `android:layout_height`；`@dimen/control_h` 这类引用会去 `values/dimens.xml` 解析真值（`control_h = 44dp`），**不把 dimen 名当答案照抄** —— 上一轮就是吃了「写得像 40dp」的亏，这次不重复。
+3. 宽度只作参考输出（`match_parent` / `wrap_content` / `0dp+weight=N`），不做判定。
+
+跑出来 39 颗：`40dp` 8 颗、`44dp` 18 颗、`wrap_content` 13 颗。
+
+### 二、发现的这处：型号库搜索行三处都是 `control_h`
+
+`activity_model_library.xml` 的搜索条是「输入药丸 + 搜索药丸」两颗并排，v638 的注释原文写着「两颗同高 40dp、同圆角的药丸并排」。但三处 `android:layout_height` 实际全是 `@dimen/control_h`：
+
+| 行 | 元素 | v641 前 | 说明 |
+|---|---|---|---|
+| 33 | 外层 `LinearLayout`（整行） | `@dimen/control_h` = 44dp | 决定这一行多高 |
+| 38 | 输入药丸 `LinearLayout`（`0dp + weight=1`） | `@dimen/control_h` = 44dp | 玻璃底、`addStatesFromChildren` |
+| 78/75 | `btn_search_online`（搜索药丸 `TextView`） | `@dimen/control_h` = 44dp | — |
+
+同一页下面 8 颗（三档范围 / 品牌 / 类型 / 子类 / 名称 / 时间）是 `40dp`。于是这一页真实长相是「8 颗 40dp + 1 颗 44dp 且外面还套一根 44dp 的通栏」，比筛选区那排整体高 4dp —— 视觉上就是用户说的「样式太多」里最扎眼的一层，但因为滤镜区改完后没人再截图对比搜索行，一直留着。
+
+**判定：是代码与注释不一致（数据问题），不是查询问题。** 证据就是注释写 40dp、属性写 `@dimen/control_h`（=44dp），v639 的改动只落在筛选区那 8 颗上。
+
+### 三、修法
+
+三处高度一起从 `@dimen/control_h` 改成写死的 `40dp`，`control_h` 本身不动 —— 批量栏（`page_devices.xml` 7 颗）、设备编辑页（9 颗）、详情页规格折叠（1 颗）仍用它，那是另一批「页面级主操作按钮」，改不改要单独拍板，不在这一轮顺手做。改完 XML 侧该页 9 颗全是 `40dp`。
+
+### 四、还没动的 18 颗 44dp（下轮候选，不要无脑全改）
+
+| 文件 | 数量 | 是什么 |
+|---|---|---|
+| `activity_device_edit.xml` | 9 | 选型号 / 上级设备 / 所在房间 / 家庭 / token / mac / 拉 spec / 重置状态 / 取消（底部等分那颗） |
+| `page_devices.xml` | 7 | 批量栏：房间 / 型号 / 开 / 关 / 重置 / 导出 / 删除 |
+| `activity_device_detail.xml` | 1 | 规格折叠 `spec_toggle`（`match_parent` 通栏） |
+| `activity_model_library.xml` | 1 | 已在本轮改成 40dp |
+
+这批 44dp 是 v532 起「页面级主操作键 44dp、卡片内药丸 40dp」的旧分层，**不是笔误**；要不要跟着压到 40dp 得看点击热区（44dp 是 Android 无障碍推荐的最小触控尺寸，40dp 已经贴着下限）。用户上一轮已经把体检页压到 40dp，说明他倾向统一，但编辑页和批量栏是高频操作区，建议单独一轮、连着真机截图一起做。
+
+### 五、盲区（XML 侧）
+
+- 认的是**声明值**，不是运行时高度：`android:minHeight`、style 里的 `minHeight 44dp`（`Widget.MijiaSim.Button.Pill` 自带）都可能把 40dp 撑回 44dp —— `TextView` 的 `layout_height="40dp"` 是 EXACTLY，撑不回去；写 `wrap_content` 的会。
+- 默认只在 `values/dimens.xml` 里解析 dimen，`values-land` / `values-sw600dp` 之类的覆盖值看不见。
+- 不判圆角、不判左右内边距、不判同页宽度是否一致（v638 的「宽度上限 = 屏宽 − 2×28dp」它一点也验不了）。

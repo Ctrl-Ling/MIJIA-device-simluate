@@ -26,16 +26,20 @@
 
     <!-- v638：搜索条改回两颗独立药丸（输入 + 搜索），中间留 8dp 间距。
          之前是一根通条、绿按钮嵌在右端，用户觉得「一根长条 + 嵌一颗」丑；
-         两颗同高 40dp、同圆角的药丸并排，悬停/聚焦态仍由输入框带给外层
-         （addStatesFromChildren），外观与筛选区那排药丸一致。 -->
+         两颗同高同圆角的药丸并排，悬停/聚焦态仍由输入框带给外层
+         （addStatesFromChildren），外观与筛选区那排药丸一致。
+         v641 第 60 轮补：v638 写成「同高 40dp」，实际三处高度都还是 @dimen/control_h（44dp），
+         于是这一页成了「8 颗 40dp + 搜索那颗 44dp」两种高度，正是用户说的「样式太多」的那半边。
+         这里把外层行、输入药丸、搜索药丸一起改成写死 40dp，与筛选区对齐；
+         control_h 在别处（批量栏、编辑页）仍是 44dp，不动那个 dimen。 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/control_h"
+        android:layout_height="40dp"
         android:orientation="horizontal">
 
     <LinearLayout
         android:layout_width="0dp"
-        android:layout_height="@dimen/control_h"
+        android:layout_height="40dp"
         android:layout_weight="1"
         android:addStatesFromChildren="true"
         android:background="@drawable/bg_glass_pill_input"
@@ -75,7 +79,7 @@
         <TextView
             android:id="@+id/btn_search_online"
             android:layout_width="wrap_content"
-            android:layout_height="@dimen/control_h"
+            android:layout_height="40dp"
             android:layout_marginStart="@dimen/space_8"
             android:background="@drawable/bg_glass_pill"
             android:clickable="true"
