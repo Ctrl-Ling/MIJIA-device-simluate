@@ -69,4 +69,49 @@ public class HaMapCompareTest {
         assertFalse(HaMapCompare.same("{oops", A));
         assertFalse(HaMapCompare.same(A, "{oops"));
     }
+
+    /** 第 10 轮：批量写入的台数只能数「读回来真是这份」的，不数请求条数。*/
+    @Test
+    public void 回读台数_全部落地() {
+        java.util.Map<String, String> want = new java.util.LinkedHashMap<>();
+        want.put("1", A);
+        want.put("2", A);
+        java.util.Map<String, String> back = new java.util.LinkedHashMap<>();
+        back.put("1", A);
+        // 2 号读回来键序变了：语义仍是这份，必须算落地
+        back.put("2", "[{\"prop\":\"2:4\",\"entity\":\"climate.kt\",\"numService\":\"climate.set_hvac_mode\","
+                + "\"numAttr\":\"hvac_mode\",\"enumMap\":\"2:cool\"},"
+                + "{\"off\":\"switch.turn_off\",\"on\":\"switch.turn_on\",\"entity\":\"switch.kt\",\"prop\":\"2:1\"}]");
+        org.junit.Assert.assertEquals(2, HaMapCompare.count(want, back));
+    }
+
+    @Test
+    public void 回读台数_读不到那台按没落地计() {
+        java.util.Map<String, String> want = new java.util.LinkedHashMap<>();
+        want.put("1", A);
+        want.put("2", A);
+        java.util.Map<String, String> back = new java.util.LinkedHashMap<>();
+        back.put("1", A);
+        // 2 号被删了：读回来根本没有这一台
+        org.junit.Assert.assertEquals(1, HaMapCompare.count(want, back));
+    }
+
+    @Test
+    public void 回读台数_值没落地不能报成功() {
+        java.util.Map<String, String> want = new java.util.LinkedHashMap<>();
+        want.put("1", A);
+        java.util.Map<String, String> back = new java.util.LinkedHashMap<>();
+        back.put("1", "[]");                 // 还是覆盖前那份空的：写盘没生效
+        org.junit.Assert.assertEquals(0, HaMapCompare.count(want, back));
+    }
+
+    @Test
+    public void 回读台数_空输入不报成功() {
+        org.junit.Assert.assertEquals(0, HaMapCompare.count(null, null));
+        org.junit.Assert.assertEquals(0,
+                HaMapCompare.count(new java.util.LinkedHashMap<String, String>(), null));
+        java.util.Map<String, String> want = new java.util.LinkedHashMap<>();
+        want.put("1", A);
+        org.junit.Assert.assertEquals(0, HaMapCompare.count(want, null));
+    }
 }

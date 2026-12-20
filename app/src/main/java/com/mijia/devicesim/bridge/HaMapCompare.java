@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * v683 补（夜间自查第 1 轮）：haMap 的**语义相等**判断。
@@ -45,6 +46,29 @@ public final class HaMapCompare {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /**
+     * 夜间自查第 10 轮：一批写入之后，逐台核对「想要的那份」有没有真的落到读回来的配置里。
+     *
+     * <p>批量写入的返回值只说明落盘这一步没报错，不说明配置里真是这份（教训 1）。所以台数
+     * 一律由读回来的配置数出来：读不到那台（被删了 / 清单过期）按「没落地」计，值不同也按
+     * 「没落地」计。调用方只报这个数，不拿请求条数当结果。</p>
+     *
+     * @param want     期望写入的内容：did → haMap 原文
+     * @param readBack 重新读回来的内容：did → haMap 原文（读不到的设备不放进来）
+     * @return 真正落地的台数，0 到 want.size()
+     */
+    public static int count(Map<String, String> want, Map<String, String> readBack) {
+        if (want == null || want.isEmpty()) return 0;
+        int ok = 0;
+        for (Map.Entry<String, String> e : want.entrySet()) {
+            if (e.getKey() == null) continue;
+            String actual = readBack == null ? null : readBack.get(e.getKey());
+            if (actual == null) continue;
+            if (same(e.getValue(), actual)) ok++;
+        }
+        return ok;
     }
 
     /** 把 haMap 原文规范化成「已排序的规则规范串」列表。*/

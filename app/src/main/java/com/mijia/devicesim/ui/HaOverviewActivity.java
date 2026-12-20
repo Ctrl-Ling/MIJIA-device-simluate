@@ -22,6 +22,7 @@ import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.HaMapRestore;
@@ -565,7 +566,25 @@ public class HaOverviewActivity extends SimActivity {
                 return;
             }
             copyUndo.putAll(receipt.before);
-            Toasts.show(this, "已复制到 " + receipt.count + " 台，可撤销一次");
+            // 夜间自查第 10 轮：save 回调 ok 不等于 Provider 里真是这份。第 5 轮给这一页的
+            // 「撤销」补了回读，可「复制」还直接报请求条数 —— 写盘真没落地时这一页说
+            // 「已复制到 8 台」，同一件事编辑页却说「只写入 0/8 台」，用户不知道该信哪个。
+            // 改成读回来逐台核对，只报真正落地的台数。
+            ConfigRepository.reload();
+            SimConfig after = ConfigRepository.current();
+            Map<String, String> readBack = new LinkedHashMap<>();
+            Map<String, String> want = new LinkedHashMap<>();
+            for (String did : receipt.before.keySet()) {
+                want.put(did, json);
+                if (after == null) continue;
+                SimDevice d = after.findByDid(did);
+                // 读不到的设备不放进来，HaMapCompare.count 会按「没落地」计
+                if (d != null) readBack.put(did, HaBridge.haMapOf(d));
+            }
+            int confirmed = HaMapCompare.count(want, readBack);
+            Toasts.show(this, confirmed == receipt.count
+                    ? "已复制到 " + confirmed + " 台，可撤销一次"
+                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效");
             reload();
         });
     }
