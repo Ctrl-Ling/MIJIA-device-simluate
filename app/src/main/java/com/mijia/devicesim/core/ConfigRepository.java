@@ -463,6 +463,24 @@ public final class ConfigRepository {
         sLoaded = p.loaded();
         sBlind = !sLoaded;
         SimConfig parsed = SimConfig.parse(p.json);
+        // v673：读到内容却解出 0 台 —— 先别信这个结果，逐条再解一遍。
+        // 出现过的真实场景：整份 JSON 里某个字段把 org.json 弄崩，parse 兜底返回空配置，
+        // 于是界面「共 0 台」而盘上其实有 15 台；导入多少次都看不见。
+        if (sLoaded && parsed.size() == 0 && p.json != null && p.json.contains("\"devices\"")) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(p.json);
+                java.util.List<SimDevice> loose = SimDevice.listFromJson(o.optJSONArray("devices"));
+                if (!loose.isEmpty()) {
+                    parsed.devices = loose;
+                    Log.w("整份解析出 0 台，逐条兜底读出 " + loose.size() + " 台（备份与导出仍可用）");
+                } else {
+                    Log.w("配置里有 devices 但逐条也读不出来，长度=" + p.json.length()
+                            + "，开头=" + p.json.substring(0, Math.min(120, p.json.length())));
+                }
+            } catch (Throwable t) {
+                Log.w("配置逐条兜底解析失败: " + t);
+            }
+        }
         repairAutoNames(parsed);
         repairFixedTypes(parsed);
         sConfig = parsed;

@@ -2642,6 +2642,13 @@ import java.util.Set;
         }
         loadAndRefresh();
         Toasts.show(this, "导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        // v673：写完立刻回读一次。写进去、读回来却是 0 台，说明读取侧把这份配置解空了
+        //（历史上有过：整份解析崩掉 → parse 兜底出空配置，界面一直 0 台，导入多少次都没用）
+        if ((r.added + r.replaced) > 0 && (cfg == null || cfg.size() == 0)) {
+            Log.w("导入回读异常：写入 " + (r.added + r.replaced) + " 台，读回来 0 台");
+            Toasts.show(this, "配置写进去了，但读回来是 0 台 —— 读取侧的问题，去「更多 → 体检与调试 → 导出诊断包」，"
+                    + "把诊断包发我；先别急着再导一遍");
+        }
         if (!com.mijia.devicesim.core.ConfigChannel.lastConfigWriteReachedProvider()) {
             // v671 起写不进去也不会丢，但注入要靠米家进程那份，所以得说清楚
             Toasts.show(this, "已存到本机（列表能看到）。米家进程没收到这份配置，"

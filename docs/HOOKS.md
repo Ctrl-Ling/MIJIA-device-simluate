@@ -178,6 +178,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十五 | v670：「配置突然全没了」的机制 —— 没读到配置时内存是空配置，随便一个保存动作就会把空配置写盘，而备份因 `sLastWritten==null` 直接跳过 | 见正文：`ConfigRepository.sBlind` 与 `isBlindEmptyWrite` 写保护、空态文案怎么区分「真没有设备」和「没读到配置」 |
 | 附一百三十六 | v671：「导入后仍为空白」的两处单点 —— 写只写 Provider（失败即什么都没存）、读把 Provider 的空串当成「0 台配置」从而跳过镜像 | 见正文：`writeConfig` 双写与返回口径、`readConfigWithSource` 的空串当 miss、`reloadLocked` 的镜像回灌自愈 |
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
+| 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 
 ### D. 工具与早期记录
 
@@ -9195,3 +9196,26 @@ if (parsed == null || parsed.kind == ClipCandidate.NONE) {
   并指向 LSPosed 作用域。
 
 顺带把用法里的「顶栏切到『模拟设备』那段」删掉 —— v670 起顶栏没有两段了。
+
+## 附一百三十八：读配置这条路的三处暗礁（v673）
+
+用户回执：v669 之后「配置突然全没了」，导入 15 台也看不见。写路径 v671 已修（双写 + 镜像），
+但**读路径**还有三个静默失败点，任何一个复现都表现为「共 0 台」：
+
+1. **根兜底抢戏**：`readConfigWithSource` 第一行是
+   `String root = rootFile("config.json"); if (root != null) return ...`。
+   `/data/local/tmp/mijia_devicesim/config.json` 是给 root/adb 用户播种用的，
+   但只要那个目录里留着一份空的或很旧的 JSON（比如某次 `adb push` 留下的），
+   它就会盖住 Provider 里那份真配置，而且优先级最高、永远轮不到后面两条。
+   改法：`SimConfig.parse(root).size() > 0` 才采用，否则记日志跳过。
+2. **整份解析崩掉 → 空配置照收**：`SimConfig.parse` 的兜底是 `return empty()`，
+   `reloadLocked` 不看「原文非空但解出 0 台」这个矛盾信号，界面就 0 台 ——
+   盘上 15 台、导出里 15 台、导入也认 15 台，唯独列表空。
+   改法：原文含 `"devices"` 且 parse 出 0 台时，按 `SimDevice.listFromJson` 逐条再解；
+   还解不出就记 `长度=…，开头=…`，至少能看出是不是被别的工具改坏了。
+3. **写完不回读**：`commitImport` 只管 `save()` 的返回值，不管「读回来几台」。
+   改法：写盘 + `loadAndRefresh()` 之后再看一眼 `cfg.size()`，
+   为 0 就明确说「配置写进去了，但读回来是 0 台 —— 读取侧的问题」，并指向诊断包。
+
+三处的共同点：都在「静默」——没有异常、没有失败返回，只是结果为空。这类问题只能靠
+「拿矛盾信号当断言」（原文非空 vs 解析为 0、写成功 vs 回读为 0）主动暴露。

@@ -265,7 +265,15 @@ public final class ConfigChannel {
      */
     public static Payload readConfigWithSource(Context ctx) {
         String root = rootFile("config.json");
-        if (root != null) return new Payload(Consts.SOURCE_ROOT, root);
+        // v673：根兜底文件以前无条件优先。只要 /data/local/tmp 里躺着一份旧的（或空壳）
+        // config.json，它就会盖住 Provider 里那份真配置 —— 界面「共 0 台」，导入怎么导都不显示。
+        // 现在只有当它确实能解出设备时才采用，否则记一条日志跳过。
+        if (root != null) {
+            if (SimConfig.parse(root).size() > 0) {
+                return new Payload(Consts.SOURCE_ROOT, root);
+            }
+            Log.w("根兜底 config.json 解析出 0 台，忽略它改用 Provider / 镜像");
+        }
         // v425：Provider 冷启动未就绪时的退避窗口。
         // 三路全空的瞬间，紧接着会有几十上百个 hook 来问配置（诊断包里 3 秒内 3 条
         // FALLBACK_UNAVAILABLE 就是这波），每次都是一趟跨进程读（v422 起还带 800ms 上限）。
