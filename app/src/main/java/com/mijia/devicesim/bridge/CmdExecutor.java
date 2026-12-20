@@ -160,6 +160,13 @@ public final class CmdExecutor {
             moveRoom(ctx, cmd, ack);
             return;
         }
+        // v661：模块界面打开「真实设备」页时 ping 一次，让清单采集无视转发开关跑一遍，
+        // 把后来才加的 parentId / isSub 补进 realdevs.json（否则旧清单永远认不出按键）
+        if ("pingRealList".equals(op)) {
+            com.mijia.devicesim.hook.DeviceListHook.forceCaptureOnce();
+            putAck(ack, true, "");
+            return;
+        }
         if (did.isEmpty()) {
             putAck(ack, false, "no-did");
             return;

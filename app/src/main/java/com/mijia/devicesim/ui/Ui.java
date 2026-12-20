@@ -370,7 +370,16 @@ public final class Ui {
         list(act, title, null, items, onClick);
     }
 
-    /** 同上，列表上面再带一段说明文字（型号库长按菜单要先把 spec 概况摆出来）。*/
+    /**
+     * 同上，列表上面再带一段说明文字（型号库长按菜单要先把 spec 概况摆出来）。
+     *
+     * <p>v661：说明<b>不能</b>再走 {@code setMessage} —— 与 {@code setItems} 同时用时，
+     * 部分机型只渲染说明、列表项整块消失，只剩一个「取消」，等于没法选。
+     * v633 在导出弹窗上踩过一次（当时改成两个按钮绕开），v660 的「移动到房间」
+     * 又踩了同一个坑：用户看到的正是「说明 + 取消」，一个房间都选不到。
+     * 现在说明改成列表的**不可点表头**，一条 ListAdapter 同时承载说明与选项，
+     * 不再依赖「message 与 items 能不能共存」这种机型差异。
+     */
     public static void list(android.content.Context act, CharSequence title, CharSequence msg,
                             CharSequence[] items,
                             android.content.DialogInterface.OnClickListener onClick) {
@@ -378,11 +387,60 @@ public final class Ui {
         androidx.appcompat.app.AlertDialog.Builder b =
                 new androidx.appcompat.app.AlertDialog.Builder(act);
         if (title != null && title.length() > 0) b.setTitle(title);
-        if (msg != null && msg.length() > 0) b.setMessage(msg);
+        if (msg != null && msg.length() > 0) {
+            final CharSequence[] merged = new CharSequence[items.length + 1];
+            merged[0] = msg;
+            System.arraycopy(items, 0, merged, 1, items.length);
+            b.setAdapter(new HeaderListAdapter(act, merged), (d, which) -> {
+                if (which <= 0) return;          // 表头不是选项，点了不关窗
+                onClick.onClick(d, which - 1);
+            }).setNegativeButton(cancelText(act), null)
+                    .setCancelable(true)
+                    .show();
+            return;
+        }
         b.setItems(items, onClick)
                 .setNegativeButton(cancelText(act), null)
                 .setCancelable(true)
                 .show();
+    }
+
+    /**
+     * v661：带说明表头的列表适配器。
+     *
+     * <p>第 0 项是说明，画成次要色的多行文字、不响应点击（{@link #isEnabled} 返回 false，
+     * 系统就不会把它当选项、也不会在点击时关窗）；其余项与 {@code setItems} 的行高一致。
+     */
+    private static final class HeaderListAdapter extends android.widget.ArrayAdapter<CharSequence> {
+
+        HeaderListAdapter(android.content.Context ctx, CharSequence[] rows) {
+            super(ctx, android.R.layout.simple_list_item_1, rows);
+        }
+
+        @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            return position > 0;
+        }
+
+        @Override
+        public android.view.View getView(int position, android.view.View convertView,
+                                         android.view.ViewGroup parent) {
+            android.view.View v = super.getView(position, convertView, parent);
+            if (!(v instanceof android.widget.TextView)) return v;
+            android.widget.TextView tv = (android.widget.TextView) v;
+            if (position == 0) {
+                tv.setTextColor(DIM_COLOR);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+                int pad = dp(tv.getContext(), 20);
+                tv.setPadding(pad, pad, pad, dp(tv.getContext(), 8));
+            }
+            return v;
+        }
     }
 
     /**

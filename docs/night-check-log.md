@@ -259,3 +259,10 @@
 - 数字（与第 78 轮逐项一致，零漂移）：601 类 361 / FIELD 系 214 / PROP 109+17=115 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（`cy8` / `gy8` / `MiJiaFusionDeviceRender` / `BaseControlCardItem` / `mainpage/env/OooO00o`，入边 0·1·0·13·1）；623 368 / 217 / 114+16=120 / 42 / 32 / 4 / 1 / 7 / 1 / 4（`pdf` / `MiJiaFusionDeviceRender` / `BaseControlCardItem` / `HomeEnvChartDataManager$Companion`）。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。
 - 结论：CLOUD_ONLY 七个类名与上一轮完全相同，无新增缺口。插单里挖出一个真 bug：`SimConfig.realCardSize` 用 `-1` 表示「没设过」，而 `CardSizeHook` 的哨兵是 `Integer.MIN_VALUE`，`cardSizeOverride` 直接把 `-1` 回给 `Device.getCardSize()`，三个挂点（读档位/解析 CardScale/首页模型）全被钉成 -1/Middle —— 这就是「装了模块后米家调不动卡片大小」。v660 一并做了多实体设备逐键面板、主设备图标联动子按键、图标库品类筛选，附一百二十五/一百二十六 记证据链。
 - 下轮建议：等 v660 真机回执，重点看 ⑧d「真实设备换图标」有没有出现 `#hit` 行；按键折叠依赖 `realdevs.json` 里的 `parentId`，需重启米家并进一次设备列表才会重采。
+
+## 第 80 轮 · 2026-12-21 15:40 · 插单：卡片大小交回米家 + 移动到房间可选 + 按键折叠的真因
+
+- 跑了什么：`git log/status`（HEAD `ec20dfe0` v660，工作区干净）；用户三条回执（卡片大小仍调不动、多实体仍每台一行、移动到房间弹窗只有取消）逐条对着代码找根因，改完后 `check_version_consistency`、`check_hooks_index`（127/127）、`check_control_height`、`pill_height_audit` 全绿，`assembleDebug` + `testDebugUnitTest` 通过。本轮未跑离线审计与在线读者（纯界面/读侧改动，未碰宿主类名与挂点签名）。
+- 数字：版本 v661（`1.26.12320280-v661-release`，versionCode 661），changelog 115 条，`docs/HOOKS.md` 正文 127 / 索引 127。
+- 结论：三条各有一个根因，都不是上一版改的那层。①卡片大小 —— v660 只把 `-1` 转成 `NO_OVERRIDE`，真正压住米家的是 v653 给真实设备存的本地档位，读侧一压就无视米家写进 `comFlag` 的值；改为真实设备整体不覆盖 + 模拟设备新增 `hostVerdict`（`comFlag` bit6/bit11 被置起就让路）。②移动到房间 —— `Ui.list` 的 `setMessage`+`setItems` 双设在部分机型只渲染说明，v633 踩过一次只绕开了那一个调用点，共用方法没动，v658 又走进去；改成「说明作不可点表头」，18 处调用点一次修好。③按键折叠 —— `captureRealDevices` 第一行 `if (!bindingEnabled()) return` 是转发业务开关（默认关），关着就永远吃老清单，v658 加的 `parentId`/`isSub` 补不进 `realdevs.json`；新增 `forceCaptureOnce` + `op=pingRealList`（只放行一轮采集）+ `parentOfDid` 按「父 did.序号」形状兜底。
+- 下轮建议：等 v661 真机回执。若按键仍每台一行，说明宿主 bean 的 `parentId`/`getParentId()`/`isSubDevice()` 三级都为空、did 也不带 `.序号`，别再往字节码里找，改成界面里手动指定父设备；卡片大小那条要用户确认装的是 v660+ 且是长按米家首页卡片（不是模块列表）。

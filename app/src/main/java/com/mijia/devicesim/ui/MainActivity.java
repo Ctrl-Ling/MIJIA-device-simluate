@@ -122,6 +122,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * <p>用户要的是「设备列表只显示一台设备，点进去再逐键改图标/改名」——
      * 折叠时把这些子行按父 did 收好，行菜单里的「管理 N 个按键」才拿得到名单。
      */
+    /** v661：上次请米家进程补采清单的时间（15 秒内不重复发 ping）。*/
+    private long lastRealListPing;
+
     private final java.util.Map<String, List<RealDeviceAdapter.Row>> realSubsByParent =
             new java.util.HashMap<String, List<RealDeviceAdapter.Row>>();
     private String simHomeId = "";
@@ -692,10 +695,65 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /**
+     * v661：按 did 形状推断父设备 —— 米家给多键开关的按键造的 did 常是「父 did + .序号」。
+     *
+     * <p>只在父 did 确实出现在当前清单里时才认（{@code present} 里查得到），
+     * 所以普通 device did 里带点多段（如 {@code 12345.abc}）不会被误判成子设备。
+     *
+     * @return 父 did；推不出来或父不在清单里都返回空串
+     */
+    private static String parentOfDid(String did, java.util.Set<String> present) {
+        if (did == null || did.isEmpty() || present == null) return "";
+        int dot = did.lastIndexOf('.');
+        if (dot <= 0 || dot >= did.length() - 1) return "";
+        String tail = did.substring(dot + 1);
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) return "";
+        }
+        String parent = did.substring(0, dot);
+        return present.contains(parent) ? parent : "";
+    }
+
+    /**
+     * v661：打开「真实设备」页时，请米家进程补采一遍清单。
+     *
+     * <p>采集链挂在「绑定真实设备」开关后面（v353 为治卡顿加的），开关关着就永远吃老数据，
+     * 后来才加的 {@code parentId}/{@code isSub} 补不进去 —— 多键开关的按键于是每台一行。
+     * 这里通过桥接层发一条 {@code op=pingRealList}，让米家进程<b>只补一次</b>：
+     * 采集本身是只读旁路，不改宿主任何对象。15 秒内不重复发，采完自己刷一次列表。
+     */
+    private void pingRealListCapture() {
+        long now = System.currentTimeMillis();
+        if (now - lastRealListPing < 15000L) return;
+        lastRealListPing = now;
+        Bg.io("ping-real-list", () -> {
+            String reply = null;
+            try {
+                org.json.JSONObject cmd = new org.json.JSONObject();
+                cmd.put("op", "pingRealList");
+                reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
+            } catch (Throwable ignored) {
+            }
+            boolean ok = false;
+            try {
+                if (reply != null) ok = new org.json.JSONObject(reply).optBoolean("ok", false);
+            } catch (Throwable ignored) {
+            }
+            if (!ok) return;
+            // 采集在米家进程里异步跑，等它写完 realdevs.json 再刷一次，新字段才显出来
+            runOnUiThread(() -> {
+                android.view.View anchor = b == null ? null : b.pageDevices.realList;
+                if (anchor != null) anchor.postDelayed(this::loadRealDevices, 1200L);
+            });
+        });
+    }
+
+    /**
      * 读一遍真实设备清单并铺到面板上。空表分两种原因：开关关着（读不到）/ 开了但米家还没采到。
      * 两种都给明确指路，不显示一片空白。
      */
     private void loadRealDevices() {
+        pingRealListCapture();
         List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
         realAll = all;
         parseRealHomes();
@@ -722,6 +780,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (cfg != null && !cfg.realShowSubKeys) {
             java.util.Set<String> present = new java.util.HashSet<String>();
             for (RealDeviceAdapter.Row r : inScope) present.add(r.did);
+            // v661：清单里没有 parentId 时按 did 形状补父（米家的按键 did 常是「父 did + .序号」）。
+            // 采集侧读不到 parentId 的机型靠这条兜底也能折叠，不必等宿主补字段。
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (!r.parentId.isEmpty()) continue;
+                String guess = parentOfDid(r.did, present);
+                if (guess.isEmpty()) continue;
+                r.parentId = guess;
+                r.sub = true;
+            }
             java.util.Map<String, Integer> subOf = new java.util.HashMap<String, Integer>();
             for (RealDeviceAdapter.Row r : inScope) {
                 if (!r.sub || r.parentId.isEmpty() || !present.contains(r.parentId)) continue;
@@ -2010,7 +2077,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (hasEntities) items.add(manageEntities);
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
-        items.add(getString(R.string.action_card_size));
+        // v661：卡片大小从这条菜单撤掉 —— 真实设备的档位一律交回米家自己（长按卡片设大/小），
+        // 模块存一份本地档位只会把米家的动作盖掉，用户那边表现就是「怎么调都不变」。
         // v658：移动到房间（同家庭，走米家自己的 moveDevicesToRoom）
         final String moveRoom = getString(R.string.action_move_room);
         items.add(moveRoom);
@@ -2042,29 +2110,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 loadRealDevices();
                 Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
                         : Ui.saveFail(this, R.string.what_device_icon));
-            } else {
-                showRealCardSizeMenu(r);
             }
-        });
-    }
-
-    /** v653：真实设备卡片大小 —— 三档 + 跟随米家，只写本地配置（读侧由 CardSizeHook 压过）。*/
-    private void showRealCardSizeMenu(final RealDeviceAdapter.Row r) {
-        if (cfg == null || r == null) return;
-        final int[] values = {-1, 0, 1, 2};
-        String[] labels = {
-                getString(R.string.opt_card_follow),
-                getString(R.string.opt_card_mid),
-                getString(R.string.opt_card_small),
-                getString(R.string.opt_card_large),
-        };
-        Ui.list(this, getString(R.string.title_card_size) + " · " + r.name, labels, (dlg, which) -> {
-            if (cfg == null) return;
-            cfg.putRealCardSize(r.did, values[which]);
-            boolean ok = UiBackend.save(this, cfg);
-            loadRealDevices();
-            Toasts.show(this, ok ? getString(R.string.msg_real_card_size_saved)
-                    : Ui.saveFail(this, R.string.what_card_size));
         });
     }
 

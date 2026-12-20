@@ -1340,17 +1340,36 @@ public final class DeviceListHook {
     private static final long CAPTURE_GAP_MS = 800L;
     private static volatile long sLastCaptureAt;
 
+    /**
+     * v661：模块界面「真实设备」页打开时，通过 {@code op=pingRealList} 置一次这个标记，
+     * 让下一轮采集无视「绑定真实设备」开关跑一遍（只跑一次）。
+     *
+     * <p>为什么需要：整条采集链由 {@link #bindingEnabled()} 门控，而那是「真设备转发」
+     * 业务开关（默认关）。用户不开转发时清单永远停在第一次采到的那份老数据，
+     * 后来才加的列（v658 的 {@code parentId}/{@code isSub}）永远补不进去 ——
+     * 于是多键开关的按键在界面上依然是「每台一行」，折叠逻辑形同不存在。
+     * 采集是只读旁路，跟转发业务无关，界面要看新数据时就该允许它跑一次。
+     */
+    private static volatile boolean sForceCapture;
+
+    /** v661：界面请求「下次采集跑一遍」。由桥接层的 {@code op=pingRealList} 调用。*/
+    public static void forceCaptureOnce() {
+        sForceCapture = true;
+    }
+
     static void captureRealDevices(Collection<?> devices) {
         if (devices == null || devices.isEmpty()) return;
         // v353：绑定真实设备关闭时整条采集链空转（getDeviceByDid 每次调用都会进来，
         // 这是米家卡顿的最大热点）。开关关闭 = 不做任何反射/JSON/写盘。
-        if (!bindingEnabled()) return;
+        // v661：界面显式 ping 过的话放行一次 —— 只补一次清单，不会变成常开。
+        if (!bindingEnabled() && !sForceCapture) return;
         // v576：开关打开时这条链仍会被首页下拉刷新、房间切换、插件页取设备连着触发，
         // 每次都是「逐台反射读 did/model/name/homeId + 比对旧清单」。真设备清单不会
         // 在半秒内变两次，按 800ms 节流；被跳过的那些 getter 本来也不改结果。
         long capNow = System.currentTimeMillis();
         if (capNow - sLastCaptureAt < CAPTURE_GAP_MS) return;
         sLastCaptureAt = capNow;
+        sForceCapture = false;
         try {
             boolean changed = false;
             for (Object o : devices) {

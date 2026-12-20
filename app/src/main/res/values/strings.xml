@@ -496,14 +496,6 @@
     <string name="msg_real_icon_saved_with_subs">图标已换，并同步给 %1$d 个还没单独设过的按键</string>
     <string name="msg_entities_expand_hint">需要按米家的台数逐条看时，点顶上的「收起 N 个按键」切换展开。</string>
     <!-- v653：真实设备卡片大小（写 realCardSizes，与宿主档位同为 0 中 / 1 小 / 2 大）-->
-    <string name="what_card_size">卡片大小</string>
-    <string name="action_card_size">卡片大小</string>
-    <string name="title_card_size">卡片大小</string>
-    <string name="opt_card_follow">跟随米家</string>
-    <string name="opt_card_mid">中卡片</string>
-    <string name="opt_card_small">小卡片</string>
-    <string name="opt_card_large">大卡片</string>
-    <string name="msg_real_card_size_saved">已记下，回米家刷新一次卡片列表就生效</string>
     <string name="what_model">型号</string>
     <string name="what_enable">启用状态</string>
     <string name="what_delete">删除</string>

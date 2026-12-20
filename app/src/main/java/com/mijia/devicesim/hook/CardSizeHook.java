@@ -151,6 +151,9 @@ public final class CardSizeHook {
             try {
                 int size = cardSizeOverride(HookUtil.readFieldQuiet(param.thisObject, "did"));
                 if (size == NO_OVERRIDE) return;
+                // v661：宿主已经表过态（comFlag 带大/小卡位）就让米家说了算
+                int host = hostVerdict(param.thisObject);
+                if (host != NO_OVERRIDE && host != size) return;
                 param.setResult(size);
             } catch (Throwable t) {
                 Log.v("读卡片大小异常: " + HookUtil.shortMsg(t));
@@ -169,6 +172,9 @@ public final class CardSizeHook {
                 if (dev == null) return;
                 int size = cardSizeOverride(HookUtil.readFieldQuiet(dev, "did"));
                 if (size == NO_OVERRIDE) return;
+                // v661：米家自己设过的档位优先，这里不再抢
+                int host = hostVerdict(dev);
+                if (host != NO_OVERRIDE && host != size) return;
                 Object scale = scaleFor(size);
                 if (scale != null) param.setResult(scale);
             } catch (Throwable t) {
@@ -269,11 +275,13 @@ public final class CardSizeHook {
     /* ---------- 工具 ---------- */
 
     /**
-     * v653：档位的统一口径 —— 先看模拟设备（{@link SimDevice#cardSize}，0 也是权威档位），
-     * 再看真实设备（config 的 {@code realCardSizes}，缺键才返回 {@link #NO_OVERRIDE}）。
+     * 档位的统一口径：只接管<b>模拟设备</b>（假 did，米家自己永远设不成）。
      *
-     * <p>真实设备的档位只改「显示」这一层：写的是模块配置，不碰 {@code comFlag}、不碰云端 ——
-     * 宿主自己那套「設為大卡片」对真机本来就能用，模块不接管它的写入口，只在设过本地档位时压过读侧。
+     * <p>v661：真实设备一律让路（{@link #NO_OVERRIDE}）。v653 让模块也能给真机存一份
+     * 本地档位，读侧一压就把米家自己的长按「設為大／小／中卡片」盖掉了：米家写进
+     * {@code comFlag} 的值是真的，但界面读的是模块存的那份，于是「怎么调都不变」。
+     * 用户要的优先级很明确 —— 米家的动作大于模块设定，所以真机这一层整体不碰，
+     * {@code realCardSizes} 里的旧值一并失效（不删库，只是不再读）。
      */
     private static int cardSizeOverride(Object didObj) {
         String did = didObj instanceof String ? (String) didObj : null;
@@ -282,12 +290,28 @@ public final class CardSizeHook {
         if (cfg == null) return NO_OVERRIDE;
         SimDevice sim = cfg.findByDid(did);
         if (sim != null) return sim.cardSize;
-        if (Consts.isSimulatedDid(did)) return NO_OVERRIDE;
-        // v660：{@code realCardSize} 用 -1 表示「没设过」，而这里的哨兵是 Integer.MIN_VALUE。
-        // 原来直接 return，-1 就被当成合法档位回给了 {@code Device.getCardSize()} ——
-        // 结果所有真实设备的卡片大小被钉在 -1（既非 0 也非 1/2），米家里长按调大/调小怎么点都回不来。
-        int real = cfg.realCardSize(did);
-        return real < 0 ? NO_OVERRIDE : real;
+        return NO_OVERRIDE;
+    }
+
+    /**
+     * v661：米家自己的动作优先。
+     *
+     * <p>宿主把档位写进 {@code Device.comFlag}（bit6 = 大、bit11 = 小，两位都清 = 中）。
+     * 只要这两个位里有任何一位被置起来，就说明宿主对这台设备<b>已经有明确意见</b>
+     * （米家长按设过大/小卡片），这时不再用模块存的档位，直接把读值交还宿主。
+     * 模拟设备的云端写必然失败、comFlag 不会被米家置位，所以它们的接管不受影响。
+     *
+     * @return 2 = 大、1 = 小、{@link #NO_OVERRIDE} = 宿主没表态（默认中卡片）
+     */
+    private static int hostVerdict(Object device) {
+        try {
+            Object raw = HookUtil.readFieldQuiet(device, "comFlag");
+            int flag = raw instanceof Integer ? (Integer) raw : 0;
+            if ((flag & FLAG_MAX) != 0) return 2;
+            if ((flag & FLAG_MIN) != 0) return 1;
+        } catch (Throwable ignored) {
+        }
+        return NO_OVERRIDE;
     }
 
     /** 「没有本地档位」的哨兵：0 是合法档位（中卡片），不能拿它当空值。*/

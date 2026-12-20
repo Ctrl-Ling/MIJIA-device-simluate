@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v660**（`1.26.12210280-v660-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v661**（`1.26.12320280-v661-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v661 | 2026-12-21 | ①**卡片大小交回米家**：真实设备不再有任何本地档位覆盖（`CardSizeHook.cardSizeOverride` 对非模拟 did 直接 `NO_OVERRIDE`，`realCardSizes` 里的旧值一并失效、不删库），行菜单撤掉「卡片大小」一项；模拟设备那边新增 `hostVerdict()` —— 宿主 `Device.comFlag` 的 bit6/bit11 若已被米家置起（米家自己设过大/小卡），读档位与 `CardScale` 解析都让路，**米家的动作优先于模块设定**。②**修「移动到房间只剩取消」**：`Ui.list(msg, items, …)` 原来用 `setMessage`+`setItems`，v633 就发现部分机型只渲染说明、把列表项整块吞掉（当时导出弹窗改成两个按钮绕开），这次「移动到房间」又踩进去 —— 说明改成列表的不可点表头（`HeaderListAdapter`，第 0 项次要色、`isEnabled=false`），一次修好全部 18 处调用点。③**修「按键还是每台一行」**：采集链一直挂在 `bindingEnabled()`（真设备转发开关，默认关）后面，关着就永远吃老数据，v658 才加的 `parentId`/`isSub` 永远补不进 `realdevs.json`；现在打开真实设备页会发 `op=pingRealList` 请米家进程**补采一次**（`sForceCapture` 只放行一轮，15 秒内不重复发，采完自动刷一次列表），另外 `MainActivity.parentOfDid` 按 did 形状「父 did.序号」兜底认父（父必须出现在当前清单里才认）|
 | v660 | 2026-12-21 | 修「装了模块后米家里调不动卡片大小」：`CardSizeHook.cardSizeOverride` 对真实设备直接 `return cfg.realCardSize(did)`，而 `realCardSize` 用 -1 表示「没设过」、`CardSizeHook` 的哨兵是 `Integer.MIN_VALUE` —— -1 被当成合法档位回给了 `Device.getCardSize()`，所有真机卡片大小被钉在 -1，长按调大/调小都不变。改为 `real < 0 ? NO_OVERRIDE : real`。多实体设备（多键开关/情景面板）在设备列表只占一行：行菜单第一项「按键/情景开关（共 N 个）」进面板逐个换图标、改显示名，面板里刻意不给卡片大小；给主设备换图时同步给名下还没单独设过图标的按键（逐个设过的不动、恢复原图也不连带清）。图标库加品类筛选：按型号库的 `category` 反查（图标 id 就是型号名），一排胶囊 + 关键字搜索，标题下实时显示「当前 N / 全量 M 张」|
 | v659 | 2026-12-21 | 家庭/房间清单读不到时的兜底：`MainActivity.buildScopeFromDevices` 在 `realHomeOrder` 为空时用设备清单自带的 `homeId`/`roomId` 反推家庭与房间（名字先用 id），保证两排 chip 不会因为 `homes.json` 缺失而整块消失；`realWithScope == 0` 时计数行追加「家庭/房间还没采到，重启米家后进一次设备列表再回来」，把「本来没有」与「没采到」分开；`parseRealHomes` 真读到清单后整体覆盖这一层，不留脏值 |
 | v658 | 2026-12-21 | 真实设备页三件事：①**按键折叠** —— 多键开关的按键、情境面板的情景开关在米家里是独立 did 的虚拟设备（`Device` 自带 `parentId` 与 `isSubDevice()`），采集时补记 `parentId`/`isSub`，列表默认把它们收进主设备那一行、主设备第二行标「含 N 键」，点计数一行展开/收起（`SimConfig.realShowSubKeys`，默认 false 不写盘）；②**移动到房间** —— 真实设备行菜单新增入口，同家庭内两级选（家庭 → 房间），走 `op=moveRoom` 命令到米家进程，由新建的 `bridge/RoomMover` 反射宿主公开 API `XmPluginHostApi.moveDevicesToRoom(stack,List,Callback)` 完成，成功后本地先按目标房间显示，米家清单追平即自动摘掉覆盖；跨家庭不做（米家没有给插件的入口，如实报不支持）；③**修「恢复原图后筛选消失」** —— `ConfigChannel.cachedList` 这次读空时回退上次成功值（不看 TTL），`parseRealHomes` 改成解析到临时结构、一份家庭都没解析出来就保留上一次结果，不再先 clear 再读 |
 | v657 | 2026-12-21 | 修 v656 真实设备排序的合并基底：`mergeRealOrder` 原来拿 `realAll`（加载时顺序）当基底，先在「全部」拖过再筛到某房间拖一次，第二次合并会把前一次的结果按加载时顺序写回（等于悄悄撤销）。改为以 `cfg.realOrder` 为基底、只保留当前仍存在的 did，再把 `realAll` 里新出现（没排过）的按其原顺序补到末尾；可见集占那几个槽位填成新先后 |
-| v656 | 2026-12-21 | 行首顺序统一成「排序把手 → 设备图 → 名称」（`item_device.xml` 换位、`item_real_device.xml` 新增 `real_drag`）；真实设备也能拖：`SimConfig` 增 `realOrder`/`realNames`（空表不写、缺键即空表），`RealDeviceAdapter` 按 `realRank` 稳定排序并暴露 `moveRow/dids`，`MainActivity.RealReorderCallback` 拖完把「可见顺序」用 `mergeRealOrder` 并回全序后落库，筛着家庭/房间拖也不会挤乱别的房间；真实设备行菜单新增「重命名 / 恢复米家名称」，只改模块显示名 |
 
 ## 环境与兼容性
 

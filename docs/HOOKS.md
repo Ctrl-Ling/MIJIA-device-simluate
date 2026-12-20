@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 03:20:00 +08:00
+  Last Modified At: 2026-12-21 15:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -167,6 +167,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十四 | v659：家庭/房间筛选整排消失的真因 —— `homes.json` 是唯一数据源，而它由米家归属扫描产出 | 见正文：`HomeScope`/`HomeAutoScanHook` 写盘时序、`realWithScope` 兜底 |
 | 附一百二十五 | v660：`realCardSize` 的 -1 漏进 `Device.getCardSize()` 读侧 —— 「没设过」两套哨兵没对齐 | 见正文：`realCardSize` 返回 -1 / `NO_OVERRIDE=Integer.MIN_VALUE`、三个挂点照单全收 |
 | 附一百二十六 | v660：多实体设备收成一行、逐键维护、主设备图标联动子按键；`HookReport.once` 命中可观测性 | 见正文：`realSubsByParent`、`applyRealIcon` 联动规则、`#hit` 行与体检 ⑧d |
+| 附一百二十七 | v661：卡片大小整条交回米家；`Ui.list`「说明 + 选项」机型坑第三次踩；采集被转发开关门控 → 旧清单补不进 `parentId` | 见正文：`hostVerdict` 的 `comFlag` 让路、`HeaderListAdapter` 表头、`op=pingRealList` 一次性采集、`parentOfDid` 形状兜底 |
 
 ### D. 工具与早期记录
 
@@ -8584,3 +8585,74 @@ v660 补：
   两段说：没命中就提示「宿主没来取这些设备的图」，而不是让人对着绿字猜。
 
 注意：这两条 `#hit` 只在 `realIcons` 非空时才有意义；夹具/无配置时体检不显示 ⑧d。
+
+## 附一百二十七：三件「改了还是不行」的真因（v661）
+
+用户回执三条：卡片大小仍调不动、多实体设备仍每台一行、移动到房间弹窗只有「取消」。
+三件各有一个根因，而且都不是上一版改的那一层 —— 记下来，免得下次再从同一个方向重推。
+
+### 一、卡片大小：v660 只修了哨兵，没修「谁说了算」
+
+v660 把 `realCardSize` 的 `-1` 转成 `NO_OVERRIDE`，只解决「从没设过」的情形。
+真机上依旧调不动，是因为 v653 允许给**真实设备**存一份本地档位，读侧一压就把米家的写盖掉：
+
+```
+米家长按 → CardScaleApi → 云端 /v2/home/card_scale_set 成功 → 写 Device.comFlag(bit6/bit11)
+模块读侧 → Device.getCardSize() 返回 cfg.realCardSize(did)   ← 米家的写在这层被无视
+```
+
+米家的值是真的、也真写进了 `comFlag`，但界面读的是模块存的那份，所以「怎么调都不变」。
+用户的优先级说得很直接：**米家的修改动作大于模块的设定**。所以这一版：
+
+| 设备 | 口径 |
+|---|---|
+| 真实设备 | 完全不管。`cardSizeOverride` 对非模拟 did 直接 `NO_OVERRIDE`；`realCardSizes` 旧值失效（不删库，回滚还能看见）；行菜单撤掉「卡片大小」 |
+| 模拟设备 | 继续接管（假 did 米家永远设不成），但加 `hostVerdict(Device)`：`comFlag` 的 bit6 = 大、bit11 = 小，**任一位被置起就说明宿主已表态**，`GET_CARD_SIZE` 与 `RESOLVE` 都让路 |
+
+`hostVerdict` 返回 `NO_OVERRIDE` 的语义要留意：**两位都清 = 中卡片 = 默认**，不算「宿主表态」——
+所以「米家把它调回中卡」这一动作仍然会被模块的旧档位压住。真实设备整条不覆盖之后
+这个缺口只影响模拟设备，而模拟设备的 `comFlag` 本来就只能由模块写，不会自己变成中卡位。
+
+### 二、移动到房间：`setMessage` + `setItems` 第三次咬人
+
+`Ui.list(act, title, msg, items, onClick)` 原来是 `setMessage(msg)` 与 `setItems(items)` 同时设。
+v633 在导出弹窗上已经踩过一次（当时的结论写在 `redactChoice` 的注释里：**部分机型只渲染说明、
+列表项整块消失，只剩一个取消**），那次是改成两个按钮绕开的 —— 只绕开了那一个调用点，
+共用的 `Ui.list` 没动。v658 的「移动到房间」正好走这个重载，于是用户看到的就是
+「说明 + 取消」，一个房间都选不到。
+
+这一版改在 `Ui.list` 里，一次修好全部调用点：说明不再进 `setMessage`，而是并成
+`setAdapter` 的第 0 行（`HeaderListAdapter`：次要色、13sp、`isEnabled(0) = false`），
+点表头不关窗，回调里 `which - 1` 还原成真实下标。`setItems` 那条路（msg 为空）保持原样。
+
+### 三、多实体设备：不是折叠逻辑错，是数据里根本没有 `parentId`
+
+v658 的折叠、v660 的逐键面板都依赖 `realdevs.json` 里的 `parentId`/`isSub`。
+这两个字段由 `DeviceListHook.captureRealDevices` 采集，而那条链的第一行是：
+
+```java
+if (!bindingEnabled()) return;      // 真设备转发开关，默认关
+```
+
+`bindingEnabled()` 是**转发业务**的开关（v353 为治卡顿加的）。用户不开转发时，
+清单永远停在第一次采到的那份老数据上 —— v658 才加的列自然永远补不进去，
+界面于是照旧「按键各占一行」，而且计数行连「收起 N 个按键」都不会出现。
+采集是只读旁路，跟转发业务无关，所以这一版给它开一个受控的口子：
+
+- `DeviceListHook.forceCaptureOnce()` 置 `sForceCapture`，`captureRealDevices` 的门控改成
+  `if (!bindingEnabled() && !sForceCapture) return;`，真正开跑时把标记清掉 —— **只放行一轮**，
+  不会把 v353 的「常开就卡」问题带回来；
+- 桥接层新增 `op=pingRealList`（`CmdExecutor.exec` 里最早分流，不需要 did / key）；
+- 界面每次铺真实设备清单时 ping 一次（15 秒节流），回执 ok 后 1.2 秒再刷一次，让新字段当场显出来。
+
+兜底第二手：`MainActivity.parentOfDid(did, present)` —— 米家给按键造的 did 常是
+「父 did + `.序号`」（`12345678.2`）。父 did **必须出现在当前清单里**才认，所以普通带点的
+设备 did 不会被误判；认到之后写回 `r.parentId` 并置 `r.sub`，折叠与逐键面板照常工作。
+
+### 四、这一版没能确定的部分
+
+- 宿主那个 `Device` bean 到底有没有 `parentId`：采集侧读字段→读 `getParentId()`→读 `isSubDevice()`
+  三级都试过，但只在真机能看到结果。补采之后如果按键仍未折叠，说明三级都为空，
+  届时只能靠 did 形状那一条（或让用户手动指定），不要再往字节码里找。
+- 米家的改名：`XmPluginHostApi` 没有对外暴露改名入口，模块只能改自己的显示名
+  （`realNames`）。这一条不是 bug，是宿主不给。
