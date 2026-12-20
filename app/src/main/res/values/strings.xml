@@ -250,6 +250,14 @@
     <string name="filter_all_cats">全部类型</string>
     <string name="filter_all_subs">全部子类</string>
     <string name="filter_pick_cat_first">先选类型</string>
+    <!-- v647：品牌 / 类型 / 子类 收成一颗按钮，点开先选维度 -->
+    <string name="filter_dimension_label">品牌 / 类型 / 子类</string>
+    <string name="filter_dimension_count">品牌 / 类型 / 子类 · %1$d</string>
+    <string name="title_pick_dimension">要筛哪一类？</string>
+    <string name="dim_item_fmt">%1$s · %2$s</string>
+    <string name="dim_brand">品牌</string>
+    <string name="dim_cat">类型</string>
+    <string name="dim_sub">子类</string>
     <string name="title_pick_cat">选择类型（可多选）</string>
     <string name="title_pick_sub">选择子类（可多选）</string>
     <string name="title_pick_brand">选择品牌（可多选）</string>
@@ -421,6 +429,8 @@
     <string name="batch_model_note">型号决定这台设备的属性表（spec）和能在详情页控制什么。改完请到详情页确认功能清单；映射到 HA 的实体名可能对不上新型号，需要重新映射。可撤销。</string>
     <string name="msg_model_empty">型号不能为空</string>
     <string name="msg_inject_off_hint">总开关「向米家注入模拟设备」关着，先打开它这台才会出现在米家</string>
+    <!-- v647：全部 / 收藏 / 最近 三颗并成一颗，点一下顺序换档 -->
+    <string name="scope_cycle_label">全部 / 收藏 / 最近</string>
     <string name="scope_all">全部</string>
     <string name="scope_fav">收藏</string>
     <string name="scope_recent">最近</string>

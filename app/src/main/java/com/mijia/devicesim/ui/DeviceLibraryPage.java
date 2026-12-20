@@ -181,18 +181,16 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             }
         });
 
-        b.btnPickCat.setOnClickListener(v -> pickCategory());
-        b.btnPickSub.setOnClickListener(v -> pickSubcategory());
-        b.btnPickBrand.setOnClickListener(v -> showBrandPicker());
+        // v647：品牌/类型/子类 三颗并成一颗 —— 点开先选维度，再进对应的多选弹窗
+        b.btnFilterCycle.setOnClickListener(v -> showDimensionChooser());
         b.btnSearchOnline.setOnClickListener(v -> searchOnline());
         b.btnSortName.setOnClickListener(v -> setSortField(1));
         b.btnSortTime.setOnClickListener(v -> setSortField(2));
         updateSortButtons();
 
-        b.btnScopeAll.setOnClickListener(v -> setScope(0));
-        b.btnScopeFav.setOnClickListener(v -> setScope(1));
-        b.btnScopeRecent.setOnClickListener(v -> setScope(2));
-        updateScopeButtons();
+        // v647：全部/收藏/最近 三颗并成一颗，点一下顺序换档：全部 → 收藏 → 最近 → 全部
+        b.btnScopeCycle.setOnClickListener(v -> setScope((scope + 1) % 3));
+        paintScopeButton();
 
         // 筛选面板默认展开；向下浏览列表时收起，只留一行属性摘要，点摘要再展开
         b.filterSummary.setOnClickListener(v -> setFilterExpanded(true));
@@ -604,8 +602,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /** 目录资源坏了/丢了：退回旧的「已知型号」清单，至少还能按型号挑。*/
     private void loadFallback(String error) {
         catalog = null;
-        b.btnPickCat.setEnabled(false);
-        b.btnPickSub.setEnabled(false);
+        buildFilterBar();
         buildBrandFilter();
         fallbackModels.clear();
         fallbackModels.addAll(SpecRepository.knownModels(this));
@@ -658,7 +655,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         adapter.notifyDataSetChanged();
         updateHint(q);
         updateFilterSummary();
-        updateScopeButtons();
+        paintScopeButton();
     }
 
     /* ---------- 排序 ---------- */
@@ -671,26 +668,35 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     }
 
     /**
-     * 三颗范围药丸：选中的那颗用主色绿 + 加粗，其余 ink 字，宽度三颗一样不跳。
+     * 范围那颗药丸（v647）：文案固定「全部 / 收藏 / 最近」，当前那一档用 accent + 粗体，
+     * 其余 ink 常规 —— 一颗按钮说清「有哪几档、现在在哪一档」，且宽度不随档位跳动。
      *
-     * <p>v639：未选中从 ink_muted 改成 ink。全页药丸（范围 / 品牌 / 类型 / 子类 / 排序 /
-     * 搜索）现在是同一套玻璃底 + 同一字色，灰字留给副文案，免得一屏里出现三种「未选中」。
+     * <p>v639 的三种字色约定没变：未选中 ink、生效 accent；收藏/最近的条数不再写进按钮
+     * （写字宽会跟着条数抖），空态与提示行里已有说明。
      */
-    private void updateScopeButtons() {
+    private void paintScopeButton() {
         if (b == null) return;
-        int cntFav = fav == null ? ModelFavStore.favCount(this) : fav.fav.size();
-        int cntRecent = fav == null ? ModelFavStore.recentCount(this) : fav.recent.size();
-        int[] ids = {R.id.btn_scope_all, R.id.btn_scope_fav, R.id.btn_scope_recent};
-        for (int i = 0; i < ids.length; i++) {
-            android.widget.TextView v = b.getRoot().findViewById(ids[i]);
-            if (v == null) continue;
+        String whole = getString(R.string.scope_cycle_label);   // 全部 / 收藏 / 最近
+        String[] parts = {getString(R.string.scope_all),
+                getString(R.string.scope_fav),
+                getString(R.string.scope_recent)};
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(whole);
+        int at = 0;
+        for (int i = 0; i < parts.length; i++) {
+            int from = whole.indexOf(parts[i], at);
+            if (from < 0) continue;
+            int to = from + parts[i].length();
+            at = to;
             boolean on = scope == i;
-            v.setTextColor(on ? Ui.accent(this) : Ui.ink(this));
-            v.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(
+                            on ? Ui.accent(this) : Ui.ink(this)),
+                    from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (on) {
+                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
-        b.btnScopeAll.setText(R.string.scope_all);
-        b.btnScopeFav.setText(getString(R.string.scope_fav_title, cntFav));
-        b.btnScopeRecent.setText(getString(R.string.scope_recent_title, cntRecent));
+        b.btnScopeCycle.setText(sb);
     }
 
     /** 点同一个按钮再点一次就是正↔倒；换字段从正序开始（默认那档是时间倒序）。*/
@@ -805,19 +811,47 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /* ---------- 分类 / 品牌筛选 ---------- */
 
     /**
-     * 分类 / 子类两颗下拉按钮：都常亮，全部类型时子类照样能点（看的是全量子类）。
-     * 当前选择写成一行摘要，点开是多选弹窗。
+     * 维度那颗药丸（v647）：文案固定「品牌 / 类型 / 子类」，选过东西就在末尾挂总数，
+     * 有筛选时转 accent，一眼能看出「这页被筛过」。
+     *
+     * <p>三个维度都能点：全部类型时也能进子类（看的是全量子类），与 v560 起的老口径一致。
      */
     private void buildFilterBar() {
+        if (b == null) return;
+        boolean ready = catalog != null;
+        b.btnFilterCycle.setEnabled(ready);
+        int n = selCats.size() + selSubs.size() + selBrands.size();
+        b.btnFilterCycle.setText(n == 0 ? getString(R.string.filter_dimension_label)
+                : getString(R.string.filter_dimension_count, n));
+        paintFilterState(b.btnFilterCycle, ready && n > 0);
+    }
+
+    /**
+     * 点维度药丸先问「筛哪一类」，每项后面挂着该维度当前的选中摘要，
+     * 选完再进对应的多选弹窗 —— 三层筛选不再各占一行。
+     */
+    private void showDimensionChooser() {
         if (catalog == null) return;
-        b.btnPickCat.setEnabled(true);
-        b.btnPickCat.setText(selCats.isEmpty() ? getString(R.string.filter_all_cats)
-                : joinNames(selCats, 2));
-        paintFilterState(b.btnPickCat, !selCats.isEmpty());
-        b.btnPickSub.setEnabled(true);
-        b.btnPickSub.setText(selSubs.isEmpty() ? getString(R.string.filter_all_subs)
-                : joinNames(selSubs, 2));
-        paintFilterState(b.btnPickSub, !selSubs.isEmpty());
+        String[] labels = {
+                getString(R.string.dim_item_fmt, getString(R.string.dim_brand),
+                        selBrands.isEmpty() ? getString(R.string.filter_all_brands)
+                                : brandSummary()),
+                getString(R.string.dim_item_fmt, getString(R.string.dim_cat),
+                        selCats.isEmpty() ? getString(R.string.filter_all_cats)
+                                : joinNames(selCats, 2)),
+                getString(R.string.dim_item_fmt, getString(R.string.dim_sub),
+                        selSubs.isEmpty() ? getString(R.string.filter_all_subs)
+                                : joinNames(selSubs, 2)),
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.title_pick_dimension)
+                .setItems(labels, (d, which) -> {
+                    if (which == 0) showBrandPicker();
+                    else if (which == 1) pickCategory();
+                    else pickSubcategory();
+                })
+                .setNegativeButton(Ui.cancelText(this), null)
+                .show();
     }
 
     /** 当前大类范围里出现过的子类 → 型号数；没选大类时就是全部子类。*/
@@ -973,17 +1007,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      * 全部大类下有 1708 个品牌，做成 chip 根本摆不下，弹窗里勾完点确定一次生效。
      */
     private void buildBrandFilter() {
+        if (b == null) return;
         if (catalog == null) {
-            b.btnPickBrand.setEnabled(false);
-            b.btnPickBrand.setText(R.string.filter_all_brands);
-            paintFilterState(b.btnPickBrand, false);
+            buildFilterBar();
             return;
         }
         java.util.Map<String, Integer> brands = catalog.brands(selCats, selSubs);
         selBrands.retainAll(brands.keySet());   // 换了分类，已经不存在的品牌自动出局
-        b.btnPickBrand.setEnabled(!brands.isEmpty());
-        b.btnPickBrand.setText(selBrands.isEmpty() ? getString(R.string.filter_all_brands) : brandSummary());
-        paintFilterState(b.btnPickBrand, !selBrands.isEmpty());
+        buildFilterBar();
     }
 
     /** 按钮上只摆前两个名字，再多写成「等 N 个」，别把按钮撑成两行。*/
@@ -1486,14 +1517,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         startActivity(i);
     }
 
-    /** 收藏/最近变过：只把三颗药丸的数字与高亮刷一遍，列表该重排时由调用方 refresh。*/
+    /** 收藏/最近变过：只把范围那颗药丸的高亮刷一遍，列表该重排时由调用方 refresh。*/
     private void refreshScopeCount() {
         favDirty = true;
         if (fav == null || favDirty) {
             fav = ModelFavStore.Snapshot.of(this);
             favDirty = false;
         }
-        updateScopeButtons();
+        paintScopeButton();
         if (scope != 0) refresh();
     }
 

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 15:12:00 +08:00
+  Last Modified At: 2026-12-20 16:35:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -150,6 +150,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零七 | 「点重启」报成功、米家却还是旧样子 —— 到底是重启没生效还是配置没写进去 | **重启没生效**。旧命令把整段循环拼成 `... ; do am force-stop $p; done; echo 哨兵`，`am` 报错也只是 stderr，`;` 照样走到哨兵 ⇒ 模块一路报「已重启」，进程其实还活着。推理链：Hook 只认进程，冷启动一次就重读配置；「从最近任务划掉重开」有效而「点重启」无效，说明另一条路上进程根本没死。v644 逐包复查：`pm path` → `am force-stop` → `pidof` → `pm list users` 各 user 再停（分身/工作资料）→ `kill -9` → 再 `pidof`，按 MISSING/DEAD/ALIVE 汇总，ALIVE 直接报错列 pid |
 | 附一百零八 | 设备列表页要同时装「模拟设备」和「真实设备」，两者数据源差在哪 | 模拟设备是本模块配置里造出来、注入宿主的；真实设备只有宿主进程知道，模块能拿到的唯一一份是米家进程自己写的 `files/realdevs.json`（`DeviceListHook` 采集段，含 did/name/model/homeId/shared，受 `realDeviceBinding` 总开关门控）。所以真实设备面板做成**只读清单**：模块不碰宿主数据库、不改真设备名称型号，只负责如实列出来；顶栏两段切换只切可见性，模拟设备那块的数据/筛选/批量/拖拽一概不重建。v645 落地：`tab_devices`→「设备列表」、`seg_sim/seg_real`、`sim_panel/real_panel`、`ui/RealDeviceAdapter`、`item_real_device.xml` |
 | 附一百零九 | 真实设备列表怎么才和模拟设备长一致、家庭 / 房间筛选的数据从哪来 | 行样式差异源于两套各写各的 `item_*.xml`，v646 把 `item_real_device` 重写成 `item_device` 同构（64dp、`text_16` 粗体名 + 「真机」标签 + `text_13` 灰字）；房间筛选的数据前提是采集段把 `roomId` 落进 `realdevs.json`（旧清单无此字段，需装 v646 后回米家刷一次）；`homes.json` 只有家庭/房间名与顺序、没有设备映射，所以房间按设备自己的 `roomId` 分组；顶部两颗按钮就地覆盖到 34dp，不动 44dp 药丸 style |
+| 附一百一十 | 型号库四排药丸压成两颗：范围循环换档、维度先问再选，动了哪些口径 | 范围三颗合成 `btn_scope_cycle`，点击 `(scope+1)%3`，固定文案 + 当前段 accent/BOLD 着色，条数撤出按钮避免字宽抖动；品牌/类型/子类合成 `btn_filter_cycle`，点击先弹维度选择（每项带当前摘要）再进老弹窗 `showBrandPicker`/`pickCategory`/`pickSubcategory`，有筛选挂 `· N` 转 accent，目录缺失时置灰；`filter_panel` 只剩数量/排序一行，收放动画口径不变 |
 
 ### D. 工具与早期记录
 
@@ -7844,3 +7845,27 @@ v645 的 `item_real_device.xml` 是照着「一行名称 + 一行型号」自己
 `btn_add` / `btn_open_mijia` 原来是 `Widget.MijiaSim.Button.Pill` 的 44dp。v646 显式 `layout_height=34dp` + `minHeight/minWidth=0dp` +
 上下 `padding=0` + `text_13`，与上方 `seg_sim/seg_real` 同高。**注意**：这里是就地覆盖 style，不是改 style 本身 ——
 `check_control_height.py` 守的 44 处药丸语义不变，其他页面的按钮高度不受影响。
+
+---
+
+## 附一百一十：型号库的四排药丸压成两颗 —— 范围靠循环、维度靠先问再选
+
+### 一、三颗范围药丸为什么能变一颗
+
+原来「全部 / 收藏 / 最近」是三颗等宽药丸，占一行但每颗只有两个字，左右全是空白。v647 改成一颗：
+点击 `setScope((scope + 1) % 3)` 顺序换档（全部 → 收藏 → 最近 → 全部），文案固定为「全部 / 收藏 / 最近」，
+当前那一档用 `SpannableStringBuilder` + `ForegroundColorSpan(accent)` + `StyleSpan(BOLD)` 上色，其余段保持 `ink` 常规。
+**条数从按钮上撤掉了** —— 原来写「收藏 12」「最近 8」，数字一变按钮里的字宽就抖；现在条数只在空态提示行里出现。
+
+### 二、三颗筛选药丸变成「先选维度、再选值」
+
+品牌 / 类型 / 子类原本各一颗下拉按钮，点开直接是那一维的多选弹窗。合并后只剩一颗，点击先弹三项：
+`品牌 · <当前摘要>` / `类型 · <当前摘要>` / `子类 · <当前摘要>`，选哪一项就进哪个老弹窗
+（`showBrandPicker` / `pickCategory` / `pickSubcategory` 一个都没改，只是入口换了）。
+这样做的取舍是「多点一次」，换来的是筛选区从四行降到一行；三个维度各自的多选、清除、搜索逻辑零改动，回归风险最低。
+按钮文案在有筛选时挂 `· N`（N = 三集合总数）并转 accent —— 面板收起后也能看出这页被筛过；`catalog == null`（目录坏了退回旧清单）时整颗置灰。
+
+### 三、布局与收放动画不受影响
+
+`filter_panel` 里只剩下「型号数量 + 同步日期 + 排序」那一行，`setFilterExpanded` / `animateFilter` 用的还是 `measureHeight`，
+面板变矮只是动画终值变小；两颗新药丸在 `filter_panel` 之外，下滑收面板时不会被一起收走。

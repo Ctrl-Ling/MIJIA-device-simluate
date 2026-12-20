@@ -189,3 +189,10 @@
 - 数字：`check_version_consistency` 全绿；`check_hooks_index` 109/109 对齐；`check_control_height` 44dp 四处仍一致；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m8s。
 - 结论：真实设备行样式差异是两套 `item_*.xml` 各写各的，搬同一套骨架即可；房间筛选的真正卡点是 `realdevs.json` 原来不写 `roomId`（已在采集段补），且 `homes.json` 没有设备映射，只能按设备自己的 `roomId` 分组。
 - 下轮建议：等用户装机回执；若真机 `realdevs.json` 仍无 `roomId`，去核 `captureRealDevices` 里 `roomId` 的读取点是否在该分支被提前置空。
+
+## 第 70 轮 · 2026-12-20 16:36 · v647 型号库筛选并丸（用户插单）
+
+- 跑了什么：`activity_model_library.xml` 把范围三颗换成 `btn_scope_cycle`、把品牌/类型/子类三颗换成 `btn_filter_cycle`，两颗并排一行；删掉面板里的品牌块与分类/子类块；`DeviceLibraryPage` 新增 `paintScopeButton`（Spannable 分段着色）、`showDimensionChooser`，`buildFilterBar` 改为只画维度丸，`buildBrandFilter` 只做候选收敛；版本同步六处到 v647 / code 647；写 HOOKS 附一百一十并加索引行。
+- 数字：`check_version_consistency` 全绿；`check_hooks_index` 110/110 对齐；`check_control_height` 44dp 四处仍一致；`pill_height_audit` 型号库 40dp 五颗（搜索行 3 + 新两丸）；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m7s。
+- 结论：范围用「循环换档 + 当前段着色」能在不写字宽抖动的前提下替掉三颗；维度改为「先问筛哪一类」复用三个老弹窗，逻辑零改动、回归风险最低。
+- 下轮建议：等装机回执；若觉得维度那颗多点一次啰嗦，可加成「长按直接进上次用的维度」。

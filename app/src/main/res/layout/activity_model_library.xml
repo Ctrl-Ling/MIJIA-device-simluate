@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-12 10:15:24 +08:00
+  Last Modified At: 2026-12-20 16:20:00 +08:00
 -->
 <!--
   液态玻璃版型号库：搜索条、分类/品牌/排序全部药丸化，
@@ -92,9 +92,10 @@
             android:textSize="@dimen/text_14" />
     </LinearLayout>
 
-    <!-- v560：浏览范围三档（全部 / 收藏 / 最近）。一万两千多个型号只能靠搜，
-         常用的几个每次都要重搜一遍；这三颗矮药丸常驻，不随筛选面板收起。
-         v639：全页药丸统一成 40dp 高 + bg_glass_pill + ink 字，选中才转 accent。 -->
+    <!-- v647：范围三颗（全部 / 收藏 / 最近）与筛选三颗（品牌 / 类型 / 子类）各收成一颗，
+         并排一行、各占一半宽；点一下顺序换档 / 换维度，不再占三行高。
+         范围那颗用分段着色表示当前档（当前段 accent + 粗体，其余 ink），
+         维度那颗点开先问「筛哪一类」，再进对应的多选弹窗。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -102,7 +103,7 @@
         android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/btn_scope_all"
+            android:id="@+id/btn_scope_cycle"
             android:layout_width="0dp"
             android:layout_height="40dp"
             android:layout_weight="1"
@@ -110,12 +111,12 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="@string/scope_all"
+            android:text="@string/scope_cycle_label"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13" />
 
         <TextView
-            android:id="@+id/btn_scope_fav"
+            android:id="@+id/btn_filter_cycle"
             android:layout_width="0dp"
             android:layout_height="40dp"
             android:layout_marginStart="@dimen/space_8"
@@ -124,21 +125,7 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="@string/scope_fav"
-            android:textColor="@color/ink"
-            android:textSize="@dimen/text_13" />
-
-        <TextView
-            android:id="@+id/btn_scope_recent"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="@dimen/space_8"
-            android:layout_weight="1"
-            android:background="@drawable/bg_glass_pill"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/scope_recent"
+            android:text="@string/filter_dimension_label"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13" />
     </LinearLayout>
@@ -183,64 +170,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical">
-
-    <!-- 品牌：跟分类一样一颗下拉按钮，当前筛了谁写在按钮上；点开是全量多选弹窗。
-         不再挂「品牌」小字，按钮自己撑满；品牌块挪到分类上面 —— 先定品牌，再在品牌里挑系列。 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_8"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_pick_brand"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:minWidth="0dp"
-            android:minHeight="40dp"
-            android:textColor="@color/ink"
-            android:text="@string/filter_all_brands"
-            android:textSize="@dimen/text_13" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_8"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_pick_cat"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:minWidth="0dp"
-            android:minHeight="40dp"
-            android:textColor="@color/ink"
-            android:text="@string/filter_all_cats"
-            android:textSize="@dimen/text_13" />
-
-        <Button
-            android:id="@+id/btn_pick_sub"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_marginStart="@dimen/space_8"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:minWidth="0dp"
-            android:minHeight="40dp"
-            android:textColor="@color/ink"
-            android:text="@string/filter_pick_cat_first"
-            android:textSize="@dimen/text_13" />
-    </LinearLayout>
 
     <!-- 目录同步、导入导出这些都在右上角三点菜单里；这行左边是型号数量 + 同步日期，
          右边塞名称/时间两颗排序 —— v639 起也套同一款 40dp 玻璃药丸（原来是无底色纯文字，
