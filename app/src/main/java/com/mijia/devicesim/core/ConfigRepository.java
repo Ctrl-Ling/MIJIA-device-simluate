@@ -357,14 +357,14 @@ public final class ConfigRepository {
     /** 界面保存入口：写盘 + 让本进程立刻看到。*/
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
-        sLastSaveError = null;
+        beginSaveAttempt();
         // v678：宿主进程（米家）没有「整份写」的资格，只能提交改动。
         // 这条堵的是实测里的清空链路：进入米家 → 卡片尺寸钩子 → save(宿主那份 0 台) → 全清。
         if (!isModuleProcess(ctx)) {
             return saveFromHost(ctx, config);
         }
         if (isBlindEmptyWrite(config)) {
-            sLastSaveError = "这次进程没读到过配置，为防清空被拒写（去「配置自检与修复」看哪条通道坏了）";
+            sLastSaveError = BLIND_REJECT;
             Log.w("拒写空配置：" + sLastSaveError);
             return false;
         }
@@ -409,6 +409,26 @@ public final class ConfigRepository {
     /** v675：最近一次保存失败的原因（成功时为空）。界面失败提示用它说人话。*/
     private static volatile String sLastSaveError;
 
+    /** 「这次进程没读到过配置，为防清空被拒写」—— 同步、异步两条入口共用同一句原文。*/
+    private static final String BLIND_REJECT =
+            "这次进程没读到过配置，为防清空被拒写（去「配置自检与修复」看哪条通道坏了）";
+
+    /**
+     * 夜间自查第 17 轮：**一次保存尝试开始，上一次的原因一律作废**。
+     *
+     * <p>这一格是全局的、谁都能写（v678 起界面侧拒绝也往里写原因）。以前只有同步 {@code save()}
+     * 在开头清它，异步入口 {@code saveAsync} 的「这次进程没读到过配置 → 拒写」分支既不写原因、
+     * 也不清旧的：于是用户点复制/保存失败时，{@code Ui.saveFail} 读到的是<b>上一次无关动作</b>
+     * 留下的原因（比如上一轮的「要写的 HA 映射是空的（0 条规则）」），而真正的毛病是通道坏了 ——
+     * 教训 6、8 说的「用一句话盖住、指错方向」。</p>
+     *
+     * <p>所以清空点提到「尝试开始」：同步、异步两条入口都先调这里，拒写分支再写自己的原因。
+     * 没有原因可写时不冒充，界面自己退回「配置通道不可用」。</p>
+     */
+    public static void beginSaveAttempt() {
+        sLastSaveError = null;
+    }
+
     public static String lastSaveError() {
         return sLastSaveError;
     }
@@ -440,12 +460,16 @@ public final class ConfigRepository {
      * 所以回调里必须提示保存失败，不能让用户以为已经生效。
      */
     public static void saveAsync(Context ctx, SimConfig config, SaveCb cb) {
+        // 夜间自查第 17 轮：先作废上一次的原因。这个入口的「拒写」分支不会走到 save()，
+        // 以前就不清也不写，界面读到的是上一次无关动作留下的原因（指错方向）。
+        beginSaveAttempt();
         if (ctx == null || config == null) {
             if (cb != null) cb.done(false);
             return;
         }
         if (isBlindEmptyWrite(config)) {
             Log.w("拒写空配置（异步）：这次进程没读到过配置，写入会把米家进程里的设备清空");
+            sLastSaveError = BLIND_REJECT;
             if (cb != null) cb.done(false);
             return;
         }
