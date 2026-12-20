@@ -14,6 +14,50 @@
     android:paddingTop="5dp"
     android:paddingEnd="@dimen/space_14">
 
+    <!-- v645：顶栏两段切换 —— 模拟设备（本模块注入的）/ 真实设备（米家账号里的） -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/space_2"
+        android:background="@drawable/bg_glass_pill_input"
+        android:orientation="horizontal"
+        android:padding="3dp">
+
+        <TextView
+            android:id="@+id/seg_sim"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_seg_action"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/seg_sim_devices"
+            android:textColor="@color/on_accent"
+            android:textSize="@dimen/text_13" />
+
+        <TextView
+            android:id="@+id/seg_real"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_pill_ripple"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="@string/seg_real_devices"
+            android:textColor="@color/ink_muted"
+            android:textSize="@dimen/text_13" />
+    </LinearLayout>
+
+    <!-- 模拟设备整块（v645 起可被真实设备面板顶替）：功能栏 / 筛选 / 搜索 / 批量栏 / 列表 -->
+    <LinearLayout
+        android:id="@+id/sim_panel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
     <!--
       功能栏（v449 重做）：设备总数 + 新增设备（主动作）+ 打开米家（副动作）；
       下面第二行是名称 / 时间 / 房间 / 搜索 四段筛选。
@@ -387,4 +431,47 @@
         android:text="@string/hint_no_device"
         android:textColor="@color/ink_muted"
         android:textSize="@dimen/text_14" />
+    </LinearLayout>
+
+    <!-- 真实设备面板（v645）：只读清单，数据来自米家进程写的 realdevs.json -->
+    <LinearLayout
+        android:id="@+id/real_panel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/real_count"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:text="@string/count_real_placeholder"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_14" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/real_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="@dimen/space_8"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_list_faint"
+            android:clipToPadding="false"
+            android:padding="@dimen/space_4"
+            android:paddingBottom="88dp" />
+
+        <TextView
+            android:id="@+id/real_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="@dimen/space_20"
+            android:paddingBottom="96dp"
+            android:text="@string/hint_no_real_device"
+            android:textColor="@color/ink_muted"
+            android:textSize="@dimen/text_14"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>

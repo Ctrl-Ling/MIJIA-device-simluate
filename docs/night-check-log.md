@@ -175,3 +175,10 @@
 - 校验：`assembleDebug + testDebugUnitTest` 1m7s 通过；`check_version_consistency --apk`、`check_hooks_index` 106/106、`check_control_height` 全绿；release 9,786,620 B，md5 `7cf10cdb7cf99d53a253320b68d1f71c`，签名沿用。
 - 下轮建议：等真机回执看提示里的「已停止 N 个」——N 与作用域勾选数不符时继续查双开/保活；下一功能项「真实设备换图标」需先定入口（模块里目前只有编辑页的转发目标选择器，没有独立的真实设备列表页）。
 
+## 第 68 轮 · 2026-12-20 14:05（用户插单：v645 设备列表页两段化）
+
+- 跑了什么：`git log/status`（HEAD `834946b0`）；601/623 三项自检（601 类 361 / FIELD 163 / GETTER 65 / CLOUD 8=5+1+2 / CLOUD_ONLY 5，623 与基线一致，零漂移）；随后按用户要求改界面。
+- 改了什么：底部首个 tab「模拟设备」→「设备列表」；`page_devices.xml` 顶部加两段药丸（`seg_sim`/`seg_real`），模拟设备整块收进 `sim_panel`、新增 `real_panel`（`real_count`+`real_list`+`real_empty`）；新类 `ui/RealDeviceAdapter` 读 `ConfigChannel.readRealDevs`（米家进程写的 realdevs.json）渲染只读行 `item_real_device`；`MainActivity.setDeviceScope` 只切可见性，模拟设备的筛选/搜索/批量/拖拽一律不重建；空表按 `realDeviceBinding` 分两种指路。
+- 校验：`assembleDebug + testDebugUnitTest` 1m16s 通过；`check_version_consistency --apk`、`check_hooks_index` 107/107、`check_control_height` 全绿；release 9,791,384 B，md5 `4ad458207e637a130bdd4c3695600ae4`。
+- 下轮建议：真机回执看两段切换与真实设备清单；确认后下一步就在这一页接「真实设备换图标」（`did → 图标` 映射 + `Device.getIcon()` 返回假 https，走既有 `IconDrawHook`）。
+

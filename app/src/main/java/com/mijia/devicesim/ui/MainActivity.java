@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 13:06:00 +08:00
+ * Last Modified At: 2026-12-20 13:50:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -105,6 +105,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 进程被回收后重建时留下的 bundle：懒建页面时转交，「全部导入」中断提示靠它。*/
     private Bundle savedState;
     private DeviceAdapter adapter;
+    /** v645：设备列表页顶栏两段 —— false=模拟设备（默认），true=真实设备（米家账号里的只读清单）。*/
+    private boolean realScope = false;
+    private RealDeviceAdapter realAdapter;
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
@@ -580,6 +583,54 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /**
+     * v645：顶栏两段切换 —— 模拟设备 / 真实设备。
+     *
+     * <p>两块是同一个页面里互斥的两块面板：模拟设备那块整体收起（不动它的数据与状态，
+     * 切回来还是原样），真实设备面板顶上来。真实设备清单来自米家进程写的 realdevs.json，
+     * 每次切过来都重读一遍，米家刚刷完列表就能看见。
+     */
+    private void setDeviceScope(boolean real) {
+        realScope = real;
+        b.pageDevices.simPanel.setVisibility(real ? View.GONE : View.VISIBLE);
+        b.pageDevices.realPanel.setVisibility(real ? View.VISIBLE : View.GONE);
+        styleScopeSegments();
+        if (real) {
+            loadRealDevices();
+        } else {
+            adapter.reload();
+        }
+    }
+
+    /** 两段的外观：选中的那块吃主色底 + 白字，另一块透明玻璃底 + 灰字。*/
+    private void styleScopeSegments() {
+        b.pageDevices.segSim.setBackgroundResource(
+                realScope ? R.drawable.bg_pill_ripple : R.drawable.bg_seg_action);
+        b.pageDevices.segSim.setTextColor(realScope ? getColor(R.color.ink_muted) : getColor(R.color.on_accent));
+        b.pageDevices.segReal.setBackgroundResource(
+                realScope ? R.drawable.bg_seg_action : R.drawable.bg_pill_ripple);
+        b.pageDevices.segReal.setTextColor(realScope ? getColor(R.color.on_accent) : getColor(R.color.ink_muted));
+    }
+
+    /**
+     * 读一遍真实设备清单并铺到面板上。空表分两种原因：开关关着（读不到）/ 开了但米家还没采到。
+     * 两种都给明确指路，不显示一片空白。
+     */
+    private void loadRealDevices() {
+        java.util.List<RealDeviceAdapter.Row> rows = RealDeviceAdapter.load(this);
+        realAdapter.submit(rows);
+        boolean binding = cfg != null && cfg.realDeviceBinding;
+        if (rows.isEmpty()) {
+            b.pageDevices.realCount.setText(R.string.count_real_placeholder);
+            b.pageDevices.realEmpty.setText(binding
+                    ? R.string.hint_no_real_device : R.string.hint_real_binding_off);
+            b.pageDevices.realEmpty.setVisibility(View.VISIBLE);
+        } else {
+            b.pageDevices.realCount.setText(rows.size() + " 台真实设备");
+            b.pageDevices.realEmpty.setVisibility(View.GONE);
+        }
+    }
+
+    /**
      * 列表装配 + 底部浮条的滚动收放：往下翻滑走、往上翻回来。
      * 点击 / 长按 / 拖拽排序照常，收放只动浮条自身，不拦事件。
      */
@@ -590,10 +641,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         touchHelper = new ItemTouchHelper(new ReorderCallback());
         touchHelper.attachToRecyclerView(b.pageDevices.deviceList);
         tabs.bindHideOnScroll(b.pageDevices.deviceList);
+        // v645：真实设备清单是另一条只读列表，独立 adapter；拖拽只挂在模拟设备那条上
+        realAdapter = new RealDeviceAdapter();
+        b.pageDevices.realList.setLayoutManager(new LinearLayoutManager(this));
+        b.pageDevices.realList.setAdapter(realAdapter);
+        tabs.bindHideOnScroll(b.pageDevices.realList);
+        styleScopeSegments();
     }
 
     /** 功能栏、批量栏、搜索框、「更多」页各行的点击与文本监听。*/
     private void bindActions() {
+        b.pageDevices.segSim.setOnClickListener(v -> setDeviceScope(false));
+        b.pageDevices.segReal.setOnClickListener(v -> setDeviceScope(true));
         b.pageDevices.btnAdd.setOnClickListener(v -> addBlank());
         b.pageDevices.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
         checkCatalogQuietly();

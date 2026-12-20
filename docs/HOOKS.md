@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 13:12:00 +08:00
+  Last Modified At: 2026-12-20 14:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -148,6 +148,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零五 | 设备图标只是一串 URL —— 换图标不用挂任何加载 | 宿主 601/623 都打包未混淆 fork Picasso（`com/squareup/picasso/mishop`，含 Content/Asset/File 三个 RequestHandler）⇒ `content://` 本来就能读；全包 `(String,ImageView)` 签名只有 1 个（音乐封面），设备图不在某个设置点上。v642：`IconStore` 存 `files/icons/<id>.webp`、Provider `openFile` 只读递 fd、`ensureIcon` 换 URL 并给缓存键加 iconId、编辑页加「设备图标」行 + `IconPickerActivity`（内置 1602 张按型号搜 / 相册）。内置包 PNG→WebP 16MB→3.2MB。盲区：插件页若走别的加载器不认 content://；宿主是否校验 icon URL 形态需真机 |
 | 附一百零六 | 设备图标那串 URL 宿主认不认 —— v642 为什么画不出来 | **不认 content://**。601 全部 12 个 dex 的 78 个 `Device.getIcon()` 调用点里，能定位到画图动作的全是 Fresco `SimpleDraweeView.setImageURI`（不是 Picasso）；`_m_j.ni4.o0000oo`（中央助手）先 `startsWith("http")`、`_m_j.w41 / _m_j.jia.onBindViewHolder` 先 `startsWith("https://")`，不满足就 `setImageURI(null)` 或换 `res://` 占位图。v643 改成给 `https://icon.mijia-sim.local/<id>` 过门 + 新挂点 `IconDrawHook` 在 `setImageURI` 处换回本地 `content://`（挂库类名，不挂混淆的 `_m_j` 助手） |
 | 附一百零七 | 「点重启」报成功、米家却还是旧样子 —— 到底是重启没生效还是配置没写进去 | **重启没生效**。旧命令把整段循环拼成 `... ; do am force-stop $p; done; echo 哨兵`，`am` 报错也只是 stderr，`;` 照样走到哨兵 ⇒ 模块一路报「已重启」，进程其实还活着。推理链：Hook 只认进程，冷启动一次就重读配置；「从最近任务划掉重开」有效而「点重启」无效，说明另一条路上进程根本没死。v644 逐包复查：`pm path` → `am force-stop` → `pidof` → `pm list users` 各 user 再停（分身/工作资料）→ `kill -9` → 再 `pidof`，按 MISSING/DEAD/ALIVE 汇总，ALIVE 直接报错列 pid |
+| 附一百零八 | 设备列表页要同时装「模拟设备」和「真实设备」，两者数据源差在哪 | 模拟设备是本模块配置里造出来、注入宿主的；真实设备只有宿主进程知道，模块能拿到的唯一一份是米家进程自己写的 `files/realdevs.json`（`DeviceListHook` 采集段，含 did/name/model/homeId/shared，受 `realDeviceBinding` 总开关门控）。所以真实设备面板做成**只读清单**：模块不碰宿主数据库、不改真设备名称型号，只负责如实列出来；顶栏两段切换只切可见性，模拟设备那块的数据/筛选/批量/拖拽一概不重建。v645 落地：`tab_devices`→「设备列表」、`seg_sim/seg_real`、`sim_panel/real_panel`、`ui/RealDeviceAdapter`、`item_real_device.xml` |
 
 ### D. 工具与早期记录
 
@@ -7777,3 +7778,33 @@ mkdir -p /data/local/tmp/...; date +%s%3N > <flag>; for p in <包名...>; do am 
 - 到底哪一步救回来的、本机是不是双开环境，静态看不出来 —— 要等这版在真机上点一次「重启作用域」看提示里的数字；
 - `pidof` 在极老 ROM（Android 6 以下）不一定有，此时复查恒空、会退回「假成功」；本模块最低 API 28，可接受；
 - 若 米家 被系统「锁定」且 root 也不允许 `kill -9`（SELinux 域限制），会稳定报 `ALIVE` —— 那时只能引导用户手动划掉，文案已经这么写了。
+
+## 附一百零八：设备列表页同时装两种设备 —— 真实设备的数据从哪来
+
+### 一、两边的数据源不同，这才是能不能放同一页的关键
+
+| | 模拟设备 | 真实设备 |
+|---|---|---|
+| 谁产生 | 本模块 `files/config.json`，由 `DeviceListHook` 注入宿主列表 | 米家账号里的真机，模块不持有 |
+| 模块能读到什么 | 全部字段（型号、房间、属性、映射、图标…） | 只有 `files/realdevs.json`：`did` / `name` / `model` / `homeId` / `shared` |
+| 写回 | 直接改 config 再 notifyChange | **不改**：名称、型号、开关都归米家管；只有换图标这类「宿主的显示层」才由 Hook 侧另接 |
+| 门控 | 总开关「向米家注入模拟设备」 | 「绑定真实设备」`SimConfig.realDeviceBinding`，关着时采集整链空转，清单就是空的 |
+
+`realdevs.json` 由米家进程写（`DeviceListHook` 的采集段），模块界面读；`ConfigChannel.readRealDevs` 带短 TTL 缓存 + ContentObserver，
+所以米家在首页刷一次列表，切回模块这一页就能看到新的。
+
+### 二、v645 的结构改动
+
+- 底部首个 tab `tab_devices` 文案「模拟设备」→「设备列表」（`lbl_devices` 同步；`usage_text` 里的说法后续按需再校）；
+- `page_devices.xml`：顶部一颗两段药丸（`seg_sim` / `seg_real`，34dp，选中段吃 `bg_seg_action` + `on_accent` 字，另一段 `bg_pill_ripple`）；
+  原来那一整坨（功能栏 / 筛选 / 搜索 / 批量栏 / 列表 / 空态）收进 `sim_panel`，`layout_weight=1`；
+  新起 `real_panel`（`real_count` + `real_list` + `real_empty`），互斥切换只动 `visibility`；
+- `MainActivity.setDeviceScope(boolean)`：切段 → `styleScopeSegments()` + 真实段重读清单；模拟段回来只是 `adapter.reload()`，筛选与选中态不动；
+- `ui/RealDeviceAdapter`：只读行 `item_real_device`（昵称粗体 + 「型号 · did · 共享」小字），刻意不带拖拽条/三点菜单/开关；
+- 空表分两种原因：`cfg.realDeviceBinding` 关 → 指路「更多 → 更多开关」；开着但为空 → 指路回米家刷一次。
+
+### 三、留给下一步的接口
+
+真实设备要「换图标」，差的就是在这份清单上落一张 `did → 图标` 的映射（`IconStore` 已有图标文件与 Provider `openFile`），
+再在 Hook 侧把该 did 的 `Device.getIcon()` 返回值换成假 https 地址 —— 与模拟设备走同一条 `IconDrawHook` 转换链，
+不写宿主数据库。入口就挂在这一页的真实设备行上即可，改动不需要动真实设备面板的结构。
