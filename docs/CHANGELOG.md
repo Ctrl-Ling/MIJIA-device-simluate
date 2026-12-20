@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 18:10:00 +08:00
+  Last Modified At: 2026-12-22 19:05:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v669 | 2026-12-22 | 米家入口图标第二次重做，改「不手画」：从用户设计稿截图里抠形。定位右下角圆钮（`mock.png` 1392×3012，标体在 1180–1324 × 2754–2884），阈值 `lum<190` 二值化后取面积 >200 的两块连通域——即 M 主体（含左/右竖边与顶部 V 谷、右侧斜切）与底部 U 弧（与 M 之间被两道白色斜缝分开）；丢掉四角圆边阴影噪点。以 0/255 掩膜做 σ=0.9 高斯、再按 `(v-40)/140` 归一成亚像素 alpha，4× LANCZOS 放大，导出 `drawable-nodpi/ic_mijia_logo.png`（392×448，透明底、纯黑形），删掉 v668 的 24 视窗单路径 `drawable/ic_mijia_logo.xml`。`ImageView` 仍是 `android:tint="@color/tab_item_color"`，位图带 alpha 时 tint 只换色不改形，未选中灰、选中绿。 |
 | v668 | 2026-12-22 | ①`bindScopeDrop` / `showSortMenu` 由 `PopupMenu` 改 `Ui.list`：系统弹层是直角+灰底+大留白，与模块玻璃卡两套语言；`Ui.list` 与行菜单、家庭房间选择同一套。②模拟设备 `simRoomId` 选中后只 `adapter.reload()`，胶囊文本读的是渲染时的 `selected`，所以不刷新 —— 选完补 `bindSimScopeChips()`。③`ConfigProvider.control()` 里 `pingRealList` 与 `moveRoom` 共用一段「写 cmd + notify + maybeLaunchHome」，导致每进一次真实设备页就拉起米家；改为只有 `moveroom` 才 `maybeLaunchHome()`。④`ic_mijia_logo` 重画为单路径剪影：顶部 M 双尖、底部向上 U 形缺口（arc sweep=0）、右下 45° 斜切，去掉外框 |
 | v667 | 2026-12-22 | ①界面收口（按用户给的设计稿）：家庭/房间两排 chip → 两颗下拉胶囊（`bindScopeDrop`，勾选当前项）；名称/时间/房间/搜索四段 → 一条白横条的「排序：xxx ▾」+ 搜索，房间视图并入排序菜单第三项；撤销条关闭 “×” 字符 → `ic_close_min` 灰图标；底栏撤掉 `tab_indicator` 选中胶囊（只把图标文字转绿），米家入口从顶栏药丸改为浮条右侧独立 64dp 圆钮（`ic_mijia_logo`），两者同装 `bottom_dock` 一起收放。②**移动房间的真正病根是执行进程**：用户回执 `插件: no-host-api; 直连: no such room` —— 命令被 `:plugin0` 子进程消费了，而 `homeroom` 房间缓存、`XmPluginHostApi.instance()` 只在米家主进程里成立。`CmdExecutor` 增加 `inHostMainProcess()`（`ActivityThread.currentProcessName()` 无冒号即主进程），`moveroom` 在子进程直接返回不写回执、把 `cmd.json` 留给主进程 bootstrap 的 `install→onCmd`；`pingreallist` 同理（`DeviceListHook.sForceCapture` 是进程内静态位）。界面 `controlWait` 15000→35000ms。③按键自动归并：新增名字形状规则 `keyBaseName()`（`^(按键|情景|开关|子键|键)\s*\d+\s*[-－—_]\s*(.+)$`），父名匹配同房间设备即认父，排在宿主 `parentId`、手动 `realParents`、did 形状之后 |
 | v665 | 2026-12-22 | 「移动到房间」的致命大小写错误：`ConfigProvider.control()` 与 `CmdExecutor.once()/exec()` 都是 `String op = ...toLowerCase(Locale.ROOT)`，随后却与驼峰字面量 `"moveRoom"` / `"pingRealList"` 比较 —— 恒不成立，两条分支从未执行。于是 moveRoom 掉进 Provider 的 `did.isEmpty()` 分支返回 `{accepted:false,error:"no-did"}`（无 seq），界面 `seq=0` → `wait=null` → 只显示 `err_move_no_ack`「命令没被米家进程收走」，与真因无关。改法：三处一律比小写；`pingreallist` 在 Provider 里新增一条不需要 did 的通道（写 cmd.json + notify + maybeLaunchHome + 回 seq）。失败提示新增 `err_move_rejected`：Provider 拒收时把它的 `error` 原样带出。归并可撤回：`SimConfig.realSplit`（did 集合）记录「拆成独立一行」，折叠的三条来源（宿主 `parentId` / `realParents` / did 形状）全部让路；逐键面板 `showEntityActions` 新增拆开入口（按键折叠后行本身已不可见，这是唯一撤回点）；「取消归属」与「归到父设备」同步写/清 `realSplit`。另外修 `pingRealListCapture` 读 `optBoolean("ok")` —— Provider 回的是 `{accepted,seq}`，从来没有 `ok`，所以 v661 的「采完刷一次列表」也没生效 |
