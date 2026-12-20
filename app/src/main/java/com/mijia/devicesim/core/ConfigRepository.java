@@ -303,6 +303,14 @@ public final class ConfigRepository {
         // 即使某处漏掉 updatedAt 也会因为 stamp 变化重算，这里是双保险。
         config.invalidateEnabledCache();
         final String json = config.toJsonString();
+        // v676：toJsonString 的兜底是 "{}"，一旦序列化真炸了就会把「一片空」写进盘，
+        // 米家侧随即读到 0 台。宁可这次保存失败，也不能拿空配置覆盖盘上那份。
+        if (config.size() > 0 && SimConfig.parse(json).size() == 0) {
+            sLastSaveError = "序列化失败：内存里 " + config.size() + " 台，序列化出来是 0 台（"
+                    + json.length() + " 字节）";
+            Log.w(sLastSaveError);
+            return false;
+        }
         // v563：备份不再为拿旧内容读一趟 Provider，也不再在调用线程上做文件轮转
         backupAsync(ctx, sLastWritten, json);
         boolean ok = ConfigChannel.writeConfig(ctx, json);
@@ -317,9 +325,11 @@ public final class ConfigRepository {
             }
             Log.d("配置已保存，设备数=" + config.size());
         } else {
-            sLastSaveError = ConfigChannel.lastPutError();
-            Log.w("配置写入失败：" + (sLastSaveError == null
-                    ? "Provider 与本地镜像都没写进去" : sLastSaveError));
+            String put = ConfigChannel.lastPutError();
+            String mirror = ConfigChannel.lastMirrorError();
+            sLastSaveError = "Provider " + (put == null ? "未收单" : put)
+                    + "；本地镜像 " + (mirror == null ? "也写不进去" : mirror);
+            Log.w("配置写入失败：" + sLastSaveError);
         }
         return ok;
     }

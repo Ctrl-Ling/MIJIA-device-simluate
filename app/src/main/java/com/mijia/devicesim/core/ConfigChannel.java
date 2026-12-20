@@ -178,7 +178,12 @@ public final class ConfigChannel {
         if (ctx == null) return "ctx 为空";
         try {
             Bundle in = new Bundle();
-            in.putString(EXTRA_PAYLOAD, "{\"probe\":1}");
+            // v676：探针写 64KB —— 只写十几字节测不出「空间不够」，而整份配置就是几十 KB 这个量级
+            StringBuilder sb = new StringBuilder(64 * 1024 + 32);
+            sb.append("{\"probe\":\"");
+            for (int i = 0; i < 64 * 1024; i++) sb.append('x');
+            sb.append("\"}");
+            in.putString(EXTRA_PAYLOAD, sb.toString());
             Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG),
                     Consts.CALL_PUT_PROBE, null, in);
             if (out == null) return "Provider 返回 null";
@@ -262,24 +267,64 @@ public final class ConfigChannel {
 
     /** 先写 .tmp 再 rename：镜像永远是一份完整 JSON，不会出现半截。*/
     public static boolean mirrorWrite(Context ctx, String name, String payload) {
+        sLastMirrorError = null;
         File f = mirrorFile(ctx, name);
-        if (f == null || payload == null) return false;
+        if (f == null || payload == null) {
+            sLastMirrorError = "镜像路径取不到（ctx 为空？）";
+            return false;
+        }
         if (payload.getBytes(UTF8).length > MAX_MIRROR_BYTES) {
             Log.w("本地镜像内容过大，跳过写入: " + name);
+            sLastMirrorError = "内容超过镜像上限 " + MAX_MIRROR_BYTES + " 字节";
             return false;
         }
         File parent = f.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return false;
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            sLastMirrorError = "目录建不出来: " + parent.getAbsolutePath();
+            return false;
+        }
         File tmp = new File(parent, f.getName() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(payload.getBytes(UTF8));
             out.flush();
+            try {
+                out.getFD().sync();
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable t) {
             Log.v("写本地镜像失败 " + name + ": " + t);
+            sLastMirrorError = t.getClass().getSimpleName() + ": " + t.getMessage()
+                    + " @ " + tmp.getAbsolutePath();
             return false;
         }
-        if (f.exists() && !f.delete()) return false;
-        return tmp.renameTo(f);
+        if (f.exists() && !f.delete()) {
+            sLastMirrorError = "旧镜像删不掉: " + f.getAbsolutePath();
+            return false;
+        }
+        if (!tmp.renameTo(f)) {
+            sLastMirrorError = "改名失败: " + tmp.getAbsolutePath();
+            return false;
+        }
+        return true;
+    }
+
+    /** v676：最近一次本地镜像写入失败的原因（成功时为空）。*/
+    private static volatile String sLastMirrorError;
+
+    public static String lastMirrorError() {
+        return sLastMirrorError;
+    }
+
+    /** v676：数据目录（本模块 files）剩余空间，写不进去时第一个要看的数字。*/
+    public static long freeBytes(Context ctx) {
+        try {
+            File dir = ctx == null ? null : ctx.getFilesDir();
+            if (dir == null) return -1;
+            android.os.StatFs st = new android.os.StatFs(dir.getAbsolutePath());
+            return st.getAvailableBytes();
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     /* ---------- 语义化读写 ---------- */

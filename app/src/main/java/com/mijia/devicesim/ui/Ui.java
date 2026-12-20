@@ -137,7 +137,17 @@ public final class Ui {
      * 从来没有存储权限，以前让人「检查存储权限」是彻底指错方向。</p>
      */
     public static String saveFail(Context ctx, int actionRes) {
-        return fail(ctx, actionRes, com.mijia.devicesim.R.string.fail_channel);
+        // v676：把 Provider / 本地镜像两头的失败原文带上。「配置通道不可用」这句话
+        // 在用户侧等于没说 —— 到底是拒写、异常、还是磁盘满了，只有原文能指方向。
+        String why = null;
+        try {
+            why = com.mijia.devicesim.core.ConfigRepository.lastSaveError();
+        } catch (Throwable ignored) {
+        }
+        if (why == null || why.isEmpty()) {
+            return fail(ctx, actionRes, com.mijia.devicesim.R.string.fail_channel);
+        }
+        return fail(ctx, actionRes, why);
     }
 
     /**

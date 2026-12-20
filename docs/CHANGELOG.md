@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v676 | 2026-12-20 | 写盘失败可解释：`ConfigChannel.mirrorWrite` 记录失败原因、`freeBytes()` 报剩余空间、探针升到 64KB；`ConfigRepository.save` 增加「序列化出 0 台拒绝落盘」闸门；`Ui.saveFail` 与删除提示带出原文 |
 | v675 | 2026-12-20 | 配置自检与修复：新增 `core/ConfigDoctor.java`（扫描 Provider / 本机镜像 / adb 兜底 / 三代备份，按字节与解析台数对比，附落盘探针）；Provider 新增 `putProbe`；`ConfigChannel.providerPutError` 带出失败原文；「更多」页加入口，可一键把台数最多的一份写回 Provider 与镜像，写不进去则挂内存兜底 |
 | v673 | 2026-12-22 | 用户回执「导入后列表仍空，且从 v669 起突然开始」。三处读取侧暗礁：①`ConfigChannel.readConfigWithSource` 第一行 `rootFile("config.json")` 无条件优先，`/data/local/tmp/mijia_devicesim/config.json` 里任何残留（空壳、旧快照）都能盖掉 Provider；②`SimConfig.parse` 整份解析失败时静默返回 `empty()`，`reloadLocked` 照收 —— 盘上 15 台、界面 0 台；③写盘后没人回读核对。改法：根兜底要求 `SimConfig.parse(root).size() > 0` 才采用；`reloadLocked` 在 parse 出 0 台且原文含 `devices` 时按 `SimDevice.listFromJson` 逐条兜底并记长度/开头；`commitImport` 写盘后回读，`cfg.size()==0` 时明说「读取侧的问题」并指向诊断包 |
 | v672 | 2026-12-22 | 用户回执「历史备份提示非法」，而备份本身是好的（用同一套 `SimConfig.parse` 在 JVM 里跑出 15 台）。问题在识别层把三种失败合成一句话：`doImport` 里 `text==null`（SAF 读不到）/ `recognizeClipboard` 返回 NONE（JSON 坏或结构不对）都弹「不是合法 JSON 或写入被拒」。改法：`ClipCandidate` 加 `problem`，文件读不出、缺标记键、devices 读不出、JSON 抛异常四种各说一句；整份解析出 0 台时按 `SimDevice.listFromJson` 逐条兜底；导入成功后用 `ConfigChannel.lastConfigWriteReachedProvider()` 判断米家进程收没收单，没收单就明说「已存本机、注入未生效」 |

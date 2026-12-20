@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 22:05:00 +08:00
+  Last Modified At: 2026-12-20 22:45:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十 | v676：写入失败说人话 —— Provider/镜像两头原文、剩余空间、64KB 探针、序列化 0 台拒绝落盘 | 见正文：`ConfigChannel.lastPutError/lastMirrorError/freeBytes`、`ConfigRepository.save` 的序列化闸门、`Ui.saveFail` 带出原文 |
 
 ### D. 工具与早期记录
 
@@ -9243,3 +9244,23 @@ if (parsed == null || parsed.kind == ClipCandidate.NONE) {
 
 教训：这类「数据其实还在、界面却是空」的问题，缺的从来不是修法，而是**观测**。
 把候选来源与写盘能力做成一个可点的面板，比再改一版读逻辑有效得多。
+
+## 附一百四十：写入失败要能说人话 —— 两头的原文、剩余空间、64KB 探针（v676）
+
+v675 之后现象变成「列表 15 台回来了，但删除说『配置通道不可用』」。这句提示本身就是 bug：
+`Ui.saveFail` 固定塞 `fail_channel`，而真正的原因（Provider 拒写 / 镜像写不进 / 序列化炸了）
+只有 logcat 知道。用户侧等于没有信息。
+
+这一版把「写盘」这一条路彻底照亮：
+
+- `ConfigChannel.providerPutError` 的原文 → `lastPutError()`；
+  `mirrorWrite` 每个失败分支都记一句（目录建不出、旧文件删不掉、改名失败、异常 + 路径）→ `lastMirrorError()`；
+  `ConfigRepository.save()` 把两段拼成 `lastSaveError()`，`Ui.saveFail()` 直接把它拼进 Toast。
+- **剩余空间**：`ConfigChannel.freeBytes()`（StatFs）。写 30KB 失败但写 300 字节成功，就是空间问题。
+- **探针升到 64KB**：配置本体就是这个量级，十几字节的探针测不出来。`CALL_PUT_PROBE` 现在收调用方给的载荷。
+- **序列化闸门**：`SimConfig.toJsonString()` 的兜底是 `"{}"` —— 序列化真炸了会把「一片空」写进盘，
+  米家随即读到 0 台，而界面因为内存里对象还是新的而毫无察觉。现在 `save()` 先比
+  「内存 N 台 vs 序列化后 parse 出几台」，不一致直接判失败并说明，宁可这次不存也不覆盖。
+
+顺带一个判读经验：`保存时间` 是 `updatedAt`，**保存失败也会被刷新**，不能拿它当「写成功」的证据；
+真正可靠的判据是「重读回来的台数」和米家侧那份 `注入设备=N`。

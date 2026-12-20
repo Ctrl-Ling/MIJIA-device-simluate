@@ -270,7 +270,9 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_PUT_PROBE: {
                     // v675：配置读不到时，必须能分清是「Provider 写不进去」还是「读的路径不对」。
                     // 这里只写一个几十字节的探针文件，失败时把异常原样带回去给界面显示。
-                    String err = probeWrite();
+                    String probe = extras == null ? null
+                            : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
+                    String err = probeWrite(probe);
                     reply.putBoolean(ConfigChannel.EXTRA_OK, err == null);
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, err == null ? "ok" : err);
                     break;
@@ -1191,14 +1193,16 @@ public class ConfigProvider extends ContentProvider {
     }
 
     /** v675：落盘探针。返回 null 表示写成功，否则返回「异常类名: 消息」。*/
-    private String probeWrite() {
+    private String probeWrite(String payload) {
         File f = new File(root(), "probe.json");
         try {
             File dir = root();
             if (!dir.isDirectory() && !dir.mkdirs()) {
                 return "files 目录建不出来: " + dir.getAbsolutePath();
             }
-            byte[] body = ("{\"ts\":" + System.currentTimeMillis() + "}").getBytes(UTF8);
+            String body0 = payload == null || payload.isEmpty()
+                    ? ("{\"ts\":" + System.currentTimeMillis() + "}") : payload;
+            byte[] body = body0.getBytes(UTF8);
             try (FileOutputStream out = new FileOutputStream(f)) {
                 out.write(body);
                 out.flush();

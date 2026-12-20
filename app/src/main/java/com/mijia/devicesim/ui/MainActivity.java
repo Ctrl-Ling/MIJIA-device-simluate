@@ -1228,7 +1228,7 @@ import java.util.Set;
     private void syncDeleteRemoved(java.util.List<SimDevice> hits) {
         if (cfg == null || hits == null || hits.isEmpty()) return;
         if (DeviceActions.deleteMany(this, cfg, hits) == null) {
-            Toasts.show(this, Ui.fail(this, R.string.what_delete, R.string.fail_channel));
+            Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
             return;
         }
         applyHomeRoomOrder();

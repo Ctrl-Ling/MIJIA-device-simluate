@@ -71,6 +71,10 @@ public final class ConfigDoctor {
         public final List<Entry> entries = new ArrayList<>();
         /** null 表示落盘正常；否则是写不进去的原因。*/
         public String probeError;
+        /** 本模块 files 目录剩余空间，-1 表示取不到。*/
+        public long freeBytes = -1;
+        /** 最近一次真实保存失败的原因（来自 ConfigRepository），成功过就是 null。*/
+        public String lastSaveError;
         /** 台数最多的那一份，没有就是 null。*/
         public Entry best;
     }
@@ -104,6 +108,8 @@ public final class ConfigDoctor {
         }
 
         s.probeError = ConfigChannel.probeProviderWrite(ctx);
+        s.freeBytes = ConfigChannel.freeBytes(ctx);
+        s.lastSaveError = ConfigRepository.lastSaveError();
 
         for (Entry e : s.entries) {
             if (!e.usable) continue;
@@ -156,8 +162,12 @@ public final class ConfigDoctor {
                         .append(size(e.bytes)).append('\n');
             }
         }
-        b.append("\n落盘探针：");
+        b.append("\n数据目录剩余空间：").append(s.freeBytes < 0 ? "取不到" : size(s.freeBytes));
+        b.append("\n落盘探针（64KB）：");
         b.append(s.probeError == null ? "写入正常" : "写不进去 —— " + s.probeError);
+        if (s.lastSaveError != null && !s.lastSaveError.isEmpty()) {
+            b.append("\n最近一次保存失败：").append(s.lastSaveError);
+        }
         if (s.best != null) {
             b.append("\n\n台数最多的是「").append(s.best.label).append("」（")
                     .append(s.best.devices).append(" 台）。点下面的按钮把它写回 Provider 和本机镜像。");
