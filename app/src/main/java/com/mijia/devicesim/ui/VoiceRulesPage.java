@@ -303,16 +303,16 @@ public class VoiceRulesPage extends android.content.ContextWrapper {
                             + "只想补新设备就回上面点「一键补齐缺失口令」。",
                     "重新生成", () -> regenerate(false));
         });
-        // v638：两颗都改成整行宽，与状态卡里的「一键补齐缺失口令」同宽同形；
-        // 原来各占一半、右边那颗还带着半截边距，一屏里三种宽度。
+        // v639：回到左右并排（用户要的就是原来那一版布局），但两颗都改成 weight=1 等宽、
+        // 中间 8dp 间距、高度 40dp —— 与状态卡里的「一键补齐缺失口令」同高，
+        // 不再是一屏三种高度（v638 曾试过上下两行通栏，用户不接受）。
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 44));
+                0, Ui.dp(host, 40), 1f);
         bar.addView(btnRefresh, rlp);
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(host, 44));
-        glp.topMargin = Ui.dp(host, Ui.SPACE_SM);
+                0, Ui.dp(host, 40), 1f);
+        glp.leftMargin = Ui.dp(host, Ui.SPACE_SM);
         bar.addView(btnGen, glp);
-        bar.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         barLp.bottomMargin = Ui.dp(host, Ui.SPACE_L);

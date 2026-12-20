@@ -670,7 +670,12 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         refresh();
     }
 
-    /** 三颗范围药丸：选中的那颗用主色绿 + 加粗，其余灰字，宽度三颗一样不跳。*/
+    /**
+     * 三颗范围药丸：选中的那颗用主色绿 + 加粗，其余 ink 字，宽度三颗一样不跳。
+     *
+     * <p>v639：未选中从 ink_muted 改成 ink。全页药丸（范围 / 品牌 / 类型 / 子类 / 排序 /
+     * 搜索）现在是同一套玻璃底 + 同一字色，灰字留给副文案，免得一屏里出现三种「未选中」。
+     */
     private void updateScopeButtons() {
         if (b == null) return;
         int cntFav = fav == null ? ModelFavStore.favCount(this) : fav.fav.size();
@@ -680,7 +685,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             android.widget.TextView v = b.getRoot().findViewById(ids[i]);
             if (v == null) continue;
             boolean on = scope == i;
-            v.setTextColor(on ? Ui.accent(this) : Ui.muted(this));
+            v.setTextColor(on ? Ui.accent(this) : Ui.ink(this));
             v.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
         }
         b.btnScopeAll.setText(R.string.scope_all);
@@ -713,6 +718,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         int icon = !active ? R.drawable.ic_sort_idle
                 : (sortDesc ? R.drawable.ic_sort_desc : R.drawable.ic_sort_asc);
         v.setCompoundDrawablesWithIntrinsicBounds(0, 0, icon, 0);
+        // v639：排序两颗也进了同一套药丸，字色跟着「是否生效」走，不再是一屏一个样
+        paintFilterState(v, active);
+    }
+
+    /** 全页药丸统一的两种态：没筛东西 = ink，筛了/生效 = accent。*/
+    private void paintFilterState(android.widget.TextView v, boolean on) {
+        if (v == null) return;
+        v.setTextColor(on ? Ui.accent(this) : Ui.ink(this));
     }
 
     private String titleOf(DeviceCatalog.Item it) {
@@ -800,9 +813,11 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         b.btnPickCat.setEnabled(true);
         b.btnPickCat.setText(selCats.isEmpty() ? getString(R.string.filter_all_cats)
                 : joinNames(selCats, 2));
+        paintFilterState(b.btnPickCat, !selCats.isEmpty());
         b.btnPickSub.setEnabled(true);
         b.btnPickSub.setText(selSubs.isEmpty() ? getString(R.string.filter_all_subs)
                 : joinNames(selSubs, 2));
+        paintFilterState(b.btnPickSub, !selSubs.isEmpty());
     }
 
     /** 当前大类范围里出现过的子类 → 型号数；没选大类时就是全部子类。*/
@@ -961,12 +976,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         if (catalog == null) {
             b.btnPickBrand.setEnabled(false);
             b.btnPickBrand.setText(R.string.filter_all_brands);
+            paintFilterState(b.btnPickBrand, false);
             return;
         }
         java.util.Map<String, Integer> brands = catalog.brands(selCats, selSubs);
         selBrands.retainAll(brands.keySet());   // 换了分类，已经不存在的品牌自动出局
         b.btnPickBrand.setEnabled(!brands.isEmpty());
         b.btnPickBrand.setText(selBrands.isEmpty() ? getString(R.string.filter_all_brands) : brandSummary());
+        paintFilterState(b.btnPickBrand, !selBrands.isEmpty());
     }
 
     /** 按钮上只摆前两个名字，再多写成「等 N 个」，别把按钮撑成两行。*/
