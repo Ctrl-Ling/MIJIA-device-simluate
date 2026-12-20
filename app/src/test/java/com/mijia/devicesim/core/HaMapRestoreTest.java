@@ -60,4 +60,40 @@ public class HaMapRestoreTest {
     public void 原来就没有映射的设备_撤销后为空也算还原() {
         assertEquals(1, HaMapRestore.confirmed(m("1", ""), m("1", "  ")));
     }
+
+    private static SimDevice dev(String did, String haMap) {
+        SimDevice d = new SimDevice();
+        d.did = did;
+        d.model = "m." + did;
+        d.enabled = true;
+        if (haMap != null) d.extra.put("haMap", haMap);
+        return d;
+    }
+
+    @Test
+    public void 回读只收还在的设备_删掉的设备不算还原() {
+        String a = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        SimConfig cfg = new SimConfig();
+        cfg.devices.add(dev("1", a));
+        cfg.devices.add(dev("2", a));
+        Map<String, String> readBack = HaMapRestore.readBack(cfg, m("1", a, "2", a, "3", a).keySet());
+        assertEquals(2, readBack.size());
+        assertEquals(2, HaMapRestore.confirmed(m("1", a, "2", a, "3", a), readBack));
+    }
+
+    @Test
+    public void 回读保留空映射的设备_没写进去与本来为空要分得开() {
+        SimConfig cfg = new SimConfig();
+        cfg.devices.add(dev("1", null));
+        cfg.devices.add(dev("2", "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]"));
+        Map<String, String> readBack = HaMapRestore.readBack(cfg, m("1", "", "2", "").keySet());
+        assertEquals(2, readBack.size());
+        assertEquals(1, HaMapRestore.confirmed(m("1", "", "2", ""), readBack));
+    }
+
+    @Test
+    public void 没配置或没did时回读为空() {
+        assertEquals(0, HaMapRestore.readBack(null, m("1", "").keySet()).size());
+        assertEquals(0, HaMapRestore.readBack(new SimConfig(), null).size());
+    }
 }

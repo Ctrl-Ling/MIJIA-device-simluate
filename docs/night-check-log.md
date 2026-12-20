@@ -352,3 +352,12 @@
 - **数字**：diff 4 个文件（`HaMapRestore.java` 新增 48 行、`HaMapRestoreTest.java` 新增 6 条用例、`HaCopySection.java` 撤销流程重写、`HaMapBulk.java` +5/−2）；`testDebugUnitTest` 65 个测试类 / **503 条 / 0 失败 0 错误**（本轮 +6）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）。回读校验的口径由 `HaMapRestoreTest` 钉死：全部一致→2、有一条读不到→1、内容不同→0、键序/空白不同→1、空快照或空回读→0、原来就没有映射（空串 vs 空白）→1。
 - **结论**：真因是**撤销支路没有按「写成功由回读证明」收尾**（教训 1），外加**通知入口漏挂**（教训 2 的同类：覆盖通知了、撤销没通知，米家会继续按被撤销的那份动，用户以为撤销没生效）。失败模式是「撤销后米家仍按旧映射动作」或「撤回台数偏乐观」；只回退这 4 个文件即可；没有让用户多点一步（撤销仍是原来那个按钮）。
 - **下轮建议**：`HaOverviewActivity` 那条同型号批量覆盖是否还有一份自己的「撤销」实现（若有，同样缺回读与通知，按本轮口径核对）；以及 `HaCopySection.autoMatch` 在本地没 spec 时的 toast 仍未内联在线取（教训 3），可先看 `DeviceEditActivity.fetchSpecThenRetry` 能否抽成共享工具，再决定动不动。
+
+## 2026-12-20 23:00 v683 后第 5 轮 · 总览页那条撤销也在报没回读的成功
+
+- **跑了什么**：基线核对（`git log -3` 顶端是 22:32 的 `d90960d5`，工作区干净），读 `night-check-lessons.md` 与日志第 4 轮的「下轮建议」：先查 `HaOverviewActivity` 是否还留着一份自己的撤销。查到了 —— 它独立维护 `copyUndo` 与 `undoCopy()`，跟 `HaCopySection.undoLast` 是两条路：第 4 轮只修了详情页那条，总览页这条仍是「`HaMapBulk.undo` 返回 true → 报『已撤销上次批量复制』」，台数与内容一概没核，而且它的 `reload()` 只是重建视图、读的是 `ConfigRepository.current()`，并没有从盘上重读。
+  改法：`HaMapRestore` 加 `readBack(cfg, dids)`（读不到的设备不放进来），`undoCopy` 改成 `undo → ConfigRepository.reload() → readBack → confirmed → 报实际还原台数`，不符时报「只还原 N/M 台，剩下的写盘没生效」。`HaCopySection` 那条本轮不动（第 4 轮已修，守规矩一轮一处）。
+  中途踩了一次：`readBack` 首版调 `HaBridge.haMapOf`，`HaBridge` 静态初始化带 Android 依赖，JVM 下 `ExceptionInInitializerError`，2 条用例直接失败 —— 改成直接读 `extra.haMap`（与 `haMapOf` 同口径：缺省为空串），core 层也不再反向依赖 bridge。
+- **数字**：diff 3 个文件（`HaMapRestore.java` +22、`HaOverviewActivity.java` +23/−3、`HaMapRestoreTest.java` +36）；`testDebugUnitTest` 65 个测试类 / **506 条 / 0 失败 0 错误**（本轮 +3，`HaMapRestoreTest` 共 9 条）；`check_version_consistency.py` ✓、`check_hooks_index.py` ✓（147 = 147）。回读口径：快照 3 台、回读只剩 2 台 → `readBack.size()=2`、`confirmed=2`（删掉的那台不算还原）；两条设备映射写回后一台为空串、一台有内容 → 回读 2 台、`confirmed=1`（「没写进去」与「本来为空」分得开）；空配置 / 空 did 列表 → 回读 0 台。
+- **结论**：真因是**同一件事有两份实现，只修了其中一份**（教训 1 的漏网：撤销这动作在总览页走的是另一条没有回读的收尾）。后果与第 4 轮同型但更隐蔽：总览页连台数都不报，用户撤完只看到「已撤销上次批量复制」，实际可能是 0 台生效，米家侧继续按覆盖后的映射动。失败模式是「总览页撤销后映射没变或只变了一部分」；只回退这 3 个文件即可；用户操作步骤不变（还是点同一个「撤销上次批量复制」按钮）。
+- **下轮建议**：全仓再扫一遍 `HaMapBulk.undo` 之外的「写后只看返回值就报成功」入口（重点看 `HaCopySection.applyPlans` 之外的分支、以及 `DeviceActions` 批量启停/删除的回执）；`autoMatch` 内联在线取仍未做，若要动，先把 `fetchSpecThenRetry` 的「取数 → reload → 自动重跑」抽成可单测的纯逻辑，别直接改 UI 时序。

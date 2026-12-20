@@ -24,6 +24,28 @@ public final class HaMapRestore {
      * @param readBack 回读后 {@code did → 当前 haMap}（读不到的设备不要放进来）
      * @return 真正与快照一致的台数
      */
+    /**
+     * 从回读到的配置里摘出 {@code did → 当前 haMap}；读不到的设备不放进来，
+     * 免得 {@link #confirmed} 把它们当成「已还原」。
+     *
+     * <p>第 5 轮：总览页那条「撤销上次批量复制」也走这里。以前它只看 {@code undo} 的返回值就报成功，
+     * 台数、内容一概没核 —— 和详情页第 4 轮修的是同一个毛病，只是换了个入口。</p>
+     */
+    public static Map<String, String> readBack(SimConfig cfg, Iterable<String> dids) {
+        Map<String, String> out = new java.util.LinkedHashMap<String, String>();
+        if (cfg == null || cfg.devices == null || dids == null) return out;
+        for (String did : dids) {
+            if (did == null) continue;
+            SimDevice d = cfg.findByDid(did);
+            if (d == null) continue;
+            // 直接读 extra.haMap（与 HaBridge.haMapOf 同口径）：core 层不引 bridge，
+            // 而且 HaBridge 的静态初始化里有 Android 依赖，JVM 单测跑不起来。
+            String raw = d.extra == null ? null : d.extra.get("haMap");
+            out.put(did, raw == null ? "" : raw);
+        }
+        return out;
+    }
+
     public static int confirmed(Map<String, String> snapshot, Map<String, String> readBack) {
         if (snapshot == null || snapshot.isEmpty()) return 0;
         if (readBack == null || readBack.isEmpty()) return 0;
