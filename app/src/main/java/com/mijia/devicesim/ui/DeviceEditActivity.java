@@ -48,6 +48,8 @@ import com.mijia.devicesim.bridge.HaEntity;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.bridge.HaSlotFill;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigMerge;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.HaEntityOwners;
@@ -3439,6 +3441,19 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
+        // 夜间自查第 7 轮：页面上的 cfg 可能是重载前那份。界面进程注册了配置观察者，
+        // 任何一次写盘通知（别处保存 / 复制映射 / 撤销 / 导入）都会让 ConfigRepository
+        // 换出一份全新配置，本页的 cfg、dev 随即成孤儿。此时整份写旧 cfg，会把别人
+        // 刚落盘的结果静默盖回去，界面还报「已保存」（回溯红线：用户设置被覆盖）。
+        // 这里把这一台（带着本页刚改的东西）换进最新配置再写：本页的改动在，别人的也在。
+        SimConfig latest = ConfigRepository.current();
+        if (latest != null && latest != cfg) {
+            if (!ConfigMerge.replaceDevice(latest, dev)) {
+                Toasts.show(this, "这台设备已经不在当前清单里了（可能刚被删除），这次保存没有写入");
+                return;
+            }
+            cfg = latest;
+        }
         // v580：这台设备参与 HA 桥接时，保存顺手带一个「立即同步」请求号。
         // 配置本来就要写这一次盘，请求号捎在同一份 JSON 里，米家进程的看门狗 300ms 内
         // 就会拉一次 HA —— 用户改完映射回到首页立刻能用，不用等下一轮 1.5s 轮询
