@@ -1404,6 +1404,10 @@ import java.util.Set;
         // 第二行只剩保存时间：设备台数已经挪到下面功能栏那行，同一个数不在这儿再说一遍
         sb.append('\n').append("保存时间：")
                 .append(UiBackend.timeText(cfg == null ? 0L : cfg.updatedAt));
+        // v677：adoptInMemory 之后界面有设备、盘上没有，必须说清楚 —— 以前这一段看起来和正常一模一样
+        if (ConfigRepository.memoryOnly() && cfg != null && cfg.size() > 0) {
+            sb.append("（未落盘：").append(cfg.size()).append(" 台只在内存里，关掉应用就没了）");
+        }
 
         // 第三行：本机模块版本；只有与米家进程 Hook 版本不一致时才提示重启（细节在 UiBackend）
         sb.append('\n').append(UiBackend.localVersionLine(this, report));

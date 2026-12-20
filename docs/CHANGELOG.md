@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v677 | 2026-12-20 | 读取侧补一条真源仲裁：新增 `core/ConfigPreference`（`deviceCount`/`updatedAt`/`preferMirror`），`ConfigChannel.readConfigWithSource` 在「Provider 0 台、镜像有设备且 updatedAt 更晚」时改用镜像并记 `CONFIG_FROM_MIRROR`；`ConfigRepository` 加 `memoryOnly()`（仅内存未落盘）与拒写原因原文、保存成功清除标记；状态卡标「未落盘」；`ConfigDoctor.repair` 在内存台数更多时拒绝覆盖；补 `ConfigPreferenceTest` |
 | v676 | 2026-12-20 | 写盘失败可解释：`ConfigChannel.mirrorWrite` 记录失败原因、`freeBytes()` 报剩余空间、探针升到 64KB；`ConfigRepository.save` 增加「序列化出 0 台拒绝落盘」闸门；`Ui.saveFail` 与删除提示带出原文 |
 | v675 | 2026-12-20 | 配置自检与修复：新增 `core/ConfigDoctor.java`（扫描 Provider / 本机镜像 / adb 兜底 / 三代备份，按字节与解析台数对比，附落盘探针）；Provider 新增 `putProbe`；`ConfigChannel.providerPutError` 带出失败原文；「更多」页加入口，可一键把台数最多的一份写回 Provider 与镜像，写不进去则挂内存兜底 |
 | v673 | 2026-12-22 | 用户回执「导入后列表仍空，且从 v669 起突然开始」。三处读取侧暗礁：①`ConfigChannel.readConfigWithSource` 第一行 `rootFile("config.json")` 无条件优先，`/data/local/tmp/mijia_devicesim/config.json` 里任何残留（空壳、旧快照）都能盖掉 Provider；②`SimConfig.parse` 整份解析失败时静默返回 `empty()`，`reloadLocked` 照收 —— 盘上 15 台、界面 0 台；③写盘后没人回读核对。改法：根兜底要求 `SimConfig.parse(root).size() > 0` 才采用；`reloadLocked` 在 parse 出 0 台且原文含 `devices` 时按 `SimDevice.listFromJson` 逐条兜底并记长度/开头；`commitImport` 写盘后回读，`cfg.size()==0` 时明说「读取侧的问题」并指向诊断包 |

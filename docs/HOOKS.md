@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十一 | v677：Provider 0 台 + 镜像更新时改读镜像 —— 写盘失败不再让 15 台消失 | 见正文：`ConfigPreference.preferMirror`、`readConfigWithSource` 的镜像仲裁、`memoryOnly()` 的「未落盘」、`ConfigDoctor.repair` 的覆盖保护 |
 | 附一百四十 | v676：写入失败说人话 —— Provider/镜像两头原文、剩余空间、64KB 探针、序列化 0 台拒绝落盘 | 见正文：`ConfigChannel.lastPutError/lastMirrorError/freeBytes`、`ConfigRepository.save` 的序列化闸门、`Ui.saveFail` 带出原文 |
 
 ### D. 工具与早期记录
@@ -9264,3 +9265,24 @@ v675 之后现象变成「列表 15 台回来了，但删除说『配置通道�
 
 顺带一个判读经验：`保存时间` 是 `updatedAt`，**保存失败也会被刷新**，不能拿它当「写成功」的证据；
 真正可靠的判据是「重读回来的台数」和米家侧那份 `注入设备=N`。
+
+## 附一百四十一：Provider 0 台 + 镜像更新时改读镜像 —— 写盘失败不再让 15 台消失（v677）
+
+**现象链条**。v675/v676 之后列表能显示 15 台（导入后 `ConfigRepository` 内存里有），但删除、改名这类要写盘的操作全部报「保存失败」。读盘成功、写盘失败时，Provider 里被留下的不是空串，而是一份**结构合法、`devices` 为空**的旧配置 —— v671 只把「Provider 返回空串」当成没读到，管不了这种「合法的 0 台」。
+
+**为什么镜像里是完整的**。`writeConfig` 从 v671 起双写：Provider + 模块自己 `filesDir` 下的 `mijia_devicesim_config.json`。Provider 走跨进程 `ContentProvider.call`，米家进程没起、Provider 没注册、插件域被禁用时直接失败；镜像那条是本进程文件写入，同一个失败原因一般不会同时命中。于是出现「Provider 0 台 / 镜像 15 台」这种半成功状态，而 `readConfigWithSource` 里 `if (viaProvider != null) return ...` 把它挡住了。
+
+**判定规则（只有两条，都偏保守）**。`ConfigPreference.preferMirror(providerJson, mirrorJson)`：
+
+1. Provider 解出 >0 台 —— 无条件以 Provider 为准，不去猜；
+2. Provider 解出 0 台、镜像解出 >0 台、且镜像 `updatedAt` 严格更晚 —— 用镜像。
+
+反过来「镜像更旧」坚决不用：那是上次成功读取的快照，拿它复活用户已经删掉的设备属于更严重的错误。两边都 0 台时也不切，保持原来源。
+
+**为什么不加「设备数更多就赢」**。用户主动删设备时 Provider 会变成更少的台数，按台数取胜负会把删掉的设备还回来。`updatedAt` 是写入方在 `save/saveAsync` 里刷新的真实时间戳，比台数可靠。
+
+**入口**。`ConfigChannel.readConfigWithSource`：Provider 非空时先 `deviceCount>0` 快判直接返回（顺带省掉每次读配置多读一遍镜像文件的开销），只有 0 台才去读镜像比时间；命中时记一条 `CallLog.OP_EVENT` 事件 `CONFIG_FROM_MIRROR`（detail `provider=0` / `mirror=N` / result `provider-empty-mirror-newer`），诊断包里能直接看到这次是走镜像读的。
+
+**配套两笔**。①`ConfigRepository.memoryOnly()`：`adoptInMemory` 之后界面有设备、盘上没有，状态卡在「保存时间」后面追加「（未落盘：N 台只在内存里，关掉应用就没了）」，保存成功后清除 —— 以前这一段和正常状态长得一模一样，用户以为已经存住了。②`ConfigDoctor.repair`：修复前先比「当前内存台数」，内存更多时拒绝用备份覆盖（备份可能是更早的一份），把台数差距写出来，避免自检顺手把刚改的东西回滚。
+
+**边界**。仲裁只解决「读得到哪一份」，不解决「为什么写不进 Provider」—— 后者仍要看 `lastPutError` / 64KB 探针 / 剩余空间这三样。写盘彻底失败时这份镜像就是唯一真源，卸载应用或清数据会连同镜像一起消失，所以「未落盘」提示必须显眼。

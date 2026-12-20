@@ -199,6 +199,17 @@ public final class ConfigDoctor {
         String src = ConfigRepository.source();
         b.append("· 重读：").append(after).append(" 台（来源 ").append(sourceLabel(src)).append("）\n");
 
+        // v677：只有在「内存里没有更晚的内容」时才挂到内存上，别拿旧备份盖掉刚改的东西
+        int cur = 0;
+        try {
+            cur = ConfigRepository.current() == null ? 0 : ConfigRepository.current().size();
+        } catch (Throwable ignored) {
+        }
+        if (cur > s.best.devices) {
+            b.append("\n· 内存里现在有 ").append(cur)
+                    .append(" 台，比这份多，就不覆盖了（如需强制，先导出再导入这份）\n");
+            return b.toString();
+        }
         if (after <= 0 && err == null) {
             // 写进去了却读不回来：那就是读路径的问题，先把配置挂在内存里给界面看
             ConfigRepository.adoptInMemory(SimConfig.parse(json), Consts.SOURCE_MIRROR);

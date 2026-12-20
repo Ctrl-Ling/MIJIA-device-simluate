@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v676**（`1.26.12202045-v676-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
+当前版本 **v677**（`1.26.12201937-v677-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -179,11 +179,11 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v677 | 2026-12-20 | Provider 0 台 + 镜像有设备且更新更晚时改读镜像（写盘失败不再让 15 台凭空消失）；状态卡标「未落盘」；拒写与自检修复也带原因、不拿旧备份覆盖新内容 |
 | v676 | 2026-12-20 | 写入失败带出 Provider/镜像原文与剩余空间、64KB 探针；序列化出 0 台时拒绝落盘（不再拿空配置覆盖） |
 | v675 | 2026-12-20 | 「更多」页新增「配置自检与修复」：四个通道各几台设备 + 落盘探针，一键把台数最多的那份写回 Provider 与镜像；保存/导入失败带出原因原文 |
 | v673 | 2026-12-22 | 读配置的三处暗礁：①`rootFile()` 里那份 `/data/local/tmp/mijia_devicesim/config.json` 无条件优先，空壳/旧文件会盖住 Provider —— 改成只有能解出设备才采用；②`reloadLocked` 在「有内容却解出 0 台」时用 `SimDevice.listFromJson` 逐条兜底并记长度/开头；③`commitImport` 写盘后回读核对，0 台时明确说是读取侧问题 |
 | v672 | 2026-12-22 | 导入失败的提示拆成三类（文件打不开 / JSON 解析失败带原因 / 结构不像本模块配置），`ClipCandidate.problem` 带原因回界面；整体解析出 0 台时按 `devices` 逐条兜底；导入后若 `ConfigChannel.lastConfigWriteReachedProvider()` 为 false，明说「已存本机、注入未生效」 |
-| v671 | 2026-12-22 | 配置「只写 Provider」这条单点：米家进程没起 / Provider 没注册 / 米家的 files 被清过，写就失败，界面读到的仍是 0 台 —— 导入看着成功、列表却空白。现在 `writeConfig` 双写（Provider + 模块 files 镜像），`readConfigWithSource` 把「Provider 返回空串」当成没读到（以前直接当 0 台配置，跳过镜像），`reloadLocked` 在只读到镜像时后台回灌 Provider 自愈 |
 
 ## 环境与兼容性
 

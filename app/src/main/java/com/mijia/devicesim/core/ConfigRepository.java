@@ -126,8 +126,16 @@ public final class ConfigRepository {
             sLoaded = true;
             // 已经把一份具体内容摆上来了，就不再让 current() 反复去敲 Provider
             sRetriedSinceEvent = true;
+            sMemoryOnly = true;
         }
         notifyListeners();
+    }
+
+    /** v677：当前这份配置是不是「只在内存、没落盘」——状态卡用它说实话，别让人以为已经存住了。*/
+    private static volatile boolean sMemoryOnly;
+
+    public static boolean memoryOnly() {
+        return sMemoryOnly;
     }
 
     public static Context context() {
@@ -293,8 +301,10 @@ public final class ConfigRepository {
     /** 界面保存入口：写盘 + 让本进程立刻看到。*/
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
+        sLastSaveError = null;
         if (isBlindEmptyWrite(config)) {
-            Log.w("拒写空配置：这次进程没读到过配置，写入会把米家进程里的设备清空");
+            sLastSaveError = "这次进程没读到过配置，为防清空被拒写（去「配置自检与修复」看哪条通道坏了）";
+            Log.w("拒写空配置：" + sLastSaveError);
             return false;
         }
         config.version = SimConfig.CURRENT_VERSION;
@@ -317,6 +327,7 @@ public final class ConfigRepository {
         if (ok) {
             sLastWritten = json;
             sBlind = false;
+            sMemoryOnly = false;
             synchronized (LOCK) {
                 sConfig = config;
                 sSource = Consts.SOURCE_PROVIDER;
