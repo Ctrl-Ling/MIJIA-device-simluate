@@ -83,6 +83,12 @@ public final class RealIconHook {
                 if (url == null) return;
                 param.setResult(url);
                 int n = sHits.incrementAndGet();
+                if (n == 1) {
+                    // v660：挂上 ≠ 命中。首次真覆盖上报一条，体检页才能区分「没挂」和「挂了没命中」
+                    HookReport.once(GROUP, CL_DEVICE + "#getIcon#hit",
+                            "首次命中 did=" + did + " icon=" + iconId + "（宿主确实来取图了）");
+                    HookReport.publish(ConfigRepository.context());
+                }
                 if (n <= 8) Log.d("真实设备图标覆盖 did=" + did + " icon=" + iconId + "（第 " + n + " 次）");
             } catch (Throwable t) {
                 Log.v("真实设备图标覆盖失败: " + HookUtil.shortMsg(t));

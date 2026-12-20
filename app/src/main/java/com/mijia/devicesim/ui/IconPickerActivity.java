@@ -67,6 +67,14 @@ public class IconPickerActivity extends SimActivity {
     private GridView grid;
     private IconAdapter adapter;
     private String keyword = "";
+    /** v660：品类筛选（空串 = 全部）；取值来自型号库的 category，按型号名反查。*/
+    private String catFilter = "";
+    /** 型号 id → 品类名，只算一次（1602 次 find）；null = 还没算。*/
+    private java.util.Map<String, String> catOfId;
+    /** 品类 chip 与它们的当前选中态，点选时只切皮肤不重建。*/
+    private final List<TextView> catChips = new ArrayList<>();
+    private final List<String> catValues = new ArrayList<>();
+    private TextView countLabel;
 
     private final ActivityResultLauncher<String> album =
             registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
@@ -121,6 +129,10 @@ public class IconPickerActivity extends SimActivity {
         });
         root.addView(search);
 
+        // v660：1602 张按型号名排下来找得眼花，加一排品类 chip（开关/灯/传感器/摄像头…），
+        // 品类来自型号库的 category，按图标 id（= 型号）反查；型号库里没有的归「其他」
+        root.addView(buildCatRow());
+
         TextView tip = new TextView(this);
         tip.setText(R.string.hint_icon_pick_note);
         tip.setTextSize(12);
@@ -171,6 +183,97 @@ public class IconPickerActivity extends SimActivity {
         return root;
     }
 
+    /**
+     * v660：品类 chip 行。品类与数量都从型号库现算 —— 图标 id 就是型号名，
+     * 型号库里查得到就拿它的 category，查不到（自定义图、尚未收录的型号）归「其他」。
+     * 超过 12 个品类只列数量最多的 12 个，剩下的一律进「其他」，免得一排几十颗滑不完。
+     */
+    private View buildCatRow() {
+        android.widget.HorizontalScrollView sc = new android.widget.HorizontalScrollView(this);
+        sc.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        sc.addView(row, new android.widget.HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32)));
+
+        final java.util.LinkedHashMap<String, Integer> counts =
+                new java.util.LinkedHashMap<String, Integer>();
+        for (String id : IconStore.builtin(this)) {
+            String c = categoryOf(id);
+            Integer n = counts.get(c);
+            counts.put(c, n == null ? 1 : n + 1);
+        }
+        List<java.util.Map.Entry<String, Integer>> ordered =
+                new ArrayList<java.util.Map.Entry<String, Integer>>(counts.entrySet());
+        ordered.sort((a, b) -> b.getValue() - a.getValue());
+
+        addCatChip(row, "", "全部 " + IconStore.builtin(this).length);
+        int added = 0;
+        for (java.util.Map.Entry<String, Integer> e : ordered) {
+            if ("其他".equals(e.getKey())) continue;
+            if (added >= 12) break;
+            addCatChip(row, e.getKey(), e.getKey() + " " + e.getValue());
+            added++;
+        }
+        if (counts.containsKey("其他")) {
+            addCatChip(row, "其他", "其他 " + counts.get("其他"));
+        }
+
+        countLabel = new TextView(this);
+        countLabel.setTextSize(12);
+        countLabel.setTextColor(getColor(R.color.ink_muted));
+        countLabel.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), 0, Ui.dp(this, 2));
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sc);
+        wrap.addView(countLabel);
+        return wrap;
+    }
+
+    private void addCatChip(LinearLayout row, final String value, String label) {
+        TextView chip = Ui.chip(this, label);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 32));
+        lp.rightMargin = Ui.dp(this, 6);
+        chip.setLayoutParams(lp);
+        Ui.chipState(chip, value.equals(catFilter));
+        chip.setOnClickListener(v -> {
+            catFilter = value;
+            for (int i = 0; i < catChips.size(); i++) {
+                Ui.chipState(catChips.get(i), catValues.get(i).equals(catFilter));
+            }
+            applyFilter(keyword);
+        });
+        catChips.add(chip);
+        catValues.add(value);
+        row.addView(chip);
+    }
+
+    /** 图标 id（型号）→ 品类名；查不到归「其他」。结果缓存在 catOfId 里。*/
+    private String categoryOf(String id) {
+        if (catOfId == null) {
+            catOfId = new java.util.HashMap<String, String>();
+            com.mijia.devicesim.core.DeviceCatalog cat = null;
+            try {
+                cat = com.mijia.devicesim.core.DeviceCatalog.cached();
+            } catch (Throwable ignore) {
+                // 型号库还没加载：全部算「其他」，筛选退化成「全部」，不影响选图
+            }
+            for (String key : IconStore.builtin(this)) {
+                String c = "其他";
+                if (cat != null && key != null && !key.startsWith("custom_")) {
+                    com.mijia.devicesim.core.DeviceCatalog.Item it = cat.find(key);
+                    if (it != null && it.category != null && !it.category.trim().isEmpty()) {
+                        c = it.category.trim();
+                    }
+                }
+                catOfId.put(key, c);
+            }
+        }
+        String c = catOfId.get(id);
+        return c == null ? "其他" : c;
+    }
+
     private void finishWith(String iconId) {
         Intent data = new Intent().putExtra(EXTRA_PICKED_ICON, iconId == null ? "" : iconId);
         setResult(RESULT_OK, data);
@@ -182,12 +285,18 @@ public class IconPickerActivity extends SimActivity {
         String[] all = IconStore.builtin(this);
         shown.clear();
         for (String id : all) {
+            if (!catFilter.isEmpty() && !catFilter.equals(categoryOf(id))) continue;
             if (keyword.isEmpty() || id.toLowerCase(java.util.Locale.ROOT).contains(keyword)) {
                 shown.add(id);
             }
         }
         if (adapter != null) adapter.notifyDataSetChanged();
-        Log.d("图标筛选 " + keyword + " → " + shown.size());
+        if (countLabel != null) {
+            String cat = catFilter.isEmpty() ? "全部" : catFilter;
+            countLabel.setText(cat + " · 当前 " + shown.size() + " / " + all.length + " 张"
+                    + (keyword.isEmpty() ? "" : "（关键字「" + keyword + "」）"));
+        }
+        Log.d("图标筛选 " + catFilter + "|" + keyword + " → " + shown.size());
     }
 
     @Override

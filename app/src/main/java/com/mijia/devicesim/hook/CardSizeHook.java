@@ -283,7 +283,11 @@ public final class CardSizeHook {
         SimDevice sim = cfg.findByDid(did);
         if (sim != null) return sim.cardSize;
         if (Consts.isSimulatedDid(did)) return NO_OVERRIDE;
-        return cfg.realCardSize(did);
+        // v660：{@code realCardSize} 用 -1 表示「没设过」，而这里的哨兵是 Integer.MIN_VALUE。
+        // 原来直接 return，-1 就被当成合法档位回给了 {@code Device.getCardSize()} ——
+        // 结果所有真实设备的卡片大小被钉在 -1（既非 0 也非 1/2），米家里长按调大/调小怎么点都回不来。
+        int real = cfg.realCardSize(did);
+        return real < 0 ? NO_OVERRIDE : real;
     }
 
     /** 「没有本地档位」的哨兵：0 是合法档位（中卡片），不能拿它当空值。*/

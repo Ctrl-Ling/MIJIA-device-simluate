@@ -288,6 +288,13 @@ public final class HealthCheck {
             }
         }
 
+        // ⑧d 真实设备换图标（v660）：原来这两组只上报「挂载结果」，挂上了却没命中时体检页仍是绿的。
+        //    这里按「挂没挂 → 有没有真命中」两级说，图标改了不生效时能直接分清是哪一段断了。
+        if (cfg != null && cfg.realIcons != null && !cfg.realIcons.isEmpty()) {
+            String iconLine = iconHookLine(report);
+            r.checks.add(new Check(OK, "真实设备换图标 " + cfg.realIcons.size() + " 台", iconLine, "debug"));
+        }
+
         // ⑧b 米家版本适配：601 这一档模块已改在房间分组拼装处补写模拟设备，但还没真机验证，
         //    所以显示成「实验性接管 + 怎么反馈」，而不是之前那句「接不上」。
         try {
@@ -756,6 +763,47 @@ public final class HealthCheck {
             }
         }
         return "这一版米家里没有 card-size 钩子记录（米家版本可能改了类名）。";
+    }
+
+    /**
+     * 真实设备换图标那两组（{@code real-icon} 回图标串 / {@code icon-draw} 换本地图）的状态，
+     * 按「挂没挂 → 有没有真命中」两级说（v660 第 79 轮补）。
+     */
+    private static String iconHookLine(JSONObject report) {
+        if (report == null) {
+            return "米家还没上报钩子状态：去「实时调试」点「重启作用域」，再回米家看一次设备列表。";
+        }
+        String mount = null;
+        String mountStatus = null;
+        String hit = null;
+        JSONArray rows = report.optJSONArray("rows");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String group = row.optString("group");
+                if (!"real-icon".equals(group) && !"icon-draw".equals(group)) continue;
+                String target = row.optString("target");
+                String detail = row.optString("detail");
+                if (target.endsWith("#hit")) {
+                    if ("real-icon".equals(group)) hit = detail;
+                } else if ("real-icon".equals(group) && mount == null) {
+                    mount = detail;
+                    mountStatus = row.optString("status");
+                }
+            }
+        }
+        if (mount == null && hit == null) {
+            return "这一版米家里没有 real-icon 钩子记录（米家版本可能改了类名，或米家进程还没重启加载新模块）。";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (mount != null) sb.append("取图标钩子 ").append(mountStatus).append("：").append(mount).append("。");
+        if (hit != null) {
+            sb.append("已真命中一次（").append(hit).append("）；列表里没变就重启米家重建首页。");
+        } else {
+            sb.append("还没命中过：说明宿主没来取这些设备的图，先重启米家并进一次设备列表看看。");
+        }
+        return sb.toString();
     }
 
     public static List<String> validateAllForwardMaps(Context ctx, SimConfig cfg) {

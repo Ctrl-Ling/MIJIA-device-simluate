@@ -116,6 +116,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private ItemTouchHelper realTouchHelper;
     /** v656：上一次加载到的全量真实设备（带筛选拖拽时用它把局部顺序并回全序）。*/
     private List<RealDeviceAdapter.Row> realAll = new ArrayList<RealDeviceAdapter.Row>();
+    /**
+     * v660：父设备 did → 被折起来的那几行按键。
+     *
+     * <p>用户要的是「设备列表只显示一台设备，点进去再逐键改图标/改名」——
+     * 折叠时把这些子行按父 did 收好，行菜单里的「管理 N 个按键」才拿得到名单。
+     */
+    private final java.util.Map<String, List<RealDeviceAdapter.Row>> realSubsByParent =
+            new java.util.HashMap<String, List<RealDeviceAdapter.Row>>();
     private String simHomeId = "";
     private String simRoomId = "";
     /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
@@ -710,6 +718,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // 免得账号里只剩子设备时整台消失。
         int foldedSubs = 0;
         List<RealDeviceAdapter.Row> shown = inScope;
+        realSubsByParent.clear();
         if (cfg != null && !cfg.realShowSubKeys) {
             java.util.Set<String> present = new java.util.HashSet<String>();
             for (RealDeviceAdapter.Row r : inScope) present.add(r.did);
@@ -718,6 +727,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 if (!r.sub || r.parentId.isEmpty() || !present.contains(r.parentId)) continue;
                 Integer c = subOf.get(r.parentId);
                 subOf.put(r.parentId, c == null ? 1 : c + 1);
+                // v660：按父 did 收好，供「管理 N 个按键」用
+                List<RealDeviceAdapter.Row> kids = realSubsByParent.get(r.parentId);
+                if (kids == null) {
+                    kids = new ArrayList<RealDeviceAdapter.Row>();
+                    realSubsByParent.put(r.parentId, kids);
+                }
+                kids.add(r);
             }
             shown = new ArrayList<RealDeviceAdapter.Row>(inScope.size());
             for (RealDeviceAdapter.Row r : inScope) {
@@ -1850,21 +1866,123 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     }
 
     /**
+     * v660：一台多实体设备（门口四开这类多键开关、情景面板）的按键清单。
+     *
+     * <p>用户的诉求是列表里只见一台设备，点进去再逐个按键维护 —— 所以图标、名称都按
+     * <b>子设备 did</b> 落进 {@code realIcons}/{@code realNames}，米家那边每个按键行
+     * 取图时各取各的。卡片大小属于整台设备，这一层不提供。
+     */
+    private void showEntityPanel(final RealDeviceAdapter.Row parent) {
+        if (parent == null) return;
+        List<RealDeviceAdapter.Row> kids = realSubsByParent.get(parent.did);
+        if (kids == null || kids.isEmpty()) {
+            Toasts.show(this, R.string.msg_entities_note);
+            return;
+        }
+        final List<RealDeviceAdapter.Row> list = new ArrayList<RealDeviceAdapter.Row>(kids);
+        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
+        CharSequence[] labels = new CharSequence[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            RealDeviceAdapter.Row k = list.get(i);
+            String nm = cur == null ? "" : cur.realName(k.did);
+            if (nm.isEmpty()) nm = k.name;
+            boolean iconed = cur != null && !cur.realIcon(k.did).isEmpty();
+            labels[i] = iconed ? nm + " · 已换图标" : nm;
+        }
+        Ui.list(this, getString(R.string.title_entities, displayNameOf(parent)),
+                getString(R.string.msg_entities_note), labels, (dlg, which) -> {
+                    if (which < 0 || which >= list.size()) return;
+                    showEntityActions(list.get(which));
+                });
+    }
+
+    /** v660：单个按键的动作 —— 换图标 / 恢复原图 / 重命名 / 恢复名称。故意没有「卡片大小」。*/
+    private void showEntityActions(final RealDeviceAdapter.Row k) {
+        if (k == null || k.did.isEmpty()) return;
+        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
+        String iconId = cur == null ? "" : cur.realIcon(k.did);
+        String alias = cur == null ? "" : cur.realName(k.did);
+        final String changeIcon = getString(R.string.action_change_icon);
+        final String restoreIcon = getString(R.string.action_restore_icon);
+        final String rename = getString(R.string.action_rename_real);
+        final String restoreName = getString(R.string.action_restore_real_name);
+        final List<String> items = new ArrayList<String>();
+        items.add(changeIcon);
+        if (!iconId.isEmpty()) items.add(restoreIcon);
+        items.add(rename);
+        if (!alias.isEmpty()) items.add(restoreName);
+        Ui.list(this, displayNameOf(k), items.toArray(new String[0]), (dlg, which) -> {
+            String picked = items.get(which);
+            if (changeIcon.equals(picked)) {
+                pendingRealIconDid = k.did;
+                realIconLauncher.launch(new Intent(this, IconPickerActivity.class));
+            } else if (restoreIcon.equals(picked)) {
+                if (cfg == null) return;
+                cfg.putRealIcon(k.did, "");
+                boolean ok = UiBackend.save(this, cfg);
+                loadRealDevices();
+                Toasts.show(this, ok ? getString(R.string.msg_real_icon_restored)
+                        : Ui.saveFail(this, R.string.what_device_icon));
+            } else if (rename.equals(picked)) {
+                showRealRenameDialog(k);
+            } else if (restoreName.equals(picked)) {
+                if (cfg == null) return;
+                cfg.putRealName(k.did, "");
+                boolean ok = UiBackend.save(this, cfg);
+                loadRealDevices();
+                Toasts.show(this, ok ? getString(R.string.msg_real_name_restored)
+                        : Ui.saveFail(this, R.string.what_device_name));
+            }
+        });
+    }
+
+    /** 本模块显示名优先，其次米家原名。*/
+    private String displayNameOf(RealDeviceAdapter.Row r) {
+        if (r == null) return "";
+        SimConfig cur = cfg == null ? ConfigRepository.current() : cfg;
+        String alias = cur == null ? "" : cur.realName(r.did);
+        return alias.isEmpty() ? r.name : alias;
+    }
+
+    /**
      * v653：把选中的图标落到 {@code config.json} 的 realIcons（空串 = 恢复米家原图）。
      *
      * <p>写的是模块自己的配置，不碰宿主库、不碰云端；生效路径是 {@code RealIconHook} 在
      * {@code Device.getIcon()} 处回答 —— 所以只需要米家那边刷新一次列表，不用重启进程。
+     *
+     * <p>v660：给一台多实体设备的主设备换图时，顺带把它名下<b>还没单独设过图标</b>的按键
+     * 一起写上。米家的列表把按键当独立设备各占一行，「只改主设备」在米家里看着就像没生效 ——
+     * 逐个设过图的按键不动（尊重用户单独的选择），恢复原图也不连带清（避免把逐键设置误删）。
      */
     private void applyRealIcon(String did, String id) {
         if (cfg == null || did == null || did.isEmpty() || id == null) return;
         cfg.putRealIcon(did, id);
+        int touchedSubs = 0;
+        String trimmed = id.trim();
+        if (!trimmed.isEmpty()) {
+            List<RealDeviceAdapter.Row> kids = realSubsByParent.get(did);
+            if (kids != null) {
+                for (RealDeviceAdapter.Row k : kids) {
+                    if (k == null || k.did.isEmpty() || !k.sub) continue;
+                    if (!cfg.realIcon(k.did).isEmpty()) continue;
+                    cfg.putRealIcon(k.did, trimmed);
+                    touchedSubs++;
+                }
+            }
+        }
         boolean ok = UiBackend.save(this, cfg);
         loadRealDevices();
-        Toasts.show(this, ok
-                ? (id.trim().isEmpty()
-                        ? getString(R.string.msg_real_icon_restored)
-                        : getString(R.string.msg_real_icon_saved))
-                : Ui.saveFail(this, R.string.what_device_icon));
+        String msg;
+        if (!ok) {
+            msg = Ui.saveFail(this, R.string.what_device_icon);
+        } else if (trimmed.isEmpty()) {
+            msg = getString(R.string.msg_real_icon_restored);
+        } else if (touchedSubs > 0) {
+            msg = getString(R.string.msg_real_icon_saved_with_subs, touchedSubs);
+        } else {
+            msg = getString(R.string.msg_real_icon_saved);
+        }
+        Toasts.show(this, msg);
     }
 
     /**
@@ -1884,6 +2002,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         final String rename = getString(R.string.action_rename_real);
         final String restoreName = getString(R.string.action_restore_real_name);
         final List<String> items = new ArrayList<String>();
+        // v660：多实体设备（多键开关/情景面板）先给逐键维护入口，图标与名称都按子设备 did 落，
+        // 卡片大小只属于整台设备，所以这一层刻意不出现「卡片大小」
+        final boolean hasEntities = r.subCount > 0 && realSubsByParent.containsKey(r.did);
+        final String manageEntities = hasEntities
+                ? getString(R.string.action_manage_entities, r.subCount) : "";
+        if (hasEntities) items.add(manageEntities);
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
         items.add(getString(R.string.action_card_size));
@@ -1895,7 +2019,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (!alias.isEmpty()) items.add(restoreName);
         Ui.list(this, alias.isEmpty() ? r.name : alias, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
-            if (moveRoom.equals(picked)) {
+            if (hasEntities && manageEntities.equals(picked)) {
+                showEntityPanel(r);
+            } else if (moveRoom.equals(picked)) {
                 showMoveRealDeviceDialog(r);
             } else if (rename.equals(picked)) {
                 showRealRenameDialog(r);

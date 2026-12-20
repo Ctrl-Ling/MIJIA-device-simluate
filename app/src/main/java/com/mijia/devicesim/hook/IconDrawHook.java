@@ -7,6 +7,7 @@ package com.mijia.devicesim.hook;
 
 import android.net.Uri;
 
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.IconStore;
@@ -93,6 +94,12 @@ public final class IconDrawHook {
                 param.setResult(null);
                 XposedHelpers.callMethod(param.thisObject, M_SET_URI, Uri.parse(local));
                 int n = sHits.incrementAndGet();
+                if (n == 1) {
+                    // v660：假域名被真正接下并换成本地图；这一条出现就说明「最后一公里」通了
+                    HookReport.once(GROUP, M_SET_URI + "#hit",
+                            "首次命中 " + id + " → content://（Fresco 已按本地图加载）");
+                    HookReport.publish(ConfigRepository.context());
+                }
                 if (n <= 8) Log.d("图标改本地: " + id + " → " + local + "（第 " + n + " 次）");
             } catch (Throwable t) {
                 Log.v("图标改本地失败: " + HookUtil.shortMsg(t));

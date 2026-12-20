@@ -487,6 +487,14 @@
     <string name="action_restore_icon">恢复米家原图</string>
     <string name="msg_real_icon_saved">图标已换，回米家刷新一次列表就生效</string>
     <string name="msg_real_icon_restored">已恢复米家原图</string>
+    <!-- v660：多实体设备（多键开关的按键 / 情景开关）在主设备行里逐键维护图标与名称 -->
+    <string name="action_manage_entities">按键/情景开关（共 %1$d 个）</string>
+    <string name="title_entities">%1$s 的按键</string>
+    <string name="msg_entities_note">这里只改每个按键自己的图标和本模块显示名；卡片大小是整台设备的，不在这里设。</string>
+    <string name="msg_entity_icon_saved">该按键图标已换，回米家刷新一次列表就生效</string>
+    <string name="msg_entity_name_saved">该按键名称已改（只在本模块生效）</string>
+    <string name="msg_real_icon_saved_with_subs">图标已换，并同步给 %1$d 个还没单独设过的按键</string>
+    <string name="msg_entities_expand_hint">需要按米家的台数逐条看时，点顶上的「收起 N 个按键」切换展开。</string>
     <!-- v653：真实设备卡片大小（写 realCardSizes，与宿主档位同为 0 中 / 1 小 / 2 大）-->
     <string name="what_card_size">卡片大小</string>
     <string name="action_card_size">卡片大小</string>

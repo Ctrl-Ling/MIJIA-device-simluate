@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 02:40:00 +08:00
+  Last Modified At: 2026-12-21 03:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -165,6 +165,8 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十二 | v656 `mergeRealOrder` 的基底选错 —— 第二次拖拽会撤销第一次（v657 已修） | `mergeRealOrder` 原本拿 `realAll`（本次加载的原始顺序）铺全序，只拖一次没问题；「先全部拖动、再筛房间拖动」时，第二次合并按 `realAll` 写回，把第一次的先后还原成加载时顺序 ⇒ 前一次静默失效。改法：基底换成 `cfg.realOrder`（只保留 `realAll` 里仍存在的 did），没排过的按其原顺序补到末尾，再把可见集所占槽位填成新先后。静态可判：问题不在拖拽、不在落库，只在「合并的方向」 |
 | 附一百二十三 | v658：真实设备页三件事的证据链 —— 子设备（按键）判定、挪房间的宿主接口、筛选消失的两个真因 | 见正文：`Device.parentId`/`isSubDevice()`、`XmPluginHostApi.moveDevicesToRoom`、`cachedList` 读空即清空 |
 | 附一百二十四 | v659：家庭/房间筛选整排消失的真因 —— `homes.json` 是唯一数据源，而它由米家归属扫描产出 | 见正文：`HomeScope`/`HomeAutoScanHook` 写盘时序、`realWithScope` 兜底 |
+| 附一百二十五 | v660：`realCardSize` 的 -1 漏进 `Device.getCardSize()` 读侧 —— 「没设过」两套哨兵没对齐 | 见正文：`realCardSize` 返回 -1 / `NO_OVERRIDE=Integer.MIN_VALUE`、三个挂点照单全收 |
+| 附一百二十六 | v660：多实体设备收成一行、逐键维护、主设备图标联动子按键；`HookReport.once` 命中可观测性 | 见正文：`realSubsByParent`、`applyRealIcon` 联动规则、`#hit` 行与体检 ⑧d |
 
 ### D. 工具与早期记录
 
@@ -8497,3 +8499,88 @@ homes.json  →  realHomeOrder / realHomeNames / realRoomsByHome / realRoomByDid
 - 这套兜底的前提是 `realdevs.json` 里还留着 `homeId`/`roomId`。若连它也被重采成空（扫描前 `captureRealDevices` 已经跑过一轮），
   两排 chip 仍然没有 —— 那时只能靠提示，不能靠反推。
 - 更彻底的办法是让模块自己主动触发一次归属扫描（`HomeAutoScanHook` 已有入口），但那是往米家进程里推动作，属于要单独确认的改动。
+
+## 附一百二十五：`realCardSize` 的 -1 漏进读侧（v660）
+
+### 一、现象
+
+用户装模块后报「米家里调不动卡片大小」：长按卡片点「設為大卡片 / 設為小卡片」，回来还是原样。
+
+### 二、真因：两套「没设过」的哨兵对不上
+
+| 位置 | 没设过的表示 |
+|---|---|
+| `SimConfig.realCardSize(String)`（v653） | 返回 `-1`，注释写明「= 跟随米家」 |
+| `CardSizeHook.cardSizeOverride(Object)`（v632） | `NO_OVERRIDE = Integer.MIN_VALUE` |
+
+`cardSizeOverride` 对真实设备是**直接返回** `cfg.realCardSize(did)`：
+
+```java
+if (Consts.isSimulatedDid(did)) return NO_OVERRIDE;
+return cfg.realCardSize(did);          // ← 没设过时返回 -1
+```
+
+三个挂点全部照单全收：
+
+- `GET_CARD_SIZE`（`Device.getCardSize()` after）只挡 `size == NO_OVERRIDE`，
+  `-1` 直接 `param.setResult(-1)` —— 宿主拿到的档位既不是 0（中）也不是 1/2；
+- `RESOLVE`（`CardScale$Companion.OooO00o(Integer,Device,Z) → CardScale`）走 `scaleFor(-1)`，
+  落到末尾的 Middle 分支，所有真机都被判成中卡片；
+- `MODEL`（`UIModel$DeviceModel.<init>` 后写 `scale` 字段）同理。
+
+于是米家自己的写侧（`CardScaleApi` → 云端成功 → 改 `comFlag` bit6/bit11）即使生效，
+读侧也会被模块压回 `-1`/Middle，用户看到的就是「怎么调都不变」。
+
+### 三、修法
+
+```java
+int real = cfg.realCardSize(did);
+return real < 0 ? NO_OVERRIDE : real;
+```
+
+哨兵只在 `cardSizeOverride` 这一处转换：模拟设备走 `SimDevice.cardSize`（0 就是合法档位，
+不能当空值），真实设备缺键才返回 `NO_OVERRIDE`，其余一律放行给宿主。
+
+### 四、为什么自检没抓到
+
+`check_version_consistency` / `check_hooks_index` / `check_control_height` 都不看语义；
+`mijia_offline_audit` / `mijia_online_readers` 只看宿主字节码里的读点，不看模块侧返回值。
+这类「两个常量代表同一件事却没对齐」只能靠读模块代码 —— 第 79 轮自查正卡在这一步时被用户回执点出来。
+
+## 附一百二十六：多实体设备只占一行 + 图标联动（v660）
+
+### 一、为什么米家里按键各占一行，模块里要收成一台
+
+601 的 `Device` 自带 `parentId`/`isSubDevice()`（附一百二十三），多键开关的按键、情景面板的
+情景开关都是**独立 did 的虚拟设备**，所以 `realdevs.json` 里它们与主设备平铺。用户要的是
+「列表只见一台，点进去逐键维护」，于是：
+
+- `loadRealDevices` 折叠时把子行按父 did 收进 `MainActivity.realSubsByParent`；
+- 主设备行菜单第一项 `action_manage_entities`「按键/情景开关（共 N 个）」→ `showEntityPanel`；
+- `showEntityActions` 只给四项：换图标 / 恢复原图 / 重命名 / 恢复名称 ——
+  **卡片大小刻意不出现**，它属于整台设备（写 `realCardSizes[父 did]`），按键不是卡片单位。
+
+### 二、「改多实体设备图标不生效」的真因
+
+`RealIconHook` 挂的是 `Device#getIcon()`/`#getLogo()`，**按 did 回答**。用户在主设备行换图时
+只写了父 did，而米家列表里那些按键行各自用自己的 did 取图 —— 所以米家侧按键行当然不变，
+看起来就是「不生效」。
+
+修法（`MainActivity.applyRealIcon`）：给主设备换图时，遍历 `realSubsByParent[父 did]`，
+把 `cfg.realIcon(subDid)` 仍为空的按键一起写上同一图标：
+
+- 逐个设过图的按键不动（尊重用户单独的选择）；
+- 恢复原图只清主设备，不连带清子设备（避免把逐键设置误删）；
+- 文案区分：联动到 N 个按键时用 `msg_real_icon_saved_with_subs`。
+
+### 三、命中可观测性（`HookReport.once`）
+
+`real-icon` / `icon-draw` 两组原来只有「挂载结果」，挂上了却没命中时体检页仍是绿的。
+v660 补：
+
+- `HookReport.once(group, target, detail)`：同 group+target 只记一条，target 带 `#hit` 后缀；
+- `RealIconHook` 首次真覆盖、`IconDrawHook` 首次把假域名换成本地图，各上报一条并 `publish`；
+- 体检页 ⑧d「真实设备换图标 N 台」（`HealthCheck.iconHookLine`）按「挂没挂 → 有没有真命中」
+  两段说：没命中就提示「宿主没来取这些设备的图」，而不是让人对着绿字猜。
+
+注意：这两条 `#hit` 只在 `realIcons` 非空时才有意义；夹具/无配置时体检不显示 ⑧d。
