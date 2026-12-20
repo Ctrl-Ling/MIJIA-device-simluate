@@ -176,6 +176,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十三 | v670：整份备份到底漏了什么 —— `extras.voicecmd` 是转发命令队列，不是语音指令表；自定义图标 / 型号收藏 / 设备库源 / 手动 spec / 界面偏好全都不在包里 | 见正文：`ConfigBundle` 的九个键、`IconStore.listCustom/readBytes/saveCustom`、老包（无 `schema`）怎么降级、撤销快照为何只收字符串域 |
 | 附一百三十四 | v670：真实设备页整段下线 —— 只读清单 + 换图标 / 卡片大小 / 别名 / 父子归并 / 拆行 / 移动到房间全删，界面、适配器、行菜单、24 个方法一起走 | 见正文：删的是「模块侧的改写入口」，转发真机（编辑页 `realDeviceBinding`）与配置里 `real*` 字段读取、钩子侧 `realIcons` / `realCardSizes` 读路径都不动 |
 | 附一百三十五 | v670：「配置突然全没了」的机制 —— 没读到配置时内存是空配置，随便一个保存动作就会把空配置写盘，而备份因 `sLastWritten==null` 直接跳过 | 见正文：`ConfigRepository.sBlind` 与 `isBlindEmptyWrite` 写保护、空态文案怎么区分「真没有设备」和「没读到配置」 |
+| 附一百三十六 | v671：「导入后仍为空白」的两处单点 —— 写只写 Provider（失败即什么都没存）、读把 Provider 的空串当成「0 台配置」从而跳过镜像 | 见正文：`writeConfig` 双写与返回口径、`readConfigWithSource` 的空串当 miss、`reloadLocked` 的镜像回灌自愈 |
 
 ### D. 工具与早期记录
 
@@ -9129,3 +9130,32 @@ v555 打包 extras 时写的是 `putExtra(ex, "voicecmd", CALL_GET_VOICECMD)`，
 真正的恢复手段（数据在米家 files 目录里的 `config.json` 与 3 代 `config.bak.*`）：
 在米家活着的时候打开一次模块界面让它读到配置；或用「更多 → 恢复上一版配置」；
 或导入用户手上的导出 json。
+
+## 附一百三十六：配置只住在米家进程里 —— 写失败就「什么都没存」，读空串就把镜像跳过（v671）
+
+用户回执：「我导入配置后，仍为空白」。导入动作本身没错，错在两处单点：
+
+1. **写**：`ConfigChannel.writeConfig` 只有一句 `providerPut(ctx, CALL_PUT_CONFIG, null, json)`。
+   Provider 跑在米家进程里，米家没起 / Provider 没注册 / 米家的 `files` 被清过 —— 写就失败，
+   `ConfigRepository.save()` 返回 false，而模块自己一个字节都没留。用户看到的现象
+   就是「导入提示成功了，列表还是空的」。
+2. **读**：`readConfigWithSource` 里是
+   `if (viaProvider != null) return new Payload(SOURCE_PROVIDER, viaProvider);`。
+   Provider 在文件缺失时回的是**空串**而不是 null，于是这一趟被当成「读到了一份 0 台配置」：
+   `sLoaded = true`、`sConfig = 空`，本地镜像那条分支永远走不到。界面于是稳定地显示 0 台，
+   且因为 `sLoaded` 为真，v670 的写保护也不会触发（它只拦「盲读 + 空配置」）。
+
+改法：
+
+- `writeConfig` 双写：Provider 那份照旧，同时 `mirrorWrite(ctx, MIRROR_CONFIG, json)`
+  （`.tmp` + rename，保证镜像永远是一份完整 JSON）；返回「任一成功」。
+  Provider 没收单时记一条 `Provider 未收单，配置只写进了本地镜像`。
+- `readConfigWithSource`：`viaProvider != null && !viaProvider.trim().isEmpty()` 才算读到；
+  空串记日志「Provider 返回了空配置，改读本地镜像」后继续往下落。
+- `ConfigRepository.reloadLocked`：`source == SOURCE_MIRROR` 且内容非空时，后台把这份
+  **回灌**给 Provider —— 米家进程下次起来配置自己补回去，不用用户再导一遍。
+  回灌走 `BACKUP_EXEC`，失败只记日志，不阻塞读路径。
+
+顺带解释了「为什么以前偶尔也会自己好」：米家活着的时候 Provider 读得到，镜像从没被需要过；
+一旦米家那边被清，单点就露出来了。现在模块自己的 `files/config.json.mirror`（即
+`MIRROR_CONFIG`）是一份独立的、能立刻被界面读到的副本。

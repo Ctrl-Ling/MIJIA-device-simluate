@@ -273,9 +273,15 @@ public final class ConfigChannel {
         boolean backoff = sLastConfigMissMs > 0
                 && System.currentTimeMillis() - sLastConfigMissMs < CONFIG_MISS_BACKOFF_MS;
         String viaProvider = backoff ? null : providerGet(ctx, Consts.CALL_GET_CONFIG, null);
-        if (viaProvider != null) {
+        // v671：Provider 活着但文件是空的（米家被清过数据 / 配置还没播种）时，
+        // 以前会把它当「读到了一份 0 台配置」，直接把本地镜像跳过 —— 界面永远空白，
+        // 导入也像是没生效。空串等同于没读到，继续往镜像落。
+        if (viaProvider != null && !viaProvider.trim().isEmpty()) {
             sLastConfigMissMs = 0;
             return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
+        }
+        if (viaProvider != null) {
+            Log.w("Provider 返回了空配置，改读本地镜像");
         }
         String mirror = mirrorRead(ctx, Consts.MIRROR_CONFIG);
         if (mirror != null) {
@@ -312,8 +318,19 @@ public final class ConfigChannel {
         return readConfigWithSource(ctx).json;
     }
 
+    /**
+     * v671：写配置 = 写米家进程那份 + 模块自己留一份。
+     *
+     * <p>以前只写 Provider：米家进程没起、Provider 没注册、或米家的 files 被清过，
+     * 写就失败，而界面读到的仍是「0 台」—— 用户看到的现象就是「导入成功但列表空」。
+     * 现在无论 Provider 收没收单，配置都落一份到模块自己的 files 目录（镜像），
+     * 界面立刻能读到；等米家进程回来，{@code ConfigRepository} 会把镜像回灌给它。</p>
+     */
     public static boolean writeConfig(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_CONFIG, null, json);
+        boolean ok = providerPut(ctx, Consts.CALL_PUT_CONFIG, null, json);
+        boolean mirrored = mirrorWrite(ctx, Consts.MIRROR_CONFIG, json);
+        if (!ok && mirrored) Log.w("Provider 未收单，配置只写进了本地镜像（" + json.length() + " 字节）");
+        return ok || mirrored;
     }
 
     public static String readState(Context ctx) {

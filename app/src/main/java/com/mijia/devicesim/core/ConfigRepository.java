@@ -469,6 +469,24 @@ public final class ConfigRepository {
         // 记下磁盘上的这一份，供下一次保存时做「上一版」备份，不再为备份多读一趟 Provider
         if (sLoaded && p.json != null && !p.json.trim().isEmpty()) sLastWritten = p.json;
         Log.setVerbose(parsed.verboseLog);
+        // v671：只在镜像里读到内容（Provider 没起 / 米家 files 被清过）→ 顺手把这份回灌过去。
+        // 回灌成功就等于自愈：下一次保存又能正常落进米家进程。
+        if (sLoaded && Consts.SOURCE_MIRROR.equals(p.source)
+                && p.json != null && !p.json.trim().isEmpty()) {
+            final String heal = p.json;
+            try {
+                BACKUP_EXEC.execute(() -> {
+                    try {
+                        if (ConfigChannel.writeConfig(sAppContext, heal)) {
+                            Log.d("本地镜像已回灌给 Provider（自愈）");
+                        }
+                    } catch (Throwable t) {
+                        Log.w("镜像回灌失败: " + t);
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
         if (sLoaded && !Consts.SOURCE_MIRROR.equals(p.source)) {
             // 只有真从 Provider / adb 兜底读到的才配当镜像；拿镜像回灌自己没意义
             ConfigChannel.mirrorWrite(sAppContext, Consts.MIRROR_CONFIG, p.json);
