@@ -180,6 +180,9 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十七 | v683：同型号多台「各配各的」——`SameModelRemap` 与批量写入后的读盘核对 | 见正文：`SameModelRemap.planAll`、`filter`/`nameScore`、`HaMapBulk.applyManyAsync`、`HaCopySection.autoMatch`/`applyPlans` |
+| 附一百四十六 | v682：映射入口自己把 spec 取回来（不再让用户手动点「在线取 spec」） | 见正文：`SpecRepository.forModelClick`、`DeviceEditActivity.fetchSpecThenRetry`、`loadJson` 大小写兜底 |
+| 附一百四十五 | v681：spec 负缓存 —— 补全型号库却仍说「没有规格」 | 见正文：`SpecRepository.sMissing`、`importSpec`/`deleteSpec` 走 `invalidate`、`forModelRefresh` 三个入口 |
 | 附一百四十四 | v680：导出前确认「真的有设备」—— 空备份比没有备份更糟 | 见正文：`exportGuardOk()`、`ConfigDoctor.scan()` 回报、`doExport` 入口拦截 |
 | 附一百四十三 | v679：模拟设备卡片档位「模块优先」—— comFlag 自证循环让设置失效 | 见正文：`CardSizeHook` 的 `GET_CARD_SIZE`/`RESOLVE` 分流、`adoptHostSize` 只跟真 did、合并写准入放宽 |
 | 附一百四十二 | v678：删除失败的三个真因 —— 对象身份查找、宿主整份回写、0 台覆盖 | 见正文：`DeviceActions` 的 did 兜底、`CALL_MERGE_CONFIG`、`ConfigProvider` 的 0 台闸、`writeConfig` 的镜像守护、冷启动补读 |
@@ -9338,3 +9341,59 @@ v675 之后现象变成「列表 15 台回来了，但删除说『配置通道�
    - 否则：拦下并说明「盘上也没有能救的」，指向 LSPosed 作用域 / 米家进程 / 通道自检。
 
 **边界**。这条只管「整份导出」。批量导出（选中设备）不拦：用户选的是列表里看得见的行，本来就是 0 台就没得选。也**不自动**把 `best` 挂内存再导出 —— 导出的必须是用户此刻看到的那份，自动切换来源会让「我导出的到底是哪一份」变得不可说。
+
+## 附一百四十五：spec 负缓存 —— 补全型号库却仍说「没有规格」（v681）
+
+**现象**。设备详情 →「HA 映射设置」里点「从 HA 选实体」「整机自动识别」「编辑当前配置」，一律弹「这台设备还没有规格，先去型号库补全 xiaomi.airp.ua3 的 spec」。用户按提示去型号库补了 spec，回来还是同一句。
+
+**真因**。`SpecRepository.forModel` 为了不让设备列表每帧跨进程查一遍，设了负缓存：型号取不到就记进 `sMissing`，此后同进程内直接返回 null，连盘都不读。而「补全」的两条写路径：
+
+- `SpecRepository.importSpec`（型号库导入 / 在线取回）以前只做 `sCache.remove(model)`；
+- `deleteSpec` 同样只清正缓存。
+
+于是出现一个很别扭的状态：**spec 已经在盘上、`knownModels` 里也看得见、型号卡片摘要显示「服务 N 个」，但映射页就是取不到**。只有杀进程（或触发 `clearCache`）才恢复 —— 用户体感就是「补全了也没用」。
+
+**改法**。
+
+1. `importSpec` / `deleteSpec` 成功后统一走 `invalidate(model)`：正缓存、`sMissing`、`sFetchTried` 三个集合一起清（`invalidate` 本来就是这个语义，v681 之前只有 `SpecFetcher` 和 adb 脚本在用）。
+2. `ConfigBundle` 还原整份备份时，每写进一份 spec 就 `invalidate`，恢复完立刻可用。
+3. 新增 `SpecRepository.forModelRefresh(ctx, model)` = `invalidate` + `forModel`，用在三个**点击入口**（从 HA 选实体 / 整机自动识别 / 编辑当前配置）。热路径仍然走原 `forModel`，负缓存的意义保留。
+4. 提示文案改成「去型号库补全 X 的 spec，回来再点一次即可」，把「需要重开」这个误解去掉。
+
+**为什么不在 `forModel` 里直接取消负缓存**。设备列表 `specOf()` 是每帧都在调的，一次没取到就会变成每帧一次 IPC——那正是负缓存要挡的东西。按点击作废一次（代价一次读盘）是这段代码里性价比最高的折中。
+
+**判据**。以后再遇到「说没规格但型号库里有」，先看型号卡片摘要：摘要能显示「服务 N 个」说明 `forModel` 通、问题在调用方用的缓存副本；摘要也是「无 spec」才是真没有。
+
+## 附一百四十六：映射入口自己把 spec 取回来（v682）
+
+v681 只解决了「补全了但缓存不认」。用户接着回执：真正管用的是设备详情页那个「在线取 spec」按钮 —— 也就是说，补全型号库这条路对他们并不成立，提示语再准也没用。
+
+**改法：把那条管用的路内联进入口。**
+
+1. `SpecRepository.forModelClick(ctx, model)`：先 `invalidate` + 本地取；本地空就带 `allowFetch` 再取一次 —— 钩子侧那套「本地没有就顺手在线取」的逻辑，界面点击时也用上。
+2. `DeviceEditActivity.fetchSpecThenRetry(Runnable retry)`：入口取不到时不 return，而是 `SpecFetcher.importByModel` 拉一份，成功则 `invalidate` + `reloadSpec` + **重跑刚才那步**（自动识别 / 编辑当前配置 / 选实体）。重跑前用 `hasLocal` 把住，避免「取回失败 → 重跑 → 又去取」的循环。
+3. 只有在线取也失败，才弹框说原因（`payload` 原文）并给「去型号库」直达 `ModelLibraryActivity`。
+4. 顺带修一个隐蔽误判：`loadJson` 先按原字符串找 Provider、再找内置 asset，都对不上时按 `equalsIgnoreCase` 在所有已知型号里找一遍同一个型号。型号在导入时被大小写/空格弄歪，以前就是一个静默的「没有规格」；这仍然只认同一个型号，不违反「不拿同族 spec 顶替」的铁律。
+
+**取舍**。为什么不干脆把负缓存删掉、每次点击都直接联网：`forModel` 在设备列表 `specOf()` 里是每帧调用，联网必须由「用户明确点了某个按钮」触发。`forModelClick` 只挂在三个点击入口上，正好是这个边界。
+
+## 附一百四十七：复制之后要提醒改实体，同型号也能各配各的（v683）
+
+**现象**。设备详情页「再次应用映射到同型号的 8 台」→ 勾选 8 台 → 复制，回来后每台还是老映射；而且即便写进去也没意义：八台空调全指向同一个 `climate.1104ke_ting_wen_kong_qi`，动一台全体跟着动。用户的原话是「这个功能并不生效，而且不会自动匹配相关实体，还是需要手动进入对应的设备详情页更改实体重新配置」。
+
+**为什么原设计注定不好用**。「复制」的语义是「同一份 haMap 抄八遍」，而 haMap 里写死的是实体 id。同型号只保证 **spec 相同**（属性结构一样），不保证**实体相同**——恰恰相反，客厅、主卧、次卧、书房在 HA 里是四路不同的 `climate`。抄同一份，等于把三台设备的手脚接到第四台的神经上。
+
+**用户的定调**：复制留着，但必须提醒去改各自的实体。所以这一版做的是两件事 —— 复制后给可点的清单，另加一条「各配各的」次选。
+
+**复制之后：可点清单。** `HaCopySection.remindChangeEntities`：复制成功后弹一张「复制完成，还差一步：改各自实体」，正文列出这次用到的实体（最多 3 个，其余折成「等 N 个」）并说明「同型号只说明属性结构一样，HA 里每台是各自独立的实体」；列表就是被覆盖的设备，点哪台就 `startActivity(DeviceEditActivity, EXTRA_DID)` 直接进那一台去改。只提醒、不阻断 —— 「就是要联动」的场景照旧复制。
+
+**次选：同型号 → 同 spec → 各算一遍。**
+
+1. `bridge/SameModelRemap.planAll(spec, 实体全集, 目标设备, 已被目标之外设备占用的实体)`：对每个目标，先构造候选池 —— 摘掉别人占着的、摘掉本轮前面几台已经分到的；如果名字/房间跟这台对得上的实体 ≥1 批，就只留最像的那批（`nameScore` 数共有 2 字块，英文按下划线切段再比）。
+2. 池子喂 `HaAutoMapper.proposeDevice`（v510 起的整机识别，本来就是「一个属性只留一条、一个实体可承载多条」的全局分配）。规则不足 2 条时放宽一次（允许与别的设备共享同一实体），仍不足就**不动这台**——保留原配置比写一半强。
+3. 写入：`HaMapBulk.applyManyAsync(act, Map<did, json>)`，和单份覆盖同一套后果（改内存 → 一次落盘 → 失败整批回滚 → `notifyConfigChanged`）。
+4. **读盘核对**：`save` 回调 ok 只代表「写请求发出去了」，v675–v678 那一串事故的教训是它可能没落盘。所以写完 `ConfigRepository.reload()` 再逐台比对 haMap 原文，只报核对通过的台数；不一致就直接说「只写入 M/N 台，写盘没生效」。原样复制那条路径也补了同一步。
+
+**UI 取舍**。「自动匹配」提为正按钮、「原样复制」降为次按钮：这个入口的高频用途是「新加了几台同款，别让我一台台调」，而不是「我要让八台联动」。真要联动的场景仍然留着原样复制。
+
+**单测**。`SameModelRemapTest` 四条：两台的实体集合不相交、名字对得上时优先自己那路、别人占着的不去抢、没有可用实体时不产出（＝不动原配置）。

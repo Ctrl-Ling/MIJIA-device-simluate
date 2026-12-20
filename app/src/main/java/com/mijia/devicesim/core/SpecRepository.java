@@ -85,6 +85,32 @@ public final class SpecRepository {
         }
     }
 
+    /**
+     * v681：用户刚在型号库补全/删掉 spec 后，界面要立刻按新数据来。
+     *
+     * <p>{@link #forModel} 有负缓存：型号一旦被判定「本地没有」就记进 {@code sMissing}，
+     * 之后同一个进程里再也不读盘。于是「按提示补全了型号库，回到映射设置还提示没有规格」——
+     * 补全本身是成功的，是缓存没作废。这里先作废再取，只给点击入口用。
+     */
+    public static MiotSpec forModelRefresh(Context ctx, String model) {
+        invalidate(model);
+        return forModel(ctx, model, false);
+    }
+
+    /**
+     * v682：点击入口专用 —— 先作废缓存、本地取；本地没有就当场发一次在线取。
+     *
+     * <p>用户实测：补全型号库那条路对他们不直观，真正管用的是详情页的「在线取 spec」。
+     * 于是把同一步搬到这里：入口自己先把网上的取回来，取到返回非空，取不到仍返回 null
+     * （异步落地，下一次点击就命中）。</p>
+     */
+    public static MiotSpec forModelClick(Context ctx, String model) {
+        MiotSpec local = forModelRefresh(ctx, model);
+        if (local != null) return local;
+        if (model == null || model.trim().isEmpty()) return null;
+        return forModel(ctx, model.trim(), true);
+    }
+
     public static void clearCache() {
         sCache.clear();
         sMissing.clear();
@@ -109,7 +135,20 @@ public final class SpecRepository {
     private static String loadJson(Context ctx, String model) {
         String json = ConfigChannel.readSpec(ctx, model);          // Provider / 镜像 / adb 目录
         if (json != null) return json;
-        return ModuleContext.readAsset(ctx, ASSET_DIR + "/" + model + ".json"); // 内置
+        String asset = ModuleContext.readAsset(ctx, ASSET_DIR + "/" + model + ".json"); // 内置
+        if (asset != null) return asset;
+        // v682：型号大小写/首尾空格不一致造成的「明明导入了却找不到」。
+        // 只认忽略大小写后完全相等的同一个型号，仍然不拿同族型号顶替。
+        String want = model.trim();
+        for (String m : knownModels(ctx)) {
+            if (m.equalsIgnoreCase(want)) {
+                String j = ConfigChannel.readSpec(ctx, m);
+                if (j != null) return j;
+                j = ModuleContext.readAsset(ctx, ASSET_DIR + "/" + m + ".json");
+                if (j != null) return j;
+            }
+        }
+        return null;
     }
 
     /** 内置 + 已导入的全部型号名（去掉 .json）。*/
@@ -157,7 +196,9 @@ public final class SpecRepository {
         // 本模块自己的界面进程走 Provider，型号库列表才看得见、管得了。
         if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return false;
         boolean ok = ConfigChannel.writeSpec(ctx, model, json);
-        if (ok) sCache.remove(model);
+        // v681：以前只清 sCache，负缓存 sMissing 留着 —— 补全完当场打开映射设置仍然说「没有规格」，
+        // 必须重启应用才生效。invalidate 三个集合一起清。
+        if (ok) invalidate(model);
         return ok;
     }
 
@@ -168,9 +209,11 @@ public final class SpecRepository {
      */
     public static boolean deleteSpec(Context ctx, String model) {
         if (ctx == null || model == null || model.isEmpty()) return false;
-        sCache.remove(model);
+        invalidate(model);
         if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return false;
-        return ConfigChannel.deleteSpec(ctx, model);
+        boolean ok = ConfigChannel.deleteSpec(ctx, model);
+        if (ok) invalidate(model);   // 删完重新判定：退回内置版本，或确认真的没有
+        return ok;
     }
 
 }

@@ -15,7 +15,12 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.bridge.HaEntity;
+import com.mijia.devicesim.bridge.SameModelRemap;
+import com.mijia.devicesim.core.ConfigRepository;
+import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.HaEntityOwners;
+import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -114,15 +119,107 @@ final class HaCopySection {
                 .setTitle(com.mijia.devicesim.R.string.dlg_copy_hama_title)
                 .setMessage(msg)
                 .setView(sv)
-                .setPositiveButton(com.mijia.devicesim.R.string.action_copy, (d, w) -> {
-                    List<SimDevice> picked = new ArrayList<>();
-                    for (int i = 0; i < boxes.size(); i++) {
-                        if (boxes.get(i).isChecked()) picked.add(others.get(i));
-                    }
-                    apply(picked);
-                })
+                // v683：用户实测「原样复制同一份」在同型号多台时没用 —— 四台空调指着同一个
+                // climate 实体，动一台全体跟着动。所以把「各配各的」提成正按钮：
+                // 按 spec 逐台自动匹配，谁名下已有的实体优先留给谁；原样复制降为次选。
+                .setPositiveButton(com.mijia.devicesim.R.string.action_copy,
+                        (d, w) -> pick(boxes, others, this::apply))
+                .setNeutralButton("自动匹配", (d, w) -> pick(boxes, others, this::autoMatch))
                 .setNegativeButton(Ui.cancelText(act), null)
                 .show();
+    }
+
+    private void pick(List<CheckBox> boxes, List<SimDevice> all, java.util.function.Consumer<List<SimDevice>> then) {
+        List<SimDevice> picked = new ArrayList<>();
+        for (int i = 0; i < boxes.size(); i++) {
+            if (boxes.get(i).isChecked()) picked.add(all.get(i));
+        }
+        then.accept(picked);
+    }
+
+    /**
+     * v683：同型号多台「各配各的」——每台按自己的名字/房间去挑实体，跑一遍整机自动识别。
+     *
+     * <p>步骤：拉一次 HA 实体 → 后台逐台算（已被别的设备占着的实体先摘出去）→
+     * 一次落盘 → <b>重新读回来核对</b>台数。最后这步是关键：以前只要 save 回调 ok 就当成功，
+     * 而配置通道出问题时 save 也会回 ok，用户看到「已覆盖 8 台」再去详情页却还是旧映射。</p>
+     */
+    void autoMatch(List<SimDevice> targets) {
+        if (targets == null || targets.isEmpty()) {
+            Toasts.show(act, "没有勾选设备");
+            return;
+        }
+        SimConfig cfgNow = UiBackend.config();
+        String url = cfgNow == null || cfgNow.haBaseUrl == null ? "" : cfgNow.haBaseUrl.trim();
+        String token = cfgNow == null || cfgNow.haToken == null ? "" : cfgNow.haToken.trim();
+        if (cfgNow == null || !cfgNow.haEnabled || url.isEmpty() || token.isEmpty()) {
+            Toasts.show(act, "先配好 HA 连接并启用桥接");
+            return;
+        }
+        com.mijia.devicesim.core.MiotSpec spec = SpecRepository.forModelClick(act, dev.model);
+        if (spec == null) {
+            Toasts.show(act, "这台设备还没有 spec，先补全型号库再试");
+            return;
+        }
+        Toasts.show(act, "正在读取 HA 实体…");
+        HaBridge.fetchEntities(url, token, (list, error) -> {
+            if (act.isFinishing()) return;
+            if (error != null) {
+                Ui.info(act, "读不到 HA 实体", String.valueOf(error));
+                return;
+            }
+            final List<HaEntity> entities = list == null ? new ArrayList<>() : list;
+            // 目标之外还在用这些实体的设备，它们的选择优先保留
+            java.util.Set<String> taken = new java.util.LinkedHashSet<>();
+            java.util.Set<String> targetDids = new java.util.LinkedHashSet<>();
+            for (SimDevice t : targets) if (t.did != null) targetDids.add(t.did);
+            for (SimDevice d : cfgNow.devices) {
+                if (d == null || d.did == null) continue;
+                if (d.did.equals(dev.did) || targetDids.contains(d.did)) continue;
+                taken.addAll(HaMapRefs.ofDevice(d));
+            }
+            final java.util.Set<String> takenFinal = taken;
+            new Thread(() -> {
+                final List<SameModelRemap.Plan> plans = SameModelRemap.planAll(spec, entities, targets, takenFinal);
+                final Map<String, String> byDid = new LinkedHashMap<>();
+                for (SameModelRemap.Plan p : plans) byDid.put(p.did, p.json);
+                act.runOnUiThread(() -> applyPlans(byDid, targets.size()));
+            }, "mijia-sim-remap").start();
+        });
+    }
+
+    private void applyPlans(Map<String, String> byDid, int total) {
+        if (byDid.isEmpty()) {
+            Toasts.show(act, "没有一台匹配到实体，保持原配置");
+            return;
+        }
+        undo.clear();
+        HaMapBulk.applyManyAsync(act, byDid, receipt -> {
+            if (!receipt.saved) {
+                if (onChanged != null) onChanged.run();
+                Toasts.show(act, Ui.saveFail(act, com.mijia.devicesim.R.string.what_copy));
+                return;
+            }
+            undo.putAll(receipt.before);
+            // 重新读盘核对：save 回了 ok 不等于 Provider 里真的是这份
+            ConfigRepository.reload();
+            SimConfig after = UiBackend.config();
+            int confirmed = 0;
+            if (after != null) {
+                for (Map.Entry<String, String> e : byDid.entrySet()) {
+                    SimDevice d = after.findByDid(e.getKey());
+                    if (d != null && e.getValue().equals(HaBridge.haMapOf(d).trim())) confirmed++;
+                }
+            }
+            if (onChanged != null) onChanged.run();
+            if (copyNote != null) {
+                copyNote.setText("已各自匹配 " + confirmed + " 台 · 点这里撤销");
+                copyNote.setVisibility(View.VISIBLE);
+            }
+            Toasts.show(act, confirmed == byDid.size()
+                    ? "已按各自实体匹配 " + confirmed + " 台（" + (total - confirmed) + " 台没匹配到，保持原样）"
+                    : "只写入 " + confirmed + "/" + byDid.size() + " 台，剩下的写盘没生效");
+        });
     }
 
     /**
@@ -150,12 +247,69 @@ final class HaCopySection {
                 return;
             }
             undo.putAll(receipt.before);
+            // v683：save 回调 ok 不等于 Provider 里真是这份，读回来数一遍再报
+            ConfigRepository.reload();
+            SimConfig after = UiBackend.config();
+            int confirmed = 0;
+            if (after != null) {
+                for (String did : receipt.before.keySet()) {
+                    SimDevice d = after.findByDid(did);
+                    if (d != null && json.equals(HaBridge.haMapOf(d).trim())) confirmed++;
+                }
+            }
             if (onChanged != null) onChanged.run();
             if (copyNote != null) {
-                copyNote.setText(HaMapCopy.appliedNote(receipt.count));
+                copyNote.setText(HaMapCopy.appliedNote(confirmed));
                 copyNote.setVisibility(View.VISIBLE);
             }
-            Toasts.show(act, "已复制到 " + receipt.count + " 台，可撤销一次");
+            Toasts.show(act, confirmed == receipt.count
+                    ? "已复制到 " + confirmed + " 台，可撤销一次"
+                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效");
+            if (confirmed > 0) remindChangeEntities(targets, json);
+        });
+    }
+
+    /**
+     * v683：复制完不是结束 —— 型号相同只说明「属性结构一样」，HA 里每台是各自独立的实体。
+     *
+     * <p>用户明确要求：复制可以留，但必须提醒去改各自的实体。这里给一份可点的设备清单：
+     * 点哪台就进那台的详情页，直奔「HA 映射设置」；只提醒不阻断，原样复制对「就是要联动」
+     * 的场景仍然成立。</p>
+     */
+    private void remindChangeEntities(List<SimDevice> targets, String json) {
+        if (targets == null || targets.isEmpty()) return;
+        SimConfig cfgNow = UiBackend.config();
+        if (cfgNow == null) return;
+        List<SimDevice> live = new ArrayList<>();
+        for (SimDevice t : targets) {
+            SimDevice d = cfgNow.findByDid(t.did);
+            if (d != null) live.add(d);
+        }
+        if (live.isEmpty()) return;
+        java.util.Set<String> entities = SameModelRemap.entitiesOf(json);
+        StringBuilder who = new StringBuilder();
+        int shown = 0;
+        for (String e : entities) {
+            if (shown++ >= 3) {
+                who.append(" 等 ").append(entities.size()).append(" 个");
+                break;
+            }
+            if (who.length() > 0) who.append("、");
+            who.append(e);
+        }
+        final CharSequence[] rows = new CharSequence[live.size()];
+        for (int i = 0; i < live.size(); i++) {
+            rows[i] = HaMapCopy.rowLabel(live.get(i).name, live.get(i).did);
+        }
+        String msg = "这 " + live.size() + " 台现在和当前设备用同一批实体：\n" + who
+                + "\n\n同型号只说明属性结构一样，HA 里每台是各自独立的实体。"
+                + "要各自单独控制，就点下面的设备，进它的「HA 映射设置」把实体改成那一路。"
+                + "\n（复制可撤销一次，就在这一页底部。）";
+        Ui.list(act, "复制完成，还差一步：改各自实体", msg, rows, (d, which) -> {
+            if (which < 0 || which >= live.size()) return;
+            android.content.Intent i = new android.content.Intent(act, DeviceEditActivity.class);
+            i.putExtra(DeviceEditActivity.EXTRA_DID, live.get(which).did);
+            act.startActivity(i);
         });
     }
 

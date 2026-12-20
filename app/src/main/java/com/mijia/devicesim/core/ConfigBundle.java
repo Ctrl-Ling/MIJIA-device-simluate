@@ -308,7 +308,11 @@ public final class ConfigBundle {
                 if (b64.isEmpty()) continue;
                 try {
                     String json = new String(Base64.decode(b64, Base64.NO_WRAP), StandardCharsets.UTF_8);
-                    if (ConfigChannel.writeSpec(ctx, model, json)) r.specs++;
+                    if (ConfigChannel.writeSpec(ctx, model, json)) {
+                        // v681：导入完规格要让同进程的负缓存作废，否则「恢复了规格但还是没规格」
+                        SpecRepository.invalidate(model);
+                        r.specs++;
+                    }
                 } catch (Throwable t) {
                     Log.w("规格还原失败 " + model + ": " + t);
                 }

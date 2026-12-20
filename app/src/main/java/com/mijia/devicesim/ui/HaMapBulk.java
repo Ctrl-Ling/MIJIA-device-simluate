@@ -91,6 +91,48 @@ final class HaMapBulk {
         });
     }
 
+
+    /**
+     * v683：每台写各自的 haMap（同型号「各配各的」用）。
+     *
+     * <p>和 {@link #applyAsync} 同一套后果：先改内存 → 一次落盘 → 失败整批回滚 → 通知米家重读。
+     * 传进来的 json 只对 did 对得上的那台生效，缺配置的设备跳过。</p>
+     */
+    static void applyManyAsync(Activity act, Map<String, String> byDid, ApplyCb cb) {
+        Map<String, String> before = new LinkedHashMap<>();
+        if (act == null || byDid == null || byDid.isEmpty()) {
+            cb.done(new Receipt(false, 0, before));
+            return;
+        }
+        SimConfig cfg = UiBackend.config();
+        if (cfg == null) {
+            cb.done(new Receipt(false, 0, before));
+            return;
+        }
+        int hit = 0;
+        for (Map.Entry<String, String> e : byDid.entrySet()) {
+            SimDevice d = cfg.findByDid(e.getKey());
+            if (d == null) continue;
+            before.put(d.did, HaBridge.haMapOf(d));
+            HaBridge.setHaMap(d, e.getValue());
+            hit++;
+        }
+        if (hit == 0) {
+            cb.done(new Receipt(false, 0, before));
+            return;
+        }
+        final Map<String, String> snapshot = before;
+        UiBackend.saveAsync(act, cfg, ok -> {
+            if (!ok) {
+                UiBackend.revert(act);
+                cb.done(new Receipt(false, 0, new LinkedHashMap<String, String>()));
+                return;
+            }
+            ConfigChannel.notifyConfigChanged(act);
+            cb.done(new Receipt(true, snapshot.size(), snapshot));
+        });
+    }
+
     /** 用上一次的覆盖结果回滚（只做一次，调用方用完清空自己的快照）。*/
     static boolean undo(Activity act, Map<String, String> before) {
         if (act == null || before == null || before.isEmpty()) return false;

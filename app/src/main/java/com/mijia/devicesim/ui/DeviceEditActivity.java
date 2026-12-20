@@ -1141,9 +1141,9 @@ public class DeviceEditActivity extends SimActivity {
      */
     /** v462：整机自动识别 —— 一次拉全部实体，按 spec 把整台设备的属性配成一整套 haMap。*/
     private void startAutoMap(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startAutoMap(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1220,9 +1220,9 @@ public class DeviceEditActivity extends SimActivity {
 
     /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/
     private void startEditCurrentMap(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startEditCurrentMap(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1273,10 +1273,45 @@ public class DeviceEditActivity extends SimActivity {
         showProposalList(field, plan.items, head.toString(), all, "编辑当前配置");
     }
 
+
+    /**
+     * v682：点击入口没有 spec 时不再只弹一句「先去型号库补全」就结束。
+     *
+     * <p>用户实测最顺手的是详情页那个「在线取 spec」按钮，所以这里把它内联进来：
+     * 直接按当前型号在线取一份，取到就自动继续刚才那步（自动识别 / 编辑当前配置 / 选实体），
+     * 取不到才给「去型号库」的出口。</p>
+     */
+    private void fetchSpecThenRetry(final Runnable retry) {
+        final String model = dev.model == null ? "" : dev.model.trim();
+        if (model.isEmpty()) {
+            Toasts.show(this, R.string.msg_need_model);
+            return;
+        }
+        Toasts.show(this, "本地没有 " + model + " 的 spec，正在在线取…");
+        SpecFetcher.importByModel(this, model, (ok, m, payload) -> {
+            if (isFinishing() || isDestroyed()) return;
+            final String real = m == null || m.trim().isEmpty() ? model : m.trim();
+            if (ok) {
+                SpecRepository.invalidate(real);
+                SpecRepository.invalidate(model);
+                reloadSpec();
+                if (SpecRepository.hasLocal(this, model)) {
+                    retry.run();
+                    return;
+                }
+            }
+            Ui.confirm(this, "这个型号还没有 spec",
+                    (ok ? "取回来了但没能加载：" : "在线取 " + model + " 失败：") + payload
+                            + "\n\n可以去型号库导入这个型号的 spec，或先核对设备型号是否写对。",
+                    "去型号库", "取消",
+                    () -> startActivity(new android.content.Intent(this, ModelLibraryActivity.class)), null);
+        });
+    }
+
     private void startEntityPicker(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startEntityPicker(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
