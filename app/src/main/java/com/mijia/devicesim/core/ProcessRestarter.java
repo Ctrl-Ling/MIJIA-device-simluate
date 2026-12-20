@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 19:45:00 +08:00
+ * Last Modified At: 2026-12-20 13:05:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -17,6 +17,11 @@ package com.mijia.devicesim.core;
  *
  * <p>模块 App 自身没有 root 时 {@code su} 会失败，此时返回明确错误让用户去
  * 系统 root 管理器给本模块授权，绝不假装成功。
+ *
+ * <p><b>v644</b>：光发 {@code am force-stop} 不算数，发完必须复查 pid。旧写法用 {@code ;}
+ * 串命令，{@code am} 报错也照样打印结尾哨兵，于是一路报「已重启」，而进程根本没死 ——
+ * 表现就是「编辑完点重启，米家还是旧样子，只有从最近任务划掉重开才对」。现在逐包
+ * force-stop → 多用户再停 → {@code kill -9} → 复查 pid，结论按 MISSING/DEAD/ALIVE 汇总。
  */
 public final class ProcessRestarter {
 
@@ -97,7 +102,24 @@ public final class ProcessRestarter {
         }
         cmd.append("for p in");
         for (String pkg : packages) cmd.append(' ').append(pkg);
-        cmd.append("; do am force-stop $p; done;");
+        cmd.append("; do ");
+        // v644：不再「发完 force-stop 就当成功」。旧写法用 `;` 串起来，am 报错也照样走到
+        // 结尾哨兵，于是界面显示「已重启」而进程其实还活着（编辑后重启看不到变化就是这个）。
+        // 现在逐个包：先看装没装 → force-stop → 看 pid 还在不在 → 多用户再停一遍 → kill -9
+        // → 复查，最后把每个包的结局打成 MISSING / DEAD / ALIVE 供解析。
+        cmd.append("if [ -z \"$(pm path $p 2>/dev/null)\" ]; then echo \"MISSING $p\"; continue; fi;");
+        cmd.append("am force-stop $p >/dev/null 2>&1; sleep 0.4;");
+        cmd.append("ids=$(pidof $p 2>/dev/null);");
+        // 双开 / 分身 / 工作资料：进程跑在别的 user 下，默认 user 0 的 force-stop 杀不到
+        cmd.append("if [ -n \"$ids\" ]; then for u in $(pm list users 2>/dev/null"
+                + " | grep -o 'UserInfo{[0-9]*' | grep -o '[0-9]*'); do"
+                + " am force-stop --user $u $p >/dev/null 2>&1; done; sleep 0.5;"
+                + " ids=$(pidof $p 2>/dev/null); fi;");
+        // 还被保活（厂商守护、前台服务、锁定的最近任务）就直接 kill -9
+        cmd.append("if [ -n \"$ids\" ]; then kill -9 $ids >/dev/null 2>&1; sleep 0.4;"
+                + " ids=$(pidof $p 2>/dev/null); fi;");
+        cmd.append("if [ -n \"$ids\" ]; then echo \"ALIVE $p $ids\"; else echo \"DEAD $p\"; fi;");
+        cmd.append("done;");
         cmd.append(" echo ").append(DONE);
 
         Process p = null;
@@ -105,7 +127,7 @@ public final class ProcessRestarter {
             p = Runtime.getRuntime().exec(new String[]{su, "-c", cmd.toString()});
             String out = readAll(p.getInputStream());
             String err = readAll(p.getErrorStream());
-            boolean finished = waitFor(p, 20000);
+            boolean finished = waitFor(p, 30000);
             if (!finished) {
                 return Result.fail("重启命令超时（授权弹窗可能还没确认）。请确认授权后重试。");
             }
@@ -114,8 +136,7 @@ public final class ProcessRestarter {
                 if (detail.length() > 200) detail = detail.substring(detail.length() - 200);
                 return Result.fail("重启命令未执行完成。" + (detail.isEmpty() ? "" : "\n" + detail));
             }
-            // 成功文案由各调用点自己给（重启、升级、导入三种场景措辞不同），这里不再返回
-            return Result.success("");
+            return judge(out);
         } catch (Throwable t) {
             return Result.fail("执行失败：" + t);
         } finally {
@@ -124,6 +145,43 @@ public final class ProcessRestarter {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /**
+     * v644：解析逐个包的结局。
+     *
+     * <p>{@code ALIVE} 意味着 force-stop、多用户 force-stop、kill -9 三步全没杀掉 —— 这种
+     * 情况绝不能报成功，否则用户看到「已重启」却怎么都不生效，只会以为是配置没写进去。
+     * 一个包都没停掉时同理：先把「作用域没勾 / 包名不对」的真相说出来。
+     */
+    private static Result judge(String out) {
+        int dead = 0;
+        int missing = 0;
+        StringBuilder alive = new StringBuilder();
+        for (String raw : out.split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("DEAD ")) {
+                dead++;
+            } else if (line.startsWith("MISSING ")) {
+                missing++;
+            } else if (line.startsWith("ALIVE ")) {
+                String[] t = line.split("\\s+");
+                if (t.length < 2) continue;
+                if (alive.length() > 0) alive.append('、');
+                alive.append(t[1]);
+                if (t.length > 2) alive.append("(pid ").append(t[2]).append(')');
+            }
+        }
+        if (alive.length() > 0) {
+            return Result.fail("这些应用杀不掉：" + alive
+                    + "。系统可能做了保活，或它装在分身/工作资料里，请手动在最近任务里划掉再打开。");
+        }
+        if (dead == 0) {
+            return Result.fail("作用域里一个应用都没停掉（未安装 " + missing
+                    + " 个）。确认 LSPosed 作用域勾了米家、且包名与本机一致。");
+        }
+        return Result.success("已停止 " + dead + " 个应用进程"
+                + (missing > 0 ? "，跳过未安装 " + missing + " 个" : ""));
     }
 
     /**

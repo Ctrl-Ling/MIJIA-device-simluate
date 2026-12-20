@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 12:40:00 +08:00
+  Last Modified At: 2026-12-20 13:12:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -147,6 +147,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零四 | 基线里的「CLOUD 8」工具从没打印过 —— 每轮凭记忆核一项 | `online_readers` 有 `CLOUD` 桶但只 dump 两个子桶（CLOUD_ONLY / 字段与云端都读），合计一直不可复核。补印 `CLOUD 合计 N（= a+b+c）` 并在 `--json` 加 `cloud` 键，判据不动；首跑 601 8（5+1+2）、623 7（4+2+1）与基线吻合 ⇒ **查询问题不是数据问题**。c 的成员写实：`device/Device`、`XmPluginHostApi$1`（623 另含 `MiJiaControlViewHostService`）都另有已知兜法 |
 | 附一百零五 | 设备图标只是一串 URL —— 换图标不用挂任何加载 | 宿主 601/623 都打包未混淆 fork Picasso（`com/squareup/picasso/mishop`，含 Content/Asset/File 三个 RequestHandler）⇒ `content://` 本来就能读；全包 `(String,ImageView)` 签名只有 1 个（音乐封面），设备图不在某个设置点上。v642：`IconStore` 存 `files/icons/<id>.webp`、Provider `openFile` 只读递 fd、`ensureIcon` 换 URL 并给缓存键加 iconId、编辑页加「设备图标」行 + `IconPickerActivity`（内置 1602 张按型号搜 / 相册）。内置包 PNG→WebP 16MB→3.2MB。盲区：插件页若走别的加载器不认 content://；宿主是否校验 icon URL 形态需真机 |
 | 附一百零六 | 设备图标那串 URL 宿主认不认 —— v642 为什么画不出来 | **不认 content://**。601 全部 12 个 dex 的 78 个 `Device.getIcon()` 调用点里，能定位到画图动作的全是 Fresco `SimpleDraweeView.setImageURI`（不是 Picasso）；`_m_j.ni4.o0000oo`（中央助手）先 `startsWith("http")`、`_m_j.w41 / _m_j.jia.onBindViewHolder` 先 `startsWith("https://")`，不满足就 `setImageURI(null)` 或换 `res://` 占位图。v643 改成给 `https://icon.mijia-sim.local/<id>` 过门 + 新挂点 `IconDrawHook` 在 `setImageURI` 处换回本地 `content://`（挂库类名，不挂混淆的 `_m_j` 助手） |
+| 附一百零七 | 「点重启」报成功、米家却还是旧样子 —— 到底是重启没生效还是配置没写进去 | **重启没生效**。旧命令把整段循环拼成 `... ; do am force-stop $p; done; echo 哨兵`，`am` 报错也只是 stderr，`;` 照样走到哨兵 ⇒ 模块一路报「已重启」，进程其实还活着。推理链：Hook 只认进程，冷启动一次就重读配置；「从最近任务划掉重开」有效而「点重启」无效，说明另一条路上进程根本没死。v644 逐包复查：`pm path` → `am force-stop` → `pidof` → `pm list users` 各 user 再停（分身/工作资料）→ `kill -9` → 再 `pidof`，按 MISSING/DEAD/ALIVE 汇总，ALIVE 直接报错列 pid |
 
 ### D. 工具与早期记录
 
@@ -7733,3 +7734,46 @@ if '百' in s:
 - **宿主若对 `icon` 字段另有主机名白名单**（静态没看到，只有前缀判断），假域名仍会被拦；这条要真机。
 - 挂点用 `hookAllByName` 会连 `setImageURI(String, Object)` 一类重载一起挂上，属预期；只对自家域名生效，其它调用只是一次字符串前缀比较。
 
+## 附一百零七：「点重启」报成功、米家却还是旧样子 —— 重启到底有没有杀掉进程
+
+来自用户回执（v643 装机后）：「每次对设备编辑后重启米家进程，实际上对米家的修改好像不起作用，只有杀掉米家后台、重新启动米家后才起作用。」
+
+### 一、先把两种可能分开
+
+| 可能 | 现象 | 判别 |
+|---|---|---|
+| A 配置没写进去 | 无论怎么重启都是旧值；Provider 里 `files/config.json` 也还是旧值 | 编辑页保存走 `ConfigRepository.saveAsync` → Provider `insert/update` → `notifyChange`，与「怎么重启」无关 |
+| B 进程没死 | 配置是新的，但米家老进程里 `DeviceListHook` 早就把 bean 建完了，不会再读 | **「划掉重开」有效而「点重启」无效，只有 B 能解释**：两条路面对的是同一份配置、同一次 Hook 安装，唯一的差别就是进程到底死没死 |
+
+Hook 的生命周期只跟进程绑定，`XposedEntry` 里没有任何跨进程常驻状态；所以「划掉重开」能生效 = 配置与 Hook 都没问题 = 「点重启」那条路上的 `am force-stop` 没落地。
+
+### 二、旧命令为什么必然「假成功」
+
+```sh
+mkdir -p /data/local/tmp/...; date +%s%3N > <flag>; for p in <包名...>; do am force-stop $p; done; echo __DS_RESTART_DONE__
+```
+
+- `am` 的报错只进 stderr（`Error: ...` / `am: not found` / 权限被拒），而循环之间是 `;`，**不会中断**；
+- 结尾哨兵 `echo` 无条件执行 ⇒ `out.contains(DONE)` 恒真 ⇒ `Result.success("")` ⇒ 界面「已重启作用域，下次打开生效」；
+- 失败路径只把 stderr 塞进 `detail`，而 `detail` 只在「哨兵没出现」时才被用上 —— 等于永远看不到。
+
+于是「报成功但没杀」，用户只会怀疑配置没写进去。
+
+### 三、v644 的改法
+
+| 步骤 | 命令 | 目的 |
+|---|---|---|
+| 1 | `pm path $p` | 没装的包直接 `MISSING`，不拿它当失败 |
+| 2 | `am force-stop $p` + `sleep 0.4` | 正常路径 |
+| 3 | `pidof $p` | **复查**，这一步是整条修法的核心 |
+| 4 | `pm list users` → `am force-stop --user $u $p` | 双开 / 分身 / 工作资料里跑的是另一个 user 的实例，默认 user 0 杀不到 |
+| 5 | `kill -9 $ids` | 厂商保活、前台服务、锁定的最近任务，force-stop 不认就硬杀 |
+| 6 | 再 `pidof` | 三步都过不去才 `ALIVE`，连 pid 一起报出来 |
+
+结论汇总：`ALIVE` → 直接失败并点名（「这些应用杀不掉：com.xiaomi.smarthome(pid 12345)」）；一条 `DEAD` 都没有 → 提示确认 LSPosed 作用域与包名；成功则带「已停止 N 个应用进程，跳过未安装 M 个」。
+
+### 四、盲区
+
+- 到底哪一步救回来的、本机是不是双开环境，静态看不出来 —— 要等这版在真机上点一次「重启作用域」看提示里的数字；
+- `pidof` 在极老 ROM（Android 6 以下）不一定有，此时复查恒空、会退回「假成功」；本模块最低 API 28，可接受；
+- 若 米家 被系统「锁定」且 root 也不允许 `kill -9`（SELinux 域限制），会稳定报 `ALIVE` —— 那时只能引导用户手动划掉，文案已经这么写了。

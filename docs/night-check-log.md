@@ -166,3 +166,12 @@
 - 关键数字：78 个 `getIcon` 调用点 / 57 个可定位 / 47 个无直接加载痕迹 / 真正落图的全是 Drawee `SimpleDraweeView.setImageURI`（0 处走 Picasso）；门 1 `ni4.o0000oo` 在 `0x0013` 判 `startsWith("http")`，否则 `0x0023` 给 null 再 `setImageURI(null)`；门 2 `w41` 在 `0x008d` 判 `startsWith("https://")`，否则 `0x0099` 用 `de4.OooOOOo` 拼 `res://` 占位图（`jia` 同形）。
 - 结论：**v642 的 `content://` 两道门都过不了，自定义图标在宿主侧画不出来** —— 附一百零五「走 Picasso、不用挂加载」的判断是错的（类清单当调用图读），不是工具漏判。v643 修正：交给宿主的地址改 `https://icon.mijia-sim.local/<id>?v=<hash>` 过门，新增 `IconDrawHook` 挂 Fresco `SimpleDraweeView#setImageURI` 全部重载，命中自家域名就改调本地 `content://`（重入那一次 scheme 不同、原样放行给 Fresco）。`assembleDebug + testDebugUnitTest` 1m15s 通过，`check_version_consistency --apk` 全绿，`check_hooks_index` 106/106。本轮只本地提交，未 push、未动 PR、未出包。
 - 下轮建议：优先拍板「是否出 v643 release 包给真机验」（v642 那包图标基本不会显示）；若真机上仍失败，下一个证据点在 `LocalContentUriFetchProducer` 是否被打包（Fresco 本地 content 取图器）与 host 是否另有主机名白名单。
+
+## 第 67 轮 · 2026-12-20 13:20（用户插单：v644 修「重启了却没生效」）
+
+- 跑了什么：读 `ProcessRestarter` 全文 + `MainActivity` 三个调用点（重启 / 导入后重启 / afterEdit）+ 编辑页 `save()` 与 `ConfigRepository.saveAsync` 落库路径；据此把「配置没写进去」与「进程没死」两种可能分开。
+- 关键发现：旧命令 `for p in ...; do am force-stop $p; done; echo 哨兵` 用 `;` 串起来，`am` 报错不中断、哨兵无条件打印 ⇒ `Result.success` 恒成立，界面一路报「已重启」；stderr 只在哨兵缺失时才被展示，等于永远看不到。用户「划掉重开有效、点重启无效」正好只与「进程死没死」相关 ⇒ 判定为重启假成功。
+- 改法：逐包 `pm path` → `am force-stop` → `pidof` 复查 → `pm list users` 枚举后 `--user` 再停（分身/工作资料）→ `kill -9` 兜底 → 再 `pidof`，按 MISSING/DEAD/ALIVE 汇总；ALIVE 报包名+pid，零 DEAD 提示查 LSPosed 作用域，成功文案带「已停止 N 个」。
+- 校验：`assembleDebug + testDebugUnitTest` 1m7s 通过；`check_version_consistency --apk`、`check_hooks_index` 106/106、`check_control_height` 全绿；release 9,786,620 B，md5 `7cf10cdb7cf99d53a253320b68d1f71c`，签名沿用。
+- 下轮建议：等真机回执看提示里的「已停止 N 个」——N 与作用域勾选数不符时继续查双开/保活；下一功能项「真实设备换图标」需先定入口（模块里目前只有编辑页的转发目标选择器，没有独立的真实设备列表页）。
+

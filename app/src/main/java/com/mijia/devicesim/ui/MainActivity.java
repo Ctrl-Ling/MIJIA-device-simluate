@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 10:30:00 +08:00
+ * Last Modified At: 2026-12-20 13:06:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -1854,7 +1854,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         Bg.io("restart-scope", () -> {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> {
-                Toasts.show(this, r.ok ? "已重启作用域，下次打开生效" : r.message);
+                // v644：成功文案带上「到底停掉了几个」，失败文案带上杀不掉的包名
+                Toasts.show(this, r.ok
+                        ? (r.message.isEmpty() ? "已重启作用域，下次打开生效"
+                        : r.message + "，下次打开生效")
+                        : r.message);
                 if (r.ok) markRestarted();
             });
         });
