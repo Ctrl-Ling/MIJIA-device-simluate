@@ -238,3 +238,10 @@
 - 数字（与基线逐项一致，零漂移）：601 类 361 / FIELD 163 / GETTER 65 / FIELD 系并集 214 / PROP 109+17=115 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（入边 5 处：0·1·0·13·1）；623 368 / 169 / 64 / 217 / 114+16=120 / 42 / 32 / 4 / 1 / CLOUD 7 / 1 / CLOUD_ONLY 4。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。
 - 结论：**本轮无新线索**。CLOUD_ONLY 五个类名与上一轮完全相同（`cy8.onReply` 0 入边、`gy8.OooO0O0` 1、`MiJiaFusionDeviceRender.getOnline` 0、`BaseControlCardItem.OooOO0O` 13、`mainpage/env/OooO00o.OooO` 1），没有新增缺口；工具侧 `dump()` 已按桶打印各类计数（FIELD/GETTER/PROP 三个数与基线口径一一对应），无漏判可修。剩余未决项（大卡格子内容、`Home.permitLevel`、`UIModel$DeviceModel` 序列化构造器、Fresco 打包、RN 插件页加载器）全部需要真机，静态不重推。
 - 下轮建议：等 v649–v651 的真机回执（维度小卡位置、房间行滚动、卡片大小与换图标需求确认）；若用户确认 v652 做真实设备换图标 + 卡片大小，则按「只覆盖读取点、不写宿主库」实现。
+
+## 第 77 轮 · 2026-12-20 14:20 · 自查：三项零漂移；新记一条可见性缺口（图标签名链无体检项）
+
+- 跑了什么：`git log/status`（HEAD `67bcfa41` v654，工作区干净）；`check_version_consistency`（全绿）；601/623 各跑 `mijia_offline_audit`（`/tmp/aud601`、`/tmp/aud623`）+ `mijia_online_readers`（带 `--calls`/`--json`，日志落 `/tmp/or601.log`、`/tmp/or623.log`）；另跑 `check_hooks_index`、`check_control_height`、`pill_height_audit`。
+- 数字（与第 76 轮逐项一致，零漂移）：601 类 361 / FIELD 163 / GETTER 65 / FIELD 系并集 214 / PROP 109+17=115 / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD 8 / JSON_WRITE 1 / CLOUD_ONLY 5（入边 0·1·0·13·1）；623 368 / 169 / 64 / 217 / 114+16=120 / 42 / 32 / 4 / 1 / 7 / 1 / 4（入边 0·13·1·1+1）。离线：601 严格命中 6 处（零入边 0），623 命中 8 处（零入边 0）。索引 119/119、控件高度四处 44dp 一致、药丸盘点无异常。
+- 结论：CLOUD_ONLY 七个类名与上一轮完全相同，无新增缺口。改判口径无漏判可修，转去做一件本轮才有的静态复核：**图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项**——`HealthCheck.java:754` 只按 `"card-size"` 取 group，两条图标钩子只被 ⑧ 的 FAIL 泛判罩着，「挂上了却一次没命中」看不出来。顺带用 601 字段表证伪一个隐忧：`Device` 类字段表确有 `did`（plain dump 1783180 行起），`RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。详见 `docs/HOOKS.md` 附一百一十九。
+- 下轮建议：等 v653/v654 真机回执（真实设备换图标、卡片大小；模拟设备两排 chip 与横滑）。若回执确认「换了图标米家没变」，优先把 `RealIconHook.sHits` 写进 `HookReport` 并加一条体检项；未确认前不动体检布局。

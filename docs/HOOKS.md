@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 22:10:00 +08:00
+  Last Modified At: 2026-12-20 14:20:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -159,6 +159,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十六 | v652 横向手势改在拦截层判定 —— v651 的 `OnTouchListener` 为何一场空 | 真因不是阈值也不是 `requestDisallowInterceptTouchEvent` 本身失灵，而是 v651 把声明挂在 `HorizontalScrollView` 的 `OnTouchListener` 上：chip 行里每颗 chip 都是带 `OnClickListener` 的 `TextView`，`ACTION_DOWN` 先被这个子 View 消费，`HorizontalScrollView` 不走到自己的 `onTouchEvent`，`OnTouchListener` 也就永远不回调 ⇒ 声明从未发出。v652 把判定上移一层：`TabSwipeLayout` 加 `blocked` + `hitsHorizontalScroller(ViewGroup,x,y)`，`ACTION_DOWN` 递归可见子树（跳过 GONE 页），落点命中 `canScrollHorizontally(±1)` 的 View 就整段手势不接管。附一百一十五一节末尾的「声明法」作废，只留 `freeHorizontalRows` 作为按在行内空白处的兜底 |
 | 附一百一十七 | 真实设备换图标与卡片大小 —— 在取值处回答，不写宿主库 | 真实设备的 bean 由米家自己造，模块不能改它的字段（那是往宿主库里写）。601 反汇编：`com.xiaomi.smarthome.device.Device` 里 `getIcon()`/`getLogo()` 原型都是 `()Ljava/lang/String;`、`setIcon(String)`、`getDid()` 同在该类；图标改由 `RealIconHook` 在这两个方法的 `before` 里 `setResult` 假 https（`IconStore.url`），后段复用 v643 的 `IconDrawHook`。卡片大小不改宿主 `comFlag`，只把 `CardSizeHook` 三个读点（`getCardSize` / `resolve` / 首页 UIModel 构造）改走 `cardSizeOverride`：模拟设备读 `SimDevice.cardSize`（0 也是权威档位），真实设备读 `config.json#realCardSizes`，缺键返回哨兵 `NO_OVERRIDE`（`Integer.MIN_VALUE`，因为 0 = 中卡片不能当空值） |
 | 附一百一十八 | 模拟设备列表的家庭 / 房间两级筛选（v654）—— 纯 UI，与真实设备同规则 | 真实设备那两排 chip 的数据来自 `realdevs.json`+`homes.json`；模拟设备这边全部读本模块自己的 `cfg.devices`：家庭取 `homeId`（空串 = 未归属，排在最后且不参与「只有一个家庭」的判定），房间取 `Consts.effectiveRoom(roomName)`，去重后按 `DeviceOrder.Layout#homeRank/roomRank` 排序 —— 与「房间视图」的组顺序同源。过滤放在 `DeviceAdapter.matches` 的最前面（先家庭、再房间、最后才是搜索词），`reloadKey` 拼上两个 id 让切 chip 一定重建列表；只有 ≤1 个真家庭时家庭行 `GONE`、房间 ≤1 个时房间行 `GONE`，选中项被删空则回退「全部」 |
+| 附一百一十九 | 图标签名链（`icon-draw` / `real-icon`）在体检页没有专属项 | 体检页唯一按 group 名取数的地方是 `HealthCheck.java:754` 的 `"card-size"`；两条图标钩子只被 ⑧「钩子报告有没有 FAIL」泛判罩着 —— 挂不上会黄/红，但「挂上了却一次没命中」看不出来。601 字段表复核：`did`、`icon` 都在 `Device` 类自己的字段表里（plain dump 1783180 行起），所以 `RealIconHook` 反射读 `did` 成立，不必改走 `getDid()`。属可见性缺口、不是功能缺口，本轮只记录不改码 |
 
 ### D. 工具与早期记录
 
@@ -8185,3 +8186,39 @@ if (!simRoomId.isEmpty() && !simRoomId.equals(Consts.effectiveRoom(d.roomName)))
 ### 四、与「房间视图」的关系
 
 两者不冲突也不互相替代：房间视图是把列表**分组**（组头 + 组内可拖），两级 chip 是把列表**筛小**。开着房间视图时筛完只剩一个家庭，组头会自动不写家庭名（`homesSeen.size() > 1` 的既有口径）。
+
+## 附一百一十九：图标签名链在体检页没有专属项 —— 静态自查结论（第 77 轮，只记录不改码）
+
+v642 起图标签名是两段接力：`IconDrawHook`（组 `icon-draw`，挂 `SimpleDraweeView#setImageURI`，把自家假 https 换回本地 `content://`）与 v653 的 `RealIconHook`（组 `real-icon`，在 `Device#getIcon/#getLogo` 的 `before` 里交出假 https）。两段都会 `HookReport.ok/fail`，所以米家进程里的「钩子命中」页看得到；缺的是**体检页**这一层。
+
+### 一、体检为什么看不到这两组
+
+体检页里唯一按 group 名取数的地方只有一处：
+
+```java
+// HealthCheck.java:754  ——  卡片大小那条（⑧c，v633）
+if (row == null || !"card-size".equals(row.optString("group"))) continue;
+```
+
+也就是说 `icon-draw` / `real-icon` 只被 ⑧「钩子报告里有没有 FAIL」这条泛判罩着。后果分两种，只有第一种能被发现：
+
+| 情况 | 体检能否发现 | 说明 |
+|---|---|---|
+| 类名漂移 / 一个重载都没挂上 | 能 | `HookReport.fail` → ⑧ 直接黄/红 |
+| 挂上了，但一次都没命中 | 不能 | 命中只进日志（`RealIconHook.sHits` 只用于「前 8 次打日志」），不进 `HookReport`，体检无从判断「映射存了却没生效」 |
+
+这正是 v653 上线后最可能被问到的一句话——「我换了图标怎么没变」。列表侧还有自己的兜底（`RealDeviceAdapter` 缩略图直接读 `IconStore`，不依赖宿主渲染），所以模块清单里会变、米家里不一定变；没有体检项时只能让用户去翻「钩子命中」页。
+
+### 二、顺带复核：`RealIconHook` 读 `did` 这个字段名对不对
+
+`RealIconHook.before` 里用 `HookUtil.readFieldQuiet(dev, "did")` 取 did（不走 `getDid()`，省一次虚调用，也避开 601 上那个 `DECLARED_SYNCHRONIZED`）。风险是字段名纯靠猜，猜错就静默不生效。601 字段表可查证：
+
+- `dexdump classes10.dex` 的 plain dump 里 `com.xiaomi.smarthome.device.Device` 类块从第 1783180 行起；
+- 类字段表里 `name : 'did'`（`type : 'Ljava/lang/String;'`）与 `name : 'icon'` 都在，同类还有 `model` / `name` / `comFlag` / `isOnline`；
+- ∴ 反射读 `did` 在 601 成立，不需要退回 `getDid()`；623 的 `Device` 同样带 `did` 字段（离线审计八处命中里 `Device` 类形状一致）。
+
+### 三、结论与下轮口径
+
+- 这不是功能缺口，是**可见性缺口**：钩子挂没挂上能看，生效没生效看不出。
+- 本轮**只记录、不改代码**（定时任务轮次不出包；且真机回执未到，先别把体检项定型）。
+- 若下轮要做，最小改动是加一条体检项：读 `icon-draw` 与 `real-icon` 两个 group 的 ok 行，再叠一句「本轮命中 N 次」（需要让 `RealIconHook` 把 `sHits` 写进 `HookReport`，目前它只在日志里）。
