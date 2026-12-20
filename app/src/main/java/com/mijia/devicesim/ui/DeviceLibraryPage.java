@@ -15,6 +15,8 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -33,6 +35,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -126,8 +129,8 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /** 同步/恢复正在后台跑：两个按钮都先锁住，别点两下同时解 17MB。*/
     private boolean syncing = false;
     /**
-     * v649：品牌 / 类型 / 子类那颗药丸上一次用的维度（0 品牌 / 1 类型 / 2 子类）。
-     * 按钮上只写这一个维度名，点开还是三选一 —— 两个字比「品牌 / 类型 / 子类」省一半宽。
+     * v650：品牌 / 类型 / 子类那颗按钮上一次用的维度（0 品牌 / 1 类型 / 2 子类），
+     * 只用来在展开的小卡里给当前这一行上主色加粗，按钮正文仍是三词全称。
      */
     private int filterDim = 0;
     /** 筛选面板是否展开；进页面默认展开，向下滑列表时自动收起，点摘要重新展开。*/
@@ -826,9 +829,8 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         boolean ready = catalog != null;
         b.btnFilterCycle.setEnabled(ready);
         int n = selCats.size() + selSubs.size() + selBrands.size();
-        String name = getString(filterDimName(filterDim));
-        b.btnFilterCycle.setText(n == 0 ? name
-                : getString(R.string.filter_dimension_count, name, n));
+        b.btnFilterCycle.setText(n == 0 ? getString(R.string.filter_dimension_label)
+                : getString(R.string.filter_dimension_count, n));
         paintFilterState(b.btnFilterCycle, ready && n > 0);
     }
 
@@ -836,37 +838,36 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      * 点维度药丸先问「筛哪一类」，每项后面挂着该维度当前的选中摘要，
      * 选完再进对应的多选弹窗 —— 三层筛选不再各占一行。
      */
+    /**
+     * v650：维度选择不再是系统列表弹窗，而是贴在按钮正下方的三行小卡（品牌 / 类型 / 子类）。
+     * 卡片宽度跟按钮一致、行高 40dp、当前维度上主色加粗；点行先收起卡片再进对应多选弹窗。
+     */
     private void showDimensionChooser() {
         if (catalog == null) return;
-        String[] labels = {
-                getString(R.string.dim_item_fmt, getString(R.string.dim_brand),
-                        selBrands.isEmpty() ? getString(R.string.filter_all_brands)
-                                : brandSummary()),
-                getString(R.string.dim_item_fmt, getString(R.string.dim_cat),
-                        selCats.isEmpty() ? getString(R.string.filter_all_cats)
-                                : joinNames(selCats, 2)),
-                getString(R.string.dim_item_fmt, getString(R.string.dim_sub),
-                        selSubs.isEmpty() ? getString(R.string.filter_all_subs)
-                                : joinNames(selSubs, 2)),
-        };
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_pick_dimension)
-                .setItems(labels, (d, which) -> {
-                    filterDim = which;   // v649：按钮上从此只写这一维度的名字
-                    if (which == 0) showBrandPicker();
-                    else if (which == 1) pickCategory();
-                    else pickSubcategory();
-                    buildFilterBar();
-                })
-                .setNegativeButton(Ui.cancelText(this), null)
-                .show();
-    }
-
-    /** 维度序号 → 文案资源（那颗药丸只写维度名，不写「全部 xx」）。*/
-    private static int filterDimName(int dim) {
-        if (dim == 1) return R.string.dim_cat;
-        if (dim == 2) return R.string.dim_sub;
-        return R.string.dim_brand;
+        View card = LayoutInflater.from(this).inflate(R.layout.popup_dimension_menu, null);
+        int[] rows = {R.id.dim_row_brand, R.id.dim_row_cat, R.id.dim_row_sub};
+        PopupWindow popup = new PopupWindow(card, b.btnFilterCycle.getWidth(),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(Ui.dp(this, 8));
+        for (int i = 0; i < rows.length; i++) {
+            TextView row = card.findViewById(rows[i]);
+            boolean current = (i == filterDim);
+            row.setTextColor(getColor(current ? R.color.accent_deep : R.color.ink));
+            row.setTypeface(null, current ? android.graphics.Typeface.BOLD
+                    : android.graphics.Typeface.NORMAL);
+            final int which = i;
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                filterDim = which;
+                buildFilterBar();
+                if (which == 0) showBrandPicker();
+                else if (which == 1) pickCategory();
+                else pickSubcategory();
+            });
+        }
+        popup.showAsDropDown(b.btnFilterCycle, 0, Ui.dp(this, 6));
     }
 
     /** 当前大类范围里出现过的子类 → 型号数；没选大类时就是全部子类。*/

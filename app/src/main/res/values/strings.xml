@@ -251,9 +251,8 @@
     <string name="filter_all_subs">全部子类</string>
     <string name="filter_pick_cat_first">先选类型</string>
     <!-- v647：品牌 / 类型 / 子类 收成一颗按钮，点开先选维度 -->
-    <string name="filter_dimension_count">%1$s · %2$d</string>
-    <string name="title_pick_dimension">要筛哪一类？</string>
-    <string name="dim_item_fmt">%1$s · %2$s</string>
+    <string name="filter_dimension_label">品牌 / 类型 / 子类</string>
+    <string name="filter_dimension_count">品牌 / 类型 / 子类 · %1$d</string>
     <string name="dim_brand">品牌</string>
     <string name="dim_cat">类型</string>
     <string name="dim_sub">子类</string>

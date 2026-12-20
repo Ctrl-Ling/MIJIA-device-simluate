@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 17:55:00 +08:00
+  Last Modified At: 2026-12-20 18:30:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -154,6 +154,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百一十一 | 「全部家庭有设备、点进家庭全空」的根因与改法 | 601 字节码确认 `Device`（继承 Object）字段表里没有 homeId/roomId，v646 写进去的 roomId 恒为空串；可用归属在 `Room.dids`（`classes11.dex`，带 `getDids`）——v648 让 `roomsArray` 一并写 `dids`，界面按 did → 房间 → 家庭补齐，并在渲染前覆盖空/不认识的 homeId，空态按「带归属设备数」分流提示 |
 | 附一百一十二 | `Room.dids` 真有数据吗 —— `Room.parse` 与 `getDids` 的活跃度核对 | 601 `classes11.dex` 的 `Room.parse` 第一条指令就是 `const-string "dids"`，`0x008b` 判 null → `optJSONArray` → `new _m_j/grg(new CopyOnWriteArrayList())` → `iput-object Room.dids`（`field@58db`）→ 逐个 `optString(i)` 塞列表 ⇒ 解析路径必填 `dids`；但 `calls.tsv` 里 `Room.parse` 只有 **3** 处入边（多数 Room 走 DB/DAO），真正说明「手里的 Room 带名单」的是 `getDids` **84** 处、`setDids` **27** 处 —— v648 的假设成立；残余风险只剩「某次 getRoomList 返回的 Room 来自没落 dids 的旧行」，兜底仍是回米家重新归位一次 |
 | 附一百一十三 | v649 两颗按钮收口：维度丸只写一个词、真实设备行去掉「真机」 | 维度丸不再写「品牌 / 类型 / 子类」全称：新增 `filterDim`（0/1/2）记住上次维度，正文 = `dim_brand`/`dim_cat`/`dim_sub`，有筛选挂 ` · N`（`filter_dimension_count` 改成 `%1$s · %2$d`），点开仍弹 `title_pick_dimension` 三选一并回写；`real_type` 标签与 `real_device_tag` 一并删除，真实设备行第二行直接 `real_meta`（型号 · 房间 · 家庭）；44dp/34dp/32dp 三档高度口径未动 |
+| 附一百一十四 | v650 维度选择换形态：按钮下三行小卡，而不是系统列表 | 用户要「选项精简」指的是点开之后：旧 `AlertDialog` 三项带「· 全部品牌」摘要 + 标题 + 取消按钮。v650 换成锚在 `btn_filter_cycle` 下沿的 `PopupWindow`（`popup_dimension_menu.xml`，宽随按钮、行高 40dp、`bg_glass_popup` 底、当前 `filterDim` 行主色加粗），点行先 dismiss 再进维度多选；按钮正文回退成 `filter_dimension_label` 全称 + ` · N`，`filterDimName`/`title_pick_dimension`/`dim_item_fmt` 删除 |
 
 ### D. 工具与早期记录
 
@@ -7962,3 +7963,42 @@ v647 把三颗维度丸压成一颗后，按钮正文是固定全称「品牌 / 
 
 - 模拟设备那段的 44dp 药丸、真实设备顶部 34dp 按钮高度、家庭/房间 chip 的 32dp 都没动（`check_control_height.py` 与 `pill_height_audit.py` 仍按原口径跑）。
 - 型号库「全部 / 收藏 / 最近」那颗的逻辑（`setScope((scope+1)%3)` + 分段着色）没动，只改了旁边那颗的文案口径。
+
+> **v650 回退**：这一段里「维度丸只写一个词」是理解偏差 —— 用户要精简的是**点开后的选项**。v650 已把按钮正文恢复成「品牌 / 类型 / 子类」全称（有筛选挂 ` · N`），改的是弹窗形态，见附一百一十四；`filterDim` 只留作小卡标当前行。
+
+## 附一百一十四：v650 维度选择换形态 —— 按钮下三行小卡，而不是系统列表
+
+### 一、v649 做错了哪一半
+
+用户原话是「『品牌、子类、类型』这个选项精简显示」，v649 理解成按钮正文 —— 把 `btn_filter_cycle` 上的「品牌 / 类型 / 子类」换成「上次用的那一个维度」。实际要看的是**点开之后**：
+
+- 旧实现 `AlertDialog.setTitle("要筛哪一类？").setItems(...)`，三项文案由 `dim_item_fmt`（`%1$s · %2$s`）拼成「品牌 · 全部品牌」「类型 · 全部类型」「子类 · 全部子类」；
+- 弹窗自带标题、取消按钮、全屏遮罩，三项挤在中间，信息密度和「只是换个维度」这个动作不匹配。
+
+v650 回退按钮文案（`filter_dimension_label` 复原，有筛选仍是 ` · N`），改弹窗形态。
+
+### 二、改成锚在按钮下沿的 `PopupWindow`
+
+新布局 `res/layout/popup_dimension_menu.xml`：垂直三行 `TextView`（`dim_row_brand` / `dim_row_cat` / `dim_row_sub`），行高 40dp、左右 `space_10` 内边距、文字 14sp、底是既有 `bg_glass_popup`（与顶栏三点菜单同一张玻璃卡）。
+
+代码侧：
+
+```java
+PopupWindow popup = new PopupWindow(card, b.btnFilterCycle.getWidth(),
+        ViewGroup.LayoutParams.WRAP_CONTENT, true);
+popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); // 否则外部点击不关
+popup.setOutsideTouchable(true);
+popup.setElevation(Ui.dp(this, 8));
+popup.showAsDropDown(b.btnFilterCycle, 0, Ui.dp(this, 6));
+```
+
+- 宽度直接取按钮当前宽度 ⇒ 小卡与药丸左右对齐，视觉上就是这颗按钮「展开」；
+- 当前维度（`filterDim`）那行 `accent_deep` + BOLD，其余 `ink` 常规 —— 换维度前先能看出现在筛的是哪一类；
+- 点行先 `dismiss()` 再进 `showBrandPicker` / `pickCategory` / `pickSubcategory`，避免新弹窗压在还开着的小卡上；
+- `ColorDrawable(Color.TRANSPARENT)` 不能省：`PopupWindow` 没有背景时点外面不会关。
+
+### 三、连带清理
+
+- `filterDimName()` 删除（按钮不再写单词维度）；
+- `title_pick_dimension`（「要筛哪一类？」）与 `dim_item_fmt`（`%1$s · %2$s`）两条文案删除 —— 小卡里只有三个词，没有标题、没有摘要尾巴；
+- `filterDim` 字段保留，作用从「决定按钮正文」降级为「只给小卡标当前行」。

@@ -217,3 +217,10 @@
 - 数字：`check_version_consistency` 全绿（v649）；`check_hooks_index` 113/113；`check_control_height` 44dp 四处不变。
 - 结论：两颗丸并排时右侧不再比左侧长一截；真实设备行与模拟设备信息行对齐，不再重复「这两台是真机」。
 - 下轮建议：v650 起评估真实设备的可编辑项 —— 卡片大小可走既有读取点按 did 覆盖（不写宿主库），改名/移房间先在模块内做别名与虚拟归组，真正写米家要另起版本单独确认。
+
+## 第 74 轮 · 2026-12-20 18:30 · v650 插单修正：维度选择改成按钮下小卡
+
+- 跑了什么：回退 v649 的按钮文案改动（`filter_dimension_label` 复原、`filterDim` 降级为只标当前行），新增 `popup_dimension_menu.xml`，`showDimensionChooser` 由 `AlertDialog.setItems` 换成 `PopupWindow`（宽随按钮、行高 40dp、`bg_glass_popup`、`showAsDropDown(anchor,0,6dp)`、当前行 `accent_deep`+BOLD），删 `filterDimName`/`title_pick_dimension`/`dim_item_fmt`。
+- 数字：`check_version_consistency` 全绿（v650）；`check_hooks_index` 114/114；`check_control_height` 44dp 四处一致；`assembleDebug` BUILD SUCCESSFUL。
+- 结论：v649 把「选项精简」理解成「按钮精简」，方向错了；v650 让按钮保持三词全称、点开只给三个词，行高与药丸同档。
+- 下轮建议：等 v650 真机回执确认小卡位置/宽度；随后按用户之前的方向评估 v651（真实设备换图标 + 卡片大小按 did 覆盖）。
