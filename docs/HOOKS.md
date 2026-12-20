@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 02:00:00 +08:00
+  Last Modified At: 2026-12-21 02:40:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -164,6 +164,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十一 | 真实设备「本地排序 + 本地重命名」—— 顺序与名字都只改本模块，不写米家 | `SimConfig` 增 `realOrder`（did 列表）与 `realNames`（did→别名），`toJson` 空表不写、`fromJson` 缺键即空；`RealDeviceAdapter.load` 按 `realRank` 稳定排序（未排过的排后面、保持米家原序），行内优先显示别名；`MainActivity.RealReorderCallback` 只接 UP/DOWN（`isLongPressDragEnabled=false`，按住 `real_drag` 才 `startDrag`），`clearView` 用 `mergeRealOrder` 把「当前可见行的先后」填回全序中属于可见集的那几个槽位，所以筛着房间拖也不会挤乱别的房间；重命名只写 `putRealName`，弹窗明说米家側不变 —— 与附一百一十七 同一口径：在显示处回答，不往宿主库里写 |
 | 附一百二十二 | v656 `mergeRealOrder` 的基底选错 —— 第二次拖拽会撤销第一次（v657 已修） | `mergeRealOrder` 原本拿 `realAll`（本次加载的原始顺序）铺全序，只拖一次没问题；「先全部拖动、再筛房间拖动」时，第二次合并按 `realAll` 写回，把第一次的先后还原成加载时顺序 ⇒ 前一次静默失效。改法：基底换成 `cfg.realOrder`（只保留 `realAll` 里仍存在的 did），没排过的按其原顺序补到末尾，再把可见集所占槽位填成新先后。静态可判：问题不在拖拽、不在落库，只在「合并的方向」 |
 | 附一百二十三 | v658：真实设备页三件事的证据链 —— 子设备（按键）判定、挪房间的宿主接口、筛选消失的两个真因 | 见正文：`Device.parentId`/`isSubDevice()`、`XmPluginHostApi.moveDevicesToRoom`、`cachedList` 读空即清空 |
+| 附一百二十四 | v659：家庭/房间筛选整排消失的真因 —— `homes.json` 是唯一数据源，而它由米家归属扫描产出 | 见正文：`HomeScope`/`HomeAutoScanHook` 写盘时序、`realWithScope` 兜底 |
 
 ### D. 工具与早期记录
 
@@ -8447,3 +8448,52 @@ if (json == null || json.isEmpty()) return;      // 读不到 → 就停在「�
 
 这条修法对三份清单（homes / rooms / realdevs）同时生效 —— 三份都是「米家写、模块读」，
 都怕同一类抖动。
+
+
+## 附一百二十四：家庭/房间筛选整排消失的真因（v659）
+
+### 一、现象
+
+用户装完 v658 打开真实设备页：`105 台真实设备`、设备照常列出，但**家庭与房间两排 chip 整块不见了**，也没有任何说明。
+
+### 二、链路
+
+两排 chip 只有一个数据源：`parseRealHomes()` 读 `homes.json`。
+
+```
+homes.json  →  realHomeOrder / realHomeNames / realRoomsByHome / realRoomByDid
+            →  bindRealHomeChips()：realHomeOrder.size() <= 1 就整排 GONE
+            →  bindRealRoomChips()：rooms 为空就 GONE
+```
+
+而 `homes.json` 不是常驻文件，是**米家进程在归属扫描过程中写出来的**：
+
+- 采集/归属侧：`HomeScope.homeIdOfDevice`、`HomeAutoScanHook`（切家庭、扫全部家庭 did 名单）
+- 落盘侧：`ConfigProvider.CALL_PUT_HOMES` → `write(FILE_HOMES)`
+
+装模块必须重启米家（宿主进程要重新加载 LSPosed 模块），重启到扫描跑完之间 `homes.json` 还没有内容。这段时间里
+`parseRealHomes` 只能拿到 null，`realHomeOrder` 保持空，两排 chip 就都 GONE 了。
+
+### 三、为什么以前没这么明显
+
+`realEmpty` 那句「回米家刷一次房间」只在**筛选后为空**时显示（`shown.isEmpty()`），而不带筛选时清单照常有 105 台，
+`realEmpty` 是 GONE 的。于是「没采到归属」这件事在界面上完全不可见 —— 只有两排 chip 悄悄消失，用户只会说「筛选没了」。
+
+同时也解释了行内第二行为什么从 `… · 1101` 退化成只剩型号：`metaOf` 里的家庭名要走 `realHomeNames`，
+那份表空了就查不到名字，宁可不写也不写一串 id。
+
+### 四、v659 的两层兜底
+
+1. **反推一层**：`buildScopeFromDevices(rows)` 在 `realHomeOrder` 为空时，用设备清单自带的 `homeId`/`roomId`
+   造出家庭与房间（顺序按清单出现顺序，名字先用 id），同时把 `realRoomNames` / `realHomeOfRoom` /
+   `realRoomByDid` 一起填上 —— 只要设备带归属，筛选就能用。
+2. **说清原因**：`realHomeOrder` 为空且 `realWithScope == 0`（连一台带归属的都没有）时，计数行追加
+   `hint_real_scope_missing`，直接告诉用户「重启米家后进一次设备列表再回来」。
+
+`parseRealHomes` 真读到清单时整体覆盖这一层，兜底值不会残留。
+
+### 五、留给下一轮的判断
+
+- 这套兜底的前提是 `realdevs.json` 里还留着 `homeId`/`roomId`。若连它也被重采成空（扫描前 `captureRealDevices` 已经跑过一轮），
+  两排 chip 仍然没有 —— 那时只能靠提示，不能靠反推。
+- 更彻底的办法是让模块自己主动触发一次归属扫描（`HomeAutoScanHook` 已有入口），但那是往米家进程里推动作，属于要单独确认的改动。

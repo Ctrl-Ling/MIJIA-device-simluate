@@ -573,4 +573,6 @@
     <string name="msg_move_no_rooms">还没读到家庭/房间清单，先在米家里进一次设备列表再回来</string>
     <string name="msg_move_same_room">已经在这个房间里了</string>
     <string name="what_real_sub_keys">按键显示</string>
+    <!-- v659：homes.json 丢了/还没重建时的兜底提示 -->
+    <string name="hint_real_scope_missing">家庭/房间还没采到，重启米家后进一次设备列表再回来</string>
 </resources>

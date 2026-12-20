@@ -691,6 +691,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
         realAll = all;
         parseRealHomes();
+        // v659：homes.json 丢了/还没重建时（米家刚重启、归属扫描没跑完），家庭与房间两排
+        // 干脆整块消失，用户只看到一片没有筛选的清单。这里用设备清单自带的 homeId/roomId
+        // 反推一层兜底 —— 名字只能先拿 id 顶，至少先能按家庭/房间筛。
+        if (realHomeOrder.isEmpty()) buildScopeFromDevices(all);
         applyRoomDids(all);
         bindRealHomeChips();
         bindRealRoomChips();
@@ -751,6 +755,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             String tail = foldedSubs > 0
                     ? " · 收起 " + foldedSubs + " 个按键（点此展开）"
                     : (expanded && countSubs(all) > 0 ? " · 按键已展开（点此收起）" : "");
+            // v659：家庭/房间一个都没有时把原因写在计数行上 —— 以前这两排直接消失，
+            // 用户看不出是「本来没有」还是「没采到」，只能干等
+            if (realHomeOrder.isEmpty() && realWithScope == 0) {
+                tail = tail + " · " + getString(R.string.hint_real_scope_missing);
+            }
             b.pageDevices.realCount.setText(head + tail);
             b.pageDevices.realCount.setClickable(true);
             b.pageDevices.realCount.setOnClickListener(v -> toggleRealSubKeys());
@@ -761,6 +770,42 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     ? R.string.hint_real_no_scope_data : R.string.hint_no_real_in_scope);
             b.pageDevices.realEmpty.setVisibility(noneInScope ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /**
+     * v659：homes.json 读不到时的兜底 —— 从设备清单里的 homeId / roomId 反推家庭与房间。
+     *
+     * <p>只填「能确定的东西」：家庭顺序按清单出现顺序、名字先用 id；房间同理。
+     * 真正读到了 homes.json 时 {@link #parseRealHomes()} 会整体盖掉这一层，不会留脏值。
+     */
+    private void buildScopeFromDevices(List<RealDeviceAdapter.Row> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        java.util.LinkedHashSet<String> homes = new java.util.LinkedHashSet<String>();
+        java.util.Map<String, List<String>> roomsByHome =
+                new java.util.HashMap<String, List<String>>();
+        for (RealDeviceAdapter.Row r : rows) {
+            String h = r.homeId == null ? "" : r.homeId;
+            String room = r.roomId == null ? "" : r.roomId;
+            if (h.isEmpty() && room.isEmpty()) continue;
+            if (!h.isEmpty()) homes.add(h);
+            if (room.isEmpty()) continue;
+            List<String> list = roomsByHome.get(h);
+            if (list == null) {
+                list = new ArrayList<String>();
+                roomsByHome.put(h, list);
+            }
+            if (!list.contains(room)) list.add(room);
+            realRoomNames.put(room, room);
+            realHomeOfRoom.put(room, h);
+            realRoomByDid.put(r.did, room);
+        }
+        for (String h : homes) {
+            realHomeOrder.add(h);
+            realHomeNames.put(h, h);
+            List<String> rooms = roomsByHome.get(h);
+            realRoomsByHome.put(h, rooms == null ? new ArrayList<String>() : rooms);
+        }
+        // 只要有家庭就说明这一层是有效的；一个都没有就让它保持空，界面按「没采到归属」提示
     }
 
     /** v658：清单里一共有几个子设备（按键），用来决定「点此收起」这句提示要不要出现。*/
