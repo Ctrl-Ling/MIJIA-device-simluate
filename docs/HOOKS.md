@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 01:30:00 +08:00
+  Last Modified At: 2026-12-21 02:00:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -163,6 +163,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十 | 设备行行首图标与「筛选过的维度不再重复」—— 本地解码优先，云端只是兜底 | `ui/RowIcon` 三级取值：`iconId`（用户换过，`IconStore`）→ `model`（`assets/icons/<model>.webp` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图交 `ModelIconLoader`；4MB `LruCache` + 2 线程后台解码、按 tag 核对防串图，取不到时 `INVISIBLE` 保行高。`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope` 让「已筛到具体值的那一维」不再写进第二行（用户四条口径：具体家庭+全部房间→只写房间；双具体→都不写；双全部→都写；全部家庭+具体房间→只写家庭）。模拟设备行右侧 `online_badge` 删除。附一百一十七 的换图标/卡片大小已获真机回执确认生效 |
 | 附一百二十一 | 真实设备「本地排序 + 本地重命名」—— 顺序与名字都只改本模块，不写米家 | `SimConfig` 增 `realOrder`（did 列表）与 `realNames`（did→别名），`toJson` 空表不写、`fromJson` 缺键即空；`RealDeviceAdapter.load` 按 `realRank` 稳定排序（未排过的排后面、保持米家原序），行内优先显示别名；`MainActivity.RealReorderCallback` 只接 UP/DOWN（`isLongPressDragEnabled=false`，按住 `real_drag` 才 `startDrag`），`clearView` 用 `mergeRealOrder` 把「当前可见行的先后」填回全序中属于可见集的那几个槽位，所以筛着房间拖也不会挤乱别的房间；重命名只写 `putRealName`，弹窗明说米家側不变 —— 与附一百一十七 同一口径：在显示处回答，不往宿主库里写 |
 | 附一百二十二 | v656 `mergeRealOrder` 的基底选错 —— 第二次拖拽会撤销第一次（v657 已修） | `mergeRealOrder` 原本拿 `realAll`（本次加载的原始顺序）铺全序，只拖一次没问题；「先全部拖动、再筛房间拖动」时，第二次合并按 `realAll` 写回，把第一次的先后还原成加载时顺序 ⇒ 前一次静默失效。改法：基底换成 `cfg.realOrder`（只保留 `realAll` 里仍存在的 did），没排过的按其原顺序补到末尾，再把可见集所占槽位填成新先后。静态可判：问题不在拖拽、不在落库，只在「合并的方向」 |
+| 附一百二十三 | v658：真实设备页三件事的证据链 —— 子设备（按键）判定、挪房间的宿主接口、筛选消失的两个真因 | 见正文：`Device.parentId`/`isSubDevice()`、`XmPluginHostApi.moveDevicesToRoom`、`cachedList` 读空即清空 |
 
 ### D. 工具与早期记录
 
@@ -8365,3 +8366,84 @@ for (String did : present) if (!full.contains(did)) full.add(did);   // 没排�
 
 - 这个修法只在 `MainActivity` 内部，没动 `SimConfig`、没动适配器、没动注入层；v657 只跑 `assembleDebug` 与单测校验，按定时轮红线不出包。
 - 剩下两项仍等用户点头：真实设备「改到别的房间」（要写真机归属）与「真机转发入口搬到真实设备行」。
+
+
+## 附一百二十三：真实设备页三件事的证据链（v658）
+
+### 一、按键为什么是「一台设备」
+
+问题来自用户回执：一个四开开关的四个按键（主卧吊灯 / 主卧全关 / 浪漫模式…）在模块列表里各占一行，
+型号还都一样。静态上一查就清楚：
+
+`classes10.dex` 里 `Lcom/xiaomi/smarthome/device/Device;`（plain dump 第 1783179 行起）实例字段 59 个，其中：
+
+```
+parentId, parentModel, comFlag, meshId, pid, sn, ownerId, ...
+```
+
+方法表 160 个里带：
+
+```
+isSubDevice()Z
+getParentId()Ljava/lang/String;
+getParentModel()Ljava/lang/String;
+getKeyId() / getNewKeyId() / setKeyId() / setNewKeyId()
+```
+
+也就是说**米家自己就把按键当独立设备对象**（独立 did、带 parentId），房间的 `dids` 名单里自然也带着它们。
+模块这边只是「如实摊开」，所以以前会出现同一台开关四五行的观感 —— 不是采集出错，是没做折叠。
+
+v658 的判定顺序：`parentId` 字段 → `getParentId()` → `isSubDevice()` 兜底；
+只要 `parentId` 非空就算子设备（宿主某些 bean 上 `isSubDevice()` 恒 false，靠字段更稳）。
+
+### 二、挪房间用哪个接口
+
+在 601 的索引里按语义搜，命中三条候选：
+
+| 类 | 方法 | 用途 |
+|---|---|---|
+| `com.xiaomi.smarthome.device.api.XmPluginHostApi` | `moveDevicesToRoom(String, List, Callback)` | **给第三方插件的公开 API**，正是我们要的 |
+| `com.xiaomi.smarthome.framework.plugin.mpk.PluginHostApiImpl` | 同上 | 上面的实现类（classes11.dex） |
+| `com.xiaomi.mico.setting.mijia.MijiaCacheManager` | `setDeviceRoom(String,String,String)` | 小爱音箱侧的缓存管理，不是设备归属 |
+
+再核 `XmPluginHostApi` 的字节码（plain dump 2001205 起，块长 3791 行）：
+
+```
+instance() : LXmPluginHostApi;                                  PUBLIC STATIC，有 code
+moveDevicesToRoom(String, List, Callback) : void                PUBLIC，有 code（非 abstract）
+```
+
+`Callback` 只有两个方法：`onSuccess(Ljava/lang/Object;)V`、`onFailure(ILjava/lang/String;)V`。
+所以做法是 `Proxy.newProxyInstance` 造一个回调、`CountDownLatch` 最多等 4s，把
+「成功 / 宿主原文错误 / 超时」三种结局原样回给界面 —— 不猜、不吞。
+
+**跨家庭不做**：这条接口只收一个 `roomId`，房间挂在家庭下，把设备搬到另一个家庭在米家里是
+「重新绑定 / 重新分享」，没有给插件的入口。模块里如实提示「只能在同一个家庭内换房间」，
+比做一个看起来成功的假动作好。
+
+### 三、「恢复原图后筛选消失」的真因
+
+用户回执：「更改真实设备图标后，选择恢复原图，真实设备界面的家庭房间筛选功能消失了」。
+
+顺着 `applyRealIcon` 的路径走：`putRealIcon → UiBackend.save → loadRealDevices() → parseRealHomes()`。
+`parseRealHomes` 以前是**先 clear 六张表再读**：
+
+```java
+realHomeOrder.clear(); realHomeNames.clear(); ... // 先清
+String json = ConfigChannel.readHomes(this);
+if (json == null || json.isEmpty()) return;      // 读不到 → 就停在「全清空」这个状态
+```
+
+而 `readHomes` 走 `cachedList`，`cachedList` 在 loader 返回 null 时**既不写缓存也不回退**。
+于是只要那一次 `readHomes` 落空（米家进程被冻结、Provider 800ms 超时、`homes.json` 正被重写），
+家庭表就空了 → `bindRealHomeChips` 的 `realHomeOrder.size() <= 1` 成立 → 整排 GONE、房间排也没有。
+点上「恢复原图」只是恰好把 `loadRealDevices()` 又跑了一遍，撞上了这个窗口。
+
+两处一起改：
+
+1. `ConfigChannel.cachedList`：loader 返回 null 时回退上一次成功读到的那份（不看 TTL）；
+   真要写成空表仍走 `writeHomes → invalidateList`，缓存被删，不会把旧值复活。
+2. `parseRealHomes`：改为解析到临时结构，一份家庭都没解析出来就**保留上一次结果**，不再先 clear 再读。
+
+这条修法对三份清单（homes / rooms / realdevs）同时生效 —— 三份都是「米家写、模块读」，
+都怕同一类抖动。

@@ -640,6 +640,23 @@ public class ConfigProvider extends ContentProvider {
             // v458：op=wait 不是控制命令，是「等某条命令的回执」——它不落 cmd.json，
             // 直接在 Provider 线程上盯 cmdack.json，最多等 timeout 毫秒。
             if ("wait".equals(op)) return waitAck(o);
+            // v658：op=moveRoom 是「把真实设备挪到另一个房间」——它按房间 + did 清单发，
+            // 没有单台 did 也没有属性 key，走的是和脚本命令同一条 cmd.json 通道；
+            // 真正的执行在米家进程的 CmdExecutor 里（反射宿主 moveDevicesToRoom）。
+            if ("moveRoom".equals(op)) {
+                long seq = o.optLong("seq", 0L);
+                if (seq <= 0) seq = nextCmdSeq();
+                o.put("seq", seq);
+                boolean ok = write(FILE_CMD, o.toString());
+                if (ok) {
+                    notify(Consts.PATH_CMD);
+                    maybeLaunchHome();
+                }
+                r.put("accepted", ok);
+                r.put("seq", seq);
+                if (!ok) r.put("error", "write-failed");
+                return r;
+            }
             if (did.isEmpty()) return cmdErr(r, "no-did");
             if (!"set".equals(op) && !"call".equals(op)
                     && !"toggle".equals(op) && !"reset".equals(op)) {

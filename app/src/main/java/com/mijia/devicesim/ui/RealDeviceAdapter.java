@@ -51,6 +51,12 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
         String homeId = "";
         String roomId = "";
         boolean shared;
+        /** v658：父设备 did —— 多键开关的按键、情境面板的情景开关都是独立 did 的虚拟设备。*/
+        String parentId = "";
+        /** v658：是不是子设备（有 parentId 或宿主 isSubDevice() 为真）。*/
+        boolean sub;
+        /** v658：折叠显示时，这一行下面是几个被收起来的按键。*/
+        int subCount;
     }
 
     /** v653：点一行弹「换图标」等操作的回调；行本身还是只读的，动作全在菜单里。*/
@@ -120,6 +126,8 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
                 r.homeId = o.optString("homeId").trim();
                 r.roomId = o.optString("roomId").trim();
                 r.shared = o.optBoolean("shared", false);
+                r.parentId = o.optString("parentId", "").trim();
+                r.sub = o.optBoolean("isSub", false) || !r.parentId.isEmpty();
                 if (r.name.isEmpty()) r.name = r.model.isEmpty() ? r.did : r.model;
                 out.add(r);
             }
@@ -187,6 +195,10 @@ class RealDeviceAdapter extends RecyclerView.Adapter<RealDeviceAdapter.Holder> {
     private String metaOf(Row r) {
         StringBuilder sb = new StringBuilder();
         append(sb, r.model);
+        // v658：子设备标出来源，用户才知道这行为什么跟主设备同型号；
+        // 父设备标出被收起来的按键数，需要逐键改图标时才知道点哪台去展开
+        if (r.sub) append(sb, "按键");
+        else if (r.subCount > 0) append(sb, "含 " + r.subCount + " 键");
         String room = roomNames.get(r.roomId);
         if (room == null && r.shared) room = "共享设备";
         if (!roomFiltered) append(sb, room);

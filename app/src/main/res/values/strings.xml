@@ -562,4 +562,15 @@
     <string name="msg_loading_table">正在读口令表…</string>
     <!-- v575：属性行的手输框。读屏念不出「这是什么」，只能听到「编辑框」-->
     <string name="desc_prop_input">属性值输入</string>
+    <!-- v658：真实设备「移动到房间」与子设备（按键）折叠 -->
+    <string name="action_move_room">移动到房间</string>
+    <string name="title_move_room">移动到房间</string>
+    <string name="msg_move_room_scope">只能在同一个家庭内换房间 —— 米家的设备归属挂在家庭账号上，跨家庭要重新绑定，模块这里不提供。</string>
+    <string name="msg_move_room_hint">选一个房间。米家那边的归属会一起变，不是只改本模块显示。</string>
+    <string name="msg_move_room_working">正在移动到「%1$s」…</string>
+    <string name="msg_move_room_done">已移动到「%1$s」</string>
+    <string name="msg_move_room_fail">移动失败：%1$s</string>
+    <string name="msg_move_no_rooms">还没读到家庭/房间清单，先在米家里进一次设备列表再回来</string>
+    <string name="msg_move_same_room">已经在这个房间里了</string>
+    <string name="what_real_sub_keys">按键显示</string>
 </resources>

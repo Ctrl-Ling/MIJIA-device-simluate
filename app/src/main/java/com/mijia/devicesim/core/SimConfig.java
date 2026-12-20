@@ -112,6 +112,14 @@ public class SimConfig {
      * 同样不写米家账号 —— 米家里的名字只有它自己能改，这里只是让列表好认一点。
      */
     public Map<String, String> realNames = new HashMap<>();
+    /**
+     * v658：真实设备列表里要不要把「按键」摊开显示。
+     *
+     * <p>多键开关的每个按键、情境面板的每个情景开关在米家里都是独立 did 的虚拟设备，
+     * 采集时它们和主设备平铺在一份清单里 —— 105 台里有一半是按键。默认收起
+     * （只列主设备，主设备行第二行标「含 N 键」），需要逐键改图标时再展开。
+     */
+    public boolean realShowSubKeys = false;
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -327,6 +335,8 @@ public class SimConfig {
             }
             if (names.length() > 0) o.put("realNames", names);
         }
+        // v658：默认 false 不写，保持 config.json 干净
+        if (realShowSubKeys) o.put("realShowSubKeys", true);
         return o;
     }
 
@@ -393,6 +403,7 @@ public class SimConfig {
                 if (!did.isEmpty() && !n.isEmpty()) c.realNames.put(did, n);
             }
         }
+        c.realShowSubKeys = o.optBoolean("realShowSubKeys", false);
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
             if (d.sort == 0) d.sort = i + 1;

@@ -1368,6 +1368,24 @@ public final class DeviceListHook {
                 // mphone / miwear / huami / amazfit 等个人穿戴域。
                 if (isPersonalDevice(did, model)) continue;
 
+                // v658：子设备识别。米家里多键开关的每个按键、情境面板的每个情景开关都是
+                // 独立 did 的虚拟设备（Device 类自带 parentId 字段与 isSubDevice()），
+                // 于是它们会作为「一台设备」出现在房间 did 名单里，模块列表照着摊就成了
+                // 一大堆同名同型号的行。这里把归属记下来，界面按需折叠，不改宿主任何东西。
+                String parentId = firstNonEmpty(o, "parentId", "parentID", "parentDid");
+                if (parentId == null || parentId.isEmpty()) {
+                    String viaGetter = callString(o, "getParentId");
+                    if (viaGetter != null && !viaGetter.isEmpty() && !"null".equals(viaGetter)) {
+                        parentId = viaGetter;
+                    }
+                }
+                boolean subDevice = parentId != null && !parentId.isEmpty();
+                if (!subDevice) {
+                    Object flag = HookUtil.invokeQuiet(o, o.getClass(), "isSubDevice", new Class<?>[0]);
+                    subDevice = flag instanceof Boolean && (Boolean) flag;
+                }
+                if (parentId == null) parentId = "";
+
                 // homeId：设备 bean 直读 → roomId 反查 → did 名单反查 → 保留旧值（不覆盖成空）
                 String homeId = firstNonEmpty(o, "homeId", "homeID", "houseId");
                 // v646：roomId 单独留存 —— 模块「真实设备」页要按家庭/房间切，而房间归属只有宿主知道
@@ -1400,6 +1418,8 @@ public final class DeviceListHook {
                 row.put("homeId", homeId == null ? "" : homeId);
                 row.put("roomId", roomId == null ? "" : roomId);
                 if (shared) row.put("shared", true);
+                if (!parentId.isEmpty()) row.put("parentId", parentId);
+                if (subDevice) row.put("isSub", true);
 
                 // 已有且信息没变化就跳过；homeId 从空补成非空算变化（后来才读到家庭）
                 if (old != null) {
@@ -1408,7 +1428,12 @@ public final class DeviceListHook {
                     String oldModel = old.optString("model", "");
                     boolean homeFilled = (oldHome == null || oldHome.isEmpty())
                             && homeId != null && !homeId.isEmpty();
-                    if (!homeFilled && oldName.equals(name) && oldModel.equals(model == null ? "" : model)
+                    // v658：parentId / isSub 也要参与「有没有变化」的判定，否则旧清单里
+                    // 没有这两列的行永远不补，界面就一直认不出子设备
+                    boolean subChanged = !old.optString("parentId", "").equals(parentId)
+                            || old.optBoolean("isSub", false) != subDevice;
+                    if (!homeFilled && !subChanged && oldName.equals(name)
+                            && oldModel.equals(model == null ? "" : model)
                             && oldHome.equals(homeId == null ? "" : homeId)) {
                         continue;
                     }

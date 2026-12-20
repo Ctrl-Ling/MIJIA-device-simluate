@@ -155,6 +155,11 @@ public final class CmdExecutor {
 
     private static void exec(Context ctx, JSONObject cmd, String did, String op,
                              String key, String mode, JSONObject ack) throws Exception {
+        // v658：挪房间不按 did 单台发，也不带 key —— 先分流，别落到下面的 key 校验里
+        if ("moveRoom".equals(op)) {
+            moveRoom(ctx, cmd, ack);
+            return;
+        }
         if (did.isEmpty()) {
             putAck(ack, false, "no-did");
             return;
@@ -265,6 +270,36 @@ public final class CmdExecutor {
         // 没有现值：只有 bool 属性才敢默认开
         MiotSpec.Prop p = spec == null ? null : spec.findProp(siid, piid);
         return p != null && p.isBool() ? Boolean.TRUE : null;
+    }
+
+    /**
+     * v658：把真实设备挪到另一个房间（同家庭）。
+     *
+     * <p>命令形状：{@code {"op":"moveRoom","roomId":"<米家房间 id>","dids":["...","..."]}}。
+     * 走 {@link RoomMover} 反射宿主 {@code XmPluginHostApi.moveDevicesToRoom}，
+     * 全程只用米家公开给插件的 API，不写库、不造记录。
+     */
+    private static void moveRoom(Context ctx, JSONObject cmd, JSONObject ack) throws Exception {
+        String roomId = cmd.optString("roomId", "").trim();
+        org.json.JSONArray arr = cmd.optJSONArray("dids");
+        if (roomId.isEmpty()) {
+            putAck(ack, false, "no-room");
+            return;
+        }
+        java.util.List<String> dids = new java.util.ArrayList<String>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String d = arr.optString(i, "").trim();
+                if (!d.isEmpty() && !dids.contains(d)) dids.add(d);
+            }
+        }
+        if (dids.isEmpty()) {
+            putAck(ack, false, "no-did");
+            return;
+        }
+        String err = RoomMover.move(ctx, roomId, dids);
+        ack.put("roomId", roomId);
+        putAck(ack, err == null, err);
     }
 
     /* ---------- 真设备：借宿主 API 下发 ---------- */

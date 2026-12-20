@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 01:30:00 +08:00
+  Last Modified At: 2026-12-21 02:00:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v658 | 2026-12-21 | 真实设备页三件事。①**按键折叠**：601 反汇编确认 `com.xiaomi.smarthome.device.Device` 自带 `parentId`/`parentModel` 字段与 `isSubDevice()`/`getParentId()` 方法（类块 plain dump 1783179 起，实例字段 59 个），多键开关的按键与情境面板的情景开关在米家里就是独立 did 的虚拟设备，所以会一台台平铺进 `realdevs.json`。采集段补记 `parentId`/`isSub` 并纳入「有没有变化」的判定；`RealDeviceAdapter.Row` 加同名字段与 `subCount`，第二行给子设备标「按键」、给父设备标「含 N 键」；`loadRealDevices` 在筛选之后做折叠（父设备不在当前清单就自己单列，不会整台消失），计数行改成可点，`SimConfig.realShowSubKeys`（默认 false，false 不写盘）控制展开/收起。②**移动到房间**：真实设备行菜单加「移动到房间」，同家庭内两级选（家庭 → 房间，已在该房间的不列）；命令 `{"op":"moveRoom","roomId":..,"dids":[..]}` 走既有的 `cmd.json` 通道（`ConfigProvider.control` 为它放宽 did/key 校验），米家进程的 `CmdExecutor` 分流到新建的 `bridge/RoomMover` —— 反射宿主公开插件 API `XmPluginHostApi.instance().moveDevicesToRoom(String,List,Callback)`（601 索引确认 `instance()``()LXmPluginHostApi;` 为 PUBLIC STATIC 有实现、`moveDevicesToRoom` 为 PUBLIC 有实现、`Callback` 只有 `onSuccess(Object)`/`onFailure(int,String)`），用 `Proxy` 接回调、最多等 4s，结果按 `ok`/`error` 回执。成功后 `MainActivity.realRoomLocalOverride` 先把这台按目标房间显示，等米家 `homes.json` 的 did 归属追平就自动摘掉。跨家庭不做：米家设备归属挂家庭账号，没有给插件的入口。③**修「恢复原图后家庭/房间筛选整个消失」**：`ConfigChannel.cachedList` 在 loader 返回 null 时回退上一次成功读到的那份（不看 TTL，`writeXxx` 仍会 invalidate），`parseRealHomes` 改为解析到临时结构、一份家庭都没解析出来就保留上一次结果 —— 以前是先 clear 再读，米家那一瞬读不到就把两排 chip 清空 |
 | v657 | 2026-12-21 | 修 v656 `MainActivity.mergeRealOrder` 的基底选择：原实现用 `realAll`（本次加载的原始顺序）铺全序，只在「全部家庭」拖一次没问题，但「先在全部拖、再筛到某房间拖」的第二次合并会把第一次的先后按加载时顺序写回 —— 表现为前一次拖拽被悄悄撤销。改为以 `cfg.realOrder` 为基底（只保留 `realAll` 里确实还存在的 did），再把没排过的新 did 按其原始顺序补到末尾，最后把可见集所占槽位依次填成新先后；顺带把 `lastModified` 提醒写进注释 |
 | v656 | 2026-12-21 | 行首版式统一 + 真实设备本地排序与重命名：`item_device.xml` 把 `device_icon` 挪到 `drag_handle` 之后（左起 把手/设备图/名称），`item_real_device.xml` 新增同款 `real_drag`（28dp、`drag_handle_glyph`、`drag_handle` 色）；`SimConfig` 增 `List<String> realOrder` 与 `Map<String,String> realNames`（`toJson` 空表不写、`fromJson` 缺键即空，附 `realRank/realName/putRealName`）；`RealDeviceAdapter.load` 用 `Collections.sort` 按 `realRank` 稳定排序（未排过的排在后面且保持米家原序）、`onBindViewHolder` 优先显示别名、新增 `moveRow/dids` 与 `OnDragStart` 回调；`MainActivity` 给 `realList` 挂 `RealReorderCallback`（`ItemTouchHelper` 仅 UP/DOWN、`isLongPressDragEnabled=false`、按住把手 `startDrag`），`clearView` 时用 `mergeRealOrder` 把可见顺序并回全量顺序写 `config.json#realOrder`；真实设备行菜单新增「重命名（只改本模块显示）/ 恢复米家名称」，`showRealRenameDialog` 走 `putRealName` + `UiBackend.save`，弹窗明确说明米家侧不变 |
 | v655 | 2026-12-20 | 设备列表行首加设备图 + 行内第二行按筛选自适应：新增 `ui/RowIcon`（`LruCache` 4MB + 2 线程后台解码，tag 核对防串图，取不到时保持 `INVISIBLE` 不跳行），取值顺序 `iconId`（用户换过）→ `model`（`assets/icons` 内置 1602 张）→ `MijiaIcons.iconFor` 云端产品图并交 `ModelIconLoader` 走磁盘缓存；`item_device.xml` 增 `device_icon` 40dp 玻璃砖（`bg_model_icon` + 4dp 内缩 + `fitCenter`），`item_real_device.xml` 的 `real_icon` 改同一套样式并恒显示；`online_badge` 从模拟设备行删除（`RowHolder.bind` 里对应两行代码一并去掉）；`Labels.meta(ctx,d,showHome,showRoom)` 与 `RealDeviceAdapter.setScope(homeFiltered,roomFiltered)` 实现「筛到具体值的那一维不再写进行内」——具体家庭+全部房间只写房间、双具体只剩型号、全部+全部照旧全写、全部家庭+具体房间只写家庭 |

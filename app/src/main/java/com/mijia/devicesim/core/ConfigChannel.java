@@ -573,14 +573,27 @@ public final class ConfigChannel {
             v = loader.load();
         } catch (Throwable t) {
             Log.v("读清单 " + key + " 失败: " + t);
-            return null;
+            v = null;
         }
         if (v != null) {
             synchronized (LIST_LOCK) {
                 sListCache.put(key, new Object[]{v, System.currentTimeMillis()});
             }
+            return v;
         }
-        return v;
+        // v658：这一次没读到（米家进程被冻、Provider 超时、文件正在被重写）时不能把空值
+        // 交给界面 —— homes 一空，真实设备页的家庭/房间两排 chip 就整块消失，用户只能反复
+        // 切页等它自己回来。这里退回上一次成功读到的那份（不看 TTL），从未成功读过才真返回 null。
+        // 真要把清单写成空表时走 writeHomes → invalidateList，缓存已被删，不会在这里复活旧值。
+        synchronized (LIST_LOCK) {
+            Object[] stale = sListCache.get(key);
+            if (stale != null && stale[0] != null) {
+                Log.v("读清单 " + key + " 这次为空，沿用上次成功值（"
+                        + ((String) stale[0]).length() + " 字符）");
+                return (String) stale[0];
+            }
+        }
+        return null;
     }
 
     /** 写完清单立刻让缓存失效，自己写的东西不能读回旧的。*/

@@ -123,6 +123,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private String realRoomId = "";
     /** v648：did → 房间、房间 → 家庭，来自 homes.json 里房间的 {@code dids} 名单。*/
     private final java.util.Map<String, String> realRoomByDid = new java.util.HashMap<String, String>();
+    /**
+     * v658：刚在本模块里挪过房间的 did → 目标房间。米家写回 homes.json 有几秒滞后，
+     * 这期间清单里还是旧房间，遮一下免得行内显示「挪完又跳回去」。等米家清单里的
+     * 归属跟目标一致了，这里就自动把这台摘掉。
+     */
+    private final java.util.Map<String, String> realRoomLocalOverride = new java.util.HashMap<String, String>();
     private final java.util.Map<String, String> realHomeOfRoom = new java.util.HashMap<String, String>();
     /** v648：这份清单里有多少台设备带了可用归属（家庭或房间），用来区分「筛空了」和「没采到」。*/
     private int realWithScope;
@@ -689,11 +695,36 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         bindRealHomeChips();
         bindRealRoomChips();
 
-        List<RealDeviceAdapter.Row> shown = new ArrayList<RealDeviceAdapter.Row>();
+        List<RealDeviceAdapter.Row> inScope = new ArrayList<RealDeviceAdapter.Row>();
         for (RealDeviceAdapter.Row r : all) {
             if (!realHomeId.isEmpty() && !realHomeId.equals(r.homeId)) continue;
             if (!realRoomId.isEmpty() && !realRoomId.equals(r.roomId)) continue;
-            shown.add(r);
+            inScope.add(r);
+        }
+        // v658：子设备（多键开关的按键 / 情景开关）默认收进主设备那一行。
+        // 判定只用采集到的 parentId：父设备在不在当前清单里都试一次，父设备不在就自己单列，
+        // 免得账号里只剩子设备时整台消失。
+        int foldedSubs = 0;
+        List<RealDeviceAdapter.Row> shown = inScope;
+        if (cfg != null && !cfg.realShowSubKeys) {
+            java.util.Set<String> present = new java.util.HashSet<String>();
+            for (RealDeviceAdapter.Row r : inScope) present.add(r.did);
+            java.util.Map<String, Integer> subOf = new java.util.HashMap<String, Integer>();
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (!r.sub || r.parentId.isEmpty() || !present.contains(r.parentId)) continue;
+                Integer c = subOf.get(r.parentId);
+                subOf.put(r.parentId, c == null ? 1 : c + 1);
+            }
+            shown = new ArrayList<RealDeviceAdapter.Row>(inScope.size());
+            for (RealDeviceAdapter.Row r : inScope) {
+                if (r.sub && !r.parentId.isEmpty() && present.contains(r.parentId)) {
+                    foldedSubs++;
+                    continue;
+                }
+                Integer c = subOf.get(r.did);
+                r.subCount = c == null ? 0 : c;
+                shown.add(r);
+            }
         }
         // v655：先告诉适配器当前筛选深度，行内第二行据此省掉重复的家庭/房间
         realAdapter.setScope(!realHomeId.isEmpty(), !realRoomId.isEmpty());
@@ -711,9 +742,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     ? R.string.hint_no_real_device : R.string.hint_real_binding_off);
             b.pageDevices.realEmpty.setVisibility(View.VISIBLE);
         } else {
-            b.pageDevices.realCount.setText(scoped
-                    ? shown.size() + " / " + all.size() + " 台真实设备"
-                    : all.size() + " 台真实设备");
+            // v658：计数按「筛选后、折叠前」算，用户看到的仍是这个范围里有多少台设备；
+            // 被收起来的按键单独报一句，点这一行就能展开/收起
+            String head = scoped
+                    ? inScope.size() + " / " + all.size() + " 台真实设备"
+                    : all.size() + " 台真实设备";
+            boolean expanded = cfg != null && cfg.realShowSubKeys;
+            String tail = foldedSubs > 0
+                    ? " · 收起 " + foldedSubs + " 个按键（点此展开）"
+                    : (expanded && countSubs(all) > 0 ? " · 按键已展开（点此收起）" : "");
+            b.pageDevices.realCount.setText(head + tail);
+            b.pageDevices.realCount.setClickable(true);
+            b.pageDevices.realCount.setOnClickListener(v -> toggleRealSubKeys());
             boolean noneInScope = shown.isEmpty();
             // v648：筛空了有两种原因 —— 这个范围确实没设备，或者这批清单压根没带归属。
             // 后一种要指路（回米家刷一次房间），否则用户只会看到一片空白反复切家庭。
@@ -723,17 +763,36 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
+    /** v658：清单里一共有几个子设备（按键），用来决定「点此收起」这句提示要不要出现。*/
+    private int countSubs(List<RealDeviceAdapter.Row> rows) {
+        int n = 0;
+        for (RealDeviceAdapter.Row r : rows) if (r.sub) n++;
+        return n;
+    }
+
+    /** v658：展开 / 收起真实设备里的「按键」行 —— 只改本模块配置，不动米家。*/
+    private void toggleRealSubKeys() {
+        if (cfg == null) return;
+        cfg.realShowSubKeys = !cfg.realShowSubKeys;
+        boolean ok = UiBackend.save(this, cfg);
+        loadRealDevices();
+        if (!ok) Toasts.show(this, Ui.saveFail(this, R.string.what_real_sub_keys));
+    }
+
     /**
      * 读 homes.json：家庭名、房间名、家庭顺序、每个家庭的房间顺序。
      * 米家没写过这份清单时整块为空 —— 界面就只剩「全部家庭 / 全部房间」两颗，不硬凑分组。
      */
     private void parseRealHomes() {
-        realHomeOrder.clear();
-        realHomeNames.clear();
-        realRoomNames.clear();
-        realRoomsByHome.clear();
-        realRoomByDid.clear();
-        realHomeOfRoom.clear();
+        // v658：先解析到临时结构，解析成功才整体替换。以前是先 clear 再读，米家进程那一瞬
+        // 读不到（Provider 超时 / 文件正在重写）就把家庭/房间全清空，两排 chip 整块消失 ——
+        // 用户看到的现象就是「改完图标点恢复原图，家庭房间筛选不见了」。
+        List<String> homeOrder = new ArrayList<String>();
+        Map<String, String> homeNames = new HashMap<String, String>();
+        Map<String, String> roomNames = new HashMap<String, String>();
+        Map<String, List<String>> roomsByHome = new HashMap<String, List<String>>();
+        Map<String, String> roomByDid = new HashMap<String, String>();
+        Map<String, String> homeOfRoom = new HashMap<String, String>();
         String json = com.mijia.devicesim.core.ConfigChannel.readHomes(this);
         if (json == null || json.isEmpty()) return;
         try {
@@ -744,8 +803,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 String id = h.optString("id").trim();
                 if (id.isEmpty()) continue;
                 String name = h.optString("name").trim();
-                realHomeOrder.add(id);
-                realHomeNames.put(id, name.isEmpty() ? id : name);
+                homeOrder.add(id);
+                homeNames.put(id, name.isEmpty() ? id : name);
                 List<String> rooms = new ArrayList<String>();
                 org.json.JSONArray arr = h.optJSONArray("rooms");
                 if (arr != null) {
@@ -756,24 +815,39 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         if (rid.isEmpty() || rooms.contains(rid)) continue;
                         String rname = r.optString("name").trim();
                         rooms.add(rid);
-                        realRoomNames.put(rid, rname.isEmpty() ? rid : rname);
-                        realHomeOfRoom.put(rid, id);
+                        roomNames.put(rid, rname.isEmpty() ? rid : rname);
+                        homeOfRoom.put(rid, id);
                         // v648：房间自带的 did 名单 —— 设备 bean 上没有家庭/房间字段，
                         // 这份名单是唯一可靠的「这台真机在哪个房间」来源
                         org.json.JSONArray dids = r.optJSONArray("dids");
                         if (dids != null) {
                             for (int k = 0; k < dids.length(); k++) {
                                 String did = dids.optString(k, "").trim();
-                                if (!did.isEmpty()) realRoomByDid.put(did, rid);
+                                if (!did.isEmpty()) roomByDid.put(did, rid);
                             }
                         }
                     }
                 }
-                realRoomsByHome.put(id, rooms);
+                roomsByHome.put(id, rooms);
             }
         } catch (Throwable ignored) {
             // 半截清单：能读多少算多少
         }
+        // v658：一份家庭都没解析出来（空数组 / 半截）就保留上一次的结果 ——
+        // 宁可显示旧的筛选，也不要因为一次读空让整排 chip 消失。
+        if (homeOrder.isEmpty() && !realHomeOrder.isEmpty()) return;
+        realHomeOrder.clear();
+        realHomeOrder.addAll(homeOrder);
+        realHomeNames.clear();
+        realHomeNames.putAll(homeNames);
+        realRoomNames.clear();
+        realRoomNames.putAll(roomNames);
+        realRoomsByHome.clear();
+        realRoomsByHome.putAll(roomsByHome);
+        realRoomByDid.clear();
+        realRoomByDid.putAll(roomByDid);
+        realHomeOfRoom.clear();
+        realHomeOfRoom.putAll(homeOfRoom);
     }
 
     /**
@@ -785,7 +859,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * 行对象本来就已经带出去渲染，就地改字段即可，不重写宿主任何数据。
      */
     private void applyRoomDids(List<RealDeviceAdapter.Row> rows) {
-        if (rows == null || rows.isEmpty() || realRoomByDid.isEmpty()) return;
+        if (rows == null || rows.isEmpty()) return;
+        if (realRoomByDid.isEmpty() && realRoomLocalOverride.isEmpty()) return;
         for (RealDeviceAdapter.Row r : rows) {
             String room = realRoomByDid.get(r.did);
             if (room == null) continue;
@@ -794,6 +869,23 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 这种值留着也筛不出来，按 did 名单重算一次更靠谱
             if (r.homeId.isEmpty() || !realHomeNames.containsKey(r.homeId)) {
                 String home = realHomeOfRoom.get(room);
+                if (home != null) r.homeId = home;
+            }
+        }
+        // v658：本地刚挪过的设备先按目标房间显示；米家清单追平后自动摘掉（见 loadRealDevices）
+        java.util.Iterator<java.util.Map.Entry<String, String>> it =
+                realRoomLocalOverride.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<String, String> e = it.next();
+            String rid = e.getValue();
+            if (rid.equals(realRoomByDid.get(e.getKey()))) {
+                it.remove();
+                continue;
+            }
+            for (RealDeviceAdapter.Row r : rows) {
+                if (!r.did.equals(e.getKey())) continue;
+                r.roomId = rid;
+                String home = realHomeOfRoom.get(rid);
                 if (home != null) r.homeId = home;
             }
         }
@@ -1750,12 +1842,17 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         items.add(changeIcon);
         if (!iconId.isEmpty()) items.add(restoreIcon);
         items.add(getString(R.string.action_card_size));
+        // v658：移动到房间（同家庭，走米家自己的 moveDevicesToRoom）
+        final String moveRoom = getString(R.string.action_move_room);
+        items.add(moveRoom);
         // v656：重命名只改本模块显示名（米家里的名字只有它自己能改）
         items.add(rename);
         if (!alias.isEmpty()) items.add(restoreName);
         Ui.list(this, alias.isEmpty() ? r.name : alias, items.toArray(new String[0]), (dlg, which) -> {
             String picked = items.get(which);
-            if (rename.equals(picked)) {
+            if (moveRoom.equals(picked)) {
+                showMoveRealDeviceDialog(r);
+            } else if (rename.equals(picked)) {
                 showRealRenameDialog(r);
             } else if (restoreName.equals(picked)) {
                 if (cfg == null) return;
@@ -1797,6 +1894,112 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             loadRealDevices();
             Toasts.show(this, ok ? getString(R.string.msg_real_card_size_saved)
                     : Ui.saveFail(this, R.string.what_card_size));
+        });
+    }
+
+    /**
+     * v658：把真实设备挪到别的房间。先选家庭（只有一个就跳过），再选房间。
+     *
+     * <p>只做<b>同家庭内换房间</b>：米家的设备归属挂在家庭账号上，「换家庭」意味着重新
+     * 绑定/重新分享，没有给插件的入口。跨家庭这里如实不给选项，而不是做个假成功。
+     */
+    private void showMoveRealDeviceDialog(final RealDeviceAdapter.Row r) {
+        if (r == null || r.did.isEmpty()) return;
+        final List<String> homeIds = new ArrayList<String>();
+        final List<String> labels = new ArrayList<String>();
+        for (String hid : realHomeOrder) {
+            List<String> rooms = realRoomsByHome.get(hid);
+            if (rooms == null || rooms.isEmpty()) continue;
+            homeIds.add(hid);
+            String hn = realHomeNames.get(hid);
+            labels.add((hn == null || hn.isEmpty() ? hid : hn) + "  ·  " + rooms.size() + " 个房间");
+        }
+        if (homeIds.isEmpty()) {
+            Toasts.show(this, R.string.msg_move_no_rooms);
+            return;
+        }
+        if (homeIds.size() == 1) {
+            showMoveRoomPick(r, homeIds.get(0));
+            return;
+        }
+        Ui.list(this, getString(R.string.title_move_room) + "  ·  " + r.name,
+                getString(R.string.msg_move_room_scope),
+                labels.toArray(new CharSequence[0]), (dlg, which) -> {
+                    if (which < 0 || which >= homeIds.size()) return;
+                    showMoveRoomPick(r, homeIds.get(which));
+                });
+    }
+
+    private void showMoveRoomPick(final RealDeviceAdapter.Row r, final String homeId) {
+        List<String> rooms = realRoomsByHome.get(homeId);
+        if (rooms == null || rooms.isEmpty()) {
+            Toasts.show(this, R.string.msg_move_no_rooms);
+            return;
+        }
+        final List<String> ids = new ArrayList<String>();
+        final List<String> names = new ArrayList<String>();
+        for (String rid : rooms) {
+            if (rid.equals(r.roomId)) continue;      // 已经在这个房间，不用再选
+            String rn = realRoomNames.get(rid);
+            ids.add(rid);
+            names.add(rn == null || rn.isEmpty() ? rid : rn);
+        }
+        if (ids.isEmpty()) {
+            Toasts.show(this, R.string.msg_move_same_room);
+            return;
+        }
+        Ui.list(this, getString(R.string.title_move_room) + "  ·  " + r.name,
+                getString(R.string.msg_move_room_hint),
+                names.toArray(new CharSequence[0]), (dlg, which) -> {
+                    if (which < 0 || which >= ids.size()) return;
+                    moveRealDeviceTo(r, ids.get(which), names.get(which));
+                });
+    }
+
+    /** 发一条 op=moveRoom 命令，等米家进程回执；成功就把本地房间先改过去。*/
+    private void moveRealDeviceTo(final RealDeviceAdapter.Row r, final String roomId,
+                                  final String roomName) {
+        Toasts.show(this, getString(R.string.msg_move_room_working, roomName));
+        Bg.io("real-move-room", () -> {
+            String reply = null;
+            long seq = 0L;
+            try {
+                org.json.JSONObject cmd = new org.json.JSONObject();
+                cmd.put("op", "moveRoom");
+                cmd.put("roomId", roomId);
+                org.json.JSONArray arr = new org.json.JSONArray();
+                arr.put(r.did);
+                cmd.put("dids", arr);
+                reply = com.mijia.devicesim.core.ConfigChannel.controlResult(this, cmd.toString());
+                if (reply != null) seq = new org.json.JSONObject(reply).optLong("seq", 0L);
+            } catch (Throwable ignored) {
+            }
+            String wait = seq > 0
+                    ? com.mijia.devicesim.core.ConfigChannel.controlWait(this, seq, 12000L) : null;
+            boolean ok = false;
+            String err = "";
+            if (wait != null) {
+                try {
+                    org.json.JSONObject ack = new org.json.JSONObject(wait);
+                    ok = ack.optBoolean("ok", false);
+                    err = ack.optString("error", "");
+                } catch (Throwable ignored) {
+                }
+            } else {
+                err = "no-ack";
+            }
+            final boolean done = ok;
+            final String reason = err;
+            runOnUiThread(() -> {
+                if (done) {
+                    realRoomLocalOverride.put(r.did, roomId);
+                    Toasts.show(this, getString(R.string.msg_move_room_done, roomName));
+                    loadRealDevices();
+                } else {
+                    Toasts.show(this, getString(R.string.msg_move_room_fail,
+                            reason.isEmpty() ? "no-ack" : reason));
+                }
+            });
         });
     }
 
