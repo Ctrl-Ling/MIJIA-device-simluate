@@ -298,6 +298,7 @@
     <string name="sort_by_name">按名称</string>
     <string name="sort_by_time">按加入时间</string>
     <string name="sort_by_room">按房间分组</string>
+    <string name="sort_title">排序方式</string>
     <string name="scope_home">家庭</string>
     <string name="scope_room">房间</string>
     <string name="scope_drop_format">%1$s：%2$s</string>

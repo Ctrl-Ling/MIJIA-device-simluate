@@ -1161,6 +1161,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         bindScopeDrop(roomDrop, getString(R.string.scope_room),
                 getString(R.string.real_room_all), roomIds, roomNames, simRoomId, id -> {
                     simRoomId = id;
+                    // v668：选完必须把胶囊重画一遍 —— 只 reload 列表的话，胶囊上还是
+                    // 上一次的「全部房间」，要切一次页才更新（用户报的就是这个）。
+                    bindSimScopeChips();
                     adapter.reload();
                     refreshStatus();
                 });
@@ -1191,20 +1194,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         if (at >= 0) current = names.get(at);
         pill.setText(getString(R.string.scope_drop_format, label, current));
         pill.setOnClickListener(v -> {
-            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, pill);
+            // v668：这里原来用 PopupMenu —— 那是系统默认皮肤（直角、自带大留白、
+            // 跟模块的玻璃卡完全两套语言）。改用 Ui.list：跟行菜单、家庭/房间选择
+            // 同一套标题 + 列表弹窗，圆角与底色都跟模块一致。
             String mark = "✓  ";
-            menu.getMenu().add(0, 0, 0, (at < 0 ? mark : "") + allText);
+            final CharSequence[] items = new CharSequence[ids.size() + 1];
+            items[0] = (at < 0 ? mark : "") + allText;
             for (int i = 0; i < ids.size(); i++) {
                 String id = ids.get(i);
-                menu.getMenu().add(0, i + 1, i + 1,
-                        ((selected != null && id.equals(selected)) ? mark : "") + names.get(i));
+                items[i + 1] = ((selected != null && id.equals(selected)) ? mark : "") + names.get(i);
             }
-            menu.setOnMenuItemClickListener(item -> {
-                int which = item.getItemId();
+            Ui.list(this, label, items, (d, which) -> {
+                d.dismiss();
                 pick.onPick(which == 0 ? "" : ids.get(which - 1));
-                return true;
             });
-            menu.show();
         });
     }
 
@@ -2707,28 +2710,27 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      */
     private void showSortMenu() {
         if (cfg == null) return;
-        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, b.pageDevices.sortDrop);
         String mark = "✓  ";
-        menu.getMenu().add(1, 1, 1, (sortField == 1 && !roomView ? mark : "") + getString(R.string.sort_by_name));
-        menu.getMenu().add(1, 2, 2, (sortField == 2 && !roomView ? mark : "") + getString(R.string.sort_by_time));
-        menu.getMenu().add(1, 3, 3, (roomView ? mark : "") + getString(R.string.sort_by_room));
-        menu.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 3) {
+        CharSequence[] items = new CharSequence[]{
+                (sortField == 1 && !roomView ? mark : "") + getString(R.string.sort_by_name),
+                (sortField == 2 && !roomView ? mark : "") + getString(R.string.sort_by_time),
+                (roomView ? mark : "") + getString(R.string.sort_by_room)};
+        Ui.list(this, getString(R.string.sort_title), items, (d, which) -> {
+            d.dismiss();
+            if (which == 2) {
                 roomView = !roomView;
                 syncFilterChips();
                 updateSortButtons();
                 adapter.reload();
                 lastReloadKey = reloadKey();
-                return true;
+                return;
             }
             if (roomView) {
                 roomView = false;
                 syncFilterChips();
             }
-            toggleSort(item.getItemId());
-            return true;
+            toggleSort(which == 1 ? 2 : 1);
         });
-        menu.show();
     }
 
     private void styleChip(TextView v, boolean on) {

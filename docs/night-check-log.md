@@ -294,3 +294,11 @@
 - **数字**：新增矢量图标 3 枚（`ic_chevron_down` / `ic_close_min` / `ic_mijia_logo`）、新增字符串 8 条（479 条）、删死方法 2 个（`realChip` / `setSortIcon`）、`changelog.json` 120 条、`HOOKS` 132 节、六处版本 v667。
 - **结论**：搬房间的命令这次真的进了 `cmd.json`，但被 `:plugin0` 子进程消费 —— `homeroom` 缓存与 `XmPluginHostApi.instance()` 只在主进程有货，于是两条通道各自报 no-host-api / no such room。现在 `moveroom`/`pingreallist` 在子进程直接让路、不写回执，留给主进程 bootstrap 执行；界面等待 15s→35s。按键自动归并新增名字规则「按键N-父名」（同房间才认）。
 - **下轮建议**：真机验三件事 —— ①移动：应先看到米家被拉起、约 5–15 秒后「已移动到」；若仍失败，把括号里两条错误码发我（能区分是主进程没起来还是 roomId 对不上）。②真实设备页：按键是否自动并进父设备行、下拉是否能选到各房间。③界面：底栏与米家圆钮的间距/高度是否合适，排序菜单三项是否都在。
+
+## v668 插单 · 2026-12-22 18:10 · 下拉弹窗/即时刷新/别乱拉米家/米家标重画
+
+- **跑了什么**：`bindScopeDrop`/`showSortMenu` 从 `PopupMenu` 改 `Ui.list`；模拟房间选中后补 `bindSimScopeChips()`；`ConfigProvider.control()` 里 `pingRealList` 不再 `maybeLaunchHome()`；`ic_mijia_logo` 重画为单路径剪影；`assembleDebug` + `testDebugUnitTest` + `assembleRelease` + `check_version_consistency --apk`。
+- **数字**：新增字符串 1 条（`sort_title`，480 条）、`changelog.json` 121 条；改动 3 个 Java 文件 + 1 个矢量图 + strings；六处版本 v668。
+- **结论**：四条回执全部是「实现与模块既有语言不一致」：系统 PopupMenu 的皮肤、只 reload 不重画胶囊、补采通道里顺手抢了前台、图标两层结构缩到 28dp 变成两个方块。
+- **下轮建议**：真机看弹窗圆角/行高/勾选是否与行菜单一致；米家标若仍不像，请给一张能看清的官方标或 SVG，我按轮廓重画。
+

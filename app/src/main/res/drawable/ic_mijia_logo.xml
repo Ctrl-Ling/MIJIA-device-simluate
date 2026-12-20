@@ -2,32 +2,22 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 11:20:00 +08:00
+  Last Modified At: 2026-12-22 18:10:00 +08:00
 -->
 <!--
-  v666：底栏右侧那颗米家入口用的图形标 —— 米家那枚「M 盾牌」的线稿版：
-  · 外框是盾牌：上方两角方，下方两角收成 U 形开口；
-  · 中间一道 M，落到开口里；
-  · 右下角斜切一刀，跟官方标的缺口位置一致。
-  纯描边、单色，靠 tint 跟左边四个导航图标同色；不写任何文字标签。
+  v668：底栏右侧米家入口的图形标，按用户给的样子重画成<b>一块实心剪影</b>：
+  · 顶部是 M 的两个尖：左尖起于左侧边，落到中间谷底，再抬到右尖；
+  · 底部中间挖一个 U 形开口（从下往上看是一个圆弧缺口），两侧留成两只脚；
+  · 右下角斜切一刀，就是那一小块缺口。
+  v667 那版是「圆角方框 + 里面一个小 M」，两层套着，缩到 28dp 就成了两个方块，
+  用户说和设计稿不是一个东西 —— 现在去掉外框，只留这一块 M 形盾牌剪影。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="28dp"
     android:height="28dp"
-    android:viewportWidth="32"
-    android:viewportHeight="32">
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:fillColor="#00000000"
-        android:pathData="M6,7 L26,7 L26,19 A6,6 0 0 1 20,25 L12,25 A6,6 0 0 1 6,19 Z"
-        android:strokeColor="#FF5C6B7A"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.2" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M11,21 L11,12.6 L16,17.8 L21,12.6 L21,21"
-        android:strokeColor="#FF5C6B7A"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2.2" />
+        android:fillColor="#FF5C6B7A"
+        android:pathData="M6.6,21.6 L6.6,8.4 C6.6,7.4 7.4,6.6 8.4,6.6 L9.7,6.6 L12,9.9 L14.3,6.6 L15.6,6.6 C16.6,6.6 17.4,7.4 17.4,8.4 L17.4,18.4 L14.8,21.6 L13.6,21.6 A1.6,1.6 0 0 0 10.4,21.6 L6.6,21.6 Z" />
 </vector>

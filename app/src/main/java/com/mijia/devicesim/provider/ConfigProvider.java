@@ -654,7 +654,10 @@ public class ConfigProvider extends ContentProvider {
                 boolean ok = write(FILE_CMD, o.toString());
                 if (ok) {
                     notify(Consts.PATH_CMD);
-                    maybeLaunchHome();
+                    // v668：只有真的要让宿主干活（搬房间）才把米家拉起来。
+                    // pingRealList 只是请宿主顺手补采一次清单，冒然拉前台等于用户
+                    // 每点一下「真实设备」页就被弹去米家一次 —— 用户明确说不要。
+                    if ("moveroom".equals(op)) maybeLaunchHome();
                 }
                 r.put("accepted", ok);
                 r.put("seq", seq);
