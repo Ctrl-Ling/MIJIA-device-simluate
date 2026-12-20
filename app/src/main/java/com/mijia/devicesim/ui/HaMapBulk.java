@@ -8,6 +8,7 @@ import android.app.Activity;
 
 import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.HaMapWrites;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
@@ -100,7 +101,9 @@ final class HaMapBulk {
      */
     static void applyManyAsync(Activity act, Map<String, String> byDid, ApplyCb cb) {
         Map<String, String> before = new LinkedHashMap<>();
-        if (act == null || byDid == null || byDid.isEmpty()) {
+        // 夜间自查第 2 轮：空 did / 空串 haMap 一律不写 —— haMap 是整份替换，写空等于清空
+        Map<String, String> clean = HaMapWrites.sanitize(byDid);
+        if (act == null || clean.isEmpty()) {
             cb.done(new Receipt(false, 0, before));
             return;
         }
@@ -110,7 +113,7 @@ final class HaMapBulk {
             return;
         }
         int hit = 0;
-        for (Map.Entry<String, String> e : byDid.entrySet()) {
+        for (Map.Entry<String, String> e : clean.entrySet()) {
             SimDevice d = cfg.findByDid(e.getKey());
             if (d == null) continue;
             before.put(d.did, HaBridge.haMapOf(d));
