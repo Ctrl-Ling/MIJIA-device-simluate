@@ -32,6 +32,12 @@ v638–v640 连续三轮都在改「按钮高度不齐」：先是顶部两颗 4
      这类把高度藏在自家助手返回值里的，以前认不出、退回「继承 44dp」。现在解析本类里
      所有返回 `new LinearLayout.LayoutParams(…)` 的私有方法，取它们的第二个参数当高度。
    两处都只在「认不出具体 LP」时兜底，认得出来仍以现场写的为准。
+7. v641·第 61 轮补**生效高度**：XML 侧药丸吃的是 `Widget.MijiaSim.Button.Pill`
+   里的 `android:minHeight`（44dp，定义在 `values/themes.xml`）。写死 `40dp` 的能被
+   EXACTLY 压下去，写 `wrap_content` 的会被顶回 44dp —— 上一版把这类报成
+   「wrap_content」，看着像「待定」，实际运行时就是 44dp。现在从 styles/themes 里解析
+   药丸 style 的最小高（没有就沿 parent 往上找，`@dimen` 会解析），`wrap_content` 的
+   写成 `wrap_content→44dp`，**分组也按生效值算**。元素自带 `android:minHeight` 的优先用它。
 
 用法
 ----
@@ -158,6 +164,47 @@ def load_dimens(res_dir: str):
     return out
 
 
+STYLE_RE = re.compile(
+    r'<style\s+name="([^"]+)"(?:\s+parent="([^"]+)")?[^>]*>(.*?)</style>', re.S)
+STYLE_ITEM_RE = re.compile(r'<item\s+name="android:minHeight">\s*([^<]+?)\s*</item>')
+
+
+def load_pill_style_min_height(res_dir: str, style: str = 'Widget.MijiaSim.Button.Pill'):
+    """读出药丸 style 自带的最小高（`Widget.MijiaSim.Button.Pill` 的 android:minHeight）。
+
+    为什么要这一层：v641 之后 Java 工厂把最小高改成 40dp，但 **XML 侧的药丸吃的是
+    style 里的 44dp**。写死 `layout_height="40dp"` 的能被 EXACTLY 压到 40dp，
+    写 `wrap_content` 的则被 minimumHeight 顶回 44dp —— 之前工具把这类一律报
+    「wrap_content」，看起来是「待定」，其实运行时就是 44dp，只是没人算过。
+    """
+    styles, parents = {}, {}
+    for name in ('styles.xml', 'themes.xml'):
+        path = os.path.join(res_dir, 'values', name)
+        if not os.path.exists(path):
+            continue
+        src = open(path, encoding='utf-8').read()
+        for m in STYLE_RE.finditer(src):
+            key = m.group(1)
+            parents[key] = m.group(2) or ''
+            mm = STYLE_ITEM_RE.search(m.group(3))
+            if mm:
+                styles[key] = mm.group(1)
+    seen = 0
+    cur, out = style, None
+    while cur and seen < 8:
+        if cur in styles:
+            out = styles[cur]
+            break
+        cur, seen = parents.get(cur, ''), seen + 1
+    if not out:
+        return None
+    if out.startswith('@dimen/'):
+        dimens = load_dimens(res_dir)
+        return dimens.get(out.split('/', 1)[1], out)
+    m = re.fullmatch(r'([0-9.]+)dp', out)
+    return f'{m.group(1)}dp' if m else out
+
+
 def norm_xml_height(expr: str, dimens) -> str:
     e = expr.strip()
     m = re.fullmatch(r'@dimen/(\w+)', e)
@@ -166,8 +213,12 @@ def norm_xml_height(expr: str, dimens) -> str:
     return norm_height(e)
 
 
-def audit_xml(layout_dir: str, dimens):
-    """扫 XML 里的药丸：靠样式名或玻璃底认出，高度按 layout_height 归一。"""
+def audit_xml(layout_dir: str, dimens, style_min: str = None):
+    """扫 XML 里的药丸：靠样式名或玻璃底认出，高度按 layout_height 归一。
+
+    `style_min` 给药丸 style 的最小高：`wrap_content` 的药丸会被它顶住，
+    所以报告里写 `wrap_content→44dp`，分组也按这个生效值算，别当成「待定」。
+    """
     per_file = {}
     for name in sorted(os.listdir(layout_dir)):
         if not name.endswith('.xml'):
@@ -185,9 +236,18 @@ def audit_xml(layout_dir: str, dimens):
             rid = attrs.get('id', '').replace('@+id/', '') or m.group(1)
             w = attrs.get('layout_width', '?')
             h = norm_xml_height(attrs.get('layout_height', '?'), dimens)
+            eff = h
+            if h in ('wrap_content', 'MATCH_PARENT') and style_min:
+                inline = attrs.get('minHeight')
+                floor = norm_xml_height(inline, dimens) if inline else style_min
+                eff = floor if h == 'wrap_content' else h
+                h = f'{h}→{floor}' if h == 'wrap_content' else h
+            elif h == 'wrap_content' and attrs.get('minHeight'):
+                eff = norm_xml_height(attrs['minHeight'], dimens)
+                h = f'wrap_content→{eff}'
             if 'layout_weight' in attrs:
                 w = f'{w}+weight={attrs["layout_weight"]}'
-            rows.append((line, rid, h, w))
+            rows.append((line, rid, h, w, eff))
         if rows:
             per_file[name] = rows
     return per_file
@@ -272,20 +332,23 @@ def main():
         print(f'  {h:<18} {n} 个   ' + ', '.join(where))
     if args.res:
         dimens = load_dimens(args.res)
-        xml_per_file = audit_xml(os.path.join(args.res, 'layout'), dimens)
+        style_min = load_pill_style_min_height(args.res)
+        print(f'\n药丸 style 最小高（Widget.MijiaSim.Button.Pill）：{style_min or "未找到"}'
+              '  —— 写死 dp 的按 dp 算，wrap_content 的会被它顶住')
+        xml_per_file = audit_xml(os.path.join(args.res, 'layout'), dimens, style_min)
         n_xml = sum(len(v) for v in xml_per_file.values())
         print(f'\nXML 药丸清单（{args.res}/layout）：{n_xml} 个\n')
         for name, rows in xml_per_file.items():
             print(f'== {name}')
-            for ln, rid, h, w in rows:
+            for ln, rid, h, w, _ in rows:
                 print(f'  {ln:5d}  {h:<18} {rid}  宽 {w}')
             print()
         if n_xml:
-            agg = Counter(h for rows in xml_per_file.values() for (_, _, h, _) in rows)
-            print('按高度分组（XML 侧）：')
+            agg = Counter(r[4] for rows in xml_per_file.values() for r in rows)
+            print('按生效高度分组（XML 侧）：')
             for h, n in agg.most_common():
                 where = [f'{name}:{ln}' for name, rows in xml_per_file.items()
-                         for (ln, _, hh, _) in rows if hh == h]
+                         for r in rows for ln in [r[0]] if r[4] == h]
                 print(f'  {h:<18} {n} 个   ' + ', '.join(where))
 
     print('\n只报告，不判定对错：同一页 44dp 可能是对话框按钮、32dp 可能是行内 chip。')

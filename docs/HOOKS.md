@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 09:35:00 +08:00
+  Last Modified At: 2026-12-20 10:06:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -141,6 +141,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附八十四 | 语音指令表页顶部那三颗（导出/导入/回退）与「更多」页重复，怎么收 | 只动入口不动数据：语音页撤掉三颗、只留「刷新」「生成语音指令表」，原位置留一行指路；「更多 → 导入 / 恢复上一版」先选范围（全部设备配置 / 语音指令表），转调 `VoiceRulesPage.importFromCenter()` / `rollbackFromCenter()`。导出/导入/回退各只剩一套实现 |
 | 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）。v641 补掉「工厂最小高」与「LP 助手」两处漏判后：语音页 6 颗、体检页 6 颗（含 3 个动态挂法）全部 40dp，两页 12 颗同高。盲区照实写：跨类助手、字段转挂的认不出；宽度与间距一概不判 |
 | 附一百 | XML 侧的药丸高度，工具以前全盲 | `pill_height_audit.py` 加 `--res` 扫 `res/layout`（认 Pill style / bg_glass_pill，dimen 会解析真值）。查出一处真不一致：型号库搜索行的外层行、输入药丸、搜索药丸三处仍是 `@dimen/control_h`（44dp），而注释写着 40dp，同页另外 8 颗早已 40dp —— 已改齐。另 18 颗 44dp（编辑页 9 / 批量栏 7 / 详情页 1）属 v532 旧分层，未动，留待单独拍板 |
+| 附一百零一 | XML 药丸的 `wrap_content` 其实是 44dp | 药丸 style `Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 会把 `wrap_content` 顶住，上一版把它们当成「待定」。工具改为解析 style 最小高、按生效高度分组：39 颗其实是 9×40dp + 30×44dp。顺带记清「全 App 压到 40dp」的真正杠杆是 `Ui.pillButton` / `themes.xml` / `dimens.xml` 三行 44，需先拍板 |
 
 ### D. 工具与早期记录
 
@@ -7388,3 +7389,82 @@ v641 改完体检页后先跑了一次工具，6 颗仍报 44dp —— 代码明
 - 认的是**声明值**，不是运行时高度：`android:minHeight`、style 里的 `minHeight 44dp`（`Widget.MijiaSim.Button.Pill` 自带）都可能把 40dp 撑回 44dp —— `TextView` 的 `layout_height="40dp"` 是 EXACTLY，撑不回去；写 `wrap_content` 的会。
 - 默认只在 `values/dimens.xml` 里解析 dimen，`values-land` / `values-sw600dp` 之类的覆盖值看不见。
 - 不判圆角、不判左右内边距、不判同页宽度是否一致（v638 的「宽度上限 = 屏宽 − 2×28dp」它一点也验不了）。
+
+---
+
+## 附一百零一：XML 药丸里那 13 颗 `wrap_content`，运行时其实是 44dp —— 生效高度要算 style 的 `minHeight`
+
+附一百 把 XML 侧扫出来了，报的是「39 颗 = 40dp 8 / 44dp 18 / wrap_content 13」。那个 `wrap_content` 分组是**假的待定**：这 13 颗全都套着 `style="@style/Widget.MijiaSim.Button.Pill"`，而这个 style 在 `values/themes.xml` 里写着
+
+```xml
+<style name="Widget.MijiaSim.Button.Pill" parent="Widget.AppCompat.Button.Borderless">
+    ...
+    <item name="android:minHeight">44dp</item>
+```
+
+`minHeight` 对 `wrap_content`（测量上是 AT_MOST）是**下限**，对写死的 `40dp`（EXACTLY）则不起作用 —— 所以那 13 颗渲染出来就是 44dp，一颗也不会矮。上一版工具把它们单独列成一组，等于把「已定 44dp」写成了「未知」。
+
+### 一、口径补丁（`tools/pill_height_audit.py`）
+
+1. 新增 `load_pill_style_min_height(res_dir)`：在 `values/styles.xml` + `values/themes.xml` 里找 `Widget.MijiaSim.Button.Pill`，取 `android:minHeight`；本 style 没写就沿 `parent` 往上找（最多 8 层），`@dimen/xxx` 会去 `dimens.xml` 解析真值。当前解析结果 `44dp`。
+2. XML 侧每颗药丸多算一个**生效高度**：
+   - `layout_height` 是具体 dp → 生效高度就是它（EXACTLY 压得住 minHeight）；
+   - `wrap_content` → 取「元素自带 `android:minHeight`」优先，否则用 style 的 `44dp`，报告写成 `wrap_content→44dp`；
+   - 分组统计改用生效高度，不再有「wrap_content」这一档。
+3. 报告开头多打一行 `药丸 style 最小高（Widget.MijiaSim.Button.Pill）：44dp`，提醒看数字的人这层存在。
+
+### 二、重跑后的真相
+
+XML 侧 39 颗，**只有两种高度**：
+
+| 生效高度 | 数量 | 分布 |
+|---|---|---|
+| `40dp` | 9 | 全在 `activity_model_library.xml`（v639 的 8 颗 + 附一百 补的搜索行那 1 处并排两颗算 2 处 → 该页 9 处） |
+| `44dp` | 30 | 写死 `44dp` / `@dimen/control_h` 的 17 颗 + 原本报 `wrap_content` 的 13 颗 |
+
+那 13 颗 `wrap_content→44dp`：
+
+- `activity_debug.xml`：`btn_refresh`、`btn_clear_log`
+- `activity_ir_shell_command.xml`：`btn_open_remote`、`btn_refresh`、`btn_clear`、`btn_copy`、`btn_test`
+- `activity_shell_command.xml`：`btn_copy_call`、`btn_copy_am`、`btn_send`、`btn_describe`
+- `page_devices.xml`：`btn_add`、`btn_open_mijia`（首页「添加设备 / 打开米家」两颗）
+
+也就是说 XML 侧从来没有「高度未定」这回事，一直是 9 : 30 的 40 vs 44。
+
+### 三、真正值得记的一条：药丸有两个「地板」
+
+同一个「药丸」概念现在有两个最小高来源，改一处不够：
+
+| 侧 | 最小高来源 | 现值 | 想改 40 的效果 |
+|---|---|---|---|
+| Java | `Ui.pillButton` 里 `setMinimumHeight(Ui.dp(host, 44))`（HealthActivity 工厂自己改 40） | 44dp | 改 `Ui.java` 一处，全 Java 侧生效 |
+| XML | `Widget.MijiaSim.Button.Pill` 的 `android:minHeight` | 44dp | 改 `themes.xml` 一处，全部用这个 style 的药丸生效 |
+| 页面级通栏 | `@dimen/control_h`（`values/dimens.xml`） | 44dp | 改 `dimens.xml` 一处，编辑页 9 / 批量栏 7 / 详情页 1 一起变 |
+
+所以「全 App 药丸统一 40dp」的真正杠杆是这三行（`Ui.pillButton` 的 44、`themes.xml` 的 44、`dimens.xml` 的 44），而不是继续一页一页改 `layout_height`。但注意这会把 13 颗 `wrap_content` 的调试页 / 红外页 / 首页两颗入口键一起压矮，且 44dp 是 Android 无障碍推荐的最小触控尺寸 —— **要不要动这三行必须先拍板，本轮只把口径和事实写清，不改。**
+
+### 四、顺带撞出来的一个校验器误判：`check_hooks_index.py` 读不懂「一百零一」
+
+写本节的索引行时，`check_hooks_index.py` 直接报「同一编号出现在多节」：`附100` 同时对应「附一百」和「附一百零一」。查下去是它自己的毛病，不是文档写错：
+
+```python
+if '百' in s:
+    head, _, tail = s.partition('百')
+    return (DIGITS.get(head, 1) if head else 1) * 100 + (cn2int(tail) or 0 if tail else 0)
+```
+
+`附一百零一` 走 `百` 分支后，尾巴 `零一` 交给递归 —— 递归只认「十/百/单个字」，`零一` 长度 2 且不含十百，返回 `None`，被 `or 0` 兜成 0，于是 **101 被算成 100**。后果比「报错」更糟：
+
+- 任何新写的 `附一百零一` 都会被判成与「附一百」重复，校验红着；
+- 而**真正**的重复（两节都写 `附一百`）也会以同样的话术报出来 —— 两种情况的输出一模一样，人分不清是工具笨还是文档错。这跟附九十八记的「索引悄悄漂移」是同一类：校验器自己不可信时，红/绿都不作数。
+
+修法（只改 `cn2int`）：竖 `百` 时先剥掉尾巴开头的 `零` 再递归，`一百零一`→101、`一百一十`→110、`一百二十三`→123，`一百`→100 不变。手验十例：`一/十/十二/二十/三十七/九十九/一百/一百零一/一百一十/一百二十三` 全部对上；复校 `docs/HOOKS.md` → 正文 101 节 / 索引 101 编号 / 最大 附101，`✓ 索引与正文全部对齐`。
+
+**教训**：跨过一百号之后，「中文数字回读」这种看着无聊的工具必须先补测试样例再信它的红绿 —— 十例里有六例在百位以上，旧版只有 `一百` 一例能过。
+
+### 五、盲区（仍在）
+
+- 只解析 `values/`，`values-land` / `values-sw600dp` / `values-night` 里的同名 dimen 与 style 覆盖看不见。
+- `values/` 解析 `@dimen` 时只认 `control_h` / `space_*` / `text_*` 三类名字（`DIMEN_RE` 的口径），别的 dimen 名会原样输出 `@dimen/xxx`。
+- 认的是声明与 style，不认代码里 `post { ... setHeight(...) }` 这种运行期改高的写法。
+- 宽度仍只作参考输出，不判「同页宽度是否一致」。

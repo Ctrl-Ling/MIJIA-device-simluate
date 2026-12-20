@@ -119,3 +119,11 @@
 - 发现：**注释与代码不一致（数据问题）** —— v638 注释写「两颗同高 40dp」，型号库搜索行三处高度实际是 `@dimen/control_h`（44dp），所以那页一直「8 颗 40dp + 搜索行 44dp」，正是用户最早说「样式太多」的残留。工具以前只扫 Java，这页全盲。
 - 未动：另 18 颗 44dp（编辑页 9 / 批量栏 7 / 详情页规格折叠 1）是 v532 起「页面主操作键 44dp」的旧分层，不是笔误，建议单独一轮连真机截图做。
 - 下轮建议：把编辑页与批量栏是否也压 40dp 拿到用户面前拍板（触控热区 44dp 是无障碍下限，40dp 贴线）；本轮纯 XML + 工具，未进位、未出包、未 push。
+
+## 第 61 轮 · 2026-12-20 10:06（日间自查第 4 轮）
+
+- 跑了什么：`git log/status`（HEAD `3b9c1fae`、干净）→ `check_version_consistency` → 离线 601/623 → 在线读取 601/623 → 推进项：`pill_height_audit.py` 补「生效高度」（解析药丸 style 的 `android:minHeight`），顺带修 `check_hooks_index.py` 的 `cn2int` 读不懂「一百零一」。
+- 关键数字：601 类 361 / FIELD 163 / GETTER 65 / FIELD 系合计 214 / PROP 115(17+109) / ENTITY 42 / KEY_ONLY 31 / INTENT 5 / ENUM 1 / CLOUD_ONLY 5 / JSON_WRITE 1，CLOUD_ONLY 入边 活跃 3·零入边 2；623 368 / 169 / 64 / 217 / 120(16+114) / 42 / 32 / 4 / 1 / CLOUD_ONLY 4 / 1，活跃 3·零入边 1 —— 零漂移。离线 601 命中 6 处零入边 0，623 命中 8 处零入边 0。
+- 发现：XML 侧那 13 颗 `wrap_content` 药丸其实都是 **44dp**（`Widget.MijiaSim.Button.Pill` 的 `android:minHeight=44dp` 顶住），上一版把它们报成「待定」；按生效高度重算，XML 39 颗只有两档：`40dp` 9 颗（全在型号库）、`44dp` 30 颗。另：`check_hooks_index.py` 的 `cn2int` 把「一百零一」算成 100，会把自己写的 101 号误报成与「附一百」重复 —— 真重复与假重复同话术，红绿都不作数。
+- 结论：口径与事实写进 HOOKS 附一百零一（含三行杠杆：`Ui.pillButton` 44 / `themes.xml` minHeight 44 / `dimens.xml` control_h 44）；`cn2int` 修好，十例手验通过，索引复校 101/101 全绿。本轮只改 tools + docs，未进位、未出包、未 push。
+- 下轮建议：三行杠杆要不要动（全 App 药丸压 40dp）必须等用户拍板 —— 会连带压矮调试页/红外页/首页两颗入口键，44dp 又是无障碍下限；在此之前可转去看 HOOKS 里其它未结案悬案。

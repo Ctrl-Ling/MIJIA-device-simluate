@@ -35,12 +35,23 @@ LAST = re.compile(r'Last Modified At:\s*(\S+ \S+)')
 
 
 def cn2int(s):
-    """中文数字 → int，支持「十」「二十」「三十七」「一百」。"""
+    """中文数字 → int，支持「十」「二十」「三十七」「一百」「一百零一」「一百二十三」。
+
+    2026-12-20（第 61 轮）修：旧版 `一百零一` 走 `百` 分支后把尾巴 `零一` 丢给递归，
+    而递归不认识「零+个位」的组合，`or 0` 一兜就变成 **100** —— 于是新写的
+    「附一百零一」被算成和「附一百」同一个号，校验报「同一编号两节」，真·重复反而
+    会被这层假重复盖住。现在先剥掉尾巴开头的 `零` 再递归。
+    """
     if not s:
         return None
     if '百' in s:
         head, _, tail = s.partition('百')
-        return (DIGITS.get(head, 1) if head else 1) * 100 + (cn2int(tail) or 0 if tail else 0)
+        base = (DIGITS.get(head, 1) if head else 1) * 100
+        if not tail:
+            return base
+        tail = tail[1:] if tail.startswith('零') else tail
+        rest = cn2int(tail)
+        return base + (rest if rest is not None else 0)
     if '十' in s:
         head, _, tail = s.partition('十')
         tens = DIGITS.get(head, 1) if head else 1
