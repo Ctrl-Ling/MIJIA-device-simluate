@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 15:40:00 +08:00
+  Last Modified At: 2026-12-21 18:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -168,6 +168,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百二十五 | v660：`realCardSize` 的 -1 漏进 `Device.getCardSize()` 读侧 —— 「没设过」两套哨兵没对齐 | 见正文：`realCardSize` 返回 -1 / `NO_OVERRIDE=Integer.MIN_VALUE`、三个挂点照单全收 |
 | 附一百二十六 | v660：多实体设备收成一行、逐键维护、主设备图标联动子按键；`HookReport.once` 命中可观测性 | 见正文：`realSubsByParent`、`applyRealIcon` 联动规则、`#hit` 行与体检 ⑧d |
 | 附一百二十七 | v661：卡片大小整条交回米家；`Ui.list`「说明 + 选项」机型坑第三次踩；采集被转发开关门控 → 旧清单补不进 `parentId` | 见正文：`hostVerdict` 的 `comFlag` 让路、`HeaderListAdapter` 表头、`op=pingRealList` 一次性采集、`parentOfDid` 形状兜底 |
+| 附一百二十八 | v662：`Ui.HeaderListAdapter` 表头被回收给选项复用 → 两种 view type 分开回收 | 见正文：`getViewTypeCount()=2` / `getItemViewType(0)=0`，为什么只改 `getView` 不够 |
 
 ### D. 工具与早期记录
 
@@ -8656,3 +8657,46 @@ if (!bindingEnabled()) return;      // 真设备转发开关，默认关
   届时只能靠 did 形状那一条（或让用户手动指定），不要再往字节码里找。
 - 米家的改名：`XmPluginHostApi` 没有对外暴露改名入口，模块只能改自己的显示名
   （`realNames`）。这一条不是 bug，是宿主不给。
+
+## 附一百二十八：带说明的弹窗，表头样式会被回收给选项（v662）
+
+### 一、v661 的写法为什么不够
+
+v661 把「说明 + 选项」改成一条 `ArrayAdapter`，只在 `getView` 里给第 0 项改样式：
+
+```java
+if (position == 0) {
+    tv.setTextColor(DIM_COLOR);
+    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+    int pad = dp(ctx, 20);
+    tv.setPadding(pad, pad, pad, dp(ctx, 8));
+}
+```
+
+`ListView` 的回收池是**按 view type** 分的，不覆写时全列表只有一个 type，于是：
+
+1. 表头滚出可见区 → 这个 `TextView` 进池；
+2. 后面的某个选项行滚进来 → 直接拿这个还带着 13sp 灰字与 20dp 内边距的视图；
+3. `getView` 对非 0 位置什么都不做，脏样式就留在了选项上。
+
+弹窗一屏放得下时（「移动到房间」通常只有 4–6 个房间）表头根本不会被回收，所以真机上
+看着是对的 —— 这类 bug 只在设备/房间多的账号里出现，靠「我这台没事」验证不出来。
+
+### 二、修法：让两种行各用各的回收池
+
+```java
+@Override public int getViewTypeCount()  { return 2; }
+@Override public int getItemViewType(int p) { return p == 0 ? 0 : 1; }
+```
+
+`ArrayAdapter` 支持这两个覆写，`ListView` 据此建两个回收池，表头永远只会被表头复用。
+比「在 else 分支里把 padding / 颜色 / 字号显式还原」稳：后者要记住每一处默认值
+（`simple_list_item_1` 的 padding 来自布局、颜色来自主题、字号来自 style），
+任何一处漏还原就又是同一个症状。
+
+### 三、可推广的判定
+
+凡是**同一个 adapter 里给某一行单独改外观**（表头、分组标题、「查看更多」脚注），
+都要同时覆写 `getViewTypeCount` / `getItemViewType`。
+只改 `getView` 的写法在短列表里永远是绿的，属于「静态能判、真机难复现」的一类 ——
+以后看到 `position == 0` 分支就该顺手查一眼这两个方法在不在。

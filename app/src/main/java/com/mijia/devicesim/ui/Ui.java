@@ -427,6 +427,24 @@ public final class Ui {
             return position > 0;
         }
 
+        /**
+         * v662：表头与选项分成两种 view type，让 ListView 的回收池也分开。
+         *
+         * <p>只用 {@link #getView} 给第 0 项改颜色/内边距是不够的：那一行滚出屏幕后会被
+         * 回收给普通选项复用，于是普通的房间项带着表头的 20dp 内边距和 13sp 灰字出来 ——
+         * 「移动到房间」这种一屏放得下的弹窗看不出来，设备多的家庭/房间列表一眼就错位。
+         * 分 type 之后两种行各自回收，样式不会串。
+         */
+        @Override
+        public int getViewTypeCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return position == 0 ? 0 : 1;
+        }
+
         @Override
         public android.view.View getView(int position, android.view.View convertView,
                                          android.view.ViewGroup parent) {
