@@ -20,6 +20,9 @@ import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.SameModelRemap;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HaMapRestore;
+import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SpecAwait;
+import com.mijia.devicesim.core.SpecFetcher;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.HaEntityOwners;
 import com.mijia.devicesim.core.HaMapRefs;
@@ -151,18 +154,50 @@ final class HaCopySection {
             Toasts.show(act, "没有勾选设备");
             return;
         }
-        SimConfig cfgNow = UiBackend.config();
-        String url = cfgNow == null || cfgNow.haBaseUrl == null ? "" : cfgNow.haBaseUrl.trim();
-        String token = cfgNow == null || cfgNow.haToken == null ? "" : cfgNow.haToken.trim();
-        if (cfgNow == null || !cfgNow.haEnabled || url.isEmpty() || token.isEmpty()) {
+        if (!haReady(UiBackend.config())) {
             Toasts.show(act, "先配好 HA 连接并启用桥接");
             return;
         }
-        com.mijia.devicesim.core.MiotSpec spec = SpecRepository.forModelClick(act, dev.model);
-        if (spec == null) {
-            Toasts.show(act, "这台设备还没有 spec，先补全型号库再试");
+        final String model = dev.model == null ? "" : dev.model.trim();
+        if (model.isEmpty()) {
+            Toasts.show(act, "这台设备还没有填型号，先回编辑页把型号填好");
             return;
         }
+        // 夜间自查第 9 轮：本地没有 spec 时不再弹「先补全型号库」让用户自己再点一次 ——
+        // 当场在线取一次，等这一趟的结果回来接着匹配（教训 3：让用户多点一步都算没修完）。
+        SpecAwait.run(
+                () -> SpecRepository.forModelRefresh(act, model),
+                done -> {
+                    Toasts.show(act, "本地没有 " + model + " 的 spec，正在在线取…");
+                    SpecFetcher.importByModel(act, model, (ok, got, payload) -> done.onResult(ok, payload));
+                },
+                (spec, reason) -> {
+                    if (act.isFinishing()) return;
+                    if (spec == null) {
+                        Ui.info(act, "还取不到这台设备的 spec",
+                                reason + "\n\n自动匹配要按 spec 的属性去认实体类型，没有 spec 配不了。"
+                                        + "可以去型号库导入这个型号，或先核对设备型号是否写对。");
+                        return;
+                    }
+                    beginMatch(spec, targets);
+                });
+    }
+
+    private static boolean haReady(SimConfig cfg) {
+        String url = cfg == null || cfg.haBaseUrl == null ? "" : cfg.haBaseUrl.trim();
+        String token = cfg == null || cfg.haToken == null ? "" : cfg.haToken.trim();
+        return cfg != null && cfg.haEnabled && !url.isEmpty() && !token.isEmpty();
+    }
+
+    /** spec 到手后真正去拉实体并逐台算。在线取可能等几十秒，这里按现在的配置再核一次。*/
+    private void beginMatch(MiotSpec spec, List<SimDevice> targets) {
+        SimConfig cfgNow = UiBackend.config();
+        if (!haReady(cfgNow)) {
+            Toasts.show(act, "先配好 HA 连接并启用桥接");
+            return;
+        }
+        final String url = cfgNow.haBaseUrl.trim();
+        final String token = cfgNow.haToken.trim();
         Toasts.show(act, "正在读取 HA 实体…");
         HaBridge.fetchEntities(url, token, (list, error) -> {
             if (act.isFinishing()) return;
