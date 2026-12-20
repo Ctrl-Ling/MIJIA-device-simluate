@@ -46,6 +46,17 @@ public final class ConfigChannel {
     public static final String EXTRA_ARG = "arg";
     /** Provider 返回 Bundle 里的结果键。*/
     public static final String EXTRA_OK = "ok";
+    /**
+     * 夜间自查第 22 轮：{@code CALL_GET_SPEC} 的应答里带上「这份 spec 到底怎么了」。
+     * 老版 Provider 不带这个键 —— 那时只能靠 payload 是否为空粗分。
+     */
+    public static final String EXTRA_SPEC_STATE = "specState";
+    /** 有内容（payload 里就是 spec 原文）。*/
+    public static final String SPEC_STATE_PRESENT = "present";
+    /** 文件确实不存在，或存在但内容为空 —— 这份 spec 就是没有。*/
+    public static final String SPEC_STATE_ABSENT = "absent";
+    /** 文件在、这次读不出来（IO 错、权限、正在被替换）—— 说不清有没有。*/
+    public static final String SPEC_STATE_FAILED = "failed";
     /** 本地镜像上限：配置最多几百 KB，超了说明数据有问题，宁可不写也别把宿主目录塞满。*/
     public static final int MAX_MIRROR_BYTES = 1024 * 1024;
 
@@ -619,12 +630,14 @@ public final class ConfigChannel {
         String name = "specs/" + safeFileName(model) + ".json";
         String root = rootFile(name);
         // 夜间自查第 21 轮：root 命中就不打扰 Provider，否则这趟要能分清「应答了」与「没读到」。
+        // 第 22 轮：应答里再分清「确实没有」「有内容」「读失败」三种（见 EXTRA_SPEC_STATE）。
         Bundle reply = root == null ? specReply(ctx, model) : null;
-        boolean answered = reply != null;
-        String viaProvider = answered ? reply.getString(EXTRA_PAYLOAD) : null;
+        String viaProvider = reply == null ? null : reply.getString(EXTRA_PAYLOAD);
+        int say = reply == null ? SPEC_SAY_UNREAD
+                : providerSay(reply.getString(EXTRA_SPEC_STATE), viaProvider != null);
         String viaMirror = null;
-        if (root == null && !answered) viaMirror = mirrorRead(ctx, name);
-        switch (specSource(root != null, answered, viaProvider != null, viaMirror != null)) {
+        if (root == null && say != SPEC_SAY_PRESENT) viaMirror = mirrorRead(ctx, name);
+        switch (specSource(root != null, say, viaMirror != null)) {
             case SPEC_SRC_ROOT:
                 return root;
             case SPEC_SRC_PROVIDER:
@@ -634,7 +647,7 @@ public final class ConfigChannel {
                 Log.d("spec 走本进程镜像: " + model);
                 return viaMirror;
             default:
-                if (answered) {
+                if (mirrorStale(say)) {
                     // Provider 明确说「没有这份 spec」：本进程镜像里那份一定是过期的
                     // （用户删了 / 换了），留着它就会让「删了还在」一直复活。
                     int dropped = SpecMirror.purge(ctx.getFilesDir(), model);
@@ -650,15 +663,41 @@ public final class ConfigChannel {
     static final int SPEC_SRC_PROVIDER = 2;
     static final int SPEC_SRC_MIRROR = 3;
 
+    /** 这一趟没能问出结论：Provider 没读到（超时 / 进程没起来 / 异常）。*/
+    static final int SPEC_SAY_UNREAD = 0;
+    /** Provider 答了：有内容，就是 payload 里那份。*/
+    static final int SPEC_SAY_PRESENT = 1;
+    /** Provider 答了：这份 spec 确实没有（文件不存在 / 内容为空）。可以清镜像。*/
+    static final int SPEC_SAY_ABSENT = 2;
+    /** Provider 答了：文件在，但这次读不出来 —— 说不清有没有，不许清镜像。*/
+    static final int SPEC_SAY_FAILED = 3;
+
+    /**
+     * 第 22 轮：把 Provider 应答里的状态串折成三态（纯函数，见 {@code SpecSourceTest}）。
+     * 老版 Provider 不带 {@link #EXTRA_SPEC_STATE}，仍按第 21 轮的口径：有 payload 就是有、
+     * 没有 payload 就当确实没有 —— 与那版行为一致，不会因为升级前后错判。
+     */
+    static int providerSay(String state, boolean hasPayload) {
+        if (hasPayload) return SPEC_SAY_PRESENT;
+        if (SPEC_STATE_FAILED.equals(state)) return SPEC_SAY_FAILED;
+        return SPEC_SAY_ABSENT;
+    }
+
     /**
      * 读 spec 三条来源的取舍表（纯函数，见 {@code SpecSourceTest}）：
-     * root 兜底 &gt; Provider 应答（有就给、没有就是没有） &gt; 只有连不上才退回镜像。
+     * root 兜底 &gt; Provider 说「有」 &gt; Provider 说「没有」= 真的没有 &gt;
+     * 没读到或读失败才退回镜像。
      */
-    static int specSource(boolean hasRoot, boolean providerAnswered, boolean hasProviderJson,
-                          boolean hasMirror) {
+    static int specSource(boolean hasRoot, int providerSay, boolean hasMirror) {
         if (hasRoot) return SPEC_SRC_ROOT;
-        if (providerAnswered) return hasProviderJson ? SPEC_SRC_PROVIDER : SPEC_SRC_NONE;
+        if (providerSay == SPEC_SAY_PRESENT) return SPEC_SRC_PROVIDER;
+        if (providerSay == SPEC_SAY_ABSENT) return SPEC_SRC_NONE;
         return hasMirror ? SPEC_SRC_MIRROR : SPEC_SRC_NONE;
+    }
+
+    /** 只有「Provider 明确说没有」才能清本进程镜像；读失败、没读到都不算。*/
+    static boolean mirrorStale(int providerSay) {
+        return providerSay == SPEC_SAY_ABSENT;
     }
 
     /**

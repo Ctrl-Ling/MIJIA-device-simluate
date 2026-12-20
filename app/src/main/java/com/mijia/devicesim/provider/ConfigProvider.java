@@ -324,9 +324,17 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_STATE, payload));
                     notify(Consts.PATH_STATE);
                     break;
-                case Consts.CALL_GET_SPEC:
-                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, readSpec(arg));
+                case Consts.CALL_GET_SPEC: {
+                    // 第 22 轮：带上「这份 spec 到底怎么了」，客户端才敢决定能不能清镜像。
+                    boolean[] failed = new boolean[1];
+                    String specJson = readSpec(arg, failed);
+                    reply.putString(ConfigChannel.EXTRA_SPEC_STATE, specJson != null
+                            ? ConfigChannel.SPEC_STATE_PRESENT
+                            : (failed[0] ? ConfigChannel.SPEC_STATE_FAILED
+                                         : ConfigChannel.SPEC_STATE_ABSENT));
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, specJson);
                     break;
+                }
                 case Consts.CALL_PUT_SPEC:
                     reply.putBoolean(ConfigChannel.EXTRA_OK, writeSpec(arg, payload));
                     notify(Consts.PATH_SPEC);
@@ -1343,8 +1351,33 @@ public class ConfigProvider extends ContentProvider {
     }
 
     private String readSpec(String model) {
-        if (model == null || model.isEmpty()) return null;
-        return read(specFile(model));
+        return readSpec(model, null);
+    }
+
+    /**
+     * 夜间自查第 22 轮：读 spec 时把「这份确实没有」与「文件在但这次读不出来」分开。
+     *
+     * <p>老实现两者都回 null，客户端只能靠「有没有应答」粗分，于是「应答了但瞬时读失败」
+     * 会被判成「确实没有」，顺手清掉它的本地镜像。{@code failed} 不为空时，只有 IO 出错
+     * （文件在、读不出来）才置 true；文件不存在、内容空白都算「确实没有」。</p>
+     */
+    private String readSpec(String model, boolean[] failed) {
+        if (failed != null) failed[0] = false;
+        if (model == null || model.trim().isEmpty()) return null;
+        File f = new File(root(), specFile(model));
+        if (!f.isFile()) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(64, f.length()));
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            String s = new String(bos.toByteArray(), UTF8);
+            return s.trim().isEmpty() ? null : s;
+        } catch (Throwable t) {
+            if (failed != null) failed[0] = true;
+            Log.e("Provider 读取 spec 失败 " + model, t);
+            return null;
+        }
     }
 
     private boolean writeSpec(String model, String payload) {
