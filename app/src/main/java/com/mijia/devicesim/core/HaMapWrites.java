@@ -48,6 +48,39 @@ public final class HaMapWrites {
         return !"[]".equals(dense) && !"{}".equals(dense);
     }
 
+    /**
+     * 夜间自查第 16 轮：从「这一轮请求写的那批 {@code did → 值}」里挑出「真写进去的那批」。
+     *
+     * <p>{@code HaCopySection.applyPlans} 核对落地台数时，一边拿 {@code receipt.count}（真写进去的）
+     * 当分母，一边仍按请求的整批 {@code byDid} 当分子。第 15 轮起 {@code "[]"} 进不了写入，
+     * 可那份计划还留在 {@code byDid} 里；如果这台设备当前的映射恰好也是 {@code "[]"}，
+     * 语义比较会判它「已确认」，分子反而超过分母，界面报出「只写入 3/2 台」——
+     * 用户只会以为写盘坏了一半。分母对了、分子也得对：只数真写进去的那批（教训 1、6）。</p>
+     *
+     * @param byDid       这一轮请求的内容：did → haMap 原文（可能含被闸门挡下的值）
+     * @param writtenDids 真正写进内存并落盘的那批 did（即 {@code receipt.before} 的键）
+     * @return 只含真写进去的 did → 原文；请求里没有的 did 不凭空造，重复只留第一条
+     */
+    public static Map<String, String> written(Map<String, String> byDid,
+                                              java.util.Collection<String> writtenDids) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        if (byDid == null || byDid.isEmpty() || writtenDids == null) return out;
+        Map<String, String> index = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> e : byDid.entrySet()) {
+            if (e.getKey() == null) continue;
+            String k = e.getKey().trim();
+            if (k.isEmpty() || index.containsKey(k)) continue;
+            index.put(k, e.getValue());
+        }
+        for (String raw : writtenDids) {
+            String did = raw == null ? "" : raw.trim();
+            if (did.isEmpty() || out.containsKey(did)) continue;
+            if (!index.containsKey(did)) continue;
+            out.put(did, index.get(did));
+        }
+        return out;
+    }
+
     /** 值不可写时给用户看的原因原文（空值分不清是哪一种时给这一句，不用「操作失败」盖住）。*/
     public static String emptyValueNote(int asked) {
         return "要写的 HA 映射是空的（0 条规则），整份替换会清空原有映射 —— 这次没有写入"

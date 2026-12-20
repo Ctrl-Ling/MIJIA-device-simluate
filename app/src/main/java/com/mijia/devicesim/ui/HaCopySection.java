@@ -242,13 +242,19 @@ final class HaCopySection {
             // 重新读盘核对：save 回了 ok 不等于 Provider 里真的是这份
             ConfigRepository.reload();
             SimConfig after = UiBackend.config();
-            int confirmed = 0;
+            // 夜间自查第 16 轮：分子也只能数「真写进去的那批」（receipt.before），不能按请求的
+            // byDid 数。第 15 轮起 "[]" 进不了写入，那份计划却还留在 byDid 里；它当前的映射
+            // 若恰好也是 "[]"，语义比较会把它算成「已确认」，confirmed 反而超过 receipt.count，
+            // 界面报出「只写入 3/2 台，剩下的写盘没生效」。总览页第 10 轮就是按 before 数的。
+            Map<String, String> want = HaMapWrites.written(byDid, receipt.before.keySet());
+            Map<String, String> readBack = new LinkedHashMap<>();
             if (after != null) {
-                for (Map.Entry<String, String> e : byDid.entrySet()) {
-                    SimDevice d = after.findByDid(e.getKey());
-                    if (d != null && HaMapCompare.same(e.getValue(), HaBridge.haMapOf(d))) confirmed++;
+                for (String did : want.keySet()) {
+                    SimDevice d = after.findByDid(did);
+                    if (d != null) readBack.put(did, HaBridge.haMapOf(d));
                 }
             }
+            int confirmed = HaMapCompare.count(want, readBack);
             if (onChanged != null) onChanged.run();
             if (copyNote != null) {
                 copyNote.setText("已各自匹配 " + confirmed + " 台 · 点这里撤销");

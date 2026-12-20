@@ -233,4 +233,67 @@ public class HaMapWritesTest {
         assertTrue(note.contains("0 条规则"));
         assertFalse(note.contains("勾选"));
     }
+
+    /* ---------- 夜间自查第 16 轮：确认台数的分子只取「真写进去的那批」 ---------- */
+
+    @Test
+    public void 分子只数真写进去的_空数组计划再多也不算确认() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        // 勾了 3 台：1 号真写、2 号的计划是 "[]"（第 15 轮起进不了写入）、3 号已不在清单
+        Map<String, String> byDid = m("1", j, "2", "[]", "3", j);
+        Map<String, String> want = HaMapWrites.written(byDid, m("1", j).keySet());
+
+        assertEquals(1, want.size());
+        assertEquals(j, want.get("1"));
+        assertFalse(want.containsKey("2"));
+
+        // 读回来：1 号是写进去的这份；2 号保持原样，而它原本就是 "[]"
+        Map<String, String> readBack = m("1", j, "2", "[]");
+        int confirmed = com.mijia.devicesim.bridge.HaMapCompare.count(want, readBack);
+        assertEquals(1, confirmed);
+
+        // 旧口径（按 byDid 整批数）会得 2，比 receipt.count=1 的还大 ——
+        // 那就是界面上「只写入 2/1 台，剩下的写盘没生效」的来源
+        int oldStyle = 0;
+        for (Map.Entry<String, String> e : byDid.entrySet()) {
+            String actual = readBack.get(e.getKey());
+            if (actual != null
+                    && com.mijia.devicesim.bridge.HaMapCompare.same(e.getValue(), actual)) oldStyle++;
+        }
+        assertEquals(2, oldStyle);
+        assertTrue(confirmed < oldStyle);
+    }
+
+    @Test
+    public void 分子_没写进去的不凭空造() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        assertEquals(0, HaMapWrites.written(null, m("1", j).keySet()).size());
+        assertEquals(0, HaMapWrites.written(m("1", j), null).size());
+        Map<String, String> empty = new LinkedHashMap<String, String>();
+        assertEquals(0, HaMapWrites.written(m("1", j), empty.keySet()).size());
+        // 请求里没有的 did（不该出现，但出现时不假装写过）
+        assertEquals(0, HaMapWrites.written(empty, m("9", j).keySet()).size());
+    }
+
+    @Test
+    public void 分子_键首尾空白容忍且原文逐字带出() {
+        String j = "[ {\"prop\":\"2:1\",\"entity\":\"switch.kt\"} ]";
+        Map<String, String> byDid = m("  1  ", j);
+        Map<String, String> want = HaMapWrites.written(byDid, m("1", j).keySet());
+        assertEquals(1, want.size());
+        assertEquals("1", want.keySet().iterator().next());
+        assertEquals(j, want.get("1"));
+    }
+
+    @Test
+    public void 分子_只留真写进去的那几台并按写入顺序() {
+        String a = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        String b = "[{\"prop\":\"3:1\",\"entity\":\"switch.ac\"}]";
+        Map<String, String> byDid = m("1", a, "2", b, "3", a);
+        Map<String, String> want = HaMapWrites.written(byDid, m("3", a, "1", a).keySet());
+        assertEquals(2, want.size());
+        assertEquals(a, want.get("3"));
+        assertEquals(a, want.get("1"));
+        assertFalse(want.containsKey("2"));
+    }
 }
