@@ -20,6 +20,7 @@ import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.SameModelRemap;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.HaMapRestore;
+import com.mijia.devicesim.core.HaMapWrites;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SpecAwait;
 import com.mijia.devicesim.core.SpecFetcher;
@@ -283,8 +284,10 @@ final class HaCopySection {
             return;
         }
         String json = HaBridge.haMapOf(dev).trim();
-        if (json.isEmpty()) {
-            Toasts.show(act, "当前设备没有可复制的映射");
+        // 夜间自查第 15 轮：空映射有两种写法（空串 / "[]"）。以前只挡空串，"[]" 会被当成
+        // 一份真映射复制出去，把这 N 台已有的映射整份清空，读回核对还会确认成功。
+        if (!HaMapWrites.usable(json)) {
+            Toasts.show(act, "当前设备没有可复制的映射（0 条规则）");
             return;
         }
         undo.clear();

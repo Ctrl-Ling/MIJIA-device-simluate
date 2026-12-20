@@ -25,9 +25,33 @@ public final class HaMapWrites {
     private HaMapWrites() {
     }
 
-    /** 单份值是否值得写：null / 空串 / 全空白都不算。*/
+    /**
+     * 单份值是否值得写：null / 空串 / 全空白 / <b>空数组或空对象</b>都不算。
+     *
+     * <p>夜间自查第 15 轮：以前只挡空白串，{@code "[]"} 是能过去的 —— 可它在全仓的口径里
+     * 就是「一条映射都没有」（{@code ConfigBundle.hasContent}、编辑页「编辑当前配置」、
+     * 总览页 {@code showBulkCopy} 都按 0 条处理）。haMap 是整份替换，把 {@code "[]"} 写下去
+     * 等于把这台设备的映射清空，而且读回来「{@code []} 等于 {@code []}」还会确认成功 ——
+     * 正是回溯红线里的「用户设置被覆盖」，界面却报「已复制到 N 台」。
+     * 所以这里跟 {@code ConfigBundle} 用同一份空值口径（忽略其中的空白字符再比）。
+     */
     public static boolean usable(String json) {
-        return json != null && !json.trim().isEmpty();
+        if (json == null) return false;
+        String t = json.trim();
+        if (t.isEmpty()) return false;
+        StringBuilder sb = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (!Character.isWhitespace(c)) sb.append(c);
+        }
+        String dense = sb.toString();
+        return !"[]".equals(dense) && !"{}".equals(dense);
+    }
+
+    /** 值不可写时给用户看的原因原文（空值分不清是哪一种时给这一句，不用「操作失败」盖住）。*/
+    public static String emptyValueNote(int asked) {
+        return "要写的 HA 映射是空的（0 条规则），整份替换会清空原有映射 —— 这次没有写入"
+                + (asked > 0 ? "（勾选 " + asked + " 台）" : "");
     }
 
     /**

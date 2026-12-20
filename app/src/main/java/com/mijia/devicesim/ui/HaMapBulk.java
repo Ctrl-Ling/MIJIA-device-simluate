@@ -74,7 +74,10 @@ final class HaMapBulk {
             return;
         }
         String json = mapJson == null ? "" : mapJson.trim();
-        if (json.isEmpty()) {
+        // 夜间自查第 15 轮：以前只挡空白串，"[]" 能过关 —— 它是「0 条映射」，整份替换
+        // 会把这些设备已有的映射清空，读回核对却会确认成功。闸门统一收到 HaMapWrites.usable。
+        if (!HaMapWrites.usable(json)) {
+            ConfigRepository.noteUiFailure(HaMapWrites.emptyValueNote(targets.size()));
             cb.done(new Receipt(false, 0, before));
             return;
         }
@@ -134,11 +137,16 @@ final class HaMapBulk {
         }
         // 夜间自查第 2 轮：空 did / 空串 haMap 一律不写 —— haMap 是整份替换，写空等于清空
         // 夜间自查第 11 轮：勾选里已不在当前清单的台数单独带出去，不再一律按「写盘没生效」报
+        // 夜间自查第 15 轮：闸门同时挡住 "[]"（0 条映射），理由见 HaMapWrites.usable
         HaMapWrites.Plan plan = HaMapWrites.plan(cfg, byDid);
+        final int asked = byDid == null ? 0 : byDid.size();
         if (plan.empty()) {
             if (plan.missingCount() > 0) {
                 // 这不是写盘失败，是勾选的设备已经被删了：照实说，别让用户去查通道和磁盘
                 ConfigRepository.noteUiFailure(HaMapWrites.allMissingNote(plan));
+            } else if (asked > 0) {
+                // 有要求写、但每一条的值都是空的：照实说成「没东西可写」，别报成通道故障
+                ConfigRepository.noteUiFailure(HaMapWrites.emptyValueNote(asked));
             }
             cb.done(new Receipt(false, 0, before, plan.missingCount()));
             return;

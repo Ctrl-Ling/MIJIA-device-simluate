@@ -173,4 +173,64 @@ public class HaMapWritesTest {
         assertEquals(j, p.byDid.get("1"));
         assertEquals(1, p.total);
     }
+
+    /* ---------- 夜间自查第 15 轮：空数组 / 空对象也是「没有映射」 ---------- */
+
+    @Test
+    public void 空数组与空对象不算可写() {
+        // 全仓口径：ConfigBundle.hasContent / 编辑页「编辑当前配置」/ 总览页 showBulkCopy
+        // 都把 "[]" 当 0 条映射。闸门必须同一口径，否则整份替换＝清空。
+        assertFalse(HaMapWrites.usable("[]"));
+        assertFalse(HaMapWrites.usable("[] "));
+        assertFalse(HaMapWrites.usable(" [ ] "));
+        assertFalse(HaMapWrites.usable("[\n\t]"));
+        assertFalse(HaMapWrites.usable("{}"));
+        assertFalse(HaMapWrites.usable("{ }"));
+        // 一条真规则就照写（不误伤）
+        assertTrue(HaMapWrites.usable("[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]"));
+        assertTrue(HaMapWrites.usable("[\n  {\"prop\":\"2:1\",\"entity\":\"switch.kt\"}\n]"));
+    }
+
+    @Test
+    public void 空数组条目被剔除_兄弟条目照写() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        Map<String, String> in = m("1", "[]", "2", j, "3", "[ ]");
+        Map<String, String> out = HaMapWrites.sanitize(in);
+        assertEquals(1, out.size());
+        assertFalse(out.containsKey("1"));
+        assertFalse(out.containsKey("3"));
+        assertEquals(j, out.get("2"));
+    }
+
+    @Test
+    public void 计划_空数组值不进写入也不当成已删() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1", "2"), m("1", "[]", "2", j));
+        assertEquals(1, p.size());
+        assertEquals(0, p.missingCount());   // 设备在，只是值空：不能说成「已被删」
+        assertEquals(1, p.asked());
+        assertEquals(2, p.total);
+        assertEquals(j, p.byDid.get("2"));
+        assertFalse(p.byDid.containsKey("1"));
+    }
+
+    @Test
+    public void 计划_全是空数组时为空计划且原因不是设备被删() {
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1"), m("1", "[]"));
+        assertTrue(p.empty());
+        assertEquals(0, p.missingCount());
+        // 「已不在清单」那句话一个字都不出现，否则用户会去重进列表
+        assertEquals("", HaMapWrites.allMissingNote(p));
+        String note = HaMapWrites.emptyValueNote(1);
+        assertTrue(note.contains("0 条规则"));
+        assertTrue(note.contains("清空原有映射"));
+        assertTrue(note.contains("勾选 1 台"));
+    }
+
+    @Test
+    public void 空值原因不带台数时不提勾选() {
+        String note = HaMapWrites.emptyValueNote(0);
+        assertTrue(note.contains("0 条规则"));
+        assertFalse(note.contains("勾选"));
+    }
 }
