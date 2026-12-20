@@ -111,6 +111,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v646：真实设备的家庭 / 房间两级筛选（空串 = 全部）；显示名与顺序都来自 homes.json。*/
     private String realHomeId = "";
     private String realRoomId = "";
+    /** v648：did → 房间、房间 → 家庭，来自 homes.json 里房间的 {@code dids} 名单。*/
+    private final java.util.Map<String, String> realRoomByDid = new java.util.HashMap<String, String>();
+    private final java.util.Map<String, String> realHomeOfRoom = new java.util.HashMap<String, String>();
+    /** v648：这份清单里有多少台设备带了可用归属（家庭或房间），用来区分「筛空了」和「没采到」。*/
+    private int realWithScope;
     private final List<String> realHomeOrder = new ArrayList<String>();
     private final Map<String, String> realHomeNames = new HashMap<String, String>();
     private final Map<String, String> realRoomNames = new HashMap<String, String>();
@@ -626,6 +631,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private void loadRealDevices() {
         List<RealDeviceAdapter.Row> all = RealDeviceAdapter.load(this);
         parseRealHomes();
+        applyRoomDids(all);
         bindRealHomeChips();
         bindRealRoomChips();
 
@@ -639,6 +645,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
         boolean binding = cfg != null && cfg.realDeviceBinding;
         boolean scoped = !realHomeId.isEmpty() || !realRoomId.isEmpty();
+        realWithScope = 0;
+        for (RealDeviceAdapter.Row r : all) {
+            if (r.shared || !r.homeId.isEmpty() || !r.roomId.isEmpty()) realWithScope++;
+        }
         if (all.isEmpty()) {
             b.pageDevices.realCount.setText(R.string.count_real_placeholder);
             b.pageDevices.realEmpty.setText(binding
@@ -649,7 +659,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     ? shown.size() + " / " + all.size() + " 台真实设备"
                     : all.size() + " 台真实设备");
             boolean noneInScope = shown.isEmpty();
-            b.pageDevices.realEmpty.setText(R.string.hint_no_real_in_scope);
+            // v648：筛空了有两种原因 —— 这个范围确实没设备，或者这批清单压根没带归属。
+            // 后一种要指路（回米家刷一次房间），否则用户只会看到一片空白反复切家庭。
+            b.pageDevices.realEmpty.setText(realWithScope == 0 && scoped
+                    ? R.string.hint_real_no_scope_data : R.string.hint_no_real_in_scope);
             b.pageDevices.realEmpty.setVisibility(noneInScope ? View.VISIBLE : View.GONE);
         }
     }
@@ -663,6 +676,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         realHomeNames.clear();
         realRoomNames.clear();
         realRoomsByHome.clear();
+        realRoomByDid.clear();
+        realHomeOfRoom.clear();
         String json = com.mijia.devicesim.core.ConfigChannel.readHomes(this);
         if (json == null || json.isEmpty()) return;
         try {
@@ -686,12 +701,45 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                         String rname = r.optString("name").trim();
                         rooms.add(rid);
                         realRoomNames.put(rid, rname.isEmpty() ? rid : rname);
+                        realHomeOfRoom.put(rid, id);
+                        // v648：房间自带的 did 名单 —— 设备 bean 上没有家庭/房间字段，
+                        // 这份名单是唯一可靠的「这台真机在哪个房间」来源
+                        org.json.JSONArray dids = r.optJSONArray("dids");
+                        if (dids != null) {
+                            for (int k = 0; k < dids.length(); k++) {
+                                String did = dids.optString(k, "").trim();
+                                if (!did.isEmpty()) realRoomByDid.put(did, rid);
+                            }
+                        }
                     }
                 }
                 realRoomsByHome.put(id, rooms);
             }
         } catch (Throwable ignored) {
             // 半截清单：能读多少算多少
+        }
+    }
+
+    /**
+     * v648：把 homes.json 房间里的 did 名单补到设备行上。
+     *
+     * <p>采集段读不到设备的家庭/房间（宿主 Device 类根本没有这两个字段），
+     * 所以 realdevs.json 里那两列常年是空的，表现就是「全部家庭能看到设备、
+     * 点进任何一个家庭都是空的」。这里按 did 反查房间、再按房间反查家庭补齐；
+     * 行对象本来就已经带出去渲染，就地改字段即可，不重写宿主任何数据。
+     */
+    private void applyRoomDids(List<RealDeviceAdapter.Row> rows) {
+        if (rows == null || rows.isEmpty() || realRoomByDid.isEmpty()) return;
+        for (RealDeviceAdapter.Row r : rows) {
+            String room = realRoomByDid.get(r.did);
+            if (room == null) continue;
+            if (r.roomId.isEmpty()) r.roomId = room;
+            // 旧清单里的 homeId 可能是别的批次写下的 id，homes.json 里根本不认识它；
+            // 这种值留着也筛不出来，按 did 名单重算一次更靠谱
+            if (r.homeId.isEmpty() || !realHomeNames.containsKey(r.homeId)) {
+                String home = realHomeOfRoom.get(room);
+                if (home != null) r.homeId = home;
+            }
         }
     }
 

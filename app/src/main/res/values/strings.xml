@@ -111,6 +111,7 @@
     <string name="real_room_all">全部房间</string>
     <string name="count_real_placeholder">—</string>
     <string name="hint_no_real_device">还没读到米家真实设备。\n回米家首页让设备列表刷新一次，再切回来。</string>
+    <string name="hint_real_no_scope_data">这批真实设备还没带上家庭 / 房间归属：回米家首页刷一次房间列表，再回来看。</string>
     <string name="hint_no_real_in_scope">这个家庭 / 房间下没有真实设备。换个范围看看。</string>
     <string name="hint_real_binding_off">「绑定真实设备」开关关着，读不到真实设备清单。\n到「更多 → 更多开关」打开它，再重启一次米家。</string>
 

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-20 14:30:00 +08:00
+ * Last Modified At: 2026-12-20 16:55:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -871,6 +871,15 @@ public final class DeviceListHook {
      * <p>v577：抽出来给两个用途共用 —— 推给模块界面要字符串（{@link #roomsJson}），
      * 登记家庭归属要 JSONArray 本身。原来后一条路是「先序列化再解析」，纯白跑。
      */
+    /**
+     * 房间 → {id, name, dids}。
+     *
+     * <p>v648：把房间里的 did 名单一并写出去。原因是设备 bean 上根本没有家庭/房间字段
+     * （601 的 {@code com.xiaomi.smarthome.device.Device} 直接继承 Object，字段表里
+     * 既无 homeId 也无 roomId，见 HOOKS 附一百一十一），唯一可靠的归属就在
+     * {@code Room.dids} 上 —— 这也是米家自己「按房间看设备」用的那份数据。
+     * 没带 dids 的房间照常只写 id/name，界面侧按「无房间归属」处理。
+     */
     private static JSONArray roomsArray(List<?> rooms) {
         JSONArray arr = new JSONArray();
         try {
@@ -885,11 +894,31 @@ public final class DeviceListHook {
                 String id = strField(r, "id");
                 o.put("id", id == null ? "" : id);
                 o.put("name", name);
+                JSONArray dids = didsOf(r);
+                if (dids.length() > 0) o.put("dids", dids);
                 arr.put(o);
             }
         } catch (Throwable ignored) {
         }
         return arr;
+    }
+
+    /** 读一个房间对象里的 did 名单（字段 dids，可能是 List / 数组 / 单个 bean 列表）。*/
+    private static JSONArray didsOf(Object room) {
+        JSONArray out = new JSONArray();
+        try {
+            Object raw = HookUtil.readFieldQuiet(room, "dids");
+            if (!(raw instanceof Collection)) return out;
+            Set<String> seen = new HashSet<>();
+            for (Object d : (Collection<?>) raw) {
+                String did = d instanceof String ? ((String) d).trim()
+                        : (d == null ? null : strField(d, "did"));
+                if (did == null || did.isEmpty() || Consts.isSimulatedDid(did)) continue;
+                if (seen.add(did)) out.put(did);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static String roomsJson(List<?> rooms) {

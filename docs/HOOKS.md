@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 16:35:00 +08:00
+  Last Modified At: 2026-12-20 17:10:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -151,6 +151,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百零八 | 设备列表页要同时装「模拟设备」和「真实设备」，两者数据源差在哪 | 模拟设备是本模块配置里造出来、注入宿主的；真实设备只有宿主进程知道，模块能拿到的唯一一份是米家进程自己写的 `files/realdevs.json`（`DeviceListHook` 采集段，含 did/name/model/homeId/shared，受 `realDeviceBinding` 总开关门控）。所以真实设备面板做成**只读清单**：模块不碰宿主数据库、不改真设备名称型号，只负责如实列出来；顶栏两段切换只切可见性，模拟设备那块的数据/筛选/批量/拖拽一概不重建。v645 落地：`tab_devices`→「设备列表」、`seg_sim/seg_real`、`sim_panel/real_panel`、`ui/RealDeviceAdapter`、`item_real_device.xml` |
 | 附一百零九 | 真实设备列表怎么才和模拟设备长一致、家庭 / 房间筛选的数据从哪来 | 行样式差异源于两套各写各的 `item_*.xml`，v646 把 `item_real_device` 重写成 `item_device` 同构（64dp、`text_16` 粗体名 + 「真机」标签 + `text_13` 灰字）；房间筛选的数据前提是采集段把 `roomId` 落进 `realdevs.json`（旧清单无此字段，需装 v646 后回米家刷一次）；`homes.json` 只有家庭/房间名与顺序、没有设备映射，所以房间按设备自己的 `roomId` 分组；顶部两颗按钮就地覆盖到 34dp，不动 44dp 药丸 style |
 | 附一百一十 | 型号库四排药丸压成两颗：范围循环换档、维度先问再选，动了哪些口径 | 范围三颗合成 `btn_scope_cycle`，点击 `(scope+1)%3`，固定文案 + 当前段 accent/BOLD 着色，条数撤出按钮避免字宽抖动；品牌/类型/子类合成 `btn_filter_cycle`，点击先弹维度选择（每项带当前摘要）再进老弹窗 `showBrandPicker`/`pickCategory`/`pickSubcategory`，有筛选挂 `· N` 转 accent，目录缺失时置灰；`filter_panel` 只剩数量/排序一行，收放动画口径不变 |
+| 附一百一十一 | 「全部家庭有设备、点进家庭全空」的根因与改法 | 601 字节码确认 `Device`（继承 Object）字段表里没有 homeId/roomId，v646 写进去的 roomId 恒为空串；可用归属在 `Room.dids`（`classes11.dex`，带 `getDids`）——v648 让 `roomsArray` 一并写 `dids`，界面按 did → 房间 → 家庭补齐，并在渲染前覆盖空/不认识的 homeId，空态按「带归属设备数」分流提示 |
 
 ### D. 工具与早期记录
 
@@ -7827,6 +7828,9 @@ v645 的 `item_real_device.xml` 是照着「一行名称 + 一行型号」自己
 采集段（`DeviceListHook.captureRealDevices`）一直能读到设备的 `roomId`，但只在 `homeId` 为空时借它反查家庭，**不落盘**。
 所以 v645 的真机清单只有 `homeId`，房间无处可来。v646 改为把 `roomId` 一并 `row.put("roomId", …)` 写进 `realdevs.json`。
 
+> **v648 更正**：这一步在真机上写进去的其实是空串 —— `Device` 类根本没有 `roomId` 字段（见附一百一十一），
+> `firstNonEmpty(o, "roomId", …)` 恒为 null。真正可用的房间归属在 `Room.dids` 上，v648 才补上。
+
 两点必须讲清：
 
 1. **旧清单没有这个字段**。真机上要先装 v646、再回米家刷一次列表（`realDeviceBinding` 开关打开），`realdevs.json` 才会带 `roomId`。
@@ -7869,3 +7873,35 @@ v645 的 `item_real_device.xml` 是照着「一行名称 + 一行型号」自己
 
 `filter_panel` 里只剩下「型号数量 + 同步日期 + 排序」那一行，`setFilterExpanded` / `animateFilter` 用的还是 `measureHeight`，
 面板变矮只是动画终值变小；两颗新药丸在 `filter_panel` 之外，下滑收面板时不会被一起收走。
+
+---
+
+## 附一百一十一：「全部家庭有设备、点进家庭全空」—— 归属到底从哪读
+
+### 一、先证伪：宿主 `Device` 类没有任何家庭/房间字段
+
+601 的 `classes10.dex` 里 `Lcom/xiaomi/smarthome/device/Device;`（`dexdump -d`，类块起始行 2524039）：
+
+- `Superclass : 'Ljava/lang/Object;'`
+- 字段表里只有 `accessType`、`CARD_SIZE_*`、`COM_*`、`PERMISSION_*`、`PID_*`、`TAG`、`VOICE*` 这些；
+- 整个类块 `grep -ci "roomId"` = **0**，`homeId` 也是 0，更没有 `getRoomId()` / `getHomeId()`。
+
+也就是说 v646 写的 `firstNonEmpty(o, "homeId", "homeID", "houseId")` 与 `firstNonEmpty(o, "roomId", "roomID")` 永远返回 null：
+`realdevs.json` 那两个键一直是 `""`。界面按家庭筛选时拿空串去比家庭 id，一台也对不上 ——
+表现正是「全部家庭能看全部设备，点进任何一个家庭都是空」。
+
+### 二、正解：`Room.dids`
+
+`Lcom/xiaomi/smarthome/homeroom/model/Room;`（`classes11.dex`，类块起始行 2807051）字段表里有 **`dids`**，
+并带 `getDids()` / `setDids()` / `mergeDids()`。这份名单就是米家自己「按房间看设备」用的数据，
+来源是 `Home.getRoomList()` —— 恰是我们已经在挂的那个点。
+
+v648 做法：
+
+1. `roomsArray()` 给每个房间多写一个 `dids`（`HookUtil.readFieldQuiet(room, "dids")`，元素可以是 did 字符串或带 `did` 字段的 bean；`Consts.isSimulatedDid` 过滤假 did）。名单为空时不写这个键，`homes.json` / `rooms.json` 格式向后兼容。
+2. 界面侧 `parseRealHomes()` 顺手建两张表：`realRoomByDid`（did → roomId）、`realHomeOfRoom`（roomId → homeId）。
+3. `applyRoomDids()` 在渲染前补齐：`roomId` 空就用 did 反查的房间；`homeId` 为空、或该值在 `homes.json` 里根本不认识（旧批次写下的 id）就用房间所属家庭覆盖。
+4. 空态分流：`realWithScope` 统计「带归属的设备数」，选中范围却筛空时，若为 0 提示「这批设备还没带归属，回米家刷一次房间列表」，否则才是「范围内确实没有」。
+
+**为什么不在 Hook 侧直接写进 realdevs**：`realdevs` 采集发生在设备列表/映射被读时，`Room.dids` 发生在房间列表被读时，
+时序不保证；先在界面侧按 did 反查，等于把「最后知道的那份归属」用起来，且不改宿主任何数据、不新增文件。

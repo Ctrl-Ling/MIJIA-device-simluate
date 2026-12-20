@@ -196,3 +196,10 @@
 - 数字：`check_version_consistency` 全绿；`check_hooks_index` 110/110 对齐；`check_control_height` 44dp 四处仍一致；`pill_height_audit` 型号库 40dp 五颗（搜索行 3 + 新两丸）；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m7s。
 - 结论：范围用「循环换档 + 当前段着色」能在不写字宽抖动的前提下替掉三颗；维度改为「先问筛哪一类」复用三个老弹窗，逻辑零改动、回归风险最低。
 - 下轮建议：等装机回执；若觉得维度那颗多点一次啰嗦，可加成「长按直接进上次用的维度」。
+
+## 第 71 轮 · 2026-12-20 17:12 · v648 真实设备归属改按 Room.dids（用户插单）
+
+- 跑了什么：重建 601 dex 索引，`dexdump -d classes10.dex` 定位 `Device` 类块（Superclass=Object，字段表无 homeId/roomId），`classes11.dex` 定位 `Room`（有 `dids`/`getDids`）；`roomsArray` 追加房间 `dids`；`MainActivity.parseRealHomes` 建 `realRoomByDid`/`realHomeOfRoom`，新增 `applyRoomDids`，空态按 `realWithScope` 分流；写 HOOKS 附一百一十一并给附一百零九加 v648 更正。
+- 数字：`check_version_consistency` 全绿；`check_hooks_index` 111/111 对齐；`check_control_height` 44dp 四处仍一致；`assembleDebug + testDebugUnitTest` BUILD SUCCESSFUL 1m6s。
+- 结论：「点家庭全空」不是筛选写错，是数据源为空 —— `Device` 类没有归属字段，v646 的 roomId 恒为 `""`；可靠归属只在 `Room.dids`。
+- 下轮建议：装机后先回米家首页刷一次房间列表，再看家庭 / 房间 chip 是否落到设备；若仍空，查 `Home.getRoomList()` 返回的 Room 是否真的带 dids（可能有房间懒加载）。
