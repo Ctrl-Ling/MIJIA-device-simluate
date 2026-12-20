@@ -72,4 +72,73 @@ public final class HaMapWrites {
         }
         return out;
     }
+
+    /**
+     * 夜间自查第 11 轮：写入计划 —— 分开「真能写的」与「勾选了但当前清单里已经没有了」。
+     *
+     * <p>这里差的是<b>归因</b>，不是台数。{@code HaMapBulk.applyManyAsync} 原先只把
+     * 「一台都没命中」当失败，其余差额一律当作写盘没落地：用户删过一台再来套用，界面说
+     * 「只写入 7/8 台，剩下的写盘没生效」—— 那 1 台其实是被删了，用户会去怀疑通道和磁盘，
+     * 重试多少次都不会变（教训 6：差额要按原因分开报，不能一句话盖住）。</p>
+     */
+    public static final class Plan {
+        /** 真能写的：did → 要写的 haMap 原文，顺序同输入。*/
+        public final Map<String, String> byDid;
+        /** 勾选了、但当前清单里已经没有的 did（按输入顺序）。*/
+        public final List<String> missing;
+        /** 当前配置里一共几台（只用于报原因，不改写入范围）。*/
+        public final int total;
+
+        Plan(Map<String, String> byDid, List<String> missing, int total) {
+            this.byDid = byDid;
+            this.missing = missing;
+            this.total = total;
+        }
+
+        public int size() {
+            return byDid.size();
+        }
+
+        public boolean empty() {
+            return byDid.isEmpty();
+        }
+
+        public int missingCount() {
+            return missing.size();
+        }
+
+        /** 这次一共要求写几台（能写的 + 已不在清单的）。*/
+        public int asked() {
+            return byDid.size() + missing.size();
+        }
+    }
+
+    /** 按当前配置把输入拆成「能写的」与「已不在清单的」；空输入两边都是空。*/
+    public static Plan plan(SimConfig cfg, Map<String, String> byDid) {
+        Map<String, String> clean = sanitize(byDid);
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        List<String> missing = new ArrayList<String>();
+        int total = cfg == null || cfg.devices == null ? 0 : cfg.devices.size();
+        for (Map.Entry<String, String> e : clean.entrySet()) {
+            SimDevice d = cfg == null ? null : cfg.findByDid(e.getKey());
+            if (d == null) {
+                missing.add(e.getKey());
+                continue;
+            }
+            if (out.containsKey(d.did)) continue;
+            out.put(d.did, e.getValue());
+        }
+        return new Plan(out, missing, total);
+    }
+
+    /**
+     * 「勾选的这几台已经不在当前清单里」的原因原文（带数字）。
+     *
+     * <p>空输入返回空串 —— 一条都没要求写时不该报「0 台都不在清单里」。</p>
+     */
+    public static String allMissingNote(Plan plan) {
+        if (plan == null || plan.missingCount() == 0) return "";
+        return "勾选的 " + plan.asked() + " 台已经都不在当前清单里了（现在共 " + plan.total
+                + " 台，列表数据过期），这次没有写入";
+    }
 }

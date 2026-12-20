@@ -36,13 +36,21 @@ final class HaMapBulk {
     /** 写入结果：成功与否、写成几台、以及覆盖前的快照（失败时为空）。*/
     static final class Receipt {
         final boolean saved;
+        /** 真正写进内存并落盘的台数（不含勾选里已不在清单的）。*/
         final int count;
         final Map<String, String> before;
+        /** 勾选了、但当前清单里已经没有的台数（第 11 轮：这部分要按原因分开报）。*/
+        final int missing;
 
         Receipt(boolean saved, int count, Map<String, String> before) {
+            this(saved, count, before, 0);
+        }
+
+        Receipt(boolean saved, int count, Map<String, String> before, int missing) {
             this.saved = saved;
             this.count = count;
             this.before = before;
+            this.missing = missing;
         }
     }
 
@@ -115,9 +123,7 @@ final class HaMapBulk {
      */
     static void applyManyAsync(Activity act, Map<String, String> byDid, ApplyCb cb) {
         Map<String, String> before = new LinkedHashMap<>();
-        // 夜间自查第 2 轮：空 did / 空串 haMap 一律不写 —— haMap 是整份替换，写空等于清空
-        Map<String, String> clean = HaMapWrites.sanitize(byDid);
-        if (act == null || clean.isEmpty()) {
+        if (act == null) {
             cb.done(new Receipt(false, 0, before));
             return;
         }
@@ -126,27 +132,37 @@ final class HaMapBulk {
             cb.done(new Receipt(false, 0, before));
             return;
         }
-        int hit = 0;
-        for (Map.Entry<String, String> e : clean.entrySet()) {
+        // 夜间自查第 2 轮：空 did / 空串 haMap 一律不写 —— haMap 是整份替换，写空等于清空
+        // 夜间自查第 11 轮：勾选里已不在当前清单的台数单独带出去，不再一律按「写盘没生效」报
+        HaMapWrites.Plan plan = HaMapWrites.plan(cfg, byDid);
+        if (plan.empty()) {
+            if (plan.missingCount() > 0) {
+                // 这不是写盘失败，是勾选的设备已经被删了：照实说，别让用户去查通道和磁盘
+                ConfigRepository.noteUiFailure(HaMapWrites.allMissingNote(plan));
+            }
+            cb.done(new Receipt(false, 0, before, plan.missingCount()));
+            return;
+        }
+        for (Map.Entry<String, String> e : plan.byDid.entrySet()) {
             SimDevice d = cfg.findByDid(e.getKey());
             if (d == null) continue;
             before.put(d.did, HaBridge.haMapOf(d));
             HaBridge.setHaMap(d, e.getValue());
-            hit++;
         }
-        if (hit == 0) {
-            cb.done(new Receipt(false, 0, before));
+        if (before.isEmpty()) {
+            cb.done(new Receipt(false, 0, before, plan.missingCount()));
             return;
         }
         final Map<String, String> snapshot = before;
+        final int skipped = plan.missingCount();
         UiBackend.saveAsync(act, cfg, ok -> {
             if (!ok) {
                 UiBackend.revert(act);
-                cb.done(new Receipt(false, 0, new LinkedHashMap<String, String>()));
+                cb.done(new Receipt(false, 0, new LinkedHashMap<String, String>(), skipped));
                 return;
             }
             ConfigChannel.notifyConfigChanged(act);
-            cb.done(new Receipt(true, snapshot.size(), snapshot));
+            cb.done(new Receipt(true, snapshot.size(), snapshot, skipped));
         });
     }
 

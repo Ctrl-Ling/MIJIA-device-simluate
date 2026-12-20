@@ -253,9 +253,20 @@ final class HaCopySection {
                 copyNote.setText("已各自匹配 " + confirmed + " 台 · 点这里撤销");
                 copyNote.setVisibility(View.VISIBLE);
             }
-            Toasts.show(act, confirmed == byDid.size()
-                    ? "已按各自实体匹配 " + confirmed + " 台（" + (total - confirmed) + " 台没匹配到，保持原样）"
-                    : "只写入 " + confirmed + "/" + byDid.size() + " 台，剩下的写盘没生效");
+            // 夜间自查第 11 轮：勾选里已被删掉的台数（receipt.missing）不算「写盘没生效」，
+            // 分母也只取真正写进去的台数 —— 否则删过一台再来套用，界面会说
+            // 「只写入 7/8 台，剩下的写盘没生效」，指错方向。
+            int expect = receipt.count;
+            int skipped = receipt.missing;
+            if (confirmed == expect) {
+                Toasts.show(act, skipped > 0
+                        ? "已按各自实体匹配 " + confirmed + " 台；另有 " + skipped
+                                + " 台已经不在当前清单里了（列表数据过期），这次没写"
+                        : "已按各自实体匹配 " + confirmed + " 台（" + (total - confirmed) + " 台没匹配到，保持原样）");
+            } else {
+                Toasts.show(act, "只写入 " + confirmed + "/" + expect + " 台，剩下的写盘没生效"
+                        + (skipped > 0 ? "；另有 " + skipped + " 台已经不在当前清单里了" : ""));
+            }
         });
     }
 

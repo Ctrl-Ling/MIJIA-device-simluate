@@ -112,4 +112,65 @@ public class HaMapWritesTest {
         assertSame(live.devices.get(0), got.get(0));
         assertSame(live.devices.get(1), got.get(1));
     }
+
+    // ---- 夜间自查第 11 轮：写入计划的归因（能写的 / 已不在清单的）----
+
+    private static SimConfig cfg(String... dids) {
+        SimConfig c = new SimConfig();
+        for (String d : dids) c.devices.add(dev(d));
+        return c;
+    }
+
+    @Test
+    public void 计划_部分did已不在清单要单独数出来() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1", "2", "3"), m("1", j, "2", j, "9", j));
+        assertEquals(2, p.size());
+        assertFalse(p.empty());
+        assertEquals(1, p.missingCount());
+        assertEquals("9", p.missing.get(0));
+        assertEquals(3, p.asked());
+        assertEquals(3, p.total);
+        assertEquals(j, p.byDid.get("1"));
+    }
+
+    @Test
+    public void 计划_全部不在清单时原因带数字且不提写盘() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1", "2", "3"), m("7", j, "8", j));
+        assertTrue(p.empty());
+        assertEquals(2, p.missingCount());
+        String note = HaMapWrites.allMissingNote(p);
+        assertTrue(note.contains("2 台"));
+        assertTrue(note.contains("共 3 台"));
+        assertFalse(note.contains("写盘"));
+    }
+
+    @Test
+    public void 计划_空输入不产出也不报原因() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1"), m());
+        assertTrue(p.empty());
+        assertEquals(0, p.missingCount());
+        assertEquals("", HaMapWrites.allMissingNote(p));
+        HaMapWrites.Plan q = HaMapWrites.plan(cfg("1"), null);
+        assertTrue(q.empty());
+        assertEquals("", HaMapWrites.allMissingNote(q));
+        assertEquals("", HaMapWrites.allMissingNote(null));
+        // 值全是空白：被 sanitize 剔除，不能算成「设备被删了」
+        HaMapWrites.Plan r = HaMapWrites.plan(cfg("1"), m("2", "   "));
+        assertTrue(r.empty());
+        assertEquals(0, r.missingCount());
+        assertFalse(HaMapWrites.allMissingNote(r).contains("台"));
+    }
+
+    @Test
+    public void 计划_空白did不算已删_正常值原样带出() {
+        String j = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        HaMapWrites.Plan p = HaMapWrites.plan(cfg("1"), m(" 1 ", " " + j + " ", "  ", j));
+        assertEquals(1, p.size());
+        assertEquals(0, p.missingCount());
+        assertEquals(j, p.byDid.get("1"));
+        assertEquals(1, p.total);
+    }
 }
