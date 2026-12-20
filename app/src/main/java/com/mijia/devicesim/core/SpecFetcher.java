@@ -18,8 +18,6 @@ import java.net.URL;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -48,15 +46,15 @@ public final class SpecFetcher {
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    /** 正在取的型号；同一型号并发只打一次网络。*/
-    private static final Set<String> INFLIGHT = ConcurrentHashMap.newKeySet();
-
     /**
-     * 同一型号在取的过程中又有人来要：以前是直接丢弃（界面永远等不到回调），
-     * 现在把他们挂在这儿，结果出来一起通知，保证每个 Listener 都收到一次。
+     * 夜间自查第 14 轮：把「同一型号只跑一轮」的挂号簿换成 {@link FetchGate}。
+     *
+     * <p>以前是两个裸集合：{@code INFLIGHT} 判在跑、{@code WAITERS} 挂等者；判与挂不是原子步，
+     * {@code finish()} 先摘队、{@code INFLIGHT.remove()} 在 {@code finally} 才执行 ——
+     * 刚好落在这两步之间的调用方会「判到在跑 → 挂进刚被摘走的队伍 → 再也没人来叫」，
+     * 回调不来、界面表现是「点了没反应，得再点一次」。现在判/挂与摘/取各在一把锁里。
      */
-    private static final java.util.Map<String, List<Listener>> WAITERS =
-            new ConcurrentHashMap<>();
+    private static final FetchGate GATE = new FetchGate();
 
     public interface Listener {
         /** 成功：model = 真正入库的型号，payload = urn；失败：payload = 原因。*/
@@ -121,46 +119,45 @@ public final class SpecFetcher {
             post(l, false, "", "型号为空");
             return;
         }
-        if (!INFLIGHT.add(want)) {
-            // 已经有人在取这个型号：挂个号等同一份结果，别再开一轮 7MB 下载
-            if (l != null) {
-                WAITERS.compute(want, (k, old) -> {
-                    List<Listener> list = old == null ? new java.util.concurrent.CopyOnWriteArrayList<>()
-                            : old;
-                    list.add(l);
-                    return list;
-                });
-            }
-            return;
-        }
-        POOL.execute(() -> {
-            try {
-                if (skipIfLocal && SpecRepository.hasLocal(ctx, want)) {
-                    finish(want, l, true, want, "本地已有");
-                    return;
-                }
-                List<Hit> hits = scanInstances(want);
-                if (hits.isEmpty()) {
-                    finish(want, l, false, want, "官方库里没有这个型号");
-                    return;
-                }
-                Hit best = pickBest(hits);
-                String spec = get(BASE + "/instance?type=" + best.urn);
-                JSONObject parsed = store(ctx, spec, want, best.urn);
-                finish(want, l, true, parsed.optString("model", want), best.urn);
-            } catch (Throwable t) {
-                finish(want, l, false, want, "出错：" + t.getClass().getSimpleName() + " " + msg(t));
-            } finally {
-                INFLIGHT.remove(want);
-            }
-        });
+        // 已经有人在取这个型号：排进队伍等同一份结果，别再开一轮 7MB 下载
+        if (!GATE.begin(want, l == null ? null : l::onDone)) return;
+        POOL.execute(() -> task(ctx, want, l, skipIfLocal));
     }
 
-    /** 通知首个调用方 + 所有挂号的等待者，然后清空等待队列。*/
-    private static void finish(String want, Listener l, boolean ok, String model, String payload) {
+    /**
+     * 一轮取数的完整过程。所有分支只写结果、不提前回话：回话与「摘在跑标记、取走等者」
+     * 一起放在最后一步，保证这一轮期间排队的调用方一个都不会漏（第 14 轮真因）。
+     */
+    private static void task(Context ctx, String want, Listener l, boolean skipIfLocal) {
+        boolean ok = false;
+        String model = want;
+        String payload;
+        try {
+            if (skipIfLocal && SpecRepository.hasLocal(ctx, want)) {
+                ok = true;
+                payload = "本地已有";
+            } else {
+                List<Hit> hits = scanInstances(want);
+                if (hits.isEmpty()) {
+                    payload = "官方库里没有这个型号";
+                } else {
+                    Hit best = pickBest(hits);
+                    String spec = get(BASE + "/instance?type=" + best.urn);
+                    JSONObject parsed = store(ctx, spec, want, best.urn);
+                    ok = true;
+                    model = parsed.optString("model", want);
+                    payload = best.urn;
+                }
+            }
+        } catch (Throwable t) {
+            payload = "出错：" + t.getClass().getSimpleName() + " " + msg(t);
+        }
+        // 先摘标记 + 取走这一轮期间排队的等者，再统一回话：
+        // 摘取在同一把锁里，之后来的调用方一定看到「没人跑」，会自己当发起者，
+        // 不会再出现「挂进一个没人叫的队伍」。
+        List<FetchGate.Waiter> waiters = GATE.end(want);
         post(l, ok, model, payload);
-        List<Listener> ws = WAITERS.remove(want);
-        if (ws != null) for (Listener x : ws) post(x, ok, model, payload);
+        for (FetchGate.Waiter w : waiters) post(w, ok, model, payload);
     }
 
     /* ---------- 校验 + 入库 ---------- */
@@ -318,5 +315,10 @@ public final class SpecFetcher {
     private static void post(Listener l, boolean ok, String model, String payload) {
         if (l == null) return;
         MAIN.post(() -> l.onDone(ok, model, payload));
+    }
+
+    private static void post(FetchGate.Waiter w, boolean ok, String model, String payload) {
+        if (w == null) return;
+        MAIN.post(() -> w.onDone(ok, model, payload));
     }
 }
