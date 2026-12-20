@@ -18,7 +18,15 @@ v638–v640 连续三轮都在改「按钮高度不齐」：先是顶部两颗 4
    - `44dp / H_CONTROL` —— Ui.pillButton 的最小高，历史上是页面按钮默认值；
    - `wrap_content` —— 会落回 44dp，视觉上跟写死 44dp 一样，但排查时看不出来。
 4. 只报告，不判定对错：同一页里 44dp 可能是对话框按钮、32dp 可能是行内 chip，
-   要人来 결정。工具的价值是把「一页里有几种高度」摊开。
+   要人来定。工具的价值是把「一页里有几种高度」摊开。
+5. v641 补两处漏判（HealthActivity 从 44 压到 40 时暴露的）：
+   - **工厂最小高**：`Button x = button("…")` 后面没有任何 LayoutParams 的，以前一律写
+     「继承 44dp」，但工厂自己可能已经把最小高改掉了（HealthActivity 的 `button()` 就是
+     `setMinimumHeight(Ui.dp(this, 40))`）。现在先从文件里读出工厂的最小高，没写 LP 的按它算。
+   - **LP 助手**：`LinearLayout.LayoutParams rp = weight(1f)` / `= pillLp(MATCH_PARENT)`
+     这类把高度藏在自家助手返回值里的，以前认不出、退回「继承 44dp」。现在解析本类里
+     所有返回 `new LinearLayout.LayoutParams(…)` 的私有方法，取它们的第二个参数当高度。
+   两处都只在「认不出具体 LP」时兜底，认得出来仍以现场写的为准。
 
 用法
 ----
@@ -85,8 +93,53 @@ def norm_height(expr: str) -> str:
     return e
 
 
+FACTORY_RE = re.compile(r'Button\s+button\(\s*String[^)]*\)\s*\{')
+HELPER_RE = re.compile(
+    r'private\s+LinearLayout\.LayoutParams\s+(\w+)\([^)]*\)\s*\{')
+
+
+def detect_factory_min_height(src: str):
+    """工厂 `button()` 里如果统一 setMinimumHeight，就返回那个高度；没有则 None。"""
+    m = FACTORY_RE.search(src)
+    if not m:
+        return None
+    tail = src[m.end():m.end() + 1200]
+    cut = tail.find('\n    }')
+    body = tail[:cut] if cut > 0 else tail
+    mm = re.search(r'setMinimumHeight\(\s*Ui\.dp\(\s*\w+\s*,\s*(\d+)\s*\)\s*\)', body)
+    return f'{mm.group(1)}dp' if mm else None
+
+
+def detect_lp_helpers(src: str):
+    """本类里所有返回 `new LinearLayout.LayoutParams(...)` 的私有助手 → {名字: 高度}。"""
+    out = {}
+    for m in HELPER_RE.finditer(src):
+        name = m.group(1)
+        tail = src[m.end():m.end() + 600]
+        pos = tail.find(LP_HEAD)
+        if pos < 0:
+            continue
+        _, h, _ = split_args(tail, pos + len(LP_HEAD))
+        if h:
+            out[name] = norm_height(h)
+    return out
+
+
+def resolve_lp_var(head: str, lpvar: str, helpers):
+    """`lpvar = helper(...)` 形式的高度：返回 (高度, 标签) 或 None。"""
+    for mm in reversed(list(re.finditer(rf'\b{re.escape(lpvar)}\s*=\s*(\w+)\s*\(', head))):
+        name = mm.group(1)
+        if name in helpers:
+            return helpers[name], f'({name}() 助手)'
+        return None
+    return None
+
+
 def audit_file(path: str):
-    lines = open(path, encoding='utf-8').read().split('\n')
+    src = open(path, encoding='utf-8').read()
+    lines = src.split('\n')
+    factory_h = detect_factory_min_height(src)
+    helpers = detect_lp_helpers(src)
     rows = []
     for i, line in enumerate(lines):
         m = BTN_RE.search(line)
@@ -101,7 +154,8 @@ def audit_file(path: str):
         for mm in re.finditer(rf'\b\w+\s*\.addView\(\s*{re.escape(var)}\b[^;]*?\)\s*;', window, re.S):
             anchors.append(mm.end())
         if not anchors:
-            rows.append((i + 1, var, label, '未设(继承 44dp 最小高)'))
+            rows.append((i + 1, var, label,
+                         f'未设(工厂最小高 {factory_h})' if factory_h else '未设(继承 44dp 最小高)'))
             continue
         head = window[:max(anchors)]
         lp = find_lp_before(head)
@@ -109,9 +163,18 @@ def audit_file(path: str):
             mm = re.search(rf'\b{re.escape(var)}\s*\.setMinimumHeight\(\s*([^)]+)\)', window)
             if mm:
                 rows.append((i + 1, var, label, norm_height(mm.group(1))))
-            elif re.search(r'=\s*weight\(', head):
-                # Ui.weight()/本类 weight() 助手只给宽高比，高度仍是 WRAP_CONTENT → 44dp
-                rows.append((i + 1, var, label, 'weight()助手(高度 wrap→44dp)'))
+                continue
+            # 挂上去时用的是 LP 变量：看这个变量是不是自家助手算出来的
+            hit = None
+            for am in re.finditer(rf'\b\w+\s*\.addView\(\s*{re.escape(var)}\b\s*,\s*(\w+)\s*\)',
+                                  window):
+                hit = resolve_lp_var(head, am.group(1), helpers)
+                if hit:
+                    break
+            if hit:
+                rows.append((i + 1, var, label, f'{hit[0]} {hit[1]}'))
+            elif factory_h:
+                rows.append((i + 1, var, label, f'未设(工厂最小高 {factory_h})'))
             else:
                 rows.append((i + 1, var, label, '未设(继承 44dp 最小高)'))
             continue

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-20 09:12:00 +08:00
+  Last Modified At: 2026-12-20 09:45:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -133,13 +133,13 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附九十六 | 在线态「别的 key 写法」全集核查：`is_online` 等 9 种写法逐条落到背屏相机 / 控制中心 / 音箱 / 统计，首页链路**没有**第二套 key，读取器口径不需扩 | `is_online` 三条实质用途（`_m_j/vo2` 两个方法 = 背屏相机专用、`control` 两个 `onSuccess` = 控制中心在线表、`wn3` 13 参模型由 `bie.Oooooo` 建、唯一消费方 `control.OooOO0O`）；`online_status` 是统计上报；`deviceOnline`/`onlineStatus` 只是日志与更长的类名 |
 | 附九十七 | 11.10.623 上同一件事：在线态「别的 key 写法」是否同构，首页链路有没有多一套 | **完全同构**。623 上 `is_online` / `online_status` 收敛到 `const-string` 后只有 8 个方法，落点仍是背屏相机（`_m_j/fo1.OooO0O0` → `BackScreenCameraPlayActivity.parseDeviceFromApiResponse$main_page_common_release`，与 601 `vo2.Oooo0oo` 逐条同构）、控制中心（`MijiaStateRequest` / `ControlViewHostService` / `_m_j/tlt` 返回 `ControlDataUtils$OooO00o` / `MiJiaControlViewHostService`）、音箱 widget（`SpeakerDeviceInfoEntity.parseFromJson`）、统计上报（`_m_j/fsr.Oooo0o`、RN `report.OooO0OO`）。`deviceOnline`/`onlineStatus` const-string 0 处。`JSON_KEY_CANDIDATE` 两版都不扩，这条线收口 |
 
-### G. UI 收口（v635–v640）
+### G. UI 收口（v635–v641）
 
 | 附 | 回答的问题 | 一句话结论 |
 |---|---|---|
 | 附八十三 | 设备编辑页底部「取消 / 保存」两颗药丸为什么像黏在一起 | 不是没设间距，是 `space_8` 在 3x 屏只有 24px、深绿底上两个半透白药丸看不出缝；v635 改 `space_12`、v636 加到 `space_16`，字号/高度/圆角/底色一律不动。同页「HA 映射设置 / 再次应用映射到同型号」那对创建时 `topMargin=0`，v636 补 10dp；其余药丸本来就带 `SPACE_L`/`SPACE_M` |
 | 附八十四 | 语音指令表页顶部那三颗（导出/导入/回退）与「更多」页重复，怎么收 | 只动入口不动数据：语音页撤掉三颗、只留「刷新」「生成语音指令表」，原位置留一行指路；「更多 → 导入 / 恢复上一版」先选范围（全部设备配置 / 语音指令表），转调 `VoiceRulesPage.importFromCenter()` / `rollbackFromCenter()`。导出/导入/回退各只剩一套实现 |
-| 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）：语音页 6 颗全 40dp（v639–v640 已收口）；体检页 6 颗仍是 `pillButton` 的 44dp 最小高（v584 有意设定，未改）。工具盲区照实写：走 `weight()` 助手或父容器二次 `addView` 的挂法只认到「继承 44dp」，宽度与间距它一概不判 |
+| 附九十九 | 一页里到底有几种药丸高度，谁能机器数出来 | 新加 `tools/pill_height_audit.py`（只数高度，不判对错）。v641 补掉「工厂最小高」与「LP 助手」两处漏判后：语音页 6 颗、体检页 6 颗（含 3 个动态挂法）全部 40dp，两页 12 颗同高。盲区照实写：跨类助手、字段转挂的认不出；宽度与间距一概不判 |
 
 ### D. 工具与早期记录
 
@@ -7287,7 +7287,7 @@ python3 tools/check_hooks_index.py --strict-gaps   # 连断号也报错
 - **解决了**：索引与正文的「有无」对齐，一条命令可查，本轮已清零（97 节 / 98 个索引编号，多出来的 1 个是 `附二 / 附三` 这种一行两号）。
 - **没解决**：索引行的**结论摘要**和正文内容会不会脱节 —— 这个机器判不了（摘要是一句话人话，不是可从正文推导的字段）。历史上真出过一次：附八十 断言「写入口是 `CardScaleApi`」，与附八十五 冲突（第 42 轮发现并在附八十 尾部加了更正节）。所以「结论级矛盾」仍靠人读，工具只能保证你找得到那一节。
 
-## 附九十九：一页里到底有几种药丸高度 —— 用脚本数，别靠截图肉眼比（v640 之后）
+## 附九十九：一页里到底有几种药丸高度 —— 用脚本数，别靠截图肉眼比（v640 之后，v641 补两处漏判）
 
 v638–v640 连着三轮都在改「按钮高度不齐」：顶部两颗 44dp 跟状态卡「一键补齐缺失口令」40dp 对不上 → 压到 40dp；接着「测试匹配 / 编辑默认指令 / 编辑别名」因为写的是 `wrap_content`、落回 `Ui.pillButton` 的 44dp 最小高，又比 40dp 高一截 → 再压。这类问题的共同点是：**编译能过、单测测不到、只能靠人拿真机截图一行行比**。
 
@@ -7310,18 +7310,29 @@ python3 tools/pill_height_audit.py --dir <ui 目录>
 | 文件 | 按钮 | 高度 |
 |---|---|---|
 | VoiceRulesPage | 刷新 / 生成语音指令表 / 一键补齐缺失口令 / 改 / 删 / 测试匹配（6 颗） | 全部 `Ui.dp(host, 40)` —— v639–v640 收口结果，工具复核一致 |
-| HealthActivity | 重新体检、实时调试 | `weight() 助手`，高度仍是 wrap → 44dp |
-| HealthActivity | 指定目录、默认、一键迁移选中的转发目标 | 未设 LayoutParams（继承 44dp） |
-| HealthActivity | 打开 HA 映射总览 | `wrap_content` → 44dp（v584 注释写明「沿用 pillButton 的 44dp 最小高」，是有意的） |
+| HealthActivity | 重新体检、实时调试 | v640 时 `weight() 助手` → wrap → 44dp；**v641 后助手返回 `Ui.dp(this, 40)`** |
+| HealthActivity | 指定目录、默认、打开 HA 映射总览 | v640 时未设 / `wrap_content` → 44dp；**v641 后走新的 `pillLp()` 助手，全 40dp** |
+| HealthActivity | 一键迁移选中的转发目标、清理 N 条失效… | 只 `addView(b)` 不设 LP；**v641 后靠工厂里的 `setMinimumHeight(40dp)` 兜住** |
 
 结论分两层：
 
 - **语音页这条线真的收干净了**：6 颗全 40dp，不是「改完几颗、剩下几颗看着差不多」。
-- **体检页仍是 44dp**，而且是 v584 明确写下的选择（整行宽、热区大），本轮**没有**顺手改 —— 用户这轮的要求只到型号库与语音页；跨页统一 40dp 要不要做，得先问，不能自己把「有意设定」当缺陷改掉。
+- **体检页第 58 轮当时仍是 44dp**（v584 写下的选择：整行宽、热区大），当轮按「不擅自改有意设定」留着，并把「跨页统一要不做」留给用户拍板。
+- **v641 用户拍板要做**，于是本页 9 个药丸调用点一次收干净（6 个静态 + 3 个动态）：`weight()` 助手改成返回 40dp、新增 `pillLp(width)` 助手给行内两颗与通栏那颗、「导出位置」标签单独用 `0dp + weight 1` 的 wrap 高（避免被助手一起钉成 40dp）、工厂 `button()` 里 `setMinimumHeight(Ui.dp(this, 40))` 把 44dp 最小高一起改掉 —— 这样只 `addView(b)`、没有自己 LP 的动态按钮也不会一页两种高度。
 
-### 三、工具的盲区（写在这里，免得下次误当全覆盖）
+### 三、v641 顺手补掉的两处漏判
+
+v641 改完体检页后先跑了一次工具，6 颗仍报 44dp —— 代码明明已经 40dp，说明**是工具看不见，不是改漏了**。两处都补在「认不出具体 LP」时的兜底层：
+
+1. **工厂最小高**：`Button x = button("…")` 之后完全没有 LayoutParams 的，以前一律写「继承 44dp 最小高」。但工厂自己可能已经改过最小高（`HealthActivity.button()` 就是 `setMinimumHeight(Ui.dp(this, 40))`）。现在先从文件里正则读出工厂体的最小高，没写 LP 的按它归一到 `40dp`，标签写「未设(工厂最小高 40dp)」。
+2. **LP 助手**：`LinearLayout.LayoutParams rp = weight(1f)` / `= pillLp(MATCH_PARENT)` 把高度藏在同类私有助手的返回值里，以前认不出。现在解析本类所有「返回 `new LinearLayout.LayoutParams(…)`」的私有方法，取第二个参数当该助手的高度；`addView(x, lpVar)` 时按 `lpVar = 助手(...)` 反查，标签写「40dp (助手名() 助手)」。
+
+补完重跑：`HealthActivity` 6 条全 40dp（`weight()` 2 条、`pillLp()` 3 条、工厂最小高 1 条），`VoiceRulesPage` 6 条仍是写死的 `Ui.dp(host, 40)` —— 两页 12 颗药丸终于同高，且这次是工具数出来的，不是肉眼比的。
+
+### 四、工具的盲区（写在这里，免得下次误当全覆盖）
 
 - 只判高度，**不判宽度、不判间距**：v638 的统一宽度上限（屏宽 − 2×28dp）和 v635/v636 的间距收缩，它一点都看不出来。
-- 走 `Ui.weight(1f)` 这类助手、或由父容器在几十行外二次 `addView` 的挂法，只认到「继承 44dp」这一档；`HealthActivity` 三颗「未设」就属这一类（实际挂法在这几颗附近的 helper 里，本轮没继续追）。
+- LP 助手已能反查（见第三节），但**只在「同一文件内私有助手 + `addView(var, lpVar)` 相邻」这种形态成立**；跨类助手（`Ui.weight`）、或先把 LP 存进字段再在几十行外挂上去的，仍会退回兜底档。
+- 兜底档读到的是「工厂最小高」，不是真实撑起的高度：动态按钮若在别处又 `setMinimumHeight` 覆盖，工具看不出来。
 - 它数的是**源码里写了什么**，不是运行时撑出来多高：`TextView` 的最小高、按钮自带 `minHeight`、字号放大（系统字体 1.3x）都会让实际高度变，最终仍以真机截图为准。
 
