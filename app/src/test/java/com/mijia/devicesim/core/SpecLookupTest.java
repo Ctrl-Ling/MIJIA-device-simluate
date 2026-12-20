@@ -1,0 +1,150 @@
+package com.mijia.devicesim.core;
+
+import org.junit.Before;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+
+/**
+ * 夜间自查第 8 轮：spec 负缓存不该把「在线取」这一趟一起挡掉。
+ *
+ * <p>v682 的点击入口是「先作废缓存、本地取；没有就当场发一次在线取」。可第一趟本地取失败
+ * 刚好把这个型号记进了 {@code sMissing}，第二趟被负缓存直接短路 —— 在线取一次都没发出过。
+ * 同一道闸也挡着钩子里的 {@code forModelOnline}，所以自动路径永远拿不到 spec，
+ * 只有详情页那颗直接走 {@code SpecFetcher} 的「在线取 spec」按钮能成，
+ * 正是用户那句「还是不行，要点击在线取 spec 才可以」。</p>
+ *
+ * <p>钉住四件事：①本地取失败后确实记负缓存、不再重复读；②紧接着那趟在线取必须真的去读、真的发请求；
+ * ③同型号在线取只发一次；④本地有 spec 时绝不发请求。</p>
+ */
+public class SpecLookupTest {
+
+    private static final String MODEL = "xiaomi.airp.ua3";
+
+    private static final String SPEC = "{\"type\":\"urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-ua3:1\","
+            + "\"model\":\"" + MODEL + "\",\"services\":[{\"iid\":2,"
+            + "\"type\":\"urn:miot-spec-v2:service:air-conditioner:00007801:xiaomi-ua3:1\","
+            + "\"properties\":[{\"iid\":1,"
+            + "\"type\":\"urn:miot-spec-v2:property:on:00000006:xiaomi-ua3:1\","
+            + "\"format\":\"bool\",\"access\":[\"read\",\"write\"]}]}]}";
+
+    /** 计数用的假取数口：记下每趟到底读了几次、要了几次在线取。*/
+    private static final class Fake implements SpecRepository.Lookup {
+        final List<String> loaded = new ArrayList<>();
+        final List<String> fetched = new ArrayList<>();
+        String json;   // null = 本地没有
+
+        Fake(String json) {
+            this.json = json;
+        }
+
+        @Override
+        public String load(String model) {
+            loaded.add(model);
+            return json;
+        }
+
+        @Override
+        public void requestFetch(String model) {
+            fetched.add(model);
+        }
+
+        int loads() {
+            return loaded.size();
+        }
+
+        int fetches() {
+            return fetched.size();
+        }
+    }
+
+    @Before
+    public void reset() {
+        SpecRepository.clearCache();
+    }
+
+    @Test
+    public void 本地取失败后不再重复读盘() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+        // 第二趟本地取：负缓存生效，连读盘都不去
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+    }
+
+    @Test
+    public void 紧接着的在线取必须真的发出去() {
+        Fake f = new Fake(null);
+        // forModelClick 的第一趟：本地取，失败并记负缓存
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 第二趟：在线取放行 —— 这一趟以前被 sMissing 直接挡回，一次都没发出去
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(2, f.loads());
+        assertEquals(1, f.fetches());
+        assertEquals(MODEL, f.fetched.get(0));
+    }
+
+    @Test
+    public void 同型号在线取只发一次() {
+        Fake f = new Fake(null);
+        SpecRepository.lookup(MODEL, true, f);
+        assertEquals(1, f.fetches());
+        // 异步结果还没落地：第二趟不再发请求，也不再多读一趟盘（回到负缓存）
+        SpecRepository.lookup(MODEL, true, f);
+        assertEquals(1, f.loads());
+        assertEquals(1, f.fetches());
+    }
+
+    @Test
+    public void 本地有spec时不发请求() {
+        Fake f = new Fake(SPEC);
+        MiotSpec spec = SpecRepository.lookup(MODEL, true, f);
+        assertNotNull(spec);
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+        // 命中缓存：同一个对象、不再读盘
+        assertEquals(spec, SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+    }
+
+    @Test
+    public void 补全型号库后按新数据来() {
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 导入/在线取落地后 SpecFetcher 调的就是这个
+        SpecRepository.invalidate(MODEL);
+        f.json = SPEC;
+        assertNotNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(2, f.loads());
+    }
+
+    @Test
+    public void 解析失败也记负缓存且不因它误发请求() {
+        // 本地有文件但内容坏了：算「没有」，但这不是「本地没有」，不发在线取
+        // （在线取只在 json == null 时进行，这条口径本轮不动）
+        Fake f = new Fake("不是 JSON");
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(0, f.fetches());
+    }
+
+    @Test
+    public void 空型号不读盘也不发请求() {
+        Fake f = new Fake(SPEC);
+        assertNull(SpecRepository.lookup(null, true, f));
+        assertNull(SpecRepository.lookup("", true, f));
+        assertEquals(0, f.loads());
+        assertEquals(0, f.fetches());
+    }
+}

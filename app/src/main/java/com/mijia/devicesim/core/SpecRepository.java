@@ -57,15 +57,60 @@ public final class SpecRepository {
         if (model == null || model.isEmpty()) return null;
         MiotSpec cached = sCache.get(model);
         if (cached != null) return cached;
+        return lookup(model, allowFetch, new CtxLookup(ctx));
+    }
+
+    /**
+     * 夜间自查第 8 轮：取数口。生产环境读 Provider / 镜像 / 内置 asset；
+     * JVM 单测注入计数用的假口，用来证明「哪一趟真的去取了」。
+     */
+    interface Lookup {
+        String load(String model);
+
+        void requestFetch(String model);
+    }
+
+    private static final class CtxLookup implements Lookup {
+        private final Context ctx;
+
+        CtxLookup(Context ctx) {
+            this.ctx = ctx;
+        }
+
+        @Override
+        public String load(String model) {
+            return loadJson(ctx, model);
+        }
+
+        @Override
+        public void requestFetch(String model) {
+            SpecFetcher.fetchForModel(ctx, model, null);
+        }
+    }
+
+    /** 取 spec 的完整顺序（缓存 → 负缓存闸 → 读本地 → 在线取一次）。见 {@code SpecLookupTest}。*/
+    static MiotSpec lookup(String model, boolean allowFetch, Lookup look) {
+        if (model == null || model.isEmpty() || look == null) return null;
+        MiotSpec cached = sCache.get(model);
+        if (cached != null) return cached;
         // 负缓存：本地确认没有、或解析不出来的型号，别每次都重走「跨进程查 Provider + 读 asset」。
         // 设备列表 getter 每帧都调 specOf()，一次没取到就会变成每帧一次 IPC。
-        if (sMissing.contains(model)) return null;
-        String json = loadJson(ctx, model);
+        if (sMissing.contains(model)) {
+            // 夜间自查第 8 轮：这一趟可能是「在线取」专用的放行（forModelOnline / forModelClick），
+            // 而 sMissing 里那一条正是上一趟本地取失败刚记下的 —— 以前无条件 return null，
+            // 于是在线取永远发不出去：界面点一下没反应、钩子侧也永远拿不到 spec，
+            // 只有详情页那颗「在线取 spec」按钮（直接走 SpecFetcher）能成 —— 正是 v682 用户说的
+            // 「还是不行，要点击在线取 spec 才可以」。这里只放行「还没为这个型号试过在线取」的，
+            // 试过的继续走负缓存（异步结果落地时 SpecFetcher 会 invalidate，缓存随之作废）。
+            if (!allowFetch || sFetchTried.contains(model)) return null;
+            sMissing.remove(model);
+        }
+        String json = look.load(model);
         if (json == null) {
             if (allowFetch && sFetchTried.add(model)) {
                 // 本地真没有：去官方库取一份真的。异步、同型号只跑一次；
                 // 取不到就继续按缺失处理（页面空白也比假控件诚实），下次再打开会用取到的那份。
-                SpecFetcher.fetchForModel(ctx, model, null);
+                look.requestFetch(model);
             }
             sMissing.add(model);
             return null;
