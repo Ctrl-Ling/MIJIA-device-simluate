@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 20:40:00 +08:00
+  Last Modified At: 2026-12-21 08:36:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v684 | 2026-12-21 | v683 之后的**夜间自查 22 轮**，每轮一个真因、只改一处，逐轮记录见 `docs/night-check-log.md`，规则见 `docs/night-check-lessons.md`。① 映射复制链：`HaMapBulk.applyAsync`/`applyManyAsync` 与两张页的 Toast 一律按 `HaMapWrites.plan`/`written`/`missedCount`/`skippedNote` 说话，回执带 `missing`；`HaMapWrites.usable` 拒 `[]`/`{}`，空映射不再清空别人；`HaCopySection.applyPlans` 的分母分子都改成「真写进去的那批」；② spec 链：`SpecRepository` 三份缓存统一 `key(model)`（trim+小写）、`importSpec`/`deleteSpec`/还原走 `invalidate`、删除后 `SpecMirror.purge`、新增 `watchSpecChanges` 在 `PATH_SPEC` 上作废米家侧正缓存、`ConfigChannel.readSpec` 用 `specSource`/`mirrorStale` 分清「没有/没读到」，`CALL_GET_SPEC` 带回 `EXTRA_SPEC_STATE`；③ 配置链：`ConfigRepository.beginSaveAttempt()` 逐次作废失败原因、`BLIND_REJECT` 常量、`allMissingNote(asked,total)` 把「读到 0 台」与「设备被删」分开；④ `FetchGate` 把在线取的判在跑/摘队做成同锁原子；⑤ `ConfigMerge.replaceDevice` 让编辑页写盘不吞别台改动；⑥ 撤销回读 `HaMapRestore`、`applyAsync` 按 did 认活实例 |
 | v683 | 2026-12-20 | 用户回执「这个功能并不生效，而且不会自动匹配相关实体」，随后定调「复制可以留，但要提醒去改各自实体」。① 原样复制保留为主按钮，成功后弹可点设备清单（`HaCopySection.remindChangeEntities`），点哪台进哪台的编辑页改实体，并说明同型号只保证属性结构相同；② 新增次选「自动匹配」：`bridge/SameModelRemap.planAll` 逐台跑 `HaAutoMapper.proposeDevice`，候选池先摘掉目标之外设备已占用的实体、再按设备名/房间相似度只留最像的一批，本轮已分配的实体不复用，匹配不到的设备保持原配置；③ `HaMapBulk.applyManyAsync` 支持按 did 分别写；④ 两种批量写入成功后 `ConfigRepository.reload()` 读回核对，只报真正落盘台数 |
 | v682 | 2026-12-20 | 用户回执「还是不行，必须先在设备详情页点『在线取 spec』才生效，希望改进」。三个映射入口（从 HA 选实体 / 整机自动识别 / 编辑当前配置）本地没 spec 时只弹一句「去型号库补全」就 return。改为入口内联在线取：`forModelClick`（作废缓存 + 本地 + 一次在线兜底）→ 仍空则 `fetchSpecThenRetry`（`SpecFetcher.importByModel`，成功后 `invalidate` + `reloadSpec` + 自动重跑刚才那步；失败弹框直达 `ModelLibraryActivity`）。另 `loadJson` 增加忽略大小写/空格的同名型号兜底，仍不跨型号顶替 |
 | v681 | 2026-12-20 | 用户回执「按提示补全型号库后，HA 映射仍全部提示没有规格」。`SpecRepository.forModel` 有负缓存 `sMissing`（型号判过一次「本地没有」就同进程不再读盘），而 `importSpec` 只 `sCache.remove(model)`、`deleteSpec` 同样 —— 补全成功但同进程永远取不到，杀进程才好。改法：`importSpec`/`deleteSpec` 走 `invalidate`（正缓存 + 负缓存 + 已试下载标记）；`ConfigBundle` 还原 spec 后逐个 `invalidate`；新增 `forModelRefresh` 并用于「从 HA 选实体 / 整机自动识别 / 编辑当前配置」三个入口 |
