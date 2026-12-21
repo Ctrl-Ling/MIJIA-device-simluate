@@ -597,6 +597,32 @@ public final class ConfigRepository {
     }
 
 
+    /**
+     * 这一趟读到的东西要不要换掉内存里那份。
+     *
+     * <p>v669–v678 那串事故里最贵的一条：一次「没读到」的重载把内存里 15 台换成 0 台，
+     * 钩子侧立刻按 0 台注入，用户看到模拟设备全部消失，只能重进米家才回来。所以裁决写在
+     * 一处，只认两个事实：这一趟到底读没读到东西、内存里原来有没有设备。</p>
+     *
+     * <ul>
+     *   <li>读到了一份具体配置 —— 哪怕 0 台（用户真的删空了也走这里），都用它；</li>
+     *   <li>一份都没读到（Provider 不可达、本地镜像也没了）—— 内存里那份非空配置原样留着，
+     *       不拿「什么都没读到」冒充「配置是空的」；</li>
+     *   <li>内存里本来也空 —— 照实给空，不伪造内容。</li>
+     * </ul>
+     *
+     * @param before    这一趟之前内存里的那一份（可为 null）
+     * @param read      这一趟解析出来的那一份（可为 null）
+     * @param loadedNow 这一趟有没有读到内容（{@code ConfigChannel.Payload#loaded()}）
+     * @return 真正该挂上去的那一份；{@code == read} 表示「换掉」，{@code == before} 表示「留着」
+     */
+    static SimConfig pickConfig(SimConfig before, SimConfig read, boolean loadedNow) {
+        SimConfig empty = read == null ? SimConfig.empty() : read;
+        if (loadedNow) return empty;
+        if (before != null && before.size() > 0) return before;
+        return empty;
+    }
+
     /** v678：这一趟读到的结果是不是「明显不合理」，值得补读。*/
     private static boolean needsRetryRead(ConfigChannel.Payload p) {
         if (p == null || !p.loaded()) {
@@ -656,8 +682,17 @@ public final class ConfigRepository {
                 Log.w("配置逐条兜底解析失败: " + t);
             }
         }
-        repairAutoNames(parsed);
-        repairFixedTypes(parsed);
+        SimConfig before = sConfig;
+        SimConfig chosen = pickConfig(before, parsed, sLoaded);
+        if (chosen != parsed) {
+            // 这一趟一份都没读到：内存里那份原样留着，别把 N 台换成 0 台
+            Log.w("这一趟没读到任何配置，内存里那 " + chosen.size()
+                    + " 台原样留着（注入按这份继续，等下一次读到再更新）");
+        } else {
+            repairAutoNames(parsed);
+            repairFixedTypes(parsed);
+        }
+        parsed = chosen;
         sConfig = parsed;
         // 记下磁盘上的这一份，供下一次保存时做「上一版」备份，不再为备份多读一趟 Provider
         if (sLoaded && p.json != null && !p.json.trim().isEmpty()) sLastWritten = p.json;
