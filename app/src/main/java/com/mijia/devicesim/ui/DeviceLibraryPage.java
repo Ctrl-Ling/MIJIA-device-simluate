@@ -54,6 +54,7 @@ import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecFetcher;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.databinding.ActivityModelLibraryBinding;
 import com.mijia.devicesim.databinding.ItemModelBinding;
@@ -1544,13 +1545,30 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         if (scope != 0) refresh();
     }
 
+    /**
+     * 夜间自查第 24 轮：删除回执按「删掉几份」分开报。
+     *
+     * <p>以前只有布尔：本来就没导入过的型号（或只剩内置版本）也回 true，界面照旧说
+     * 「已删除」—— 用户回到列表看到那份 spec 还在，又成了「删了还在」；一次删掉
+     * 大小写两份时也不吭声。现在：没删成就说没删成并带上原因，一份没删就说没导入过，
+     * 删了多份就如实报份数。</p>
+     */
     private void deleteImportedSpec(String model) {
-        if (SpecRepository.deleteSpec(this, model)) {
-            Toasts.show(this, R.string.msg_deleted);
-            refresh();
-        } else {
-            Toasts.show(this, R.string.msg_spec_not_imported);
+        int n = SpecRepository.deleteSpecCount(this, model);
+        if (n == SpecRepository.DELETE_FAILED) {
+            String why = ConfigChannel.lastPutError();
+            Toasts.show(this, "删除失败：" + (why == null ? "配置通道这次没删成" : why));
+            return;
         }
+        if (n == 0) {
+            // 幂等成功但一份都没删：内置版本删不掉，别再说「已删除」
+            Toasts.show(this, R.string.msg_spec_not_imported);
+        } else if (n > 1) {
+            Toasts.show(this, getString(R.string.msg_deleted) + "（同名文件 " + n + " 份一起删了）");
+        } else {
+            Toasts.show(this, R.string.msg_deleted);
+        }
+        refresh();
     }
 
     /** 给宿主（设备页的全局搜索）用：按型号直接走一遍「新建设备」流程。*/

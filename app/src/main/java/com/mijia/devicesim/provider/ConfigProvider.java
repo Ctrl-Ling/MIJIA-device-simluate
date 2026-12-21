@@ -342,10 +342,15 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_LIST_SPEC:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, specManifest());
                     break;
-                case Consts.CALL_DELETE_SPEC:
-                    reply.putBoolean(ConfigChannel.EXTRA_OK, deleteSpec(arg));
+                case Consts.CALL_DELETE_SPEC: {
+                    // 第 24 轮：把「删掉了几份」一起回过去 —— 一个型号可能有两份（仅大小写不同），
+                    // 界面要按真实份数报，不能一律说「已删除」。
+                    int dropped = deleteSpec(arg);
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, dropped >= 0);
+                    reply.putInt(ConfigChannel.EXTRA_DELETED, dropped < 0 ? 0 : dropped);
                     notify(Consts.PATH_SPEC);
                     break;
+                }
                 case Consts.CALL_GET_REPORT:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REPORT));
                     break;
@@ -1394,8 +1399,8 @@ public class ConfigProvider extends ContentProvider {
      * 「删了还在」，重启也一样。现在把目录里所有同一型号的文件一起删，
      * 全部删成功才算成功；一个都没找到（本来就没有）仍旧回 true，保持幂等。</p>
      */
-    private boolean deleteSpec(String model) {
-        if (model == null || model.trim().isEmpty()) return false;
+    private int deleteSpec(String model) {
+        if (model == null || model.trim().isEmpty()) return -1;
         File dir = new File(root(), DIR_SPECS);
         File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
         List<String> stems = new ArrayList<>();
@@ -1406,12 +1411,19 @@ public class ConfigProvider extends ContentProvider {
             }
         }
         List<String> victims = com.mijia.devicesim.core.SpecMirror.victims(stems, model);
-        boolean ok = true;
+        int dropped = 0;
         for (String stem : victims) {
             File f = new File(dir, stem + ".json");
-            if (!f.delete() && f.exists()) ok = false;
+            if (f.delete()) {
+                dropped++;
+            } else if (f.exists()) {
+                // 文件还在却没删掉（锁/权限）：整趟算失败，别让界面报「已删除」
+                Log.w("删 spec 文件失败（仍在）: " + f.getName());
+                return -1;
+            }
+            // delete() 返回 false 且 exists() 为 false：另一进程刚好也删了，算删掉
         }
-        return ok;
+        return dropped;
     }
 
     private List<String> listSpecModels() {

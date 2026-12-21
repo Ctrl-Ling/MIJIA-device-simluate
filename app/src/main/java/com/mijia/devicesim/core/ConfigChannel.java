@@ -57,6 +57,12 @@ public final class ConfigChannel {
     public static final String SPEC_STATE_ABSENT = "absent";
     /** 文件在、这次读不出来（IO 错、权限、正在被替换）—— 说不清有没有。*/
     public static final String SPEC_STATE_FAILED = "failed";
+    /**
+     * 夜间自查第 24 轮：{@code CALL_DELETE_SPEC} 的应答里带上「这一趟到底删掉了几份文件」。
+     * 一个型号可能有两份（仅大小写不同），所以份数不是布尔能表达的；
+     * 老版 Provider 不带这个键 —— 那时只知道删成功，不知道删了几份，不能当成 0 份。
+     */
+    public static final String EXTRA_DELETED = "deleted";
     /** 本地镜像上限：配置最多几百 KB，超了说明数据有问题，宁可不写也别把宿主目录塞满。*/
     public static final int MAX_MIRROR_BYTES = 1024 * 1024;
 
@@ -743,7 +749,66 @@ public final class ConfigChannel {
 
     /** 移除一份导入的 spec（内置 assets 里的那份不受影响）。*/
     public static boolean deleteSpec(Context ctx, String model) {
-        return providerPut(ctx, Consts.CALL_DELETE_SPEC, model, null);
+        return deleteSpecCount(ctx, model) != DELETE_FAILED;
+    }
+
+    /**
+     * 没问到 Provider（进程没起来 / 超时 / 异常），或 Provider 答了但没删成。
+     * 这一支**不许**被当成「本来就没有」——那会让界面把「没删掉」说成「没导入过」。
+     */
+    public static final int DELETE_FAILED = -1;
+    /** 删成了，但老版 Provider 没报份数：只能说「删了」，不能说「删了 0 份」。*/
+    public static final int DELETE_UNKNOWN = -2;
+
+    /**
+     * 夜间自查第 24 轮：删 spec 的回执要能说明「删掉了几份」。
+     *
+     * <p>老接口只回 true/false，而 Provider 侧本来就是「一个型号可能有大小写不同的两份」
+     * （第 23 轮起一起删）。于是：本来就没导入过的型号也回 true，界面照旧说「已删除」——
+     * 用户回到型号库，看到那份 spec 还在（退回了内置版本），又成了「删了还在」；
+     * 删掉两份时更是连一个字都没提。这里把份数带回调用方，界面才报得准。</p>
+     *
+     * @return &gt;= 0 删掉的份数（0 ＝ 本来就没有，删除是幂等的成功）；
+     *         {@link #DELETE_UNKNOWN} 删成功但没拿到份数；{@link #DELETE_FAILED} 没删成
+     */
+    public static int deleteSpecCount(Context ctx, String model) {
+        if (ctx == null) return DELETE_FAILED;
+        try {
+            Bundle in = new Bundle();
+            if (model != null) in.putString(EXTRA_ARG, model);
+            Bundle out = ctx.getContentResolver().call(
+                    uri(Consts.PATH_CONFIG), Consts.CALL_DELETE_SPEC, model, in);
+            boolean answered = out != null;
+            boolean ok = answered && out.getBoolean(EXTRA_OK, false);
+            boolean hasCount = answered && out.containsKey(EXTRA_DELETED);
+            int count = hasCount ? out.getInt(EXTRA_DELETED, 0) : 0;
+            int n = deleteResult(answered, ok, hasCount, count);
+            if (n == DELETE_FAILED) {
+                sLastPutError = Consts.CALL_DELETE_SPEC + ": "
+                        + (answered ? "Provider 答了但没删成" : "Provider 没答（进程没起来或超时）");
+                Log.w("删 spec 失败: " + sLastPutError);
+            } else {
+                sLastPutError = null;
+            }
+            return n;
+        } catch (Throwable t) {
+            sLastPutError = Consts.CALL_DELETE_SPEC + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
+            Log.w("删 spec 失败: " + t);
+            return DELETE_FAILED;
+        }
+    }
+
+    /**
+     * 把 {@code CALL_DELETE_SPEC} 的应答折成「删掉几份」（纯函数，见 {@code SpecSourceTest}）。
+     *
+     * <p>三件事必须分开：没问到（说什么都不能算删成功）、答了没删成、删成了但份数未知。
+     * 旧版 Provider 只回 ok，没有份数键 —— 那时按 {@link #DELETE_UNKNOWN} 报「已删除」，
+     * 既不会谎报 0 份，也不会因为缺键就把成功当失败。</p>
+     */
+    static int deleteResult(boolean answered, boolean ok, boolean hasCount, int count) {
+        if (!answered || !ok) return DELETE_FAILED;
+        if (!hasCount) return DELETE_UNKNOWN;
+        return count > 0 ? count : 0;
     }
 
     /** 型号库清单：JSON 数组，元素是 {model, urn, source, plugin}。*/

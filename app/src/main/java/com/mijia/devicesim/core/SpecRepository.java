@@ -310,20 +310,38 @@ public final class SpecRepository {
      * 所以移除以后 {@link #forModel} 仍会退回内置版本，界面上会如实说明。
      */
     public static boolean deleteSpec(Context ctx, String model) {
-        if (ctx == null || model == null || model.isEmpty()) return false;
+        return deleteSpecCount(ctx, model) != ConfigChannel.DELETE_FAILED;
+    }
+
+    /** {@link ConfigChannel#DELETE_FAILED} / {@link ConfigChannel#DELETE_UNKNOWN} 的转发，界面对齐用。*/
+    public static final int DELETE_FAILED = ConfigChannel.DELETE_FAILED;
+    public static final int DELETE_UNKNOWN = ConfigChannel.DELETE_UNKNOWN;
+
+    /**
+     * 夜间自查第 24 轮：删除也回「删掉了几份」。
+     *
+     * <p>老接口只回布尔，Provider 侧「本来就没有」也回 true，界面于是对没导入过的型号
+     * 照旧说「已删除」；一次删掉两份大小写兄弟时更是一个字不提。份数带回调用方后，
+     * 界面才能分清「删了 N 份 / 本来就没有 / 没删成」。</p>
+     *
+     * @return &gt;= 0 删掉的份数；{@link #DELETE_UNKNOWN} 删成功但没拿到份数；
+     *         {@link #DELETE_FAILED} 没删成（通道不可用 / Provider 拒绝）
+     */
+    public static int deleteSpecCount(Context ctx, String model) {
+        if (ctx == null || model == null || model.isEmpty()) return DELETE_FAILED;
         invalidate(model);
-        if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return false;
-        boolean ok = ConfigChannel.deleteSpec(ctx, model);
-        if (ok) {
+        if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return DELETE_FAILED;
+        int dropped = ConfigChannel.deleteSpecCount(ctx, model);
+        if (dropped != DELETE_FAILED) {
             // 夜间自查第 13 轮：删除只删了 Provider 那份，本进程镜像里 readSpec 读穿时
             // 写下的副本还在 —— readSpec 依次走「根兜底 → Provider → 本进程镜像」，
             // 前两路都空了，最后一步又把刚删的 spec 原样取回来，界面表现是「删了还在」。
             // Provider 侧确认删成功后，把本进程镜像一起作废；删不掉的（文件锁/权限）照实记数。
-            int dropped = SpecMirror.purge(ctx.getFilesDir(), model);
-            if (dropped > 0) Log.d("删除 spec 后清掉本进程镜像 " + dropped + " 份: " + model);
+            int purged = SpecMirror.purge(ctx.getFilesDir(), model);
+            if (purged > 0) Log.d("删除 spec 后清掉本进程镜像 " + purged + " 份: " + model);
             invalidate(model);   // 删完重新判定：退回内置版本，或确认真的没有
         }
-        return ok;
+        return dropped;
     }
 
 }

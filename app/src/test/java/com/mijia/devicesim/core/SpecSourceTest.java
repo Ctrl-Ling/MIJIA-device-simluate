@@ -90,4 +90,39 @@ public class SpecSourceTest {
         assertEquals(ConfigChannel.SPEC_SAY_PRESENT,
                 ConfigChannel.providerSay(ConfigChannel.SPEC_STATE_FAILED, true));
     }
+
+    /* ---------- 第 24 轮：删 spec 的回执要分清「删了几份 / 本来就没有 / 没删成」 ---------- */
+
+    private static int del(boolean answered, boolean ok, boolean hasCount, int count) {
+        return ConfigChannel.deleteResult(answered, ok, hasCount, count);
+    }
+
+    @Test
+    public void 删除回执_没问到Provider绝不当成没导入过() {
+        // Provider 没答（进程没起来 / 超时）：这一趟什么都没删，界面必须说「没删成」
+        assertEquals(ConfigChannel.DELETE_FAILED, del(false, false, false, 0));
+        // 答了但拒绝删（型号空白 / 文件删不掉）：也不是「本来就没有」
+        assertEquals(ConfigChannel.DELETE_FAILED, del(true, false, false, 0));
+        assertEquals(ConfigChannel.DELETE_FAILED, del(true, false, true, 0));
+    }
+
+    @Test
+    public void 删除回执_真删掉的份数原样带回() {
+        assertEquals(1, del(true, true, true, 1));
+        // 大小写兄弟一起删：两份都要报出来，界面才不是「已删除」三个字糊过去
+        assertEquals(3, del(true, true, true, 3));
+        // 负份数只可能来自坏应答：当 0 份，不许报成负数
+        assertEquals(0, del(true, true, true, -2));
+    }
+
+    @Test
+    public void 删除回执_一份没删与份数未知都不许混() {
+        // 删成功但目录里本来就没有：0 份 → 界面说「没导入过」，不再说「已删除」
+        assertEquals(0, del(true, true, true, 0));
+        // 老版 Provider 不带份数键：只能说「删了」，不能凭空报 0 份（会把成功说成没导入过）
+        assertEquals(ConfigChannel.DELETE_UNKNOWN, del(true, true, false, 0));
+        // 成功分支不许落进「没删成」
+        assertTrue(del(true, true, true, 2) != ConfigChannel.DELETE_FAILED);
+        assertTrue(del(true, true, false, 0) != ConfigChannel.DELETE_FAILED);
+    }
 }
