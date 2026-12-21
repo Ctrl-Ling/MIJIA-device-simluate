@@ -1443,14 +1443,31 @@ public class ConfigProvider extends ContentProvider {
         File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
         if (files != null) {
             Arrays.sort(files);
+            List<String> stems = new ArrayList<>();
+            for (File f : files) stems.add(f.getName().substring(0, f.getName().length() - 5));
+            // 第 25 轮：清单按「读侧同一把尺子」合并 —— 同一型号的大小写兄弟是一个型号两份文件，
+            // 不是两个型号。以前按文件逐条列，型号库多一行、导出全库 spec 同一型号写两遍、
+            // 整份备份多存一份，导回来还会再繁殖一对大小写兄弟。
+            java.util.Map<String, List<String>> groups =
+                    com.mijia.devicesim.core.SpecMirror.byModel(stems);
             boolean first = true;
-            for (File f : files) {
-                String json = read(DIR_SPECS + File.separator + f.getName());
-                if (json == null) continue;
+            for (List<String> group : groups.values()) {
+                // 组内取第一份**读得出来**的：兄弟里有一份坏了，不能让整个型号从清单里消失
+                String picked = null;
+                String json = null;
+                for (String stem : group) {
+                    json = read(DIR_SPECS + File.separator + stem + ".json");
+                    if (json != null) {
+                        picked = stem;
+                        break;
+                    }
+                }
+                if (picked == null || json == null) continue;
                 if (!first) sb.append(',');
                 first = false;
-                sb.append("{\"model\":\"").append(escape(f.getName().substring(0, f.getName().length() - 5)))
-                        .append("\",\"bytes\":").append(json.length()).append('}');
+                sb.append("{\"model\":\"").append(escape(picked))
+                        .append("\",\"bytes\":").append(json.length())
+                        .append(",\"copies\":").append(group.size()).append('}');
             }
         }
         return sb.append(']').toString();

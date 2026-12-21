@@ -180,4 +180,42 @@ public class SpecMirrorTest {
         java.util.List<String> stems = java.util.Arrays.asList("ua3", "ua3", "UA3");
         assertEquals(java.util.Arrays.asList("ua3", "UA3"), SpecMirror.victims(stems, "ua3"));
     }
+
+    /* ---------- 第 25 轮：型号清单也要按「读侧的尺子」合并 ---------- */
+
+    @Test
+    public void 清单合并_大小写兄弟并成一条_同前缀型号一份不动() {
+        java.util.LinkedHashMap<String, java.util.List<String>> g = SpecMirror.byModel(
+                java.util.Arrays.asList("XIAOMI.AIRP.UA3", "xiaomi.airp.ua3", "xiaomi.airp.ua3x", "ua3"));
+        // 同一型号两份文件 → 1 条（以前清单里是 2 条，导出全库 spec 就会写两遍）
+        assertEquals(3, g.size());
+        assertEquals(java.util.Arrays.asList("XIAOMI.AIRP.UA3", "xiaomi.airp.ua3"),
+                g.get("xiaomi.airp.ua3"));
+        // 组内取第一个是排过序的那个，显示口径稳定
+        assertEquals("XIAOMI.AIRP.UA3", g.get("xiaomi.airp.ua3").get(0));
+        // 同前缀的另一个型号绝不能被并进来
+        assertEquals(java.util.Collections.singletonList("xiaomi.airp.ua3x"), g.get("xiaomi.airp.ua3x"));
+        assertEquals(java.util.Collections.singletonList("ua3"), g.get("ua3"));
+    }
+
+    @Test
+    public void 清单合并_落在同一个文件名的型号算一条() {
+        // safeName 把空格换成下划线：两者落的是同一个 specs/xiaomi_airp_ua3.json
+        java.util.LinkedHashMap<String, java.util.List<String>> g = SpecMirror.byModel(
+                java.util.Arrays.asList("xiaomi airp ua3", "xiaomi_airp_ua3"));
+        assertEquals(1, g.size());
+        assertEquals("xiaomi airp ua3", g.values().iterator().next().get(0));
+        assertEquals(2, g.values().iterator().next().size());
+    }
+
+    @Test
+    public void 清单合并_空白与_empty不算型号_完全重复只留一次() {
+        assertTrue(SpecMirror.byModel(null).isEmpty());
+        assertTrue(SpecMirror.byModel(java.util.Arrays.asList("", "  ", "_empty", ".json")).isEmpty());
+        java.util.LinkedHashMap<String, java.util.List<String>> g = SpecMirror.byModel(
+                java.util.Arrays.asList("a.json", "A", "a"));
+        assertEquals(1, g.size());
+        // .json 后缀先剥掉，去掉的是同一个 stem：a / A 两条，重复的 a 不再加
+        assertEquals(java.util.Arrays.asList("a", "A"), g.get("a"));
+    }
 }

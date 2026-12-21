@@ -268,7 +268,11 @@ public final class SpecRepository {
             if (name.endsWith(".json")) out.add(name.substring(0, name.length() - 5));
         }
         out.remove("");
-        return new ArrayList<>(out);
+        // 第 25 轮：清单按读侧同一把尺子合并。内置 assets 与导入的那份也可能只差大小写，
+        // 合并前「导出全库 spec / 型号库行数」都会把同一型号算两次。
+        ArrayList<String> merged = new ArrayList<>();
+        for (java.util.List<String> group : SpecMirror.byModel(out).values()) merged.add(group.get(0));
+        return merged;
     }
 
     /** 型号卡片上的摘要：设备类型、服务数、可写属性数。*/

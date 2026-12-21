@@ -103,6 +103,44 @@ public final class SpecMirror {
         return out;
     }
 
+    /**
+     * 夜间自查第 25 轮：把「按文件名列出的一堆 stem」按**读侧的尺子**合并成一份清单。
+     *
+     * <p>读侧（{@code readSpec} / {@code loadJson} / 第 23 轮的删除）都认「trim + safeName +
+     * 忽略大小写」即同一份 spec，而型号清单这条链一直按**文件**列：同一个型号的大小写兄弟会
+     * 各占一行、各占一条。后果不只是型号库里多一行 —— 导出全库 spec 时按清单逐条取，
+     * {@code forModel} 的兜底又把两条读成同一份内容，导出的 JSON 里就同一型号写了两遍；
+     * 整份备份（按 model 做 key）同理多存一份；再导回来还会照着两个大小写各写一个文件，
+     * 等于自己把大小写兄弟繁殖出来。</p>
+     *
+     * <p>这里只做分组，不猜哪个大小写才是「正统」：组内按传入顺序保留**第一个** stem
+     * （清单是按文件名排过序的，所以结果稳定），重复的 stem 去掉。空 stem 与 {@code _empty}
+     * 一律不进清单（{@code safeName("")} 就是 {@code _empty}，它不是一个型号）。</p>
+     *
+     * @return 保序的「同一份 spec 的 key → 该 key 下所有 stem」，key 用 trim + safeName + 小写
+     */
+    public static java.util.LinkedHashMap<String, java.util.List<String>> byModel(
+            java.util.Collection<String> fileStems) {
+        java.util.LinkedHashMap<String, java.util.List<String>> out = new java.util.LinkedHashMap<>();
+        if (fileStems == null) return out;
+        for (String raw : fileStems) {
+            if (raw == null) continue;
+            String stem = raw;
+            if (stem.endsWith(".json")) stem = stem.substring(0, stem.length() - 5);
+            stem = stem.trim();
+            if (stem.isEmpty()) continue;
+            String key = safeName(stem).toLowerCase(Locale.ROOT);
+            if (key.isEmpty() || "_empty".equals(key)) continue;
+            java.util.List<String> group = out.get(key);
+            if (group == null) {
+                group = new java.util.ArrayList<>();
+                out.put(key, group);
+            }
+            if (!group.contains(stem)) group.add(stem);
+        }
+        return out;
+    }
+
     /** 这份型号在本进程镜像里还剩几份（含大小写兄弟与 .tmp），给回读校验用。*/
     public static int count(File filesDir, String model) {
         if (filesDir == null || model == null) return 0;
