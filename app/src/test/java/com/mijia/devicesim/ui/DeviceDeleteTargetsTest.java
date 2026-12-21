@@ -21,7 +21,9 @@ import java.util.List;
  * <p>要守住四件事：① 同一个 did 传两遍只算一台（否则从后往前删会连带删掉旁边那台）；
  * ② did 是空白时不做兜底匹配（空串会跟另一台空 did 相等，删的是别人）；
  * ③ 想找但确实找不到的台数单独数出来，这样「没得删」才能和「写盘失败」分开；
- * ④ 那句提示不叫失败、也不要求用户「下拉刷新后再删」（刷新后同样没有可删的对象）。</p>
+ * ④ 那句提示不叫失败、也不要求用户「下拉刷新后再删」（刷新后同样没有可删的对象）；
+ * ⑤ 写盘失败时的「按原位插回」必须是按下标升序做的 —— 入参顺序不是清单顺序时
+ * （米家侧墓碑记的是删除顺序）逐位还原才成立，否则一次失败的删除会把顺序打乱。</p>
  */
 public class DeviceDeleteTargetsTest {
 
@@ -130,6 +132,86 @@ public class DeviceDeleteTargetsTest {
         DeviceActions.Targets withNull = DeviceActions.resolve(conf, Arrays.asList((SimDevice) null, dev("1", "客厅")));
         assertEquals("null 入参不算一台", 1, withNull.gone.size());
         assertEquals(0, withNull.absent);
+    }
+
+    /** 按清单顺序拼 did，用来逐位核对「回滚是否原位」。*/
+    private static String dids(SimConfig c) {
+        StringBuilder sb = new StringBuilder();
+        for (SimDevice d : c.devices) sb.append(d.did).append(',');
+        return sb.toString();
+    }
+
+    @Test
+    public void 写盘失败回滚_入参顺序不是清单顺序时也要逐位还原() {
+        SimDevice a = dev("1", "客厅");
+        SimDevice b = dev("2", "主卧");
+        SimDevice c = dev("3", "次卧");
+        SimDevice d = dev("4", "书房");
+        SimConfig conf = cfg(a, b, c, d);
+
+        // 米家侧墓碑记的是删除顺序（可以从下往上）：先删次卧、再删主卧 → 下标 [2,1]
+        DeviceActions.Targets t = DeviceActions.resolve(conf, Arrays.asList(c, b));
+        assertEquals("入参顺序不是清单顺序", Arrays.asList(2, 1), t.at);
+
+        removeAt(conf, t);
+        assertEquals("先真删一遍", "1,4,", dids(conf));
+
+        DeviceActions.restore(conf, t.gone, t.at);
+        assertEquals("回滚必须逐位还原（旧口径会得到 1,2,4,3）", "1,2,3,4,", dids(conf));
+        assertEquals(4, conf.devices.size());
+    }
+
+    @Test
+    public void 写盘失败回滚_下标升序时照旧逐位还原() {
+        SimDevice a = dev("1", "客厅");
+        SimConfig conf = cfg(a, dev("2", "主卧"), dev("3", "次卧"), dev("4", "书房"));
+
+        // 批量删除的入参来自 selectedDevices()，本来就是升序
+        DeviceActions.Targets t = DeviceActions.resolve(conf,
+                Arrays.asList(conf.devices.get(0), conf.devices.get(2)));
+        assertEquals(Arrays.asList(0, 2), t.at);
+
+        removeAt(conf, t);
+        assertEquals("2,4,", dids(conf));
+
+        DeviceActions.restore(conf, t.gone, t.at);
+        assertEquals("升序照旧能还原", "1,2,3,4,", dids(conf));
+    }
+
+    @Test
+    public void 回滚闸门_空入参与越界下标一律不抛也不乱插() {
+        SimConfig conf = cfg(dev("1", "客厅"), dev("2", "主卧"));
+
+        DeviceActions.restore(null, null, null);
+        DeviceActions.restore(conf, null, null);
+        DeviceActions.restore(conf, new ArrayList<SimDevice>(), new ArrayList<Integer>());
+        assertEquals("空入参一个字都不许动", 2, conf.devices.size());
+
+        List<SimDevice> gone = new ArrayList<SimDevice>();
+        gone.add(dev("9", "越界"));
+        List<Integer> at = new ArrayList<Integer>();
+        at.add(99);
+        DeviceActions.restore(conf, gone, at);
+        assertEquals("越界下标按末位插回", 3, conf.devices.size());
+        assertEquals("9", conf.devices.get(2).did);
+
+        // at 比 gone 短：没有位置信息的那台不插（宁可少插，也不乱插到别人位置上）
+        List<SimDevice> two = new ArrayList<SimDevice>();
+        two.add(dev("7", "有位置"));
+        two.add(dev("8", "没位置"));
+        List<Integer> one = new ArrayList<Integer>();
+        one.add(0);
+        DeviceActions.restore(conf, two, one);
+        assertEquals(4, conf.devices.size());
+        assertEquals("7", conf.devices.get(0).did);
+
+        // 列表里夹 null：跳过，不抛
+        List<SimDevice> withNull = new ArrayList<SimDevice>();
+        withNull.add(null);
+        List<Integer> pos = new ArrayList<Integer>();
+        pos.add(0);
+        DeviceActions.restore(conf, withNull, pos);
+        assertEquals("null 不占位", 4, conf.devices.size());
     }
 
     @Test

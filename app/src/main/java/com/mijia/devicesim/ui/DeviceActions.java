@@ -199,6 +199,46 @@ public final class DeviceActions {
     }
 
     /**
+     * v686：写盘失败时把删掉的设备插回原位置。
+     *
+     * <p>「按原位插回」以前是按入参顺序逐个 {@code add} 的，而 {@code at} 的顺序就是入参顺序：
+     * 批量删除的入参来自 {@code selectedDevices()}（按清单顺序，天然升序），可米家侧墓碑同步
+     * （{@code syncDeleteRemoved}）的入参是 {@code removed} 数组的顺序，也就是用户在米家里
+     * 删除的先后 —— 可以从下往上。下标乱序时逐个插回会插错位置：
+     * 清单 A/B/C/D，要删 C、B（下标 [2,1]），回滚得到 A/B/D/C。</p>
+     *
+     * <p>错位之后再被 {@link DeviceOrder#resequence} 按位置重编 {@code sort}，
+     * 一次「删除失败」就顺手打乱了用户自己拖出来的顺序。正确做法是按下标升序插回：
+     * 删除是从后往前做的，还原就必须从前往后做，才能逐位对上。</p>
+     */
+    static void restore(SimConfig cfg, List<SimDevice> gone, List<Integer> at) {
+        if (cfg == null || cfg.devices == null || gone == null || at == null) return;
+        int n = Math.min(gone.size(), at.size());
+        if (n <= 0) return;
+        // 按下标升序排一遍（相同下标保持原顺序）；一次删除不过几十台，插入排序足够
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        for (int i = 1; i < n; i++) {
+            int cur = order[i];
+            int j = i - 1;
+            while (j >= 0 && at.get(order[j]) > at.get(cur)) {
+                order[j + 1] = order[j];
+                j--;
+            }
+            order[j + 1] = cur;
+        }
+        for (int k = 0; k < n; k++) {
+            int src = order[k];
+            SimDevice d = gone.get(src);
+            if (d == null) continue;
+            int back = at.get(src);
+            if (back < 0) back = 0;
+            if (back > cfg.devices.size()) back = cfg.devices.size();
+            cfg.devices.add(back, d);
+        }
+    }
+
+    /**
      * v558：删除多台（首页批量删除、同步删除米家侧已删、单台删除都走这里）。
      *
      * <p>之前同一套「从配置移除 → 复位状态机 → 清语音口令 → 落库」写了三份，
@@ -231,10 +271,9 @@ public final class DeviceActions {
         // 一次删除只有这一次写，不随台数变化，所以不值得为它改成回调。
         if (!UiBackend.save(act, cfg)) {
             // 写不进去就按原位插回，状态机和语音都还没动，用户看不到任何副作用
-            for (int k = 0; k < gone.size(); k++) {
-                int back = Math.max(0, Math.min(at.get(k), cfg.devices.size()));
-                cfg.devices.add(back, gone.get(k));
-            }
+            // v686：插回必须按下标升序 —— 入参顺序不是清单顺序时（米家侧墓碑记的是删除顺序，
+            // 可以从下往上），逐个插回会把设备放到错误的位置，顺序被 resequence 固化。
+            restore(cfg, gone, at);
             DeviceOrder.resequence(cfg.devices);
             return null;
         }
