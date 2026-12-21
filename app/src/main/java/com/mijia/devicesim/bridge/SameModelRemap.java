@@ -86,7 +86,8 @@ public final class SameModelRemap {
      * @param all     HA 实体全集
      * @param targets 要重配的同型号设备
      * @param taken   已被<b>目标之外</b>的设备映射的实体 id；这些优先不用
-     * @return 只包含「确实匹配到规则」的设备；没匹配到的不出现在结果里，交给调用方保留原配置
+     * @return 只包含「确实匹配到规则」的设备；没匹配到的不出现在结果里，交给调用方保留原配置。
+     *         返回的这一批之间、以及它们与<b>原样留下的那批</b>之间，都不会共用同一个实体
      */
     public static List<Plan> planAll(MiotSpec spec, List<HaEntity> all,
                                      List<SimDevice> targets, Set<String> taken) {
@@ -115,7 +116,76 @@ public final class SameModelRemap {
             assigned.addAll(entitiesOf(plan.json));
             out.add(new Plan(d.did, plan.json, plan.count));
         }
+        return withoutShared(out, targets);
+    }
+
+    /**
+     * 夜间自查第 37 轮：算出来的计划彼此不许共用实体，也不许跟<b>会被原样留下</b>的那批撞车。
+     *
+     * <p>前面两轮只排除 {@code occupied}（目标之外占着的）与 {@code assigned}（本轮前面几台
+     * 已经分到的），也就是只在<b>成功算出来的计划之间</b>去重。可「没算出计划」的目标会原样
+     * 留着它现在的映射 —— 那一路实体没被列进 {@code occupied}（它是目标），于是照样留在别人
+     * 的候选池里被分走：目标 A 拿到 {@code climate.ke_ting}，目标 C 因为池子空了没算出计划、
+ * 继续握着原来那份 {@code climate.ke_ting}，两台又接到同一个实体上 —— 而回执只说
+     * 「已按各自实体匹配 N 台（M 台没匹配到，保持原样）」，用户看不出来。</p>
+     *
+     * <p>所以这里补最后一道：先把「没计划的」那批的现有实体收进 {@code kept}，再逐份检查计划，
+     * 碰到 {@code kept} 就摘掉这份计划（那台也原样留着，与「没匹配到」同一个后果）；
+     * 被摘掉的那台原来的映射跟着进 {@code kept}，所以还要再走一遍 —— 摘一份可能连带摘掉
+     * 另一份（那头正握着它原来的实体）。每轮至少摘掉一份，必然收敛。</p>
+     *
+     * <p>取「摘掉」而不是「换个实体重算」：池子里剩下的都是跟这台名字对不上的，
+     * 硬塞一个只会把映射写到别的房间去，比保持原样更难收拾（同 v683 里「不动这台比写一半强」）。</p>
+     */
+    static List<Plan> withoutShared(List<Plan> plans, List<SimDevice> targets) {
+        List<Plan> out = new ArrayList<Plan>();
+        if (plans == null || plans.isEmpty()) return out;
+        out.addAll(plans);
+        Set<String> planned = new LinkedHashSet<String>();
+        for (Plan p : out) if (p != null && p.did != null) planned.add(p.did);
+
+        // 没算出计划的目标会原样留着原映射 —— 它们正占着的实体也算「有人用」
+        Set<String> kept = new LinkedHashSet<String>();
+        if (targets != null) {
+            for (SimDevice d : targets) {
+                if (d == null || d.did == null) continue;
+                if (planned.contains(d.did)) continue;
+                kept.addAll(HaMapRefs.ofDevice(d));
+            }
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (java.util.Iterator<Plan> it = out.iterator(); it.hasNext(); ) {
+                Plan p = it.next();
+                if (p == null) {
+                    it.remove();
+                    changed = true;
+                    continue;
+                }
+                if (!touches(entitiesOf(p.json), kept)) continue;
+                it.remove();
+                changed = true;
+                SimDevice owner = find(targets, p.did);
+                if (owner != null) kept.addAll(HaMapRefs.ofDevice(owner));
+            }
+        }
         return out;
+    }
+
+    /** 两个实体集合有没有交集；任一为空即无交集。*/
+    static boolean touches(Set<String> entities, Set<String> kept) {
+        if (entities == null || kept == null || entities.isEmpty() || kept.isEmpty()) return false;
+        for (String e : entities) if (kept.contains(e)) return true;
+        return false;
+    }
+
+    private static SimDevice find(List<SimDevice> targets, String did) {
+        if (targets == null || did == null) return null;
+        for (SimDevice d : targets) {
+            if (d != null && did.equals(d.did)) return d;
+        }
+        return null;
     }
 
     /**

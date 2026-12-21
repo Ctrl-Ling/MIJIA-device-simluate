@@ -254,4 +254,98 @@ public class SameModelRemapTest {
         assertEquals("目标 did 两侧空白要收掉，只留源设备那一条", 1, onlySrc.size());
         assertTrue(onlySrc.contains("climate.zhu_wo"));
     }
+
+    /**
+     * 夜间自查第 37 轮：没算出计划的那台会原样留着原映射，它手里的实体不许再分给别人。
+     *
+     * <p>前两轮只在「成功算出来的计划之间」去重（{@code assigned}），也没算目标自己的现有映射
+     * （{@code occupied} 只含目标之外）。于是客厅那台拿到 {@code climate.ke_ting}，书房那台因为
+     * 池子空了没计划、继续握着原来抄来的同一个 {@code climate.ke_ting} —— 两台又共用一路，
+     * 回执却只说「M 台没匹配到，保持原样」。</p>
+     */
+    @Test
+    public void 没算出计划的那台原样留着_它手里的实体不许再分给别人() {
+        List<HaEntity> all = new ArrayList<>();
+        all.add(climate("climate.ke_ting", "客厅中央空调"));
+        all.add(climate("climate.zhu_wo", "主卧中央空调"));
+
+        List<SimDevice> targets = new ArrayList<>();
+        targets.add(dev("1", "客厅中央空调", "客厅"));
+        targets.add(dev("2", "主卧中央空调", "主卧"));
+        // 书房这台手里还攥着 v683 抄来的客厅那一路，而 HA 里并没有书房这台空调
+        targets.add(withMap(dev("3", "书房中央空调", "书房"), "climate.ke_ting"));
+
+        List<SameModelRemap.Plan> plans = SameModelRemap.planAll(
+                airSpec(), all, targets, new HashSet<String>());
+        for (SameModelRemap.Plan p : plans) {
+            assertFalse("书房那台会原样留着 ke_ting，别人不许再分到它：" + p.json,
+                    SameModelRemap.entitiesOf(p.json).contains("climate.ke_ting"));
+        }
+        assertEquals("书房占着客厅那一路时，只剩主卧那台配得动", 1, plans.size());
+        assertEquals("2", plans.get(0).did);
+        assertTrue(plans.get(0).json.contains("climate.zhu_wo"));
+    }
+
+    /** 对照组：第 36 轮及以前 planAll 的返回里，客厅那台确实带着书房正占着的那一路。*/
+    @Test
+    public void 旧口径的计划撞上被留下那台_摘掉不写出去() {
+        SimDevice a = dev("1", "客厅中央空调", "客厅");
+        SimDevice c = withMap(dev("3", "书房中央空调", "书房"), "climate.ke_ting");
+        List<SimDevice> targets = Arrays.asList(a, c);
+
+        List<SameModelRemap.Plan> old = new ArrayList<>();
+        old.add(new SameModelRemap.Plan("1", "[{\"prop\":\"2:4\",\"entity\":\"climate.ke_ting\"}]", 2));
+        assertTrue("对照组：这份计划确实带着书房那台正占着的实体",
+                SameModelRemap.entitiesOf(old.get(0).json).contains("climate.ke_ting"));
+
+        assertTrue("撞车的那份必须摘掉，宁可保持原配置", SameModelRemap.withoutShared(old, targets).isEmpty());
+    }
+
+    /** 摘掉一份之后，那台设备原样留着原映射，所以它原来的实体也进保护区 —— 会连带摘掉别的。*/
+    @Test
+    public void 摘掉一份_它自己原来的映射也进保护区_连带的也摘掉() {
+        SimDevice a = withMap(dev("1", "客厅中央空调", "客厅"), "climate.a_old");
+        SimDevice b = dev("2", "主卧中央空调", "主卧");
+        SimDevice c = withMap(dev("3", "书房中央空调", "书房"), "climate.c_old");
+        List<SimDevice> targets = Arrays.asList(a, b, c);
+
+        List<SameModelRemap.Plan> plans = new ArrayList<>();
+        plans.add(new SameModelRemap.Plan("1", "[{\"prop\":\"2:4\",\"entity\":\"climate.c_old\"}]", 2));
+        plans.add(new SameModelRemap.Plan("2", "[{\"prop\":\"2:4\",\"entity\":\"climate.a_old\"}]", 2));
+
+        assertTrue("1 号撞 3 号留下的 c_old → 摘掉；1 号留着的 a_old 又撞 2 号 → 也摘掉",
+                SameModelRemap.withoutShared(plans, targets).isEmpty());
+    }
+
+    /** 重配同一台时「自己的旧映射」跟「自己的计划」同一个实体，这不算撞车，否则重配永远配不上。*/
+    @Test
+    public void 自己的旧映射撞上自己的计划不算撞车_重配同一台不出错() {
+        List<HaEntity> all = new ArrayList<>();
+        all.add(climate("climate.ke_ting", "客厅中央空调"));
+        List<SimDevice> targets = new ArrayList<>();
+        targets.add(withMap(dev("1", "客厅中央空调", "客厅"), "climate.ke_ting"));
+
+        List<SameModelRemap.Plan> plans = SameModelRemap.planAll(
+                airSpec(), all, targets, new HashSet<String>());
+        assertEquals(1, plans.size());
+        assertTrue(plans.get(0).json.contains("climate.ke_ting"));
+    }
+
+    @Test
+    public void withoutShared_空值闸门_没有计划或没人占着时一份都不摘() {
+        assertTrue(SameModelRemap.withoutShared(null, null).isEmpty());
+        assertTrue(SameModelRemap.withoutShared(
+                new ArrayList<SameModelRemap.Plan>(), null).isEmpty());
+
+        List<SameModelRemap.Plan> one = new ArrayList<>();
+        one.add(new SameModelRemap.Plan("1", "[{\"prop\":\"2:4\",\"entity\":\"climate.ke_ting\"}]", 2));
+        assertEquals("目标列表缺失时无从判断，按原样返回", 1, SameModelRemap.withoutShared(one, null).size());
+        assertEquals("目标自己没挂映射，没人占着", 1, SameModelRemap.withoutShared(
+                one, Arrays.asList(dev("1", "客厅中央空调", "客厅"))).size());
+
+        List<SameModelRemap.Plan> blank = new ArrayList<>();
+        blank.add(new SameModelRemap.Plan("1", "", 0));
+        assertEquals("空 json 不算撞车，也不许抛异常", 1, SameModelRemap.withoutShared(
+                blank, Arrays.asList(dev("2", "主卧中央空调", "主卧"))).size());
+    }
 }
