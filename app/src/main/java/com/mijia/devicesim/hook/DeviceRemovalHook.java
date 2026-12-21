@@ -14,8 +14,7 @@ import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
-
-import org.json.JSONArray;
+import com.mijia.devicesim.core.Tombstones;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -79,10 +78,12 @@ public final class DeviceRemovalHook {
                 if (hits.isEmpty()) return;
                 final Context ctx = ConfigRepository.context();
                 if (ctx == null) return;
-                for (String did : hits) {
-                    // Provider 调用可能跨进程，别堵米家的删除调用线程
-                    Bg.io("devicesim-removed", () -> recordTombstone(ctx, did));
-                }
+                final Set<String> batch = hits;
+                // 一次删除调用里带了几台，就一次写完：读 → 合并 → 写只做一遍。
+                // 以前是每台各起一条后台任务（Bg 是 cached 池），两条任务同时读、同时写，
+                // 后写的那条把先写的整段覆盖 —— 丢掉的墓碑对应的设备下次注入又冒出来。
+                // Provider 调用可能跨进程，仍然别堵米家的删除调用线程。
+                Bg.io("devicesim-removed", () -> recordTombstones(ctx, batch));
             } catch (Throwable t) {
                 Log.v("删除墓碑观测跳过: " + t);
             }
@@ -113,18 +114,39 @@ public final class DeviceRemovalHook {
         }
     }
 
-    private static void recordTombstone(Context ctx, String did) {
+    /**
+     * 记下一批墓碑。整批一次「读 → 合并 → 写」，写没成就别报成功 ——
+     * 墓碑丢了等于那台设备「删了又活了」，而 CallLog 里还写着「等待界面确认同步」。
+     */
+    private static void recordTombstones(Context ctx, Collection<String> dids) {
+        if (ctx == null || dids == null || dids.isEmpty()) return;
         try {
-            String old = ConfigChannel.readRemoved(ctx);
-            JSONArray arr = old == null ? new JSONArray() : new JSONArray(old);
-            for (int i = 0; i < arr.length(); i++) {
-                if (did.equals(arr.optString(i))) return;
+            Tombstones.Outcome out = Tombstones.record(new Tombstones.Store() {
+                @Override
+                public String read() {
+                    return ConfigChannel.readRemoved(ctx);
+                }
+
+                @Override
+                public String write(String json) {
+                    return ConfigChannel.providerPutError(
+                            ctx, Consts.CALL_PUT_REMOVED, null, json);
+                }
+            }, dids);
+            if (out.brokenOld) {
+                Log.w("原删除墓碑解不开，按空表重建（原文已不入库，界面这次会看不到旧的那几条）");
             }
-            arr.put(did);
-            ConfigChannel.writeRemoved(ctx, arr.toString());
-            CallLog.record(ctx, CallLog.OP_EVENT, did, "", "removed",
-                    "mijia-delete", "tombstone", 0L, "米家侧删除，等待界面确认同步");
-            Log.d("记录删除墓碑: " + did);
+            if (out.nothing()) return;
+            if (!out.written()) {
+                Log.w("写删除墓碑失败: " + out.error + "，本该记下 " + out.added
+                        + "，要写的原文=" + out.json);
+                return;
+            }
+            for (String did : out.added) {
+                CallLog.record(ctx, CallLog.OP_EVENT, did, "", "removed",
+                        "mijia-delete", "tombstone", 0L, "米家侧删除，等待界面确认同步");
+            }
+            Log.d("记录删除墓碑: " + out.added);
         } catch (Throwable t) {
             Log.w("写删除墓碑失败: " + t);
         }
