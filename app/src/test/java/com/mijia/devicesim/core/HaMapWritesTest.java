@@ -379,4 +379,46 @@ public class HaMapWritesTest {
         // 不能说成写盘没生效 —— 那会让人去查通道和磁盘
         assertFalse(note.contains("写盘"));
     }
+
+    // ---- 夜间自查第 45 轮：空壳规则（[{}] / [null] / [{"prop":""}]）与 [] 同义 ----
+
+    @Test
+    public void 空壳规则数组不算可写() {
+        // 一条「带内容」的规则都没有 —— 与 "[]" 是同一件事：写下去＝整份替换成没人看得懂的数组
+        assertFalse(HaMapWrites.usable("[{}]"));
+        assertFalse(HaMapWrites.usable("[{ }]"));
+        assertFalse(HaMapWrites.usable("[{ },{ }]"));
+        assertFalse(HaMapWrites.usable("[null]"));
+        assertFalse(HaMapWrites.usable("[\"\"]"));
+        assertFalse(HaMapWrites.usable("[{\"prop\":\"\",\"entity\":\"   \"}]"));
+        assertFalse(HaMapWrites.usable("[{\"caseMap\":{},\"access\":[]}]"));
+        // 不误伤：只要有一条带内容就照写
+        assertTrue(HaMapWrites.usable("[{ },{\"entity\":\"switch.kt\"}]"));
+        assertTrue(HaMapWrites.usable("[{\"prop\":\"2:1\"}]"));   // 只有 prop 的历史写法照旧放行
+        assertTrue(HaMapWrites.usable("[{\"on\":true}]"));
+        // 不是 JSON 数组的原文仍按旧口径（非空就可写），本轮不扩大到非数组
+        assertTrue(HaMapWrites.usable("prop=2:1,entity=switch.kt"));
+    }
+
+    @Test
+    public void 空壳规则被闸门挡住_原有映射不动也不当成设备被删() {
+        String keep = "[{\"prop\":\"2:1\",\"entity\":\"switch.kt\"}]";
+        SimConfig c = cfg("1", "2");
+        c.devices.get(0).extra.put("haMap", keep);   // 1 号本来有一份好映射
+        HaMapWrites.Plan p = HaMapWrites.plan(c, m("1", "[{}]", "2", "[null]"));
+        // 两台都要求写、两台都还在清单里，但没有一条能写的：空计划、missing 为 0
+        // （值在 sanitize 那一步就被剔了，所以 plan.asked() 是 0；调用方报原因用的是它自己那份 byDid.size()）
+        assertTrue(p.empty());
+        assertEquals(0, p.missingCount());
+        assertEquals(0, p.asked());
+        assertEquals(2, m("1", "[{}]", "2", "[null]").size());
+        // 原有映射一个字节都没动（闸门在写之前，不是写了再回滚）
+        assertEquals(keep, c.devices.get(0).extra.get("haMap"));
+        // 给用户的原因是「0 条规则，会清空原有映射」，不是「设备被删」也不是「写盘没生效」
+        assertEquals("", HaMapWrites.allMissingNote(p));
+        String note = HaMapWrites.emptyValueNote(2);   // 与 applyManyAsync 里 asked = byDid.size() 同源
+        assertTrue(note.contains("0 条规则"));
+        assertTrue(note.contains("勾选 2 台"));
+        assertFalse(note.contains("写盘"));
+    }
 }

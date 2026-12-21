@@ -1,5 +1,8 @@
 package com.mijia.devicesim.core;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -34,6 +37,15 @@ public final class HaMapWrites {
      * 等于把这台设备的映射清空，而且读回来「{@code []} 等于 {@code []}」还会确认成功 ——
      * 正是回溯红线里的「用户设置被覆盖」，界面却报「已复制到 N 台」。
      * 所以这里跟 {@code ConfigBundle} 用同一份空值口径（忽略其中的空白字符再比）。
+     *
+     * <p>夜间自查第 45 轮：上一轮口径只认「整份是 {@code []} / {@code {}}」，<b>空壳规则</b>
+     * 照样能过 —— {@code [{}]}、{@code [{ }]}、{@code [null]}、{@code [""]}、
+     * {@code [{"prop":"","entity":"   "}]}。这些数组里没有一条能被 Hook 用上，语义与
+     * {@code []} 完全一样，而 haMap 是整份替换：写下去这台设备原有的好映射被顶掉，
+     * 读回核对还会因为 {@code [{}]} 等于 {@code [{}]} 报「已确认」—— 通则 6 的「0 条被当成功」。
+     * 这里按「数组里有没有一条带内容的规则」判：一条都没有就同 {@code []} 处理。
+     * 只有 {@code prop} 没有 {@code entity} 的历史写法照旧放行（那是真规则，不能误伤）；
+     * 解析不出来的原文也照旧放行（本轮不扩大到非 JSON 输入）。</p>
      */
     public static boolean usable(String json) {
         if (json == null) return false;
@@ -45,7 +57,50 @@ public final class HaMapWrites {
             if (!Character.isWhitespace(c)) sb.append(c);
         }
         String dense = sb.toString();
-        return !"[]".equals(dense) && !"{}".equals(dense);
+        if ("[]".equals(dense) || "{}".equals(dense)) return false;
+        // 夜间自查第 45 轮：`[]` 挡住了，但「空壳规则」没挡 —— `[{}]`、`[{ }]`、`[null]`、
+        // `[""]`、`[{"prop":""}]` 全都是「一条能用的规则都没有」，haMap 又是整份替换，
+        // 写下去的后果跟 `[]` 一模一样：这台设备原有映射被一份没人看得懂的数组顶掉，
+        // 而 `HaMapCompare.same("[{}]","[{}]")` 还会确认成功 —— 通则 6 说的「0 条被当成功」。
+        if (emptyRules(dense)) return false;
+        return true;
+    }
+
+    /** 数组里一条「带内容」的规则都没有 —— 与 {@code []} 同义；解析不了就按原文非空处理（不改旧口径）。*/
+    private static boolean emptyRules(String dense) {
+        if (dense.length() < 2 || dense.charAt(0) != '[') return false;
+        JSONArray arr;
+        try {
+            arr = new JSONArray(dense);
+        } catch (Throwable t) {
+            return false;
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            if (hasContent(arr.opt(i))) return false;
+        }
+        return true;
+    }
+
+    /** 一个 JSON 值算不算「有内容」：空对象 / 空数组 / null / 全空白串 / null 字面量都不算。*/
+    private static boolean hasContent(Object v) {
+        if (v == null || v == JSONObject.NULL) return false;
+        if (v instanceof JSONObject) {
+            JSONObject o = (JSONObject) v;
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                if (hasContent(o.opt(it.next()))) return true;
+            }
+            return false;
+        }
+        if (v instanceof JSONArray) {
+            JSONArray a = (JSONArray) v;
+            for (int i = 0; i < a.length(); i++) {
+                if (hasContent(a.opt(i))) return true;
+            }
+            return false;
+        }
+        if (v instanceof Number || v instanceof Boolean) return true;
+        return v.toString().trim().length() > 0;
     }
 
     /**
