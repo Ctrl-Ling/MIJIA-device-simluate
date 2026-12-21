@@ -234,20 +234,59 @@ public final class SpecRepository {
         return model != null && !model.isEmpty() && loadJson(ctx, model) != null;
     }
 
+    /**
+     * 夜间自查第 34 轮：一条来源。真正调用 {@link #get()} 时才发 IPC / 读 asset ——
+     * 逐份试读不能提前把所有来源都读一遍（每帧都会取 spec，多读一次就多一次跨进程）。
+     */
+    interface Src {
+        String get();
+    }
+
+    /**
+     * 夜间自查第 34 轮：**一份读不回来的内容不许挡住后面能用的那份**。
+     *
+     * <p>以前 {@link #loadJson} 是「谁先回非 null 就用谁」，于是 Provider 里那份空壳
+     * （旧版本只验 JSON 语法时导进去的、被截断后仍能解析的、手工改坏的）会挡住同型号的
+     * 内置 assets 与其它副本：{@link #lookup} 解析出来判无效、记进负缓存，面板永久空白 ——
+     * 而型号库里那份是「有」的，内置那份也是好的。</p>
+     *
+     * <p>判据不另写：就是读侧那把 {@link MiotSpec#whyUnusable}。能用的立即返回，
+     * 读不回来的记一笔原因再换下一份；全都读不回来回 null（与以前一致，不会伪造内容）。</p>
+     */
+    static String firstUsable(String model, Src... srcs) {
+        for (Src s : srcs) {
+            if (s == null) continue;
+            String json = s.get();
+            if (json == null) continue;
+            String bad;
+            try {
+                bad = MiotSpec.whyUnusable(new JSONObject(json));
+            } catch (Throwable t) {
+                bad = "不是合法 JSON：" + t;
+            }
+            if (bad.isEmpty()) return json;
+            Log.w("这份 spec 读不回来，换下一份: " + model + " —— " + bad);
+        }
+        return null;
+    }
+
     private static String loadJson(Context ctx, String model) {
-        String json = ConfigChannel.readSpec(ctx, model);          // Provider / 镜像 / adb 目录
+        // 夜间自查第 34 轮：三段都按「读得回来才算」逐份试，坏的那份不许挡住后面能用的那份
+        String json = firstUsable(model, () -> ConfigChannel.readSpec(ctx, model)); // Provider / 镜像 / adb
         if (json != null) return json;
-        String asset = ModuleContext.readAsset(ctx, ASSET_DIR + "/" + model + ".json"); // 内置
-        if (asset != null) return asset;
+        json = firstUsable(model,
+                () -> ModuleContext.readAsset(ctx, ASSET_DIR + "/" + model + ".json")); // 内置
+        if (json != null) return json;
         // v682：型号大小写/首尾空格不一致造成的「明明导入了却找不到」。
         // 只认忽略大小写后完全相等的同一个型号，仍然不拿同族型号顶替。
         String want = model.trim();
         for (String m : knownModels(ctx)) {
             if (m.equalsIgnoreCase(want)) {
-                String j = ConfigChannel.readSpec(ctx, m);
-                if (j != null) return j;
-                j = ModuleContext.readAsset(ctx, ASSET_DIR + "/" + m + ".json");
-                if (j != null) return j;
+                final String alias = m;
+                json = firstUsable(model,
+                        () -> ConfigChannel.readSpec(ctx, alias),
+                        () -> ModuleContext.readAsset(ctx, ASSET_DIR + "/" + alias + ".json"));
+                if (json != null) return json;
             }
         }
         return null;

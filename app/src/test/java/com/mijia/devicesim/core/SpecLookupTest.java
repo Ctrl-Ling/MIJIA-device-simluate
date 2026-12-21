@@ -328,4 +328,39 @@ public class SpecLookupTest {
         assertEquals(MODEL + "：没能写进配置通道 —— x",
                 SpecRepository.writeFailNote("  " + MODEL + "  ", "  x  "));
     }
+
+    /**
+     * 夜间自查第 34 轮：读不回来的那份不许挡住后面能用的那份。
+     *
+     * <p>以前 {@code loadJson} 是「谁先回非 null 就用谁」。Provider 里留着一份空壳
+     * （旧版本只验 JSON 语法时导进去的、被截断后仍能解析的）时，同型号的内置 assets
+     * 根本没机会被读到：{@code lookup} 解析出来判无效、记进负缓存，面板永久空白 ——
+     * 型号库那行明明亮着、内置那份也好好的。</p>
+     */
+    @Test
+    public void 读不回来的那份不许挡住后面能用的那份() {
+        String shell = "{\"type\":\"urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1\","
+                + "\"services\":[]}";
+        // ① 空壳在前、好的在后 → 用后面那份（旧口径会直接返回空壳，面板永久空白）
+        assertEquals(SPEC, SpecRepository.firstUsable(MODEL, () -> shell, () -> SPEC));
+        // ② 解析不出来的在前也不挡
+        assertEquals(SPEC, SpecRepository.firstUsable(MODEL, () -> "{\"services\":", () -> SPEC));
+        // ③ 全都不行就回 null（不伪造内容）
+        assertNull(SpecRepository.firstUsable(MODEL, () -> shell, () -> "{}"));
+        assertNull(SpecRepository.firstUsable(MODEL));
+        // ④ 前一份能用就不读后面 —— 每帧都会取 spec，跨进程读不能涨
+        final int[] reads = {0};
+        assertEquals(SPEC, SpecRepository.firstUsable(MODEL,
+                () -> {
+                    reads[0]++;
+                    return SPEC;
+                },
+                () -> {
+                    reads[0]++;
+                    return shell;
+                }));
+        assertEquals(1, reads[0]);
+        // ⑤ 这一路没读到（null）就跳过，接着试下一份
+        assertEquals(SPEC, SpecRepository.firstUsable(MODEL, () -> null, () -> SPEC));
+    }
 }
