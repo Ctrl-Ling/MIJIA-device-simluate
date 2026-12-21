@@ -162,6 +162,14 @@ public final class SpecRepository {
 
     /** 取 spec 的完整顺序（缓存 → 负缓存闸 → 读本地 → 在线取一次）。见 {@code SpecLookupTest}。*/
     static MiotSpec lookup(String model, boolean allowFetch, Lookup look) {
+        return lookup(model, allowFetch, look, null);
+    }
+
+    /**
+     * @param conclusiveAbsent 出参（可空）：这一趟有没有问出「本地确认没有」这个结论。
+     *                         第 44 轮的点击入口用它决定「要不要在线取」，不必为了同一个结论再读一趟盘。
+     */
+    private static MiotSpec lookup(String model, boolean allowFetch, Lookup look, boolean[] conclusiveAbsent) {
         // 夜间自查第 12 轮：键归一化（去空白 + 忽略大小写），与 loadJson 的查找口径一致
         String k = key(model);
         if (k.isEmpty() || look == null) return null;
@@ -178,7 +186,11 @@ public final class SpecRepository {
             // 只有详情页那颗「在线取 spec」按钮（直接走 SpecFetcher）能成 —— 正是 v682 用户说的
             // 「还是不行，要点击在线取 spec 才可以」。这里只放行「还没为这个型号试过在线取」的，
             // 试过的继续走负缓存（异步结果落地时 SpecFetcher 会 invalidate，缓存随之作废）。
-            if (!allowFetch || sFetchTried.contains(k)) return null;
+            if (!allowFetch || sFetchTried.contains(k)) {
+                // 第 44 轮：这条负缓存本身就是「确认没有」，点击入口据此照样能发一次在线取
+                if (conclusiveAbsent != null && confirmedAbsent(k)) conclusiveAbsent[0] = true;
+                return null;
+            }
             // 夜间自查第 43 轮：「这趟没读到结论」的那一条不许被「放行在线取」顺手抹掉。
             // 以前抹掉之后这一趟必然重读、然后靠 sFetchTried 记下「试过了」来挡住下一帧 ——
             // 43 轮起「没读到」不再占 sFetchTried（那一趟要留给真正该取的时候），
@@ -210,6 +222,8 @@ public final class SpecRepository {
                 // 取不到就继续按缺失处理（页面空白也比假控件诚实），下次再打开会用取到的那份。
                 look.requestFetch(model);
             }
+            // 第 44 轮：把「这一趟问出了结论」（＝确认没有，可以取）带给点击入口
+            if (conclusiveAbsent != null && !inconclusive[0]) conclusiveAbsent[0] = true;
             // 第 35 轮：Provider 超时 / 读失败不许钉成「本地没有」—— 那只是这一趟没读到。
             remember(k, !inconclusive[0]);
             return null;
@@ -251,10 +265,38 @@ public final class SpecRepository {
      * （异步落地，下一次点击就命中）。</p>
      */
     public static MiotSpec forModelClick(Context ctx, String model) {
-        MiotSpec local = forModelRefresh(ctx, model);
+        if (ctx == null || model == null || model.trim().isEmpty()) return null;
+        return forModelClick(model.trim(), new CtxLookup(ctx));
+    }
+
+    /**
+     * 夜间自查第 44 轮：一趟点击只许读一趟盘。
+     *
+     * <p>v682 的写法是「{@link #forModelRefresh} 本地取一趟，没有就再 {@code forModel(..., true)}
+     * 走一整趟 {@link #lookup}」。第 43 轮把「要不要在线取」的判据收进 {@code lookup} 之后，
+     * 第二趟唯一还没白花的只剩「在『确认没有』时发一次 requestFetch」——它自己那一趟读盘
+     * （一次 Provider 调用、最长 800ms 超时窗口 ＋ {@code listSpecs} 一次 ＋ 内置资产枚举一轮）
+     * 全是重复劳动：同一份盘、同一个结论，一秒内量两遍。</p>
+     *
+     * <p>更糟的是「量两遍、第二遍盖掉第一遍」：第一趟已经问出「确认没有」（负缓存记
+     * {@code Long.MAX_VALUE}），第二趟若恰好 Provider 超时，{@code remember(k, false)} 会把这条
+     * 结论降级成「没读到」的 30 秒有效期 —— 一个确认没有的型号于是每半分钟重读一次盘；
+     * 反过来，那一趟也会因为 {@code inconclusive} 而**把在线取整个吞掉**：用户点了没反应。</p>
+     *
+     * <p>所以这里只读一趟，把「这一趟有没有问出结论」当出参带出来，在线取仍只在「确认没有」时发
+     * （与第 43 轮同一条尺子）；「没读到」不发、等 {@link #RETRY_UNREAD_MS} 自己重读。
+     * 坏文件（内容在、读侧判无效）仍然不触发在线取，与改前一致。</p>
+     */
+    static MiotSpec forModelClick(String model, Lookup look) {
+        final String want = model == null ? "" : model.trim();
+        if (want.isEmpty()) return null;
+        invalidate(want);
+        boolean[] absent = new boolean[1];
+        MiotSpec local = lookup(want, false, look, absent);
         if (local != null) return local;
-        if (model == null || model.trim().isEmpty()) return null;
-        return forModel(ctx, model.trim(), true);
+        String k = key(want);
+        if (absent[0] && !k.isEmpty() && sFetchTried.add(k) && look != null) look.requestFetch(want);
+        return null;
     }
 
     public static void clearCache() {

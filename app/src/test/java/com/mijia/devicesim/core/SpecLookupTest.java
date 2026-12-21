@@ -488,4 +488,96 @@ public class SpecLookupTest {
         assertNotNull(SpecRepository.lookup(MODEL, false, f));
         assertEquals(2, f.loads());
     }
+
+    // ---- 夜间自查第 44 轮：一趟点击只许读一趟盘 ----
+
+    /** 第二趟起 Provider 就超时：用来证明「量两遍、第二遍盖掉第一遍」这个形状。*/
+    private static final class FlakyFake implements SpecRepository.Lookup {
+        int loads;
+        final List<String> fetched = new ArrayList<>();
+
+        @Override
+        public String load(String model, boolean[] said) {
+            loads++;
+            // 第一趟问出「确认没有」，第二趟起就超时（真机上 Provider 冷启动就是这个样子）
+            if (said != null) said[0] = loads > 1;
+            return null;
+        }
+
+        @Override
+        public void requestFetch(String model) {
+            fetched.add(model);
+        }
+    }
+
+    /**
+     * 用户点一下（整机识别 / 从 HA 选实体 / 编辑当前映射）只该读一趟本地。
+     *
+     * <p>v682 的点击入口是「本地取一趟，没有就再走一整趟 lookup」，第 43 轮把在线取的判据
+     * 收进 lookup 之后，第二趟除了发一次 requestFetch 之外全是重复读盘
+     * （一次 Provider 调用、最长 800ms 超时窗口 ＋ {@code listSpecs} ＋ 内置资产枚举）。</p>
+     */
+    @Test
+    public void 点击入口_确认没有时只读一趟盘_在线取照发一次() {
+        FixedClock clock = new FixedClock(4_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);
+        assertNull(SpecRepository.forModelClick(MODEL, f));
+        assertEquals("一趟点击只许读一趟盘", 1, f.loads());
+        assertEquals("确认没有 → 在线取照发一次", 1, f.fetches());
+        assertEquals(MODEL, f.fetched.get(0));
+    }
+
+    /**
+     * 第二趟读盘超时的后果：旧写法不但多读一趟，还把「确认没有」降级成「没读到」的 30 秒有效期，
+     * 同时把在线取整个吞掉 —— 用户点了没反应。
+     */
+    @Test
+    public void 点击入口_第二趟读盘超时不许把结论降级_更不许吞掉在线取() {
+        FixedClock clock = new FixedClock(4_500_000L);
+        SpecRepository.sClock = clock;
+        FlakyFake f = new FlakyFake();
+        assertNull(SpecRepository.forModelClick(MODEL, f));
+        assertEquals("确认没有只量一遍，不该有第二趟", 1, f.loads);
+        assertEquals("确认没有那一趟就该把在线取发出去", 1, f.fetched.size());
+        // 结论仍是「确认没有」：之后设备列表每帧来问、哪怕 Provider 这时开始超时，也不许重读
+        clock.t += 1000L;
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals("确认没有的型号不许被时间放行重读", 1, f.loads);
+    }
+
+    /** 第 43 轮那条尺子对点击入口同样有效：没读到结论时不发在线取，也不多读。*/
+    @Test
+    public void 点击入口_没读到结论时不发在线取() {
+        Fake f = new Fake(null);
+        f.inconclusive = true;
+        assertNull(SpecRepository.forModelClick(MODEL, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
+    /** 本地有 spec 时点击入口照旧：读一趟、不发请求、回那份 spec；再点一次仍回得出来。*/
+    @Test
+    public void 点击入口_本地有spec时不发请求也不重复读() {
+        Fake f = new Fake(SPEC);
+        MiotSpec s = SpecRepository.forModelClick(MODEL, f);
+        assertNotNull(s);
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+        // 再点一次：invalidate 会重读一趟，仍不许回退成「没有」、也不许发在线取
+        assertNotNull(SpecRepository.forModelClick(MODEL, f));
+        assertEquals(2, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
+    /** 空型号 / null 一律不读盘、不发请求（教训 6：空值是最高危输入）。*/
+    @Test
+    public void 点击入口_空型号不读盘也不发请求() {
+        Fake f = new Fake(SPEC);
+        assertNull(SpecRepository.forModelClick("", f));
+        assertNull(SpecRepository.forModelClick("   ", f));
+        assertNull(SpecRepository.forModelClick(null, f));
+        assertEquals(0, f.loads());
+        assertEquals(0, f.fetches());
+    }
 }
