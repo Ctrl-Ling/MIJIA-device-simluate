@@ -744,7 +744,19 @@ public final class ConfigChannel {
     }
 
     public static boolean writeSpec(Context ctx, String model, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_SPEC, model, json);
+        return writeSpecError(ctx, model, json) == null;
+    }
+
+    /**
+     * 夜间自查第 33 轮：写 spec 失败时把原因带出来（null = 写进去了）。
+     *
+     * <p>以前这里只回 {@code boolean}，调用方只能报「没导入」或干脆不报 ——
+     * 真相（进程没起来、authority 不匹配、服务端拒绝、异常类名）全丢在
+     * {@link #lastPutError()} 这个进程级单值里，多个写入挤在一起还会互相盖掉。
+     * 走返回值就不会被别的写入顶掉。</p>
+     */
+    public static String writeSpecError(Context ctx, String model, String json) {
+        return providerPutError(ctx, Consts.CALL_PUT_SPEC, model, json);
     }
 
     /** 移除一份导入的 spec（内置 assets 里的那份不受影响）。*/

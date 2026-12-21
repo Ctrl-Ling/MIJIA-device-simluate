@@ -322,12 +322,35 @@ public final class SpecRepository {
         }
         // 米家进程里拿不到本模块的 Provider（Unknown authority），那边只走本地镜像；
         // 本模块自己的界面进程走 Provider，型号库列表才看得见、管得了。
-        if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) return false;
-        boolean ok = ConfigChannel.writeSpec(ctx, model, json);
-        // v681：以前只清 sCache，负缓存 sMissing 留着 —— 补全完当场打开映射设置仍然说「没有规格」，
-        // 必须重启应用才生效。invalidate 三个集合一起清。
-        if (ok) invalidate(model);
-        return ok;
+        if (Consts.TARGET_PACKAGE.equals(ctx.getPackageName())) {
+            note(why, writeFailNote(model, "导入只能在模块自己的界面里做，现在跑在米家进程"));
+            return false;
+        }
+        // 夜间自查第 33 轮：写盘失败也要带原文。以前这里只拿 boolean，失败时 why 空着，
+        // 界面就落成「另 1 份没导入：」（冒号后空白）或「没有导入任何型号：文件里没有可入库的
+        // spec」—— 真相是配置通道一次都没写进去（v675–v678 那串事故的原形）。
+        String err = ConfigChannel.writeSpecError(ctx, model, json);
+        if (err == null) {
+            // v681：以前只清 sCache，负缓存 sMissing 留着 —— 补全完当场打开映射设置仍然说「没有规格」，
+            // 必须重启应用才生效。invalidate 三个集合一起清。
+            invalidate(model);
+            return true;
+        }
+        note(why, writeFailNote(model, err));
+        return false;
+    }
+
+    /**
+     * 写盘失败的那句原文：型号 + 「没能写进配置通道」+ 通道给的原因。
+     *
+     * <p>原因缺失（老版 Provider 没给、异常消息为 null）时也不许留空 —— 空着会让回执
+     * 变成「另 N 份没导入：」，用户看不到任何线索（教训 6）。</p>
+     */
+    public static String writeFailNote(String model, String err) {
+        String m = model == null ? "" : model.trim();
+        String e = err == null ? "" : err.trim();
+        if (e.isEmpty()) e = "配置通道没有给出原因（服务没起来或 authority 不匹配）";
+        return (m.isEmpty() ? "" : m + "：") + "没能写进配置通道 —— " + e;
     }
 
     private static void note(StringBuilder why, String text) {

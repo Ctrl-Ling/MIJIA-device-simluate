@@ -290,4 +290,42 @@ public class SpecLookupTest {
         assertFalse(why, why.isEmpty());
         assertTrue("原因要落到回执里，能看出是 services 没了", why.contains("services"));
     }
+
+    /**
+     * 夜间自查第 33 轮：写盘失败的原因不许空着。
+     *
+     * <p>以前 {@code importSpec} 写失败只回 false，调用方拿不到任何原因，界面就落成
+     * 「另 1 份没导入：」（冒号后空白）或「没有导入任何型号：文件里没有可入库的 spec」——
+     * 真相是配置通道一次都没写进去。现在失败原因走返回值（不再读进程级的 lastPutError，
+     * 那个单值会被别的写入顶掉），并且缺原因时也补一句兜底原文。</p>
+     */
+    @Test
+    public void 写盘失败的原因不许空着() {
+        // 通道自己会给原因：ctx 为空这一支不碰 Bundle，单测里能真跑到
+        String err = ConfigChannel.writeSpecError(null, MODEL, "{}");
+        assertNotNull("写失败必须有原因", err);
+        assertTrue(err, err.contains("ctx"));
+        assertFalse("同一个入参走旧布尔口还是 false", ConfigChannel.writeSpec(null, MODEL, "{}"));
+
+        // 原因带型号落地，回执能直接给人看
+        String note = SpecRepository.writeFailNote(MODEL, err);
+        assertTrue(note, note.startsWith(MODEL + "："));
+        assertTrue(note, note.contains(err));
+        assertTrue(note, note.contains("没能写进配置通道"));
+
+        // 老版 Provider 没给原因 / 异常消息为 null：也不许留空
+        for (String blank : new String[]{null, "", "   "}) {
+            String fallback = SpecRepository.writeFailNote(MODEL, blank);
+            assertTrue(fallback, fallback.startsWith(MODEL + "："));
+            assertTrue("空原因要有兜底原文: " + fallback, fallback.contains("没有给出原因"));
+        }
+
+        // 型号本身空白：不留「：」开头的怪句
+        String noModel = SpecRepository.writeFailNote("  ", "服务端拒绝");
+        assertFalse(noModel, noModel.startsWith("："));
+        assertTrue(noModel, noModel.contains("服务端拒绝"));
+        // 型号两侧空白收掉
+        assertEquals(MODEL + "：没能写进配置通道 —— x",
+                SpecRepository.writeFailNote("  " + MODEL + "  ", "  x  "));
+    }
 }
