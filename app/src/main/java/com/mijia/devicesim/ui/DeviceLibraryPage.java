@@ -1395,6 +1395,10 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         int rejected = 0;
         StringBuilder why = new StringBuilder();
         java.util.List<String> known = importCandidates();
+        // 第 31 轮：已知名单里对不上时，再看本机型号目录（先导入 spec、后建设备时这份名单是空的）。
+        // 目录对象随 load/reloadBuiltin 整个换掉，这里只是拿它的只读视图，不复制 12,338 条。
+        DeviceCatalog dir = catalog != null ? catalog : DeviceCatalog.cached();
+        java.util.Collection<String> wide = dir == null ? null : dir.allModels();
         int[] tally = {imported, viaUrn, rejected};
         try {
             String trimmed = text.trim();
@@ -1402,19 +1406,19 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 JSONArray a = new JSONArray(trimmed);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.optJSONObject(i);
-                    if (o != null) tallyOne(importOne(o, null, known, why), tally);
+                    if (o != null) tallyOne(importOne(o, null, known, wide, why), tally);
                 }
             } else {
                 JSONObject o = new JSONObject(trimmed);
                 if (o.has("services")) {
-                    tallyOne(importOne(o, null, known, why), tally);
+                    tallyOne(importOne(o, null, known, wide, why), tally);
                 } else {
                     java.util.Iterator<String> keys = o.keys();
                     while (keys.hasNext()) {
                         String k = keys.next();
                         JSONObject one = o.optJSONObject(k);
                         // {型号: spec} 的键本身就是型号 —— 以前这个键被丢掉了
-                        if (one != null) tallyOne(importOne(one, k, known, why), tally);
+                        if (one != null) tallyOne(importOne(one, k, known, wide, why), tally);
                     }
                 }
             }
@@ -1468,15 +1472,16 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      *
      * <p>以前 model 缺失就 {@code SpecFetcher.modelFromUrn}，那取的是 urn 里的<b>版本号</b>
      * （{@code …:xiaomi-3rf1r1:1} → {@code "1"}），于是每份官方 spec 都写到型号 {@code 1} 上
-     * 互相覆盖，界面还报「导入成功」。现在：内容型号 → 批量键 → urn 在已知型号里唯一命中，
-     * 三样都定不下来就不写盘，把原因原文带回界面。</p>
+     * 互相覆盖，界面还报「导入成功」。现在：内容型号 → 批量键 → urn 在已知型号里唯一命中
+     * （已知里 0 条时再看型号目录 {@code wide}），都定不下来就不写盘，把原因原文带回界面。</p>
      *
      * @return 型号来自哪一层（{@link MiotManifest#FROM_CONTENT} / {@code FROM_KEY} / {@code FROM_URN}），
      *         0 表示没入库
      */
-    private int importOne(JSONObject o, String keyed, java.util.List<String> known, StringBuilder why) {
+    private int importOne(JSONObject o, String keyed, java.util.List<String> known,
+                          java.util.Collection<String> wide, StringBuilder why) {
         MiotManifest.Pick pick = MiotManifest.pickImportModel(
-                o.optString("model", ""), keyed, o.optString("type", ""), known);
+                o.optString("model", ""), keyed, o.optString("type", ""), known, wide);
         if (!pick.ok()) {
             if (why.length() == 0 && pick.why != null) why.append(pick.why);
             return 0;

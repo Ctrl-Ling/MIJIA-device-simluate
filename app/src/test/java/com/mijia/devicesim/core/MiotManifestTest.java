@@ -226,4 +226,76 @@ public class MiotManifestTest {
         // 空型号一定不 ok，返回的 model 是空串（调用方照此不入库）
         assertEquals("", p.model);
     }
+
+    /**
+     * 第 31 轮：已知名单（型号库已有 spec + 当前设备型号）空着的时候，再看本机型号目录。
+     *
+     * <p>这条正是「先导入 spec、后建设备」的场景：用户换机后先导 spec，设备列表还没建，已知名单是空的，
+     * urn 唯一命中永远落空。目录里型号是全的（内置目录实测 12,338 条，7 个真型号全在），
+     * 所以点一次就能落对键 —— 但对不上唯一就得如实拒收，不许拿同族顶替。</p>
+     */
+    @Test
+    public void 导入型号_已知名单空时再看型号目录() {
+        java.util.List<String> none = java.util.Collections.emptyList();
+        // 内置目录里真实存在的牌子-产品标记（与 DeviceCatalog 同一条 productToken 尺子）
+        java.util.Collection<String> catalog = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+                "bull.airer.v1", "robam.hood.81i1", "xiaomi.airp.ua3", "xiaomi.airc.3rf1r1",
+                "xiaomi.lock.s1", "xiaomi.bhf_light.s1", "xiaomi.wifispeaker.l17a"));
+        // 目录里唯一命中 → 入库，来源记 FROM_URN
+        MiotManifest.Pick p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-ua3:1", none, catalog);
+        assertTrue(p.ok());
+        assertEquals("xiaomi.airp.ua3", p.model);
+        assertEquals(MiotManifest.FROM_URN, p.source);
+        // 目录里两个型号共用一个标记（xiaomi-s1 真的有：lock 与 bhf_light）→ 不猜，说清是哪两个
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:lock:0000A038:xiaomi-s1:3", none, catalog);
+        assertFalse(p.ok());
+        assertTrue(p.why.contains("能对上 2 个型号"));
+        assertTrue(p.why.contains("xiaomi.lock.s1"));
+        assertTrue(p.why.contains("xiaomi.bhf_light.s1"));
+        // 目录也没有 → 还是那句原文，不写任何键
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-zz99:1", none, catalog);
+        assertFalse(p.ok());
+        assertTrue(p.why.contains("本机没有对得上的型号"));
+        // 已知名单里已经唯一命中 → 目录那条（即便会撞）不许推翻它
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:lock:0000A038:xiaomi-s1:3",
+                java.util.Arrays.asList("xiaomi.lock.s1"), catalog);
+        assertTrue(p.ok());
+        assertEquals("xiaomi.lock.s1", p.model);
+        // 已知名单里已经撞两条 → 目录里只剩一条也不许拿它「裁决」
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-3rf1r1:1",
+                java.util.Arrays.asList("xiaomi.airp.3rf1r1", "xiaomi.airc.3rf1r1"),
+                java.util.Arrays.asList("xiaomi.airp.3rf1r1"));
+        assertFalse(p.ok());
+        assertTrue(p.why.contains("能对上 2 个型号"));
+        // 不给目录（null）／目录与已知是同一份 → 行为与第 30 轮完全一致
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-ua3:1", none, null);
+        assertFalse(p.ok());
+        p = MiotManifest.pickImportModel("", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-ua3:1", none, none);
+        assertFalse(p.ok());
+        // 内容写了型号：目录再大也不参与，一个字都不改
+        p = MiotManifest.pickImportModel("用户手写的.型号", null,
+                "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-ua3:1", none, catalog);
+        assertEquals("用户手写的.型号", p.model);
+        assertEquals(MiotManifest.FROM_CONTENT, p.source);
+    }
+
+    /** 第 31 轮：候选可以是任何 Collection（目录给的是 keySet 只读视图，不为查重抄成 List）。*/
+    @Test
+    public void 按标记找型号_候选可以是只读集合视图() {
+        java.util.Collection<String> view = java.util.Collections.unmodifiableSet(
+                new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+                        "xiaomi.airp.ua3", "XIAOMI.AIRP.UA3", "xiaomi.ua3", "xiaomi.airp.ua3x")));
+        List<String> hit = MiotManifest.modelsForToken("xiaomi-ua3", view);
+        // 三段与两段共用同一个标记 → 如实两条；大小写重复只算一条；同前缀不算
+        assertEquals(2, hit.size());
+        assertEquals("xiaomi.airp.ua3", hit.get(0));
+        assertEquals("xiaomi.ua3", hit.get(1));
+    }
 }

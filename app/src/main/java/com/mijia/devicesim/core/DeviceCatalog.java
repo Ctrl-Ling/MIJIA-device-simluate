@@ -952,6 +952,17 @@ public final class DeviceCatalog {
         return byModel.get(model.trim());
     }
 
+    /**
+     * 目录里全部型号名（去重、只读）。夜间自查第 31 轮：给「导入 spec 定型号」当第三层候选。
+     *
+     * <p>回的是 {@link #byModel} 的只读视图，<b>不复制</b> —— 内置目录现在 12,338 条，为了一次
+     * 查重把它抄成 ArrayList 是白花内存。这个目录对象随 {@code load} / {@code reloadBuiltin}
+     * 整个换掉，所以视图不会变旧（实例里的数据只在构造时写一次）。</p>
+     */
+    public java.util.Collection<String> allModels() {
+        return java.util.Collections.unmodifiableSet(byModel.keySet());
+    }
+
     /** 某个大类下的全部型号；cat/sub 为空 = 不限。结果按「品牌 → 设备名」拼音递增。*/
     public List<Item> of(String cat, String sub) {
         return of(cat, sub, (Collection<String>) null);

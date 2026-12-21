@@ -1,6 +1,7 @@
 package com.mijia.devicesim.core;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -124,7 +125,7 @@ public final class MiotManifest {
      * 正因为只比「品牌-产品」，两段型号（{@code xiaomi.ua3}）会和 {@code xiaomi.airp.ua3} 撞在同一个
      * token 上 —— 撞了就必须如实回两条，让调用方判「不确定」，不许自己挑一个。</p>
      */
-    public static List<String> modelsForToken(String token, List<String> models) {
+    public static List<String> modelsForToken(String token, Collection<String> models) {
         List<String> out = new ArrayList<String>();
         if (token == null || models == null) return out;
         String want = token.trim();
@@ -178,7 +179,7 @@ public final class MiotManifest {
      *
      * <p>顺序：①内容里的 {@code model}（原文写了就一个字不改，也不许被键或 urn 顶掉）；
      * ②批量格式 {@code {型号: spec}} 的键（得长得像型号：有点、没空白）；
-     * ③urn 的「品牌-产品」段在本机已知型号里<b>唯一</b>命中；
+     * ③urn 的「品牌-产品」段在本机已知型号里<b>唯一</b>命中（已知里 0 条时再看 {@code wide}）；
      * ④都没定下来就回空型号 + 原因原文，界面照原文报，不写任何键。</p>
      *
      * <p>官方 spec 原文只有 {@code type/description/services}，所以 ③ 是这条残路唯一的救法；
@@ -186,7 +187,24 @@ public final class MiotManifest {
      * 垃圾文件，界面还报「导入成功」）。</p>
      */
     public static Pick pickImportModel(String contentModel, String keyedModel, String urn,
-                                       List<String> known) {
+                                       Collection<String> known) {
+        return pickImportModel(contentModel, keyedModel, urn, known, null);
+    }
+
+    /**
+     * 同上，但多一层「型号目录」候选（{@code wide} 可为 null）。
+     *
+     * <p>第 31 轮：{@code known} 只有「型号库已有 spec + 当前设备列表的型号」，用户若<b>先导入
+     * spec、后建设备</b>，这份名单是空的，urn 唯一命中永远落空（只能拒收）。所以把本机型号目录
+     * （{@code DeviceCatalog} 的全集）接成第三层：<b>只在 {@code known} 一条都没对上的时候</b>才查它。</p>
+     *
+     * <p>为什么只在「0 命中」时才放宽，而不是「不够唯一」时也放宽：{@code known} 里已经对上两条
+     * 说明本机有两个型号共用一个「品牌-产品」标记，再加一份目录只会多出候选，不会变唯一；
+     * 而「已知里 1 条、目录里 2 条」这种情况绝不能拿目录去推翻已知那一条 —— 那等于拿更远的一层
+     * 顶掉更近的一层，写错键的代价是一份永远读不到的 spec。</p>
+     */
+    public static Pick pickImportModel(String contentModel, String keyedModel, String urn,
+                                       Collection<String> known, Collection<String> wide) {
         String content = contentModel == null ? "" : contentModel.trim();
         if (!content.isEmpty()) return new Pick(content, FROM_CONTENT, null);
         String keyed = keyedModel == null ? "" : keyedModel.trim();
@@ -201,6 +219,7 @@ public final class MiotManifest {
                     + u + "），推不出型号");
         }
         List<String> hit = modelsForToken(token, known);
+        if (hit.isEmpty() && wide != null && wide != known) hit = modelsForToken(token, wide);
         if (hit.size() == 1) return new Pick(hit.get(0), FROM_URN, null);
         if (hit.isEmpty()) {
             return new Pick("", 0, "这份 spec 没有 model 字段，urn 只能推成 " + token
