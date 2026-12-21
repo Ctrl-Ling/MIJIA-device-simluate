@@ -50,6 +50,7 @@ import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.ModelFavStore;
+import com.mijia.devicesim.core.MiotManifest;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -1389,24 +1390,31 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             return;
         }
         int imported = 0;
+        // 夜间自查第 30 轮：型号从哪儿来、没定下来为什么，都要如实报。
+        int viaUrn = 0;
+        int rejected = 0;
+        StringBuilder why = new StringBuilder();
+        java.util.List<String> known = importCandidates();
+        int[] tally = {imported, viaUrn, rejected};
         try {
             String trimmed = text.trim();
             if (trimmed.startsWith("[")) {
                 JSONArray a = new JSONArray(trimmed);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.optJSONObject(i);
-                    if (o != null && importOne(o)) imported++;
+                    if (o != null) tallyOne(importOne(o, null, known, why), tally);
                 }
             } else {
                 JSONObject o = new JSONObject(trimmed);
                 if (o.has("services")) {
-                    if (importOne(o)) imported++;
+                    tallyOne(importOne(o, null, known, why), tally);
                 } else {
                     java.util.Iterator<String> keys = o.keys();
                     while (keys.hasNext()) {
                         String k = keys.next();
                         JSONObject one = o.optJSONObject(k);
-                        if (one != null && importOne(one)) imported++;
+                        // {型号: spec} 的键本身就是型号 —— 以前这个键被丢掉了
+                        if (one != null) tallyOne(importOne(one, k, known, why), tally);
                     }
                 }
             }
@@ -1414,18 +1422,66 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             Toasts.show(this, R.string.msg_import_failed);
             return;
         }
-        Toasts.show(this, getString(R.string.msg_imported) + " " + imported + " 个型号");
+        imported = tally[0];
+        viaUrn = tally[1];
+        rejected = tally[2];
+        String msg;
+        if (imported == 0) {
+            msg = "没有导入任何型号：" + (why.length() == 0 ? "文件里没有可入库的 spec" : why.toString())
+                    + "（共 " + rejected + " 份）";
+        } else {
+            msg = getString(R.string.msg_imported) + " " + imported + " 个型号";
+            if (viaUrn > 0) msg += "（其中 " + viaUrn + " 份按 urn 对上了型号）";
+            if (rejected > 0) msg += "；另 " + rejected + " 份没导入：" + why;
+        }
+        Toasts.show(this, msg);
         refresh();
     }
 
-    /** 一个 spec 对象能不能入库；model 缺失时从 urn 反推。*/
-    private boolean importOne(JSONObject o) {
-        String model = o.optString("model", "");
-        if (model.isEmpty()) {
-            String urn = o.optString("type", "");
-            model = urn.startsWith("urn:") ? SpecFetcher.modelFromUrn(urn) : "";
+    /** 一次导入的计数：{入库数, 其中按 urn 认成的, 没导入的}。*/
+    private static void tallyOne(int src, int[] t) {
+        if (src == 0) {
+            t[2]++;
+            return;
         }
-        return !model.isEmpty() && SpecRepository.importSpec(this, model, o.toString());
+        t[0]++;
+        if (src == MiotManifest.FROM_URN) t[1]++;
+    }
+
+    /** 定型号时可以对照的「本机已知型号」：型号库已有的 + 当前设备列表里的型号。*/
+    private java.util.List<String> importCandidates() {
+        java.util.List<String> out = new ArrayList<>(SpecRepository.knownModels(this));
+        try {
+            SimConfig cfg = UiBackend.config();
+            if (cfg != null) {
+                for (SimDevice d : cfg.devices) {
+                    if (d != null && d.model != null) out.add(d.model);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /**
+     * 一个 spec 对象能不能入库 —— 型号跟着 {@link MiotManifest#pickImportModel} 走。
+     *
+     * <p>以前 model 缺失就 {@code SpecFetcher.modelFromUrn}，那取的是 urn 里的<b>版本号</b>
+     * （{@code …:xiaomi-3rf1r1:1} → {@code "1"}），于是每份官方 spec 都写到型号 {@code 1} 上
+     * 互相覆盖，界面还报「导入成功」。现在：内容型号 → 批量键 → urn 在已知型号里唯一命中，
+     * 三样都定不下来就不写盘，把原因原文带回界面。</p>
+     *
+     * @return 型号来自哪一层（{@link MiotManifest#FROM_CONTENT} / {@code FROM_KEY} / {@code FROM_URN}），
+     *         0 表示没入库
+     */
+    private int importOne(JSONObject o, String keyed, java.util.List<String> known, StringBuilder why) {
+        MiotManifest.Pick pick = MiotManifest.pickImportModel(
+                o.optString("model", ""), keyed, o.optString("type", ""), known);
+        if (!pick.ok()) {
+            if (why.length() == 0 && pick.why != null) why.append(pick.why);
+            return 0;
+        }
+        return SpecRepository.importSpec(this, pick.model, o.toString()) ? pick.source : 0;
     }
 
     /**

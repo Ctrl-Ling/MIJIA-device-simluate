@@ -261,11 +261,11 @@ public final class SpecFetcher {
         return best;
     }
 
-    /** urn 第 6 段是型号（点被换成连字符），反解回来当文件名/入库键够用。*/
-    public static String modelFromUrn(String urn) {
-        String[] parts = urn.split(":");
-        return parts.length < 7 ? urn : parts[6].replace('-', '.');
-    }
+    // 夜间自查第 30 轮：删掉 {@code modelFromUrn}。它取的是 urn 的第 7 段（0 基下标 6），
+    // 那是**版本号**（{@code …:xiaomi-3rf1r1:1} → {@code "1"}），不是型号；改成下标 5 也只能
+    // 得到「品牌-产品」，三元型号还原不回来（第 29 轮实证）。现在「导入一份没有 model 的 spec
+    // 该落到哪个型号」统一走 {@link MiotManifest#pickImportModel}（内容 → 批量键 → urn 唯一命中），
+    // 这里不再留第二份推断实现。
 
     /* ---------- HTTP ---------- */
 
