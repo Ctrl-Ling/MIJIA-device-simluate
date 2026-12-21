@@ -146,6 +146,46 @@ public class MiotSpecTest {
         assertTrue(empty.allProps().isEmpty());
     }
 
+    /**
+     * 夜间自查第 32 轮：写侧闸门必须与读侧同一把尺子。
+     *
+     * <p>读侧（{@code SpecRepository.lookup}）判一份 spec 能不能用只看 {@code isValid()}；
+     * 写侧（{@code importSpec}）以前只验 JSON 语法，于是这三种空壳都能落盘、回执还报
+     * 「入库 1 个型号」，型号库里也确实多了一行 —— 可米家每次读都判无效，面板永远空白。</p>
+     */
+    @Test
+    public void whyUnusable_与isValid同一把尺子_三种空壳都被拦下() {
+        String urn = "urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1";
+
+        // 能用的那份：不拦，与 isValid() 一致
+        JSONObject good = official(urn);
+        assertEquals("", MiotSpec.whyUnusable(good));
+        assertTrue(new MiotSpec(good).isValid());
+
+        // ①压根没有 services 键 ②services 是空数组 ③services 里全是 null
+        JSONObject noKey = official(urn);
+        noKey.remove("services");
+        JSONObject emptyArr = official(urn);
+        put(emptyArr, "services", new JSONArray());
+        JSONObject allNull = official(urn);
+        JSONArray nulls = new JSONArray();
+        add(nulls, JSONObject.NULL);
+        add(nulls, JSONObject.NULL);
+        put(allNull, "services", nulls);
+
+        for (JSONObject raw : new JSONObject[]{noKey, emptyArr, allNull}) {
+            assertFalse("这三种都要判无效", new MiotSpec(raw).isValid());
+            assertFalse("写侧不许比读侧松", MiotSpec.whyUnusable(raw).isEmpty());
+        }
+
+        // 原因要能直接给人看：说到 services、说到「读不到」，不用「操作失败」一句盖住
+        String why = MiotSpec.whyUnusable(noKey);
+        assertTrue(why, why.contains("services"));
+        assertTrue(why, why.contains("读不到"));
+        // 空内容不许 NPE
+        assertFalse(MiotSpec.whyUnusable(null).isEmpty());
+    }
+
     @Test
     public void allProps_摊平结果被缓存() {
         MiotSpec s = spec();

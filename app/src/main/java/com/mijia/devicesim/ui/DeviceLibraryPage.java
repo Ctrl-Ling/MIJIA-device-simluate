@@ -1486,7 +1486,13 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             if (why.length() == 0 && pick.why != null) why.append(pick.why);
             return 0;
         }
-        return SpecRepository.importSpec(this, pick.model, o.toString()) ? pick.source : 0;
+        // 夜间自查第 32 轮：型号定下来了还要过内容那道闸（写侧以前只验 JSON 语法，
+        // 空壳 spec 能落盘、回执却说「入库 1 个型号」，米家读的时候按无效丢掉）。
+        // 没入库的原因原样带回回执，不再只报一个数字。
+        StringBuilder fail = new StringBuilder();
+        if (SpecRepository.importSpec(this, pick.model, o.toString(), fail)) return pick.source;
+        if (why.length() == 0 && fail.length() > 0) why.append(fail);
+        return 0;
     }
 
     /**

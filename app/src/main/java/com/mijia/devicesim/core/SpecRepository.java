@@ -291,11 +291,33 @@ public final class SpecRepository {
     }
 
     public static boolean importSpec(Context ctx, String model, String json) {
+        return importSpec(ctx, model, json, null);
+    }
+
+    /**
+     * 夜间自查第 32 轮：入库前也用读侧那把尺子量一遍，并把「为什么没入库」原文带出去。
+     *
+     * <p>以前这里只验 JSON 语法，于是 {@code {"type":…,"services":[]}} 这种空壳能落盘、
+     * 回执还数成「入库 1 个型号」；而 {@link #lookup} 判它 {@code isValid() == false}，
+     * 每次读都当「没有规格」—— 写进去了、读不回来，正是教训 1 说的假成功。
+     * 判据不另写一份：直接问 {@link MiotSpec#whyUnusable}，它就是 {@code isValid()} 的同一把尺子。</p>
+     *
+     * @param why 非 null 时把第一条失败原因写进去（给导入回执用，不用「操作失败」一句盖住）
+     */
+    public static boolean importSpec(Context ctx, String model, String json, StringBuilder why) {
         if (ctx == null || model == null || json == null) return false;
+        JSONObject raw;
         try {
-            new JSONObject(json); // 先验一遍语法，坏数据不入库
+            raw = new JSONObject(json); // 先验一遍语法，坏数据不入库
         } catch (Throwable t) {
             Log.w("导入的 spec 不是合法 JSON: " + t);
+            note(why, "不是合法 JSON：" + t);
+            return false;
+        }
+        String bad = MiotSpec.whyUnusable(raw);
+        if (!bad.isEmpty()) {
+            Log.w("导入的 spec 读不回来，已拦住: " + model + " —— " + bad);
+            note(why, model + "：" + bad);
             return false;
         }
         // 米家进程里拿不到本模块的 Provider（Unknown authority），那边只走本地镜像；
@@ -306,6 +328,11 @@ public final class SpecRepository {
         // 必须重启应用才生效。invalidate 三个集合一起清。
         if (ok) invalidate(model);
         return ok;
+    }
+
+    private static void note(StringBuilder why, String text) {
+        if (why == null || text == null || why.length() > 0) return;
+        why.append(text);
     }
 
     /**

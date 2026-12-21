@@ -1,5 +1,6 @@
 package com.mijia.devicesim.core;
 
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -7,8 +8,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * 夜间自查第 8 轮：spec 负缓存不该把「在线取」这一趟一起挡掉。
@@ -260,5 +263,31 @@ public class SpecLookupTest {
         assertNull(SpecRepository.lookup("   ", true, f));
         assertEquals(1, f.loads());
         assertEquals(0, f.fetches());
+    }
+
+    /**
+     * 夜间自查第 32 轮：导入那道闸与读侧必须是同一把尺子。
+     *
+     * <p>以前 {@code importSpec} 只验 JSON 语法，于是这里这份「services 是空数组」的壳子
+     * 能写进盘、回执报「入库 1 个型号」，型号库里也多一行；而 {@code lookup} 每次读都判
+     * {@code isValid() == false}、记负缓存 —— 写进去了、读不回来，界面永远空白。</p>
+     */
+    @Test
+    public void 读侧判无效的空壳spec_写侧闸门也判无效() {
+        String shell = "{\"type\":\"urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1\","
+                + "\"services\":[]}";
+        Fake f = new Fake(shell);
+        assertNull("读侧按无效丢掉", SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        assertEquals("丢无效不该顺带去在线取", 0, f.fetches());
+        // 写侧现在问的就是这个判据：同一份内容必须被判「不能用」并给出原文
+        String why;
+        try {
+            why = MiotSpec.whyUnusable(new JSONObject(shell));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        assertFalse(why, why.isEmpty());
+        assertTrue("原因要落到回执里，能看出是 services 没了", why.contains("services"));
     }
 }

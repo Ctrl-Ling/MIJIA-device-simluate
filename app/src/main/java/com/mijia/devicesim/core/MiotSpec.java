@@ -86,6 +86,25 @@ public class MiotSpec {
         return !services.isEmpty();
     }
 
+    /**
+     * 夜间自查第 32 轮：一份 spec 为什么<b>读不回来</b>；能用就返回空串。
+     *
+     * <p>读侧（{@code SpecRepository.lookup}）判一份 spec 能不能用只有一条规矩：
+     * {@link #isValid()}，即 services 非空。写侧（{@code SpecRepository.importSpec}）以前
+     * 只验「是不是合法 JSON」—— 于是 {@code {"type":…,"services":[]}} 这种壳子能写进盘、
+     * 回执报「入库 1 个型号」，型号库那行也确实出现了，可米家每次读都被判无效，
+     * 面板永远空白，用户还以为已经补全了（教训 1、6）。</p>
+     *
+     * <p>这里把读侧那条规矩原样暴露给写侧用，不给第二把尺子：判据仍是 {@link #isValid()}，
+     * 构造一份 {@link MiotSpec} 再看它 —— 与读侧解析的是同一个构造函数，连
+     * 「services 里全是 null」这种脏数据也判得一样。</p>
+     */
+    public static String whyUnusable(JSONObject raw) {
+        if (raw == null) return "不是合法的 spec 对象（内容为空）";
+        if (new MiotSpec(raw).isValid()) return "";
+        return "spec 里没有可用的 services（0 个服务），米家按「没有规格」处理 —— 这份写进去也读不到";
+    }
+
     /** 从 URN 里取人类可读的类型名，例如 urn:miot-spec-v2:device:light:0000A001:xxx:1 -> light。*/
     public String deviceType() {
         return typeSegment(urn);
