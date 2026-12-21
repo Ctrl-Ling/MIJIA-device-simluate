@@ -11,6 +11,7 @@ import java.util.Locale;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -217,5 +218,49 @@ public class SpecMirrorTest {
         assertEquals(1, g.size());
         // .json 后缀先剥掉，去掉的是同一个 stem：a / A 两条，重复的 a 不再加
         assertEquals(java.util.Arrays.asList("a", "A"), g.get("a"));
+    }
+
+    @Test
+    public void 读取选文件_名字逐字相同的那份优先_不被排序更前的兄弟顶掉() {
+        // 排序后 ["A","a"]：问 "a" 必须读 "a"（大小写逐字相同），问 "A" 读 "A"
+        java.util.List<String> stems = java.util.Arrays.asList("A", "a");
+        assertEquals("a", SpecMirror.lookup(stems, "a"));
+        assertEquals("A", SpecMirror.lookup(stems, "A"));
+        // 首尾空白不影响判定
+        assertEquals("a", SpecMirror.lookup(stems, "  a  "));
+    }
+
+    @Test
+    public void 读取选文件_只有大小写不同的兄弟时读它_不再答没有() {
+        // 盘上只有 XIAOMI.AIRP.UA3.json，设备型号写的是小写（第 26 轮真因场景）
+        java.util.List<String> stems = java.util.Arrays.asList("XIAOMI.AIRP.UA3");
+        assertEquals("XIAOMI.AIRP.UA3", SpecMirror.lookup(stems, "xiaomi.airp.ua3"));
+        assertEquals("XIAOMI.AIRP.UA3", SpecMirror.lookup(stems, "xiaomi.airp.ua3 "));
+        // 带 .json 传进来也认
+        assertEquals("XIAOMI.AIRP.UA3", SpecMirror.lookup(java.util.Arrays.asList("XIAOMI.AIRP.UA3.json"), "Xiaomi.Airp.Ua3"));
+    }
+
+    @Test
+    public void 读取选文件_safeFileName同一口径_空格与非法字符也认() {
+        assertEquals("xiaomi_airp_ua3", SpecMirror.lookup(
+                java.util.Arrays.asList("xiaomi_airp_ua3"), "xiaomi airp ua3"));
+        // 同前缀型号不许顶替：ua3x / ua 都不是 ua3
+        java.util.List<String> stems = java.util.Arrays.asList("xiaomi.airp.ua3x", "xiaomi.airp.ua", "other");
+        assertNull(SpecMirror.lookup(stems, "xiaomi.airp.ua3"));
+        assertNull(SpecMirror.lookup(stems, ""));
+        assertNull(SpecMirror.lookup(null, "xiaomi.airp.ua3"));
+        assertNull(SpecMirror.lookup(stems, null));
+        // 空白型号绝不能挑到某一份（否则空串读走别人的 spec）
+        assertNull(SpecMirror.lookup(java.util.Arrays.asList("_empty", "  "), "   "));
+    }
+
+    @Test
+    public void 读取选文件_多份兄弟时逐字同名优先_否则取第一个匹配() {
+        java.util.List<String> stems = java.util.Arrays.asList("XIAOMI.AIRP.UA3", "Xiaomi.Airp.Ua3", "xiaomi.airp.ua3");
+        // 逐字同名那份在，就读它（用户/设备写的那个名字优先，行为与改之前一致）
+        assertEquals("xiaomi.airp.ua3", SpecMirror.lookup(stems, "xiaomi.airp.ua3"));
+        // 换个目录顺序，兜底仍取排序后的第一份（调用方负责排序，这里验证「取第一个匹配」）
+        assertEquals("Xiaomi.Airp.Ua3", SpecMirror.lookup(
+                java.util.Arrays.asList("Xiaomi.Airp.Ua3", "XIAOMI.AIRP.UA3"), "xiaomi.airp.ua3"));
     }
 }

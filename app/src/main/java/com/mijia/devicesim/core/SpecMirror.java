@@ -141,6 +141,47 @@ public final class SpecMirror {
         return out;
     }
 
+    /**
+     * 夜间自查第 26 轮：读侧也要「同一把尺子」—— 给一个型号，从目录里挑出该读的那份文件。
+     *
+     * <p>以前只有客户端 {@code loadJson} 会做忽略大小写兜底，Provider 侧 {@code readSpec}
+     * 只认 {@code safeFileName(model) + ".json"} 这一个文件名。于是设备型号写的是
+     * {@code xiaomi.airp.ua3}、盘上那份叫 {@code XIAOMI.AIRP.UA3.json} 时：Provider 答
+     * 「没有」（其实是「这个文件名没有」），客户端把 {@code absent} 当成「这个型号没有」，
+     * 顺手 {@code SpecMirror.purge} 清掉镜像（purge 是忽略大小写的，连兄弟那份镜像一起删），
+     * 再靠 {@code loadJson} 的兜底重新读到、重新写回镜像 —— 每次冷读一轮「删镜像 + 写镜像」，
+     * 中间那段窗口里米家进程拿不到面板。让 Provider 也按同一把尺子挑文件，{@code absent}
+     * 才真的是「这个型号没有」，清镜像的决定才成立。</p>
+     *
+     * <p>挑法：先找**名字逐字相同**的那份（大小写敏感，用户/设备写的那个名字优先，行为与以前
+     * 完全一致）；没有才退到忽略大小写的那份，并按传入顺序取第一份（调用方传的是排过序的
+     * 文件列表，所以结果稳定）。不拿同前缀的型号顶替。</p>
+     *
+     * @param fileStems 目录里的文件名（带不带 {@code .json} 都行）
+     * @return 应当读的 stem（去 {@code .json}，保持目录里的实际大小写）；挑不到返回 null
+     */
+    public static String lookup(java.util.Collection<String> fileStems, String model) {
+        if (fileStems == null || model == null) return null;
+        String want = model.trim();
+        if (want.isEmpty()) return null;
+        String exact = safeName(want);
+        String lower = exact.toLowerCase(Locale.ROOT);
+        if (lower.isEmpty() || "_empty".equals(lower)) return null;
+        String fallback = null;
+        for (String raw : fileStems) {
+            if (raw == null) continue;
+            String stem = raw;
+            if (stem.endsWith(".json")) stem = stem.substring(0, stem.length() - 5);
+            stem = stem.trim();
+            if (stem.isEmpty()) continue;
+            String checked = safeName(stem);
+            if (checked.isEmpty() || "_empty".equals(checked)) continue;
+            if (checked.equals(exact)) return stem;
+            if (fallback == null && checked.toLowerCase(Locale.ROOT).equals(lower)) fallback = stem;
+        }
+        return fallback;
+    }
+
     /** 这份型号在本进程镜像里还剩几份（含大小写兄弟与 .tmp），给回读校验用。*/
     public static int count(File filesDir, String model) {
         if (filesDir == null || model == null) return 0;

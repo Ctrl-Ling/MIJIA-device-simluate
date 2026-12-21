@@ -1370,6 +1370,15 @@ public class ConfigProvider extends ContentProvider {
         if (failed != null) failed[0] = false;
         if (model == null || model.trim().isEmpty()) return null;
         File f = new File(root(), specFile(model));
+        if (!f.isFile()) {
+            // 第 26 轮：读的尺子与清单/删除对齐。以前这里只认 exact 文件名就回 null，
+            // 客户端据此报「这个型号没有 spec」并清掉镜像；而盘上其实有一份仅大小写不同的
+            // 同一型号，读侧兜底再把它端回来 —— 每次冷读都白清一遍镜像再写回。
+            List<String> stems = listSpecModels();
+            java.util.Collections.sort(stems);   // 让「挑哪份」稳定，不随目录顺序抖
+            String stem = com.mijia.devicesim.core.SpecMirror.lookup(stems, model);
+            if (stem != null) f = new File(root(), DIR_SPECS + File.separator + stem + ".json");
+        }
         if (!f.isFile()) return null;
         try (FileInputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(64, f.length()));
