@@ -424,6 +424,55 @@ public class SpecLookupTest {
         assertEquals(1, f.loads());
     }
 
+    // ---- 夜间自查第 43 轮：「没读到」不许被当成「本地没有」，更不许拿它去打整份清单 ----
+
+    /**
+     * 冷启动那 800ms 超时（Provider 还没起来）不是「本地没有」。
+     *
+     * <p>第 35 轮只让负缓存别把这种结论钉死；可紧接着的在线取判断还在用同一个 NULL，
+     * 于是钩子里 {@code forModelOnline}（设备列表、造设备对象、读属性都走它）每台发一次下载，
+     * 整份清单（约 3MB 字符 / 12,338 条）白下一趟；{@code store} 落的是官方那份，
+     * 真写进去了就把用户自己导入的 spec 顶掉；{@code sFetchTried} 还被这一趟占掉，
+     * 等 Provider 起来、真该取的时候反而取不了。</p>
+     */
+    @Test
+    public void 没读到结论时不发在线取_也不占掉那一趟() {
+        FixedClock clock = new FixedClock(3_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);
+        f.inconclusive = true;              // Provider 超时：这一趟根本没问出结论
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.loads());
+        assertEquals("没读到不等于本地没有，不许去打整份清单", 0, f.fetches());
+        // 模块进程起来了，Provider 明确答「没有」：这一趟该取、而且没被上面那趟占掉
+        clock.t += SpecRepository.RETRY_UNREAD_MS + 1;
+        f.inconclusive = false;
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(2, f.loads());
+        assertEquals(1, f.fetches());
+        assertEquals(MODEL, f.fetched.get(0));
+    }
+
+    /** 一直读不到就一直不取：同一时刻不重复读盘，过了有效期只重读一次、仍然不取。*/
+    @Test
+    public void 读不到期间热路径不反复去打整份清单() {
+        FixedClock clock = new FixedClock(2_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);
+        f.inconclusive = true;
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.loads());
+        // 同一时刻再来（设备列表每帧都调）：负缓存挡着，不读也不取
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(1, f.loads());
+        assertEquals(0, f.fetches());
+        // 过期后放行重读一次，仍是「没读到」→ 依旧不取
+        clock.t += SpecRepository.RETRY_UNREAD_MS + 1;
+        assertNull(SpecRepository.lookup(MODEL, true, f));
+        assertEquals(2, f.loads());
+        assertEquals(0, f.fetches());
+    }
+
     @Test
     public void 读失败之后重新导入_立刻生效不必等有效期() {
         FixedClock clock = new FixedClock(1_000_000L);

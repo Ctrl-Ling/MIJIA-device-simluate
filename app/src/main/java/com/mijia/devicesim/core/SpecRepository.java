@@ -145,6 +145,16 @@ public final class SpecRepository {
         return false;
     }
 
+    /**
+     * 夜间自查第 43 轮：负缓存里这一条是「确认没有」，还是「这趟没读到结论」。
+     *
+     * <p>这两态以前只在「有效期多长」上有区别，落到「要不要放行 / 要不要在线取」时又被当成同一件事。</p>
+     */
+    private static boolean confirmedAbsent(String k) {
+        Long until = sMissing.get(k);
+        return until != null && until == Long.MAX_VALUE;
+    }
+
     /** 记一条负缓存。{@code conclusive} = 这趟确实问出了结论（没有就是没有）。*/
     private static void remember(String k, boolean conclusive) {
         sMissing.put(k, conclusive ? Long.MAX_VALUE : sClock.now() + RETRY_UNREAD_MS);
@@ -169,12 +179,33 @@ public final class SpecRepository {
             // 「还是不行，要点击在线取 spec 才可以」。这里只放行「还没为这个型号试过在线取」的，
             // 试过的继续走负缓存（异步结果落地时 SpecFetcher 会 invalidate，缓存随之作废）。
             if (!allowFetch || sFetchTried.contains(k)) return null;
+            // 夜间自查第 43 轮：「这趟没读到结论」的那一条不许被「放行在线取」顺手抹掉。
+            // 以前抹掉之后这一趟必然重读、然后靠 sFetchTried 记下「试过了」来挡住下一帧 ——
+            // 43 轮起「没读到」不再占 sFetchTried（那一趟要留给真正该取的时候），
+            // 于是每帧都会抹一次、读一次：设备列表 15 台 × 每帧一次 800ms 超时。
+            // 「没读到」本来就只按 30 秒有效，到点自己重读，不需要这里提前放行。
+            if (!confirmedAbsent(k)) return null;
             sMissing.remove(k);
         }
         boolean[] inconclusive = new boolean[1];
         String json = look.load(model, inconclusive);
         if (json == null) {
-            if (allowFetch && sFetchTried.add(k)) {
+            // 夜间自查第 43 轮：**只有问出了结论的「没有」才去在线取**。
+            //
+            // 第 35 轮已经证明「没读到」不能钉成「本地没有」（负缓存要按 30 秒重试），
+            // 但紧接着这一行还在拿同一个 NULL 当「本地没有」用 —— 两个口径打架：
+            // 冷启动时模块进程被 MIUI 摁着没起来、{@code readSpec} 800ms 一超时就是 inconclusive，
+            // 钩子里 {@code forModelOnline}（设备列表、造设备对象、读属性全走它）于是每台发一次
+            // {@code fetchForModel}：整份型号清单（约 3MB 字符 / 12,338 条）白下一趟；
+            // 更糟的是 {@code SpecFetcher.store} 拿到的是官方那份，落盘走 {@code importSpec}
+            // 会覆盖用户自己导入 / 改过的同型号 spec（红线「用户设置被覆盖」）；
+            // 而 {@code sFetchTried} 又被这一趟占掉，等 Provider 起来、真该取的时候反而取不了了。
+            //
+            // 口径：点击入口自己不靠这里 —— {@code forModelClick} 取不到会走
+            // {@code DeviceEditActivity.fetchSpecThenRetry}（有「正在在线取」提示、失败给原因），
+            // 「复制到同型号」走 {@code SpecAwait}（自己带网络口）。所以这条自动取只服务
+            // 「本地确实没有」这一种；「这趟没读到」等 30 秒后重读，读到了就是读到了。
+            if (allowFetch && !inconclusive[0] && sFetchTried.add(k)) {
                 // 本地真没有：去官方库取一份真的。异步、同型号只跑一次；
                 // 取不到就继续按缺失处理（页面空白也比假控件诚实），下次再打开会用取到的那份。
                 look.requestFetch(model);
