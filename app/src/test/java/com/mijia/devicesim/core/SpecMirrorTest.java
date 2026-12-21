@@ -139,4 +139,45 @@ public class SpecMirrorTest {
         assertTrue(kids != null && kids.length == 0);
         assertFalse(new File(dir, "xiaomi.airp.ua3.json").exists());
     }
+
+    // ---------- 第 23 轮：Provider 侧删除与读侧用同一把尺子 ----------
+
+    @Test
+    public void 删除名单_大小写兄弟一起删_同前缀型号不动() {
+        java.util.List<String> stems = java.util.Arrays.asList(
+                "xiaomi.airp.ua3", "XIAOMI.AIRP.UA3", "Xiaomi.Airp.Ua3",
+                "xiaomi.airp.ua3x", "xiaomi.airp.ua", "other");
+        java.util.List<String> v = SpecMirror.victims(stems, "  xiaomi.airp.ua3 ");
+        assertEquals(3, v.size());
+        assertEquals(java.util.Arrays.asList("xiaomi.airp.ua3", "XIAOMI.AIRP.UA3", "Xiaomi.Airp.Ua3"), v);
+        assertFalse(v.contains("xiaomi.airp.ua3x"));
+        assertFalse(v.contains("xiaomi.airp.ua"));
+    }
+
+    @Test
+    public void 删除名单_空白型号一个人都不删() {
+        java.util.List<String> stems = java.util.Arrays.asList("a", "b");
+        assertEquals(0, SpecMirror.victims(stems, "").size());
+        assertEquals(0, SpecMirror.victims(stems, "   ").size());
+        assertEquals(0, SpecMirror.victims(stems, null).size());
+        assertEquals(0, SpecMirror.victims(null, "a").size());
+        assertEquals(0, SpecMirror.victims(stems, "_empty_").size());
+    }
+
+    @Test
+    public void 删除名单_按safeFileName同一口径_空格与非法字符也认() {
+        // 读侧落盘用 ConfigChannel.safeFileName，删侧必须逐字对齐，否则「型号里带空格」删不掉
+        java.util.List<String> stems = java.util.Arrays.asList("xiaomi_airp_ua3", "other");
+        assertEquals(java.util.Collections.singletonList("xiaomi_airp_ua3"),
+                SpecMirror.victims(stems, "xiaomi airp ua3"));
+        // 目录名（带 .json）传进来也认，且结果不带后缀
+        assertEquals(java.util.Collections.singletonList("Xiaomi.Airp.UA3"),
+                SpecMirror.victims(java.util.Arrays.asList("Xiaomi.Airp.UA3.json"), "xiaomi.airp.ua3"));
+    }
+
+    @Test
+    public void 删除名单_重复名字只出现一次且保序() {
+        java.util.List<String> stems = java.util.Arrays.asList("ua3", "ua3", "UA3");
+        assertEquals(java.util.Arrays.asList("ua3", "UA3"), SpecMirror.victims(stems, "ua3"));
+    }
 }

@@ -1385,10 +1385,33 @@ public class ConfigProvider extends ContentProvider {
         return write(specFile(model), payload);
     }
 
+    /**
+     * 夜间自查第 23 轮：删除必须与读取同一把尺子。
+     *
+     * <p>读侧 {@code SpecRepository.loadJson} 会把「仅大小写 / 首尾空白不同」的型号认成同一份，
+     * 而这里以前只删 {@code safeFileName(model)} 恰好那一个文件：删掉 {@code xiaomi.airp.ua3}
+     * 之后兄弟文件 {@code XIAOMI.AIRP.UA3.json} 还在，读侧兜底立刻把它端回来 ——
+     * 「删了还在」，重启也一样。现在把目录里所有同一型号的文件一起删，
+     * 全部删成功才算成功；一个都没找到（本来就没有）仍旧回 true，保持幂等。</p>
+     */
     private boolean deleteSpec(String model) {
-        if (model == null || model.isEmpty()) return false;
-        File f = new File(root(), specFile(model));
-        return !f.exists() || f.delete();
+        if (model == null || model.trim().isEmpty()) return false;
+        File dir = new File(root(), DIR_SPECS);
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
+        List<String> stems = new ArrayList<>();
+        if (files != null) {
+            for (File f : files) {
+                String name = f.getName();
+                stems.add(name.substring(0, name.length() - 5));
+            }
+        }
+        List<String> victims = com.mijia.devicesim.core.SpecMirror.victims(stems, model);
+        boolean ok = true;
+        for (String stem : victims) {
+            File f = new File(dir, stem + ".json");
+            if (!f.delete() && f.exists()) ok = false;
+        }
+        return ok;
     }
 
     private List<String> listSpecModels() {

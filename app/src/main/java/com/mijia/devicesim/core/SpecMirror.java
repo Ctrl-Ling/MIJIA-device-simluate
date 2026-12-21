@@ -70,6 +70,39 @@ public final class SpecMirror {
         return dropped;
     }
 
+    /**
+     * 夜间自查第 23 轮：把「哪些文件名算这份型号」抽成纯函数，供 Provider 侧删除共用。
+     *
+     * <p>读侧（{@link SpecRepository#loadJson}）从第 12 轮起就把「仅大小写 / 首尾空白不同」的
+     * 型号认成同一份，而 Provider 的删除只删 {@code safeFileName(model)} 恰好那一个文件：
+     * 用户删掉 {@code xiaomi.airp.ua3}，兄弟文件 {@code XIAOMI.AIRP.UA3.json} 还在，
+     * 读侧的兜底立刻把它端回来 —— 表现就是「型号库里删了，设备页还在，重启也在」。
+     * 读和删必须用同一把尺子，否则删不干净。</p>
+     *
+     * @param fileStems 目录里的文件名（去掉 {@code .json}）
+     * @param model     要删的型号
+     * @return 应当删掉的文件名（去 {@code .json}，保持目录顺序，去重）；空白型号返回空表，
+     *         绝不能拿一个空串把整个型号库删光
+     */
+    public static java.util.List<String> victims(java.util.Collection<String> fileStems, String model) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (fileStems == null || model == null) return out;
+        String want = model.trim();
+        if (want.isEmpty()) return out;
+        String stem = safeName(want).toLowerCase(Locale.ROOT);
+        if (stem.isEmpty() || "_empty".equals(stem)) return out;
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (String raw : fileStems) {
+            if (raw == null) continue;
+            String name = raw;
+            if (name.endsWith(".json")) name = name.substring(0, name.length() - 5);
+            if (name.isEmpty()) continue;
+            if (!name.toLowerCase(Locale.ROOT).equals(stem)) continue;
+            if (seen.add(name)) out.add(name);
+        }
+        return out;
+    }
+
     /** 这份型号在本进程镜像里还剩几份（含大小写兄弟与 .tmp），给回读校验用。*/
     public static int count(File filesDir, String model) {
         if (filesDir == null || model == null) return 0;
