@@ -56,6 +56,32 @@ public class MiotSpec {
         return raw;
     }
 
+    /**
+     * 夜间自查第 29 轮：导出 spec 时把「这份 spec 属于哪个型号」写进内容。
+     *
+     * <p>官方 instance 只有 {@code type/description/services}，<b>没有 {@code model} 字段</b>，
+     * 所以型号库导出的每一份都不带身份。换机 / 重装后「导入 spec」只能靠 urn 反推型号，
+     * 而 urn 里只有「品牌-产品」（{@code xiaomi.airp.ua3} → {@code xiaomi-ua3}），
+     * 三段型号根本还原不回来 —— 结果每份都落到同一个错键上互相覆盖，界面还说「已导入 N 个」。
+     *
+     * <p>只补缺、不改原文：已有非空 {@code model} 的原样返回同一个对象（用户手改过的不顶掉）；
+     * 补的时候返回<b>副本</b>，不污染型号库缓存里那份 raw。
+     */
+    public static JSONObject withModel(JSONObject raw, String model) {
+        if (raw == null || model == null) return raw;
+        String want = model.trim();
+        if (want.isEmpty()) return raw;
+        String has = raw.optString("model", "");
+        if (has != null && !has.trim().isEmpty()) return raw;
+        try {
+            JSONObject copy = new JSONObject(raw.toString());
+            copy.put("model", want);
+            return copy;
+        } catch (Throwable t) {
+            return raw;
+        }
+    }
+
     public boolean isValid() {
         return !services.isEmpty();
     }

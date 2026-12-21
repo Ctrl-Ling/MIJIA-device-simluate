@@ -1445,7 +1445,12 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 JSONArray out = new JSONArray();
                 for (String model : known) {
                     MiotSpec spec = SpecRepository.forModel(host, model);
-                    if (spec != null && spec.raw() != null && spec.raw().length() > 0) out.put(spec.raw());
+                    // 夜间自查第 29 轮：导出的每份都要带型号 —— 官方 spec 原文没有 model 字段，
+                    // 不带的话换机导入只能靠 urn 反推（urn 只有「品牌-产品」，三段型号还原不回来），
+                    // 每份都会落到同一个错键上互相覆盖。
+                    if (spec != null && spec.raw() != null && spec.raw().length() > 0) {
+                        out.put(MiotSpec.withModel(spec.raw(), model));
+                    }
                 }
                 String text;
                 try {

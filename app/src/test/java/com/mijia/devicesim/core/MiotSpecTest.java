@@ -326,4 +326,54 @@ public class MiotSpecTest {
         assertEquals(3, SpecKey.siid(key));
         assertEquals(2, SpecKey.piid(key));
     }
+
+    /* ---------- 夜间自查第 29 轮：导出时给 spec 补上型号 ---------- */
+
+    /** 官方 instance 的真实形状：只有 type/description/services，没有 model。*/
+    private static JSONObject official(String urn) {
+        JSONObject o = new JSONObject();
+        put(o, "type", urn);
+        put(o, "description", "demo");
+        JSONArray svcs = new JSONArray();
+        add(svcs, new JSONObject());
+        put(o, "services", svcs);
+        return o;
+    }
+
+    @Test
+    public void withModel_官方原文没有型号时才补_补进去后能按型号读回() {
+        JSONObject raw = official("urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-3rf1r1:1");
+        assertEquals("", raw.optString("model", ""));
+
+        JSONObject stamped = MiotSpec.withModel(raw, "xiaomi.airc.3rf1r1");
+        // 「写后立刻读」：补完再解析一遍，型号必须读得出来，且 services 一条没丢
+        assertEquals("xiaomi.airc.3rf1r1", new MiotSpec(stamped).model);
+        assertEquals(1, new MiotSpec(stamped).services.size());
+        // 原对象不许被改（型号库缓存里那份 raw 还要照旧用）
+        assertEquals("", raw.optString("model", ""));
+    }
+
+    @Test
+    public void withModel_已有的型号一个字都不改() {
+        JSONObject raw = official("urn:miot-spec-v2:device:lock:0000A038:xiaomi-s1:1");
+        put(raw, "model", "用户手写的.型号");
+        // 返回同一个对象，不做副本、不覆盖 —— 不许顶掉用户已有的显式设置
+        assertSame(raw, MiotSpec.withModel(raw, "xiaomi.lock.s1"));
+        assertEquals("用户手写的.型号", raw.optString("model"));
+    }
+
+    @Test
+    public void withModel_空型号与坏输入原样返回() {
+        JSONObject raw = official("urn:miot-spec-v2:device:light:0000A001:yeelink-bslamp2:1");
+        // 型号为空 / 空白 / null：不补，免得把一份 spec 挂到空键上
+        assertSame(raw, MiotSpec.withModel(raw, ""));
+        assertSame(raw, MiotSpec.withModel(raw, "   "));
+        assertSame(raw, MiotSpec.withModel(raw, null));
+        assertNull(MiotSpec.withModel(null, "xiaomi.lock.s1"));
+        assertEquals("", raw.optString("model", ""));
+        // 型号首尾空白先 trim 再写进去，落盘键不会带空格
+        JSONObject other = official("urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1");
+        assertEquals("xiaomi.airp.ua3",
+                MiotSpec.withModel(other, "  xiaomi.airp.ua3  ").optString("model"));
+    }
 }
