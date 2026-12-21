@@ -2,6 +2,7 @@ package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
 import org.json.JSONArray;
@@ -43,6 +44,39 @@ public final class SameModelRemap {
             this.json = json;
             this.count = count;
         }
+    }
+
+    /**
+     * 夜间自查第 36 轮：这一轮<b>不许被抢</b>的实体集合 —— 除目标之外的所有设备已经占着的那批。
+     *
+     * <p>{@code taken} 的语义一直是「已被<b>目标之外</b>的设备映射的实体」，可界面那边
+     * （{@code HaCopySection.beginMatch}）算这个集合时把<b>源设备</b>也跳过了 —— 而源设备
+     * 正是「复制到同型号」这个入口的中心，它自己的 {@code climate.zhu_wo} 于是留在候选池里。
+     * 目标设备在 HA 里没有自己那路实体时（名字对不上、只有一路空调），
+     * {@link #planAll} 就会把源设备那一路分给它：写入成功、回执说「已按各自实体匹配 8 台」，
+     * 而实际上两台的属性接到了同一个实体的神经上 —— 正是用户 v683 说的「动一台全体跟着动」。
+     * 两个阶段都排除 {@code occupied} 与 {@code assigned}，所以「源设备」是仅剩的那条缝。</p>
+     *
+     * @param cfg      当前配置
+     * @param skipDids 本轮要重配的目标 did（它们自己的实体要重算，不算被占用）
+     */
+    public static Set<String> occupied(SimConfig cfg, java.util.Collection<String> skipDids) {
+        Set<String> out = new LinkedHashSet<String>();
+        if (cfg == null || cfg.devices == null) return out;
+        Set<String> skip = new LinkedHashSet<String>();
+        if (skipDids != null) {
+            for (String d : skipDids) {
+                if (d == null) continue;
+                String t = d.trim();
+                if (!t.isEmpty()) skip.add(t);
+            }
+        }
+        for (SimDevice d : cfg.devices) {
+            if (d == null || d.did == null) continue;
+            if (skip.contains(d.did.trim())) continue;
+            out.addAll(HaMapRefs.ofDevice(d));
+        }
+        return out;
     }
 
     /**

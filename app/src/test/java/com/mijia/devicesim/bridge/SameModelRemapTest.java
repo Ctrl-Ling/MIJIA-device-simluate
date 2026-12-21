@@ -1,6 +1,7 @@
 package com.mijia.devicesim.bridge;
 
 import com.mijia.devicesim.core.MiotSpec;
+import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 
 import org.json.JSONArray;
@@ -177,5 +178,80 @@ public class SameModelRemapTest {
             assertTrue("计划里出现的每个实体都要能被 entitiesOf 收进已分配集合：" + e,
                     SameModelRemap.entitiesOf(plans.get(0).json).contains(e));
         }
+    }
+
+    /** 给一台设备挂上一条 haMap（真机存储格式：数组里每项一个实体引用）。*/
+    private static SimDevice withMap(SimDevice d, String entity) {
+        d.extra.put("haMap", "[{\"prop\":\"2:4\",\"entity\":\"" + entity + "\"}]");
+        return d;
+    }
+
+    /**
+     * 夜间自查第 36 轮：源设备也「占着」自己的实体。
+     *
+     * <p>以前界面算 taken 时把源设备 dev 一起跳过，于是在 HA 里没有自己那路实体的目标设备
+     * 会被分到源设备那一路：写入成功、回执说「已按各自实体匹配」，实际两台接到同一个实体上。</p>
+     */
+    @Test
+    public void 源设备占着的实体也算别人占着_自动匹配不许分给目标() {
+        SimConfig cfg = new SimConfig();
+        cfg.devices.add(withMap(dev("s", "主卧中央空调", "主卧"), "climate.zhu_wo"));
+        cfg.devices.add(dev("t", "书房中央空调", "书房"));
+
+        java.util.Set<String> taken = SameModelRemap.occupied(cfg, Arrays.asList("t"));
+        assertTrue("源设备那一路必须算被占用", taken.contains("climate.zhu_wo"));
+
+        List<HaEntity> all = new ArrayList<>();
+        all.add(climate("climate.zhu_wo", "主卧中央空调"));
+        List<SimDevice> targets = new ArrayList<>();
+        targets.add(dev("t", "书房中央空调", "书房"));
+
+        List<SameModelRemap.Plan> plans = SameModelRemap.planAll(airSpec(), all, targets, taken);
+        for (SameModelRemap.Plan p : plans) {
+            assertFalse("源设备那一路不许分给目标：" + p.json, p.json.contains("climate.zhu_wo"));
+        }
+
+        // 反证：taken 留空（＝第 36 轮以前的界面口径）时，书房这台确实会被分到主卧那一路
+        List<SameModelRemap.Plan> before = SameModelRemap.planAll(
+                airSpec(), all, targets, new HashSet<String>());
+        assertEquals("旧口径下确实产出了计划（这就是修之前的共用）", 1, before.size());
+        assertTrue(before.get(0).json.contains("climate.zhu_wo"));
+    }
+
+    @Test
+    public void 目标自己那台的实体不算被占_重配时还能选回自己那路() {
+        SimConfig cfg = new SimConfig();
+        cfg.devices.add(withMap(dev("s", "主卧中央空调", "主卧"), "climate.zhu_wo"));
+        cfg.devices.add(withMap(dev("t", "书房中央空调", "书房"), "climate.shu_fang"));
+
+        java.util.Set<String> taken = SameModelRemap.occupied(cfg, Arrays.asList("t"));
+        assertTrue(taken.contains("climate.zhu_wo"));
+        assertFalse("目标自己的实体不算被占，否则重配会把自己的映射也算成别人的",
+                taken.contains("climate.shu_fang"));
+
+        List<HaEntity> all = new ArrayList<>();
+        all.add(climate("climate.zhu_wo", "主卧中央空调"));
+        all.add(climate("climate.shu_fang", "书房中央空调"));
+        List<SimDevice> targets = new ArrayList<>();
+        targets.add(dev("t", "书房中央空调", "书房"));
+
+        List<SameModelRemap.Plan> plans = SameModelRemap.planAll(airSpec(), all, targets, taken);
+        assertEquals(1, plans.size());
+        assertTrue(plans.get(0).json.contains("climate.shu_fang"));
+        assertFalse("有自己那路时更不许拿源设备的", plans.get(0).json.contains("climate.zhu_wo"));
+    }
+
+    @Test
+    public void occupied_空值闸门_没有配置时回空且不去占别人的() {
+        assertTrue(SameModelRemap.occupied(null, Arrays.asList("t")).isEmpty());
+
+        SimConfig cfg = new SimConfig();
+        cfg.devices.add(withMap(dev("s", "主卧中央空调", "主卧"), "climate.zhu_wo"));
+        cfg.devices.add(withMap(dev("t", "书房中央空调", "书房"), "climate.shu_fang"));
+        java.util.Set<String> all = SameModelRemap.occupied(cfg, null);
+        assertTrue("不传目标时两台都算占用", all.contains("climate.zhu_wo") && all.contains("climate.shu_fang"));
+        java.util.Set<String> onlySrc = SameModelRemap.occupied(cfg, Arrays.asList("  t  "));
+        assertEquals("目标 did 两侧空白要收掉，只留源设备那一条", 1, onlySrc.size());
+        assertTrue(onlySrc.contains("climate.zhu_wo"));
     }
 }

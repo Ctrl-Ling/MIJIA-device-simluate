@@ -26,7 +26,6 @@ import com.mijia.devicesim.core.SpecAwait;
 import com.mijia.devicesim.core.SpecFetcher;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.core.HaEntityOwners;
-import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.HaMapCopy;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -208,15 +207,12 @@ final class HaCopySection {
             }
             final List<HaEntity> entities = list == null ? new ArrayList<>() : list;
             // 目标之外还在用这些实体的设备，它们的选择优先保留
-            java.util.Set<String> taken = new java.util.LinkedHashSet<>();
+            // 夜间自查第 36 轮：源设备也算「目标之外」—— 以前这里把 dev.did 一起跳过，
+            // 于是源设备自己那路 climate 留在候选池里，目标设备在 HA 里没有自己那路时会被分到它，
+            // 「各配各的」又变回「动一台全体跟着动」（写入还报成功）。计算收进纯函数便于单测。
             java.util.Set<String> targetDids = new java.util.LinkedHashSet<>();
             for (SimDevice t : targets) if (t.did != null) targetDids.add(t.did);
-            for (SimDevice d : cfgNow.devices) {
-                if (d == null || d.did == null) continue;
-                if (d.did.equals(dev.did) || targetDids.contains(d.did)) continue;
-                taken.addAll(HaMapRefs.ofDevice(d));
-            }
-            final java.util.Set<String> takenFinal = taken;
+            final java.util.Set<String> takenFinal = SameModelRemap.occupied(cfgNow, targetDids);
             new Thread(() -> {
                 final List<SameModelRemap.Plan> plans = SameModelRemap.planAll(spec, entities, targets, takenFinal);
                 final Map<String, String> byDid = new LinkedHashMap<>();
