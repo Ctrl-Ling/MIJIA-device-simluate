@@ -200,6 +200,19 @@ public class SimConfig {
         for (SimDevice d : devices) {
             if (d != null && d.did != null) fresh.put(d.did, d);
         }
+        // v687：兜底索引 —— 原文命不中时，再用 trim 后的 did 找一次。
+        // did 是从 config.json 原样读进来的（{@link SimDevice#fromJson} 不归一），手改或导入的
+        // 配置可能带首尾空白；而米家侧墓碑、HA 映射写入、hook 读属性全拿<b>真实 did</b> 来查。
+        // 两边只差空白就等于「这台设备在米家里根本不存在」：注入不出去、墓碑同步删不掉
+        // （墓碑清空后不再提醒），属回溯红线里「只在重启 / 重进后才好」那一类。
+        // 只补缺：原文键永远优先，别让带空白的条目顶掉干净的那台（两台只差空白时原文更可信）。
+        // 空白 did 不参与兜底 —— 那本来就是「认不出是哪一台」，不能让它去接别人的查询。
+        for (SimDevice d : devices) {
+            if (d == null || d.did == null) continue;
+            String k = d.did.trim();
+            if (k.isEmpty() || fresh.containsKey(k)) continue;
+            fresh.put(k, d);
+        }
         sByDid = fresh;
         sByDidStamp = stamp;
         return fresh;
