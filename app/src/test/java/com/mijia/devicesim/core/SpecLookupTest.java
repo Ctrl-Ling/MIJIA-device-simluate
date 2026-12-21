@@ -41,14 +41,17 @@ public class SpecLookupTest {
         final List<String> loaded = new ArrayList<>();
         final List<String> fetched = new ArrayList<>();
         String json;   // null = 本地没有
+        /** 与真实通道同义：读回 null 时「这趟没读到结论」还是「确实没有」。*/
+        boolean inconclusive;
 
         Fake(String json) {
             this.json = json;
         }
 
         @Override
-        public String load(String model) {
+        public String load(String model, boolean[] said) {
             loaded.add(model);
+            if (said != null) said[0] = json == null && inconclusive;
             return json;
         }
 
@@ -69,6 +72,26 @@ public class SpecLookupTest {
     @Before
     public void reset() {
         SpecRepository.clearCache();
+        SpecRepository.sClock = new SpecRepository.Clock() {
+            @Override
+            public long now() {
+                return System.currentTimeMillis();
+            }
+        };
+    }
+
+    /** 固定时钟：证明「没读到」的负缓存会过期重试、「确实没有」的不会。*/
+    private static final class FixedClock implements SpecRepository.Clock {
+        long t;
+
+        FixedClock(long t) {
+            this.t = t;
+        }
+
+        @Override
+        public long now() {
+            return t;
+        }
     }
 
     @Test
@@ -362,5 +385,58 @@ public class SpecLookupTest {
         assertEquals(1, reads[0]);
         // ⑤ 这一路没读到（null）就跳过，接着试下一份
         assertEquals(SPEC, SpecRepository.firstUsable(MODEL, () -> null, () -> SPEC));
+    }
+
+    // ---- 夜间自查第 35 轮：Provider 超时 / 读失败不许钉成「本地没有」----
+
+    @Test
+    public void 超时读不到_过一阵自己重读_不用重进米家() {
+        FixedClock clock = new FixedClock(1_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);
+        f.inconclusive = true;          // Provider 冷启动超时：说不清有没有
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 同一时刻再来：负缓存仍然挡着（不许每帧都跨进程）
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 模块进程起来了、spec 本来就在：过了有效期这一趟自己重读出来
+        clock.t += SpecRepository.RETRY_UNREAD_MS + 1;
+        f.json = SPEC;
+        f.inconclusive = false;
+        MiotSpec spec = SpecRepository.lookup(MODEL, false, f);
+        assertNotNull(spec);
+        assertEquals(2, f.loads());
+        // 读到就进正缓存：之后不再读盘
+        assertEquals(spec, SpecRepository.lookup(MODEL, false, f));
+        assertEquals(2, f.loads());
+    }
+
+    @Test
+    public void 确实没有的型号不会被时间放行_不制造跨进程风暴() {
+        FixedClock clock = new FixedClock(1_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);        // inconclusive = false：Provider 明确答没有
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        clock.t += 60L * 60L * 1000L;   // 一小时
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+    }
+
+    @Test
+    public void 读失败之后重新导入_立刻生效不必等有效期() {
+        FixedClock clock = new FixedClock(1_000_000L);
+        SpecRepository.sClock = clock;
+        Fake f = new Fake(null);
+        f.inconclusive = true;
+        assertNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(1, f.loads());
+        // 用户重导了一份好的：importSpec 落盘后调的就是 invalidate
+        f.json = SPEC;
+        f.inconclusive = false;
+        SpecRepository.invalidate(MODEL);
+        assertNotNull(SpecRepository.lookup(MODEL, false, f));
+        assertEquals(2, f.loads());
     }
 }

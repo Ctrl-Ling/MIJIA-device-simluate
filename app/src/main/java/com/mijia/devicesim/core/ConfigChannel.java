@@ -632,6 +632,21 @@ public final class ConfigChannel {
      * 每次从 Provider 读到就顺手落一份镜像，下一次 Provider 不在也能用。
      */
     public static String readSpec(Context ctx, String model) {
+        return readSpec(ctx, model, null);
+    }
+
+    /**
+     * 夜间自查第 35 轮：读回 null 时把「这一趟没读到结论」带出去。
+     *
+     * <p>{@link #providerSay} 早就分了三种，可 {@link #readSpec} 只回一个 String，三种都被压成
+     * null —— 调用方（{@code SpecRepository.loadJson} → {@code lookup}）只能当成「本地没有」记进
+     * 负缓存。于是 Provider 超时（{@code SPEC_SAY_UNREAD}）或者文件在但这次读不出来
+     * （{@code SPEC_SAY_FAILED}）也会把型号钉成「没有」：明明有 spec 的设备面板一直空白，
+     * 只有重进米家或者点带 invalidate 的入口才好（红线「只在重启后生效」）。
+     * 出参为 true 只表示这两种「说不清有没有」；「Provider 明确答没有」仍是确定结论。</p>
+     */
+    public static String readSpec(Context ctx, String model, boolean[] inconclusive) {
+        if (inconclusive != null) inconclusive[0] = false;
         if (model == null || model.isEmpty()) return null;
         String name = "specs/" + safeFileName(model) + ".json";
         String root = rootFile(name);
@@ -653,6 +668,9 @@ public final class ConfigChannel {
                 Log.d("spec 走本进程镜像: " + model);
                 return viaMirror;
             default:
+                // 第 35 轮：UNREAD（超时 / 没应答）与 FAILED（文件在、这次读不出来）都是
+                // 「说不清有没有」，调用方的负缓存不许把它们当成「确实没有」。
+                if (inconclusive != null) inconclusive[0] = noVerdict(say);
                 if (mirrorStale(say)) {
                     // Provider 明确说「没有这份 spec」：本进程镜像里那份一定是过期的
                     // （用户删了 / 换了），留着它就会让「删了还在」一直复活。
@@ -699,6 +717,15 @@ public final class ConfigChannel {
         if (providerSay == SPEC_SAY_PRESENT) return SPEC_SRC_PROVIDER;
         if (providerSay == SPEC_SAY_ABSENT) return SPEC_SRC_NONE;
         return hasMirror ? SPEC_SRC_MIRROR : SPEC_SRC_NONE;
+    }
+
+    /**
+     * 夜间自查第 35 轮：这一趟有没有问出结论。{@code UNREAD}（超时 / 没应答）与
+     * {@code FAILED}（文件在、这次读不出来）都答不上「到底有没有这份 spec」，
+     * 调用方的负缓存不许把它们当成「确实没有」长期生效。
+     */
+    static boolean noVerdict(int providerSay) {
+        return providerSay == SPEC_SAY_UNREAD || providerSay == SPEC_SAY_FAILED;
     }
 
     /** 只有「Provider 明确说没有」才能清本进程镜像；读失败、没读到都不算。*/

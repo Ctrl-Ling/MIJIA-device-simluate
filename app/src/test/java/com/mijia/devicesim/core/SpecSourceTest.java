@@ -125,4 +125,18 @@ public class SpecSourceTest {
         assertTrue(del(true, true, true, 2) != ConfigChannel.DELETE_FAILED);
         assertTrue(del(true, true, false, 0) != ConfigChannel.DELETE_FAILED);
     }
+
+    /* ---------- 第 35 轮：「没读到结论」与「确实没有」必须分开 ---------- */
+
+    @Test
+    public void 三态里只有明确答没有才算问出了结论() {
+        // 超时 / 没应答：这一趟什么都没问出来 —— 负缓存不许长期生效
+        assertTrue(ConfigChannel.noVerdict(ConfigChannel.SPEC_SAY_UNREAD));
+        // 文件在、这次读不出来：更不该当成「本地没有」
+        assertTrue(ConfigChannel.noVerdict(ConfigChannel.SPEC_SAY_FAILED));
+        // Provider 明确答「没有」才是确定结论
+        assertFalse(ConfigChannel.noVerdict(ConfigChannel.SPEC_SAY_ABSENT));
+        // 有内容就不存在「没结论」这回事
+        assertFalse(ConfigChannel.noVerdict(ConfigChannel.SPEC_SAY_PRESENT));
+    }
 }

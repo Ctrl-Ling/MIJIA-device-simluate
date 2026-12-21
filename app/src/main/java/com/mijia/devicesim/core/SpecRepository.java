@@ -48,8 +48,38 @@ public final class SpecRepository {
         return forModel(ctx, model, true);
     }
 
-    /** 本地确认没有 / 解析失败的型号：直接短路，不再读盘、不再发下载。*/
-    private static final java.util.Set<String> sMissing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * 负缓存：型号键 → 这条判断的有效期（{@link Long#MAX_VALUE} = 「确认没有」，等 invalidate 作废）。
+     *
+     * <p>夜间自查第 35 轮以前这里是一个 Set：只要某趟读盘没拿到内容，就把这个型号钉成「本地没有」，
+     * 直到进程重启或者用户点一下带 {@code invalidate} 的入口。可「这趟没读到结论」有两种
+     * （Provider 超时 / 文件在但这次读不出来），它们的真相往往是「本来有，只是这次没读到」——
+     * {@code ConfigChannel.readSpec} 的三态里 {@code UNREAD} / {@code FAILED} 正是这两种，
+     * 冷启动时模块进程被 MIUI 摁着没起来、Provider 要先拉起进程再应答，800ms 一超时就是它。
+     * 钉死以后面板一直空白，只有重进米家才好（红线「只在重启后生效」）。所以「没读到结论」的
+     * 那一条只按 {@link #RETRY_UNREAD_MS} 有效，过一阵自己重试一次；「确实没有」照旧长期有效。</p>
+     */
+    private static final Map<String, Long> sMissing = new ConcurrentHashMap<>();
+
+    /**
+     * 「这趟没读到结论」的负缓存有效期。为什么不是直接不缓存：设备列表 {@code specOf()} 每帧都调
+     * {@link #forModel}，一次都不缓就是每帧一次跨进程 —— 而且 {@code ContentResolver.call}
+     * 会把没起来的模块进程拉起来，比读盘贵得多。30 秒是两头的折中：冷启动超时后最多等半分钟
+     * 面板自己好（不用重进、不用点），最坏也只有「15 台各一条 / 30 秒」≈ 1 次/秒。
+     */
+    static final long RETRY_UNREAD_MS = 30_000L;
+
+    /** 时钟。生产是系统时间；单测里换成固定值，用来证明「没读到」会过期重试、「确实没有」不会。*/
+    interface Clock {
+        long now();
+    }
+
+    static Clock sClock = new Clock() {
+        @Override
+        public long now() {
+            return System.currentTimeMillis();
+        }
+    };
     /** 已经为这个型号试过在线取一次：失败后别在热路径上反复发请求。*/
     private static final java.util.Set<String> sFetchTried = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -78,9 +108,12 @@ public final class SpecRepository {
     /**
      * 夜间自查第 8 轮：取数口。生产环境读 Provider / 镜像 / 内置 asset；
      * JVM 单测注入计数用的假口，用来证明「哪一趟真的去取了」。
+     *
+     * <p>第 35 轮：多一个出参 —— 这一趟<b>有没有拿到确定结论</b>。读回 null 时它区分
+     * 「确实没有」与「Provider 超时 / 文件在但这次读不出来」，负缓存要不要长期生效看它。</p>
      */
     interface Lookup {
-        String load(String model);
+        String load(String model, boolean[] inconclusive);
 
         void requestFetch(String model);
     }
@@ -93,14 +126,28 @@ public final class SpecRepository {
         }
 
         @Override
-        public String load(String model) {
-            return loadJson(ctx, model);
+        public String load(String model, boolean[] inconclusive) {
+            return loadJson(ctx, model, inconclusive);
         }
 
         @Override
         public void requestFetch(String model) {
             SpecFetcher.fetchForModel(ctx, model, null);
         }
+    }
+
+    /** 负缓存里这一条还算不算数：确认没有 = 永不过期；「这趟没读到结论」= 过期后放行重读一次。*/
+    private static boolean stillMissing(String k, long now) {
+        Long until = sMissing.get(k);
+        if (until == null) return false;
+        if (until == Long.MAX_VALUE || now < until) return true;
+        sMissing.remove(k);
+        return false;
+    }
+
+    /** 记一条负缓存。{@code conclusive} = 这趟确实问出了结论（没有就是没有）。*/
+    private static void remember(String k, boolean conclusive) {
+        sMissing.put(k, conclusive ? Long.MAX_VALUE : sClock.now() + RETRY_UNREAD_MS);
     }
 
     /** 取 spec 的完整顺序（缓存 → 负缓存闸 → 读本地 → 在线取一次）。见 {@code SpecLookupTest}。*/
@@ -112,7 +159,9 @@ public final class SpecRepository {
         if (cached != null) return cached;
         // 负缓存：本地确认没有、或解析不出来的型号，别每次都重走「跨进程查 Provider + 读 asset」。
         // 设备列表 getter 每帧都调 specOf()，一次没取到就会变成每帧一次 IPC。
-        if (sMissing.contains(k)) {
+        // 夜间自查第 35 轮：只有「真问出了结论」的那条长期有效；「这趟没读到」的过期自己放行，
+        // 免得好好的 spec 被一次超时钉死到重启（红线「只在重启后生效」）。
+        if (stillMissing(k, sClock.now())) {
             // 夜间自查第 8 轮：这一趟可能是「在线取」专用的放行（forModelOnline / forModelClick），
             // 而 sMissing 里那一条正是上一趟本地取失败刚记下的 —— 以前无条件 return null，
             // 于是在线取永远发不出去：界面点一下没反应、钩子侧也永远拿不到 spec，
@@ -122,26 +171,30 @@ public final class SpecRepository {
             if (!allowFetch || sFetchTried.contains(k)) return null;
             sMissing.remove(k);
         }
-        String json = look.load(model);
+        boolean[] inconclusive = new boolean[1];
+        String json = look.load(model, inconclusive);
         if (json == null) {
             if (allowFetch && sFetchTried.add(k)) {
                 // 本地真没有：去官方库取一份真的。异步、同型号只跑一次；
                 // 取不到就继续按缺失处理（页面空白也比假控件诚实），下次再打开会用取到的那份。
                 look.requestFetch(model);
             }
-            sMissing.add(k);
+            // 第 35 轮：Provider 超时 / 读失败不许钉成「本地没有」—— 那只是这一趟没读到。
+            remember(k, !inconclusive[0]);
             return null;
         }
         try {
             MiotSpec spec = new MiotSpec(new JSONObject(json));
             if (!spec.isValid()) {
-                if (sMissing.add(k)) Log.w("spec 没有 services，按无效处理: " + model);
+                // 内容在、但读侧判无效：重读同一份字节没用，等 invalidate（重新导入 / 删除）再判定。
+                if (sMissing.get(k) == null) Log.w("spec 没有 services，按无效处理: " + model);
+                remember(k, true);
                 return null;
             }
             sCache.put(k, spec);
             return spec;
         } catch (Throwable t) {
-            sMissing.add(k);
+            remember(k, true);
             Log.e("spec 解析失败 " + model, t);
             return null;
         }
@@ -271,8 +324,19 @@ public final class SpecRepository {
     }
 
     private static String loadJson(Context ctx, String model) {
+        return loadJson(ctx, model, null);
+    }
+
+    /**
+     * @param inconclusive 出参：读回 null 时告诉调用方「这一趟没读到结论」（Provider 超时 / 文件在
+     *                     但这次读不出来），而不是「确实没有」。内置 asset 与目录枚举都是本地读，
+     *                     它们找不到就是真的没有，不参与这个标记。
+     */
+    private static String loadJson(Context ctx, String model, boolean[] inconclusive) {
+        if (inconclusive != null) inconclusive[0] = false;
         // 夜间自查第 34 轮：三段都按「读得回来才算」逐份试，坏的那份不许挡住后面能用的那份
-        String json = firstUsable(model, () -> ConfigChannel.readSpec(ctx, model)); // Provider / 镜像 / adb
+        boolean[] providerSaid = new boolean[1];
+        String json = firstUsable(model, () -> ConfigChannel.readSpec(ctx, model, providerSaid));
         if (json != null) return json;
         json = firstUsable(model,
                 () -> ModuleContext.readAsset(ctx, ASSET_DIR + "/" + model + ".json")); // 内置
@@ -280,15 +344,19 @@ public final class SpecRepository {
         // v682：型号大小写/首尾空格不一致造成的「明明导入了却找不到」。
         // 只认忽略大小写后完全相等的同一个型号，仍然不拿同族型号顶替。
         String want = model.trim();
+        boolean aliasUnread = false;
         for (String m : knownModels(ctx)) {
             if (m.equalsIgnoreCase(want)) {
                 final String alias = m;
+                boolean[] aliasSaid = new boolean[1];
                 json = firstUsable(model,
-                        () -> ConfigChannel.readSpec(ctx, alias),
+                        () -> ConfigChannel.readSpec(ctx, alias, aliasSaid),
                         () -> ModuleContext.readAsset(ctx, ASSET_DIR + "/" + alias + ".json"));
                 if (json != null) return json;
+                aliasUnread |= aliasSaid[0];
             }
         }
+        if (inconclusive != null) inconclusive[0] = providerSaid[0] || aliasUnread;
         return null;
     }
 
