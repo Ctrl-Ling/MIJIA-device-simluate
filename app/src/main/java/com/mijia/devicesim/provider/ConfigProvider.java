@@ -1369,17 +1369,30 @@ public class ConfigProvider extends ContentProvider {
     private String readSpec(String model, boolean[] failed) {
         if (failed != null) failed[0] = false;
         if (model == null || model.trim().isEmpty()) return null;
-        File f = new File(root(), specFile(model));
-        if (!f.isFile()) {
-            // 第 26 轮：读的尺子与清单/删除对齐。以前这里只认 exact 文件名就回 null，
-            // 客户端据此报「这个型号没有 spec」并清掉镜像；而盘上其实有一份仅大小写不同的
-            // 同一型号，读侧兜底再把它端回来 —— 每次冷读都白清一遍镜像再写回。
-            List<String> stems = listSpecModels();
-            java.util.Collections.sort(stems);   // 让「挑哪份」稳定，不随目录顺序抖
-            String stem = com.mijia.devicesim.core.SpecMirror.lookup(stems, model);
-            if (stem != null) f = new File(root(), DIR_SPECS + File.separator + stem + ".json");
+        File exact = new File(root(), specFile(model));
+        if (exact.isFile()) {
+            String json = readSpecFile(exact, model, failed);
+            if (json != null) return json;
+            // 逐字同名那份是空文件：当坏副本处理，接着试同一型号的其它副本。
+            // 读失败（IO 异常）不在此列 —— 那趟说不清有没有，直接回 null 让客户端保留镜像。
+            if (failed != null && failed[0]) return null;
         }
-        if (!f.isFile()) return null;
+        // 第 27 轮：副本一份坏了换下一份，跟清单（specManifest 逐份试）用同一套判断 ——
+        // 否则同一个目录会出现「清单说有、读说没有」，好的副本被坏副本挡住。
+        List<String> stems = listSpecModels();
+        java.util.Collections.sort(stems);
+        String exactName = exact.getName();
+        for (String stem : com.mijia.devicesim.core.SpecMirror.candidates(stems, model)) {
+            File f = new File(root(), DIR_SPECS + File.separator + stem + ".json");
+            if (!f.isFile() || f.getName().equals(exactName)) continue;
+            String json = readSpecFile(f, stem, failed);
+            if (json != null) return json;
+        }
+        return null;
+    }
+
+    /** 读一份 spec 文件：内容空白算「没有」，IO 出错才算「读失败」（置 failed）。*/
+    private String readSpecFile(File f, String model, boolean[] failed) {
         try (FileInputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(64, f.length()));
             byte[] buf = new byte[16384];

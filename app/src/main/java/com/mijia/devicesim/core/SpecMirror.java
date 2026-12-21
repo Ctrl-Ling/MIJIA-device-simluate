@@ -160,26 +160,50 @@ public final class SpecMirror {
      * @param fileStems 目录里的文件名（带不带 {@code .json} 都行）
      * @return 应当读的 stem（去 {@code .json}，保持目录里的实际大小写）；挑不到返回 null
      */
-    public static String lookup(java.util.Collection<String> fileStems, String model) {
-        if (fileStems == null || model == null) return null;
+    /**
+     * 夜间自查第 27 轮：一个型号可能有两份副本（大小写兄弟），**一份坏了要能换下一份**。
+     *
+     * <p>第 26 轮只让 Provider 挑「一份」：逐字同名优先，否则取忽略大小写的第一个。但
+     * 「第一个」只是按文件名排序的第一个，并不保证读得出来 —— 目录里留过一份 0 字节 /
+     * 写一半的 {@code XIAOMI_AIRP_UA3.json}，加上一份好的 {@code xiaomi_airp_ua3.json}，
+     * 排序总把大写放前面，于是读侧只挑那份坏的、回「没有」，客户端据此清掉镜像；接着
+     * {@code loadJson} 的兜底按 {@code equalsIgnoreCase} 比**原始型号串**，设备写的是
+     * 「xiaomi airp ua3」（空格）跟清单里的「xiaomi_airp_ua3」（下划线）又不相等 ——
+     * 整台设备从此读不到 spec，而型号库清单里明明列着它（清单用 read() 逐份试，读得到好的那份）。
+     * 同一个目录，清单说「有」、读说「没有」，只因为清单跳坏副本、读不跳。</p>
+     *
+     * <p>所以这里给出**有序候选表**：逐字同名那份排第一（与改之前的行为一致），其余同一型号的
+     * 副本按传入顺序（调用方排序）跟在后面；调用方逐个试，读到非空为止。空型号 / 空白 /
+     * {@code _empty} 一律返回空表 —— 不能让一个空串把别人的 spec 读走。</p>
+     *
+     * @param fileStems 目录里的文件名（带不带 {@code .json} 都行）
+     * @return 去 {@code .json}、去重、保序的候选 stem 列表
+     */
+    public static java.util.List<String> candidates(java.util.Collection<String> fileStems, String model) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (fileStems == null || model == null) return out;
         String want = model.trim();
-        if (want.isEmpty()) return null;
+        if (want.isEmpty()) return out;
         String exact = safeName(want);
         String lower = exact.toLowerCase(Locale.ROOT);
-        if (lower.isEmpty() || "_empty".equals(lower)) return null;
-        String fallback = null;
+        if (lower.isEmpty() || "_empty".equals(lower)) return out;
+        java.util.List<String> exacts = new java.util.ArrayList<>();
+        java.util.List<String> rest = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
         for (String raw : fileStems) {
             if (raw == null) continue;
             String stem = raw;
             if (stem.endsWith(".json")) stem = stem.substring(0, stem.length() - 5);
             stem = stem.trim();
-            if (stem.isEmpty()) continue;
+            if (stem.isEmpty() || !seen.add(stem)) continue;
             String checked = safeName(stem);
             if (checked.isEmpty() || "_empty".equals(checked)) continue;
-            if (checked.equals(exact)) return stem;
-            if (fallback == null && checked.toLowerCase(Locale.ROOT).equals(lower)) fallback = stem;
+            if (checked.equals(exact)) exacts.add(stem);            // 逐字同名，排最前
+            else if (checked.toLowerCase(Locale.ROOT).equals(lower)) rest.add(stem);
         }
-        return fallback;
+        out.addAll(exacts);
+        out.addAll(rest);
+        return out;
     }
 
     /** 这份型号在本进程镜像里还剩几份（含大小写兄弟与 .tmp），给回读校验用。*/
