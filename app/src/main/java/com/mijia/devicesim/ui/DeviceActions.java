@@ -8,7 +8,6 @@ import android.app.Activity;
 
 import com.mijia.devicesim.R;
 import com.mijia.devicesim.core.ConfigChannel;
-import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Toasts;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.DeviceClone;
@@ -110,9 +109,93 @@ public final class DeviceActions {
     }
 
     public static DeleteReceipt delete(Activity act, SimConfig cfg, SimDevice d) {
+        return delete(act, cfg, d, null);
+    }
+
+    /**
+     * v685：单台删除，口径与 {@link #deleteMany} 一致。
+     *
+     * <p>返回 null 只表示「写盘失败」；「这台本来就不在配置里」由 {@code nothing[0]} 报出来
+     * —— 那不是失败，界面不该说「删除失败」，更不该让用户下拉刷新再删一次（它已经没有了）。</p>
+     */
+    public static DeleteReceipt delete(Activity act, SimConfig cfg, SimDevice d, boolean[] nothing) {
         List<DeleteReceipt> one = deleteMany(act, cfg,
                 java.util.Collections.singletonList(d));
+        if (one != null && one.isEmpty() && nothing != null && nothing.length > 0) nothing[0] = true;
         return one == null || one.isEmpty() ? null : one.get(0);
+    }
+
+    /**
+     * v685「要删的是哪几台」的裁决结果。
+     *
+     * <p>{@link #gone} 里拿的是**当前配置里的实例**（不是调用方手里的旧行），下标与它一一对应；
+     * {@link #absent} 单独数「想在清单里找、确实找不到」的台数 —— 有了它，「一台都没得删」
+     * 才能跟「写盘失败」分开报，而不是一起掉进「删除失败：配置通道不可用」。</p>
+     */
+    static final class Targets {
+        final List<SimDevice> gone = new ArrayList<SimDevice>();
+        final List<Integer> at = new ArrayList<Integer>();
+        /** 确实不在清单里的台数（同一个 did 重复传入只算一台）。*/
+        int absent;
+
+        boolean none() {
+            return gone.isEmpty();
+        }
+    }
+
+    /**
+     * v685：把「要删的是哪几台」收成一次裁决。
+     *
+     * <p>以前这段内联在 {@link #deleteMany} 里，三个坑：① 同一个 did 传两遍会往 {@code at}
+     * 里塞两个相同下标，「从后往前删」时第二个 {@code remove} 删掉的是**旁边那台**；
+     * ② did 是空白时仍走兜底匹配 —— 空串能跟配置里另一台空 did 相等，删的是别人；
+     * ③ 找不到的台数与「找到了」混在一起，出口只剩一个 null。三条都有单测。</p>
+     */
+    static Targets resolve(SimConfig cfg, List<SimDevice> wanted) {
+        Targets out = new Targets();
+        if (cfg == null || cfg.devices == null || wanted == null || wanted.isEmpty()) return out;
+        Set<Integer> seen = new HashSet<Integer>();
+        Set<String> absent = new HashSet<String>();
+        for (SimDevice d : wanted) {
+            if (d == null) continue;
+            int i = cfg.devices.indexOf(d);
+            // v678：SimDevice 没有 equals，indexOf 是「同一个对象」才算命中。
+            // 自检修复/重载之后配置对象会被整份替换，列表行里攥着的还是旧实例，
+            // 于是这里一个都找不到、直接返回 null —— 界面却报「配置通道不可用」，
+            // 一次写盘都没发生。按 did 再找一遍，删的必须是当前清单里的那一台。
+            // v685：did 空白时不做这一步 —— 空串能跟另一台空 did 相等，删的就是别人了。
+            String did = d.did == null ? "" : d.did.trim();
+            if (i < 0 && !did.isEmpty()) {
+                for (int k = 0; k < cfg.devices.size(); k++) {
+                    SimDevice x = cfg.devices.get(k);
+                    if (x != null && x.did != null && x.did.equals(d.did)) {
+                        i = k;
+                        break;
+                    }
+                }
+            }
+            if (i < 0) {
+                absent.add(did);
+                continue;
+            }
+            // 同一台只算一次：重复的入参不许变成两次 remove
+            if (!seen.add(i)) continue;
+            out.gone.add(cfg.devices.get(i));
+            out.at.add(i);
+        }
+        out.absent = absent.size();
+        return out;
+    }
+
+    /**
+     * v685：「这几台本来就不在清单里了」的真相说明。
+     *
+     * <p>不是失败，也不要求用户再来一次 —— 以前这里写「（列表数据过期），下拉刷新后再删」，
+     * 刷新之后同样没有可删的对象，等于让用户白走一步（教训 3）。</p>
+     */
+    public static String alreadyGoneNote(int asked, int nowCount) {
+        return "这 " + Math.max(0, asked) + " 台已经不在清单里了（现在共 "
+                + Math.max(0, nowCount) + " 台），不用再删";
     }
 
     /**
@@ -122,39 +205,23 @@ public final class DeviceActions {
      * 批量删除那份还是内联在 MainActivity 里，改一处忘一处就会出现「批量删完留下死口令」
      * 这种只有批量才有的问题。统一到这里之后，落库只有一次，撤销用的原位置由回执带回去。</p>
      *
-     * @return 成功返回每台的回执（顺序与入参一致）；配置写不进去返回 null（已回滚）
+     * @return 成功返回每台的回执（顺序与入参一致）；一台都没得删返回**空列表**；
+     *         配置写不进去返回 null（已回滚）
      */
     public static List<DeleteReceipt> deleteMany(Activity act, SimConfig cfg, List<SimDevice> devices) {
         if (act == null || cfg == null || devices == null || devices.isEmpty()) return null;
+        final Targets t = resolve(cfg, devices);
+        if (t.none()) {
+            // v685：一台都没找到 ≠ 写盘失败。以前这里 noteUiFailure + 返回 null，
+            // 界面报「删除失败：这几台已经不在当前清单里了（列表数据过期），下拉刷新后再删」——
+            // 可它们本来就不在清单里，刷新之后再删一次还是同一个结果（教训 3）。
+            // 现在回空列表：null = 写盘失败，空 = 没有可删的，界面按真相把列表刷一遍就行。
+            return new ArrayList<DeleteReceipt>();
+        }
         // 撤销要连语音表一起还原，所以在动手之前先留一份原样
         String voice = VoiceRuleStore.rawSnapshot(act);
-        final List<SimDevice> gone = new ArrayList<SimDevice>();
-        final List<Integer> at = new ArrayList<Integer>();
-        for (SimDevice d : devices) {
-            if (d == null) continue;
-            int i = cfg.devices.indexOf(d);
-            // v678：SimDevice 没有 equals，indexOf 是「同一个对象」才算命中。
-            // 自检修复/重载之后配置对象会被整份替换，列表行里攥着的还是旧实例，
-            // 于是这里一个都找不到、直接返回 null —— 界面却报「配置通道不可用」，
-            // 一次写盘都没发生。按 did 再找一遍，删的必须是当前清单里的那一台。
-            if (i < 0) {
-                for (int k = 0; k < cfg.devices.size(); k++) {
-                    SimDevice x = cfg.devices.get(k);
-                    if (x != null && x.did != null && x.did.equals(d.did)) {
-                        i = k;
-                        d = x;
-                        break;
-                    }
-                }
-            }
-            if (i < 0) continue;
-            gone.add(d);
-            at.add(i);
-        }
-        if (gone.isEmpty()) {
-            ConfigRepository.noteUiFailure("这几台已经不在当前清单里了（列表数据过期），下拉刷新后再删");
-            return null;
-        }
+        final List<SimDevice> gone = t.gone;
+        final List<Integer> at = t.at;
         // 从后往前删，前面记录的下标才不会因为删除而位移
         List<Integer> order = new ArrayList<Integer>(at);
         java.util.Collections.sort(order, java.util.Collections.reverseOrder());

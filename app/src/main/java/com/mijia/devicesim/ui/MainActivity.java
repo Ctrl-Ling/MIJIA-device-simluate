@@ -691,8 +691,17 @@ import java.util.Set;
         Ui.confirm(this, null,
                 DeviceActions.deleteConfirmText(this, d),
                 getString(R.string.action_delete), () -> {
-                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d);
+                    boolean[] nothing = new boolean[1];
+                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d, nothing);
                     if (receipt == null) {
+                        if (nothing[0]) {
+                            // v685：这一行已经不在配置里了（别处删过 / 重载过），不是写盘失败，
+                            // 也不再让用户「下拉刷新后再删」—— 列表直接刷成真相。
+                            adapter.reload();
+                            refreshStatus();
+                            Toasts.show(this, R.string.msg_device_gone);
+                            return;
+                        }
                         Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
                         return;
                     }
@@ -1227,13 +1236,18 @@ import java.util.Set;
     /** v545：确认后同步删除米家侧已删掉的那几台（从对话框回调里抽出来，别把循环塞进 lambda）。*/
     private void syncDeleteRemoved(java.util.List<SimDevice> hits) {
         if (cfg == null || hits == null || hits.isEmpty()) return;
-        if (DeviceActions.deleteMany(this, cfg, hits) == null) {
+        List<DeviceActions.DeleteReceipt> receipts = DeviceActions.deleteMany(this, cfg, hits);
+        if (receipts == null) {
             Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
             return;
         }
         applyHomeRoomOrder();
         loadAndRefresh();
-        Toasts.show(this, "已同步删除 " + hits.size() + " 台");
+        // v685：全都不在清单里时不报「删除失败」，也不让用户下拉刷新再删；
+        // 有删掉的按**实际删掉的台数**报，不再拿 hits.size() 冒充（部分过期时会虚高）。
+        Toasts.show(this, receipts.isEmpty()
+                ? DeviceActions.alreadyGoneNote(hits.size(), cfg.size())
+                : "已同步删除 " + receipts.size() + " 台");
     }
 
     /**
@@ -3344,8 +3358,18 @@ import java.util.Set;
                     // 状态机复位与语音清理一口价，撤销靠回执里的原位置插回
                     List<DeviceActions.DeleteReceipt> receipts =
                             DeviceActions.deleteMany(this, cfg, list);
-                    if (receipts == null || receipts.isEmpty()) {
+                    if (receipts == null) {
                         Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
+                        exitSelection();
+                        return;
+                    }
+                    if (receipts.isEmpty()) {
+                        // v685：勾的这几台已经不在清单里了 —— 不是写盘失败，也不用下拉刷新再删一次。
+                        // 列表刷成真相，告诉他还剩几台。
+                        applyHomeRoomOrder();
+                        refreshStatus();
+                        adapter.reload();
+                        Toasts.show(this, DeviceActions.alreadyGoneNote(list.size(), cfg.size()));
                         exitSelection();
                         return;
                     }
