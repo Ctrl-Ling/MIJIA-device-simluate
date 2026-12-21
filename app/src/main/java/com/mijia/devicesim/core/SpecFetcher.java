@@ -181,7 +181,10 @@ public final class SpecFetcher {
         String model = o.optString("model", wantedModel);
         if (model == null || model.isEmpty()) throw new IllegalStateException("spec 里没有 model 字段");
         String want = safe(wantedModel);
-        if (!want.isEmpty() && !tokenOf(model).equals(tokenOf(want))) {
+        // 夜间自查第 28 轮：这里以前是 tokenOf(model).equals(tokenOf(want))，逐字比「品牌-产品」标记。
+        // 型号大小写与官方记录不一致时（设备写 XIAOMI.AIRP.UA3、官方是小写），明明是同一个型号，
+        // 却会以「返回的 spec 型号对不上」拒收；和清单检索一样的毛病，一并交给 MiotManifest。
+        if (!want.isEmpty() && !MiotManifest.sameProduct(model, want)) {
             throw new IllegalStateException("返回的 spec 型号对不上（要 " + want + "，给 " + type + "）");
         }
         boolean provider = SpecRepository.importSpec(ctx, model, spec);
@@ -199,13 +202,12 @@ public final class SpecFetcher {
     private static List<Hit> scanInstances(String model) throws Exception {
         byte[] body = getBytes(BASE + "/instances?status=all");
         String s = new String(body, UTF8);
-        String needle = "\"model\":\"" + model + "\"";
         List<Hit> out = new ArrayList<>();
-        int from = 0;
-        while (true) {
-            int idx = s.indexOf(needle, from);
-            if (idx < 0) break;
-            from = idx + needle.length();
+        // 夜间自查第 28 轮：清单检索以前是 s.indexOf("\"model\":\"" + model + "\"")，逐字匹配。
+        // 官方记录的大小写与设备型号不一致时一条都搜不到，界面就说「官方库里没有这个型号」——
+        // 其实有，只是大小写不同。型号比较在这里、在 urn 复核处各有一把尺子，而读侧 / 删除 /
+        // 清单 / 缓存全都忽略大小写（第 12 / 23 / 25 / 26 / 27 轮），这里跟上同一把。
+        for (int idx : MiotManifest.hits(s, model)) {
             Hit h = parseHit(s, idx);
             if (h != null && !containsUrn(out, h.urn)) out.add(h);
         }
@@ -263,12 +265,6 @@ public final class SpecFetcher {
     public static String modelFromUrn(String urn) {
         String[] parts = urn.split(":");
         return parts.length < 7 ? urn : parts[6].replace('-', '.');
-    }
-
-    /** 型号 → urn 里的「品牌-产品」标记；spec 的 urn 必须带这个标记。*/
-    private static String tokenOf(String model) {
-        String[] parts = model.split("\\.");
-        return parts.length < 2 ? model : parts[0] + "-" + parts[parts.length - 1];
     }
 
     /* ---------- HTTP ---------- */
