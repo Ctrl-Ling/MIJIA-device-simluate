@@ -925,6 +925,21 @@ public final class ConfigChannel {
         return providerPut(ctx, Consts.CALL_PUT_REMOVED, null, json);
     }
 
+    /**
+     * v685：本地场景登记表的镜像（{@code {"at":毫秒,"records":[...]}}）。
+     *
+     * <p>真正的表在米家进程的 SharedPreferences 里，界面进程读不到；整份备份要带上自建场景，
+     * 只能走这份镜像。没有返回 null（「还没有」与「没读到」在这里不做区分，调用方按空表处理）。
+     */
+    public static String readScenes(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_SCENES, null);
+    }
+
+    /** 覆盖写场景镜像；调用方负责把 {@code at} 写成当前时刻，米家进程据此判断「该采纳这份」。*/
+    public static boolean writeScenes(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_SCENES, null, json);
+    }
+
     /** 某台设备的属性历史（JSON 数组，元素 {"t","k","v"}）；没有返回 null。*/
     public static String readHistory(Context ctx, String did) {
         return providerGet(ctx, Consts.CALL_GET_HISTORY, did);

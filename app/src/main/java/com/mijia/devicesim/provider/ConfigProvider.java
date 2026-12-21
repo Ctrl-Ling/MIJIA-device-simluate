@@ -77,6 +77,8 @@ public class ConfigProvider extends ContentProvider {
     /** v407：小爱语音延时任务队列。*/
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
+    /** v685：本地场景登记表的镜像（米家进程写、界面侧备份/还原读写）。*/
+    private static final String FILE_SCENES = "scenes.json";
     private static final String FILE_HISTORY = "history.json";
     /** v558：属性历史改成 append-only 行日志，一行一个采样点。*/
     private static final String FILE_HISTORY_LOG = "history.log";
@@ -411,6 +413,13 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_DELAYTASKS, payload));
                     notify(Consts.PATH_DELAYTASKS);
                     break;
+                case Consts.CALL_GET_SCENES:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_SCENES));
+                    break;
+                case Consts.CALL_PUT_SCENES:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_SCENES, payload));
+                    notify(Consts.PATH_SCENES);
+                    break;
                 case Consts.CALL_GET_REMOVED:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REMOVED));
                     break;
@@ -513,6 +522,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_CMD.equals(path)) return FILE_CMD;
         if (Consts.PATH_CMDACK.equals(path)) return FILE_CMDACK;
         if (Consts.PATH_IRCAP.equals(path)) return FILE_IRCAP;
+        if (Consts.PATH_SCENES.equals(path)) return FILE_SCENES;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));

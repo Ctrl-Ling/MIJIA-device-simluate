@@ -31,7 +31,7 @@ import java.util.List;
  * 真正的表在 {@code voice.json}。结果就是：用户导了「完整备份」，换机恢复后语音表一张都没回来，
  * 界面还提示「已替换语音指令表」。
  *
- * <p>v670 把 extras 做成一份真正的全量包（{@link #SCHEMA}=2），键与归属如下：
+ * <p>v670 把 extras 做成一份真正的全量包（{@link #SCHEMA}=2，v685 起为 3），键与归属如下：
  * <pre>
  * voice      voice.json          语音指令表（VoiceRuleStore）
  * rooms      rooms.json          米家房间快照（派生缓存）
@@ -41,6 +41,9 @@ import java.util.List;
  * catalog    {url,checkOnStart,origin}  设备库源与自动检查
  * icons      {id: base64}        自定义图标文件（custom_*.webp）
  * specs      {model: base64}     手动导入的型号规格（specs/*.json）
+ * scenes     {at,records}        自建本地场景登记表（v685，米家进程的镜像）
+ * removed    ["did", …]          已删设备墓碑（v685，丢了会让删过的设备又回来）
+ * history    {did: [{t,k,v}]}    属性历史（v685，按台追加、导入时按 t+k 去重）
  * prefs      {sort,sortDesc,roomView,updateAuto,haRecent}  界面与开关偏好
  * meta       {at,version,counts}
  * </pre>
@@ -53,8 +56,13 @@ public final class ConfigBundle {
     private ConfigBundle() {
     }
 
-    /** 2 = v670 起的全量域；1/缺省 = v555 的三个旧键。*/
-    public static final int SCHEMA = 2;
+    /**
+     * 3 = v685 起再加上本地场景 / 已删设备墓碑 / 属性历史；
+     * 2 = v670 的全量域；1/缺省 = v555 的三个旧键。
+     *
+     * <p>老版本读到不认识的键会直接忽略，所以只加键不改已有键的形状，前后都读得动。
+     */
+    public static final int SCHEMA = 3;
 
     public static final String K_SCHEMA = "schema";
     public static final String K_VOICE = "voice";
@@ -66,6 +74,12 @@ public final class ConfigBundle {
     public static final String K_ICONS = "icons";
     public static final String K_SPECS = "specs";
     public static final String K_PREFS = "prefs";
+    /** v685：自建本地场景（{@code {at,records}}）。*/
+    public static final String K_SCENES = "scenes";
+    /** v685：已删设备墓碑（{@code ["did", …]}）。*/
+    public static final String K_REMOVED = "removed";
+    /** v685：属性历史（{@code {did: [{t,k,v}]}}）。*/
+    public static final String K_HISTORY = "history";
     public static final String K_META = "meta";
 
     /* 这些 prefs 名与键归界面各自持有，这里只按名字读写，改键名时两边一起改：
@@ -91,11 +105,18 @@ public final class ConfigBundle {
         public int icons;
         public int specs;
         public int prefs;
+        /** v685：恢复的场景条数。*/
+        public int scenes;
+        /** v685：墓碑写了 1 份。*/
+        public int removed;
+        /** v685：真正追加进去的历史采样点条数。*/
+        public int history;
         /** 旧格式包（只有转发命令、没有语音表）时置真，提示语要说明。*/
         public boolean legacyVoice;
 
         public int total() {
-            return voice + voicecmd + rooms + realdevs + fav + catalog + icons + specs + prefs;
+            return voice + voicecmd + rooms + realdevs + fav + catalog + icons + specs + prefs
+                    + (scenes > 0 ? 1 : 0) + removed + (history > 0 ? 1 : 0);
         }
 
         /** 一段人话，列实际写进去的东西；什么都没写返回空串。*/
@@ -110,6 +131,9 @@ public final class ConfigBundle {
             if (fav > 0) parts.add("型号收藏");
             if (catalog > 0) parts.add("设备库源");
             if (prefs > 0) parts.add("界面偏好");
+            if (scenes > 0) parts.add("本地场景 " + scenes + " 条");
+            if (removed > 0) parts.add("已删设备墓碑");
+            if (history > 0) parts.add("属性历史 " + history + " 点");
             StringBuilder sb = new StringBuilder();
             for (String p : parts) {
                 if (sb.length() > 0) sb.append(" / ");
@@ -139,6 +163,10 @@ public final class ConfigBundle {
             putString(ex, K_VOICECMD, ConfigChannel.providerGet(ctx, Consts.CALL_GET_VOICECMD, null));
             if (!redact) {
                 putString(ex, K_REALDEVS, ConfigChannel.providerGet(ctx, Consts.CALL_GET_REALDEVS, null));
+                // v685：丢了会让「已经删掉的模拟设备」下次注入又回来
+                putString(ex, K_REMOVED, ConfigChannel.readRemoved(ctx));
+                // v685：自建场景（米家进程的镜像；这是之前唯一确定会丢的用户数据）
+                putString(ex, K_SCENES, ConfigChannel.readScenes(ctx));
             }
             putString(ex, K_FAV, readText(new File(ctx.getFilesDir(), FAV_FILE)));
 
@@ -176,6 +204,11 @@ public final class ConfigBundle {
             }
             if (specMap.length() > 0) ex.put(K_SPECS, specMap);
 
+            if (!redact) {
+                JSONObject hist = collectHistory(ctx);
+                if (hist != null && hist.length() > 0) ex.put(K_HISTORY, hist);
+            }
+
             JSONObject prefs = new JSONObject();
             SharedPreferences view = ctx.getSharedPreferences(PREF_VIEW, Context.MODE_PRIVATE);
             prefs.put("sort", view.getInt(KEY_SORT, 0));
@@ -192,12 +225,53 @@ public final class ConfigBundle {
             meta.put("at", System.currentTimeMillis());
             meta.put("icons", icons);
             meta.put("specs", specs);
+            JSONObject histMeta = ex.optJSONObject(K_HISTORY);
+            if (histMeta != null) {
+                int pts = 0;
+                java.util.Iterator<String> hit = histMeta.keys();
+                while (hit.hasNext()) pts += HistoryLog.count(histMeta.optString(hit.next(), ""));
+                meta.put("historyPoints", pts);
+            }
             meta.put("redacted", redact);
             ex.put(K_META, meta);
         } catch (Throwable t) {
             Log.w("附属数据打包失败（尽量带上已有的）: " + t);
         }
         return ex.length() > 1 ? ex : null;   // 只剩 schema 也算空
+    }
+
+    /** 历史采样总量上限：单份备份别被历史撑成几十 MB，超了按设备顺序截断。*/
+    private static final int MAX_HISTORY_POINTS = 20000;
+
+    /**
+     * 按台采集属性历史（v685）。
+     *
+     * <p>为什么按台读：Provider 的「一次读全量」返回一个 {@code {did:[…]}} 大对象，
+     * 而 Binder 单次事务只有 1MB 上下；按 did 读每次最多 1000 点（几十 KB），稳。
+     * 设备清单从 {@code config.json} 取（只给模拟设备记历史）。
+     */
+    private static JSONObject collectHistory(Context ctx) {
+        JSONObject out = new JSONObject();
+        try {
+            String cfg = ConfigChannel.readConfig(ctx);
+            if (cfg == null || cfg.trim().isEmpty()) return out;
+            JSONArray devs = new JSONObject(cfg).optJSONArray("devices");
+            if (devs == null) return out;
+            int total = 0;
+            for (int i = 0; i < devs.length() && total < MAX_HISTORY_POINTS; i++) {
+                JSONObject d = devs.optJSONObject(i);
+                String did = d == null ? "" : d.optString("did", "").trim();
+                if (did.isEmpty()) continue;
+                String one = ConfigChannel.readHistory(ctx, did);
+                int n = HistoryLog.count(one);
+                if (n <= 0) continue;
+                out.put(did, one);
+                total += n;
+            }
+        } catch (Throwable t) {
+            Log.w("属性历史打包失败（这部分没带上）: " + t);
+        }
+        return out;
     }
 
     /* ---------- 描述 ---------- */
@@ -221,6 +295,11 @@ public final class ConfigBundle {
         if (hasText(ex, K_FAV)) parts.add("型号收藏");
         if (ex.optJSONObject(K_CATALOG) != null) parts.add("设备库源");
         if (ex.optJSONObject(K_PREFS) != null) parts.add("界面偏好");
+        SceneTable.Table st = SceneTable.parse(optText(ex, K_SCENES));
+        if (!st.isEmpty()) parts.add("本地场景 " + st.size() + " 条");
+        if (hasText(ex, K_REMOVED)) parts.add("已删设备墓碑");
+        JSONObject hist = ex.optJSONObject(K_HISTORY);
+        if (hist != null && hist.length() > 0) parts.add("属性历史 " + hist.length() + " 台");
         StringBuilder sb = new StringBuilder();
         for (String p : parts) {
             if (sb.length() > 0) sb.append(" / ");
@@ -319,6 +398,42 @@ public final class ConfigBundle {
             }
         }
 
+        // v685：自建场景。写成「当前时刻」，米家进程才认这是新的一份并采纳（见 SceneTable.choose）
+        String scenesJson = optText(ex, K_SCENES);
+        if (scenesJson != null && !scenesJson.trim().isEmpty()) {
+            SceneTable.Table st = SceneTable.parse(scenesJson);
+            String out = SceneTable.encode(st.records, System.currentTimeMillis());
+            if (ConfigChannel.writeScenes(ctx, out)) r.scenes = st.size();
+            else Log.w("场景还原没写进去（Provider 拒绝或没起来）");
+        }
+
+        // v685：墓碑（丢了删过的设备会被重新注入）
+        String removedJson = optText(ex, K_REMOVED);
+        if (removedJson != null && !removedJson.trim().isEmpty()) {
+            if (ConfigChannel.writeRemoved(ctx, removedJson)) r.removed = 1;
+            else Log.w("墓碑还原没写进去");
+        }
+
+        // v685：历史按台追加，先剔掉本地已有的点（同一份备份导两次不该把曲线翻倍）
+        JSONObject hist = ex.optJSONObject(K_HISTORY);
+        if (hist != null) {
+            java.util.Iterator<String> it = hist.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String incoming = hist.optString(did, "");
+                if (incoming.trim().isEmpty()) continue;
+                try {
+                    String cur = ConfigChannel.readHistory(ctx, did);
+                    String fresh = HistoryLog.filterNew(cur, incoming);
+                    int n = HistoryLog.count(fresh);
+                    if (n <= 0) continue;
+                    if (ConfigChannel.appendHistory(ctx, did, fresh)) r.history += n;
+                } catch (Throwable t) {
+                    Log.w("历史还原失败 " + did + ": " + t);
+                }
+            }
+        }
+
         JSONObject prefs = ex.optJSONObject(K_PREFS);
         if (prefs != null) {
             SharedPreferences view = ctx.getSharedPreferences(PREF_VIEW, Context.MODE_PRIVATE);
@@ -380,6 +495,9 @@ public final class ConfigBundle {
             catalog.put("checkOnStart", CatalogUpdater.checkOnStart(ctx));
             catalog.put("origin", CatalogUpdater.lastOrigin(ctx));
             ex.put(K_CATALOG, catalog);
+            // v685：导入会覆盖场景与墓碑，撤销时也要能退回原样
+            ex.put(K_SCENES, nullToEmpty(ConfigChannel.readScenes(ctx)));
+            ex.put(K_REMOVED, nullToEmpty(ConfigChannel.readRemoved(ctx)));
         } catch (Throwable t) {
             Log.w("附属数据快照失败: " + t);
         }
@@ -407,6 +525,14 @@ public final class ConfigBundle {
             CatalogUpdater.setCheckOnStart(ctx, catalog.optBoolean("checkOnStart", true));
             n++;
         }
+        // v685：场景快照原样写回（at 用快照里的时刻，撤销不该比导入更新）
+        String scenesSnap = optText(ex, K_SCENES);
+        if (scenesSnap != null) {
+            SceneTable.Table st = SceneTable.parse(scenesSnap);
+            if (ConfigChannel.writeScenes(ctx, SceneTable.encode(st.records, st.at))) n++;
+        }
+        String removedSnap = optText(ex, K_REMOVED);
+        if (removedSnap != null && ConfigChannel.writeRemoved(ctx, removedSnap)) n++;
         return n;
     }
 

@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-21 08:36:00 +08:00
+  Last Modified At: 2026-12-22 00:53:00 +08:00
 -->
 
 # 钩子点清单（Phase 1 实测取证）
@@ -180,6 +180,7 @@ Node DEX 解析器 `recon/dexkit.mjs` 直接扫 classes*.dex 的 type/descriptor
 | 附一百三十七 | v672：「导入失败：不是合法 JSON 或写入被拒」一句话兼三种失败 —— 文件读不出、JSON 坏了、结构不对，用户回报时无法区分 | 见正文：`ClipCandidate.problem` 的四条分支、`SimDevice.listFromJson` 逐条兜底、`lastConfigWriteReachedProvider` 区分「存本机」与「注入已生效」 |
 | 附一百三十八 | v673：读配置的三处暗礁 —— 根兜底文件无条件优先、整份解析崩成 0 台还照收、写盘后无人回读 | 见正文：`SimConfig.parse(root).size()>0` 作为根兜底的准入门槛、`reloadLocked` 的逐条兜底、`commitImport` 的回读核对 |
 | 附一百三十九 | v675：配置自检与修复 —— 四个通道各几台 + 落盘探针 + 一键写回，失败原因上界面 | 见正文：`core/ConfigDoctor.java`、`Consts.CALL_PUT_PROBE`、`ConfigChannel.providerPutError/lastPutError`、`ConfigRepository.adoptInMemory/lastSaveError`、`page_more.xml` 的 `row_config_doctor` |
+| 附一百四十八 | v685：完整备份补齐全量 —— 自建场景镜像、已删设备墓碑、属性历史 | 见正文：`ConfigBundle`（`scenes`/`removed`/`history` 三键，schema 3）、`Consts.CALL_GET_SCENES`/`CALL_PUT_SCENES`、`ConfigProvider.FILE_SCENES`、`core/SceneTable`、`core/HistoryLog`、`hook/LocalSceneStore` 镜像与采纳 |
 | 附一百四十七 | v683：同型号多台「各配各的」——`SameModelRemap` 与批量写入后的读盘核对 | 见正文：`SameModelRemap.planAll`、`filter`/`nameScore`、`HaMapBulk.applyManyAsync`、`HaCopySection.autoMatch`/`applyPlans` |
 | 附一百四十六 | v682：映射入口自己把 spec 取回来（不再让用户手动点「在线取 spec」） | 见正文：`SpecRepository.forModelClick`、`DeviceEditActivity.fetchSpecThenRetry`、`loadJson` 大小写兜底 |
 | 附一百四十五 | v681：spec 负缓存 —— 补全型号库却仍说「没有规格」 | 见正文：`SpecRepository.sMissing`、`importSpec`/`deleteSpec` 走 `invalidate`、`forModelRefresh` 三个入口 |
@@ -9397,3 +9398,29 @@ v681 只解决了「补全了但缓存不认」。用户接着回执：真正管
 **UI 取舍**。「自动匹配」提为正按钮、「原样复制」降为次按钮：这个入口的高频用途是「新加了几台同款，别让我一台台调」，而不是「我要让八台联动」。真要联动的场景仍然留着原样复制。
 
 **单测**。`SameModelRemapTest` 四条：两台的实体集合不相交、名字对得上时优先自己那路、别人占着的不去抢、没有可用实体时不产出（＝不动原配置）。
+
+## 附一百四十八：完整备份补齐全量（v685）
+
+**现象**。「完整备份」导出成功、提示「已备份」，换机恢复后有三样东西不在：智能 tab 里自建的本地场景全没了、已经删掉的模拟设备又出现在列表里、详情页的属性历史是空的。上一版（v670）把 extras 做成了全量域，但漏的正是这三样，而且漏得没有声音 —— 界面不会说「这份少带了什么」。
+
+**为什么场景一直没进去**。本地场景登记表（`hook/LocalSceneStore`）存在**米家进程自己的 SharedPreferences** 里（`mijia_devicesim_local_scenes`），而备份跑在模块界面进程：跨包、跨进程，界面读不到那份 prefs。原设计是刻意的（不碰 SELinux、不走 Provider），代价就是备份天然漏项。
+
+**改法一：场景多一份 Provider 镜像。**
+
+1. `Consts.CALL_GET_SCENES`/`CALL_PUT_SCENES` + `ConfigProvider.FILE_SCENES`（`scenes.json`）——和 `rooms`/`realdevs` 同一套读写形状，`notify(PATH_SCENES)` 也接进了路径映射。
+2. `LocalSceneStore` 每次落盘（新增/改名/删除）在写完本地之后，`Bg.io` 异步把同一份内容镜像到 Provider，失败只记日志（备份少一条，不影响本地功能）。
+3. 老机器升级上来时镜像还是空的：第一次加载发现有本地记录但镜像为空，就补写一次，否则「升级后第一次完整备份」依旧不带场景。
+
+**改法二：还原要能立刻生效，且不能盖掉本地新数据。**
+
+镜像写入带 `at`（写入时刻）。米家进程加载时按 `core/SceneTable.choose` 三条规则选：镜像空 → 用本地；镜像 `at` 更大 → 用镜像；否则用本地。还原写的是「当前时刻」，所以米家下次解析场景列表就采纳，不必重启米家；而用户刚在米家里新建一条（同时推高了本地 `at`）不会被旧镜像盖回去。`snapshot()` 里节流 3 秒，避免每次列表解析都跨进程读一遍。
+
+**改法三：墓碑与历史。**
+
+1. 墓碑走现成的 `CALL_GET_REMOVED`/`CALL_PUT_REMOVED`，进 extras 的 `removed` 键；还原覆盖写。
+2. 历史按台采集（`collectHistory`：从 `config.json` 拿 did 清单，逐台 `readHistory(did)`）—— 不读「一次全量」是因为那个大对象会撞 Binder 1MB 事务上限；单台最多 1000 点，几十 KB 稳稳的。总量上限 2 万点。
+3. 还原按台 `appendHistory`，追加前用 `core/HistoryLog.filterNew` 剔掉「时刻 + 属性」已存在的点：同一份备份导两次，曲线不会翻倍。
+
+**兼容与回执**。`SCHEMA` 升到 3，只加键、不改既有键形状，旧版本读到不认识的键直接忽略。`ConfigBundle.describe` 与 `Restored.summary` 把三域逐项列出来（「本地场景 N 条 / 已删设备墓碑 / 属性历史 N 点」），导入确认框不用另改 —— 它本来就渲染 `describe` 的返回值。撤销导入的快照也补了场景与墓碑，避免「设备退回去了、场景留在导入后」的半截撤销。
+
+**单测**。`SceneTableTest` 12 条（老格式裸数组、同 id 后者覆盖、空 id/坏输入不抛、编码往返、还原更新→采纳、本地更新→不被旧镜像盖、镜像空→用本地、两边空）；`HistoryLogTest` 7 条（全新增、重复剔、同一份导两次为 0、同刻不同属性算两点、缺 t/k 跳过、坏输入、空备份）；`ConfigBundleExtrasTest` 5 条（三域都能被描述出来、空值不算有、schema=3、回执计数、什么都没恢复不吹成功）。

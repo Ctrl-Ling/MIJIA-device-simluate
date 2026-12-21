@@ -116,6 +116,13 @@ public final class Consts {
     public static final String PATH_REMOVED = "/removed";
     /** 属性历史（SDS 本地版）：米家进程按秒采样写入，界面按 did 回放。*/
     public static final String PATH_HISTORY = "/history";
+    /**
+     * v685：本地场景登记表的跨进程镜像（米家进程写、界面侧备份/还原读写）。
+     *
+     * <p>登记表本身在宿主进程的 SharedPreferences 里，界面进程读不到，整份备份就漏了
+     * 自建场景。多这一份镜像，备份带上、还原后米家进程按「哪份更新」自动采纳。
+     */
+    public static final String PATH_SCENES = "/scenes";
     /** v469：万能遥控按键抓到的红外波形（万能遥控进程写、界面读）。*/
     public static final String PATH_IRCAP = "/ircap";
 
@@ -162,6 +169,9 @@ public final class Consts {
     public static final String CALL_GET_DELAYTASKS = "getDelayTasks";
     public static final String CALL_PUT_REMOVED = "putRemoved";
     public static final String CALL_GET_REMOVED = "getRemoved";
+    /** v685：本地场景登记表的跨进程镜像（整份备份要带上自建场景）。*/
+    public static final String CALL_PUT_SCENES = "putScenes";
+    public static final String CALL_GET_SCENES = "getScenes";
     public static final String CALL_GET_HISTORY = "getHistory";
     public static final String CALL_APPEND_HISTORY = "appendHistory";
     /**
