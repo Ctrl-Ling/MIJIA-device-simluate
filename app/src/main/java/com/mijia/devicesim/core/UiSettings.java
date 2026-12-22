@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 21:40:00 +08:00
+ * Last Modified At: 2026-12-22 16:45:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -201,6 +201,48 @@ public final class UiSettings {
 
     public static boolean blurSupported(int sdk) {
         return sdk >= 23;
+    }
+
+    /* ================= 底栏切页过渡 ================= */
+
+    /** 切一页的基准时长：Mishka 的 pager 弹簧收干净大约就是 0.3s。*/
+    public static final int TAB_SWITCH_MS = 300;
+    /** 跨多页每多一页加一点时长，免得从首页直接点到「更多」快得像瞬移。*/
+    public static final int TAB_SWITCH_STEP_MS = 70;
+    /** 时长上限，跨三页也还在一口气能看完的范围内。*/
+    public static final int TAB_SWITCH_MAX_MS = 520;
+
+    /** 距离 → 时长：1 页 300ms，每多 1 页 +70ms，封顶 520ms。*/
+    public static int tabSwitchDurationMs(int pages) {
+        int n = pages < 1 ? 1 : pages;
+        long ms = TAB_SWITCH_MS + (long) TAB_SWITCH_STEP_MS * (n - 1);
+        return (int) Math.min(ms, TAB_SWITCH_MAX_MS);
+    }
+
+    /** 弹簧阻尼比：0.78 对应约 1% 的过冲（1200 宽屏约 12px），看得出弹一下又不露背景。*/
+    private static final float SPRING_ZETA = 0.78f;
+    /** 归一化角频率（时间轴按 0–1 折算），6.5 大约 300ms 收干净。*/
+    private static final float SPRING_OMEGA = 6.5f;
+    /** {@link #springRaw(float)} 在 t=1 的值，用来把落点归一到正好 1，否则收尾会跳一两个像素。*/
+    private static final float SPRING_END = 1.0100344f;
+
+    /**
+     * 弹簧位移曲线（t ∈ [0,1]）：二阶欠阻尼阶跃响应，过冲后回收，收尾正好落在 1。
+     *
+     * <p>Mishka 那边是 Compose 的 {@code spring}（取的是 miuix 里随 pager 走的那套 spec），
+     * 具体 stiffness / dampingRatio 在依赖库里拿不到；这里按「约 1% 过冲、0.3s 收干净」
+     * 的观感重建同样的手感，参数要调就改上面三个常量。
+     */
+    public static float springProgress(float t) {
+        return springRaw(clamp01(t)) / SPRING_END;
+    }
+
+    private static float springRaw(float t) {
+        float wd = SPRING_OMEGA * (float) Math.sqrt(1f - SPRING_ZETA * SPRING_ZETA);
+        float decay = (float) Math.exp(-SPRING_ZETA * SPRING_OMEGA * t);
+        float phase = (float) Math.cos(wd * t)
+                + SPRING_ZETA * SPRING_OMEGA / wd * (float) Math.sin(wd * t);
+        return 1f - decay * phase;
     }
 
     private static float clamp01(float v) {

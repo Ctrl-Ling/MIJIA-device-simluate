@@ -1,5 +1,17 @@
 [
   {
+    "version": 690,
+    "versionName": "1.26.12221645-v690-release",
+    "date": "2026-12-22",
+    "label": "底栏切页照「节点 / Mishka」的 pager 手感重做：两页整屏同步横移 + 弹簧收尾（旧版只是新页滑 35% 淡入、旧页滑 25% 淡出）",
+    "items": [
+      "Mishka 那边是 Compose 的 HorizontalPager + springAnimateToPage（miuix 里随 pager 走的那套 spring spec），这里用同一个位移量驱动两个页视图：离场页从 0 滑到 ∓一屏、入场页从 ±一屏滑到 0，所以看起来是「一页把另一页推走」，而不是原来那种只滑一小段配淡入淡出",
+      "收尾曲线换成二阶欠阻尼弹簧（UiSettings.springProgress，阻尼比 0.78 / 角频率 6.5）：起步比线性快、落定前过冲约 1%（1200 宽屏约 12px）再收回，时长按跨页数给——1 页 300ms、每多 1 页 +70ms、封顶 520ms",
+      "切页时先把 TabSwipeLayout 跟手压在整页容器上的位移清零，否则手势切页会变成「容器偏 60dp + 两页再各滑一屏」，多出一截",
+      "首屏第一次显示、以及页宽还没量出来时仍走原来的瞬切分支，不会因为 getWidth()=0 就永远不动画"
+    ]
+  },
+  {
     "version": 689,
     "versionName": "1.26.12221830-v689-release",
     "date": "2026-12-22",

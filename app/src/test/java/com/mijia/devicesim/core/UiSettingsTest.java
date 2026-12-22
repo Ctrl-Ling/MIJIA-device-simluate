@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 21:45:00 +08:00
+ * Last Modified At: 2026-12-22 16:45:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -138,5 +138,37 @@ public class UiSettingsTest {
         assertEquals(120L, UiSettings.blurRefreshDelayMs());
         assertFalse(UiSettings.blurSupported(22));
         assertTrue(UiSettings.blurSupported(28));
+    }
+
+    /* ---------- 底栏切页弹簧 ---------- */
+
+    @Test
+    public void tabSwitchDurationGrowsAndCaps() {
+        assertEquals(300, UiSettings.tabSwitchDurationMs(1));
+        assertEquals(370, UiSettings.tabSwitchDurationMs(2));
+        assertEquals(440, UiSettings.tabSwitchDurationMs(3));
+        // 0 / 负数当 1 页处理，不会算出负时长
+        assertEquals(300, UiSettings.tabSwitchDurationMs(0));
+        assertEquals(300, UiSettings.tabSwitchDurationMs(-3));
+        // 跨很多页也封顶 520ms
+        assertEquals(520, UiSettings.tabSwitchDurationMs(10));
+    }
+
+    @Test
+    public void springStartsAtZeroEndsAtOneWithSmallOvershoot() {
+        assertEquals(0f, UiSettings.springProgress(0f), 0.0001f);
+        assertEquals(0f, UiSettings.springProgress(-2f), 0.0001f);
+        assertEquals(1f, UiSettings.springProgress(1f), 0.0001f);
+        assertEquals(1f, UiSettings.springProgress(3f), 0.0001f);
+        // 起步比线性快：10% 时间走掉一成半，20% 时间走掉四成
+        assertTrue(UiSettings.springProgress(0.1f) > 0.1f);
+        assertTrue(UiSettings.springProgress(0.2f) > 0.35f);
+        // 收尾前过冲 1% 上下（1200 宽屏约 12px），不能大得露出背景
+        float peak = 0f;
+        for (int i = 0; i <= 1000; i++) {
+            peak = Math.max(peak, UiSettings.springProgress(i / 1000f));
+        }
+        assertTrue("过冲应大于 1", peak > 1f);
+        assertTrue("过冲应小于 1.02，实际 " + peak, peak < 1.02f);
     }
 }

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-21 01:30:00 +08:00
+ * Last Modified At: 2026-12-22 16:45:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -9,8 +9,12 @@ import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
+import com.mijia.devicesim.core.UiSettings;
 import com.mijia.devicesim.logic.Values;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -31,7 +35,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
-import android.view.animation.DecelerateInterpolator;
 
 import android.widget.AdapterView;
 import android.widget.EditText;
@@ -379,7 +382,7 @@ import java.util.Set;
 
     /**
      * 四个 tab 页之间切换。四页同窗，只切可见性：
-     * animate=true 时新页从侧边滑入、旧页反向退一小段并淡出（序号大 = 往左切）；
+     * animate=true 时两页整屏同步横移（序号大 = 往左切），收尾走弹簧；
      * 目标页第一次出现时懒创建，创建完直接显示，不做位移动画。
      */
     private void showPage(int tab, boolean animate) {
@@ -407,34 +410,14 @@ import java.util.Set;
             v.setAlpha(1f);
         }
         in.animate().cancel();
-        if (!animate || in.getWidth() <= 0) {
+        // 页宽取容器宽：首次显示的页还是 GONE，自己的 getWidth() 会是 0，拿它就永远不动画了
+        final int width = b.getRoot().getWidth() > 0 ? b.getRoot().getWidth() : in.getWidth();
+        if (!animate || width <= 0) {
             in.setVisibility(View.VISIBLE);
             in.setTranslationX(0f);
             in.setAlpha(1f);
         } else {
-            final float w = in.getWidth();
-            final boolean forward = t > old;
-            in.setVisibility(View.VISIBLE);
-            in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
-            in.setAlpha(0f);
-            in.animate()
-                    .translationX(0f)
-                    .alpha(1f)
-                    .setDuration(280L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
-            if (prev != null && prev != in) {
-                prev.animate()
-                        .translationX(forward ? -w * 0.25f : w * 0.25f)
-                        .alpha(0f)
-                        .setDuration(200L)
-                        .withEndAction(() -> {
-                            prev.setVisibility(View.GONE);
-                            prev.setTranslationX(0f);
-                            prev.setAlpha(1f);
-                        })
-                        .start();
-            }
+            slidePages(in, prev, t > old, width, Math.abs(t - old));
         }
         if (old == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onHidden();
         tabs.select(t);
@@ -442,6 +425,59 @@ import java.util.Set;
         else if (old == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
         if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
         tabs.show();
+    }
+
+    /**
+     * v690：照「节点 / Mishka」的 HorizontalPager 切页手感重写 —— 两页整屏同步横移（而不是旧的
+     * 「新页只滑 35% + 淡入、旧页滑 25% + 淡出」），收尾用弹簧曲线，落定时会轻微弹一下。
+     *
+     * <p>那边是 Compose 的 {@code HorizontalPager} + {@code springAnimateToPage}，
+     * 这里用同一个位移量（整屏宽）驱两个页视图，视觉上就是「一页推一页」。
+     *
+     * <p>顺带把 {@link TabSwipeLayout} 跟手时压在整页容器上的那点位移清零：否则手势切页会
+     * 变成「容器偏 60dp + 两页再各滑一屏」，多出一截。
+     */
+    private void slidePages(final View in, final View prev, boolean forward, int width,
+                            int pages) {
+        final View root = b.getRoot();
+        root.animate().cancel();
+        root.setTranslationX(0f);
+        root.setAlpha(1f);
+
+        final float w = width;
+        final float from = forward ? w : -w;
+        final float to = forward ? -w : w;
+        in.setVisibility(View.VISIBLE);
+        in.setAlpha(1f);
+        in.setTranslationX(from);
+        final boolean hasPrev = prev != null && prev != in;
+        if (hasPrev) {
+            prev.animate().cancel();
+            prev.setVisibility(View.VISIBLE);
+            prev.setAlpha(1f);
+            prev.setTranslationX(0f);
+        }
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(UiSettings.tabSwitchDurationMs(pages));
+        anim.setInterpolator(new SpringInterpolator());
+        anim.addUpdateListener(a -> {
+            float p = (Float) a.getAnimatedValue();
+            in.setTranslationX(from * (1f - p));
+            if (hasPrev) prev.setTranslationX(to * p);
+        });
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator a) {
+                in.setTranslationX(0f);
+                in.setAlpha(1f);
+                if (hasPrev) {
+                    prev.setVisibility(View.GONE);
+                    prev.setTranslationX(0f);
+                    prev.setAlpha(1f);
+                }
+            }
+        });
+        anim.start();
     }
 
     /** v557：四个 tab 的顶栏不再一律显示 app 名，跟当前页对齐。*/

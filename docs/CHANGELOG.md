@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 16:22:00 +08:00
+  Last Modified At: 2026-12-22 16:45:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v690 | 2026-12-22 | 底栏切页过渡照「节点 / Mishka」重做。那边是 Compose `HorizontalPager` + `PagerNavigationSpringSpec` / `springAnimateToPage`（真实整页横移 + 弹簧收尾）；这边 `MainActivity.showPage()` 原来只做「新页从 ±35% 宽滑入淡入 280ms、旧页滑 25% 淡出 200ms」，不是 pager。改为新增 `slidePages()`：两个页视图用同一个位移量驱动——离场页 0→∓一屏、入场页 ±一屏→0，所以是「一页推走另一页」，全程不透明不加淡出；曲线抽到 `core/UiSettings.springProgress()`（二阶欠阻尼阶跃响应，阻尼比 `SPRING_ZETA=0.78`、角频率 `SPRING_OMEGA=6.5`，归一化到 t=1 正好落 1，峰过冲约 1% ≈ 1200 宽屏 12px），`ui/SpringInterpolator` 接到 `ValueAnimator`；时长 `tabSwitchDurationMs(pages)`：1 页 300ms、每多 1 页 +70ms、封顶 520ms。页宽改取容器宽（首屏那次页还是 GONE，自身 `getWidth()` 为 0，否则永远走瞬切）；切页先把 `TabSwipeLayout` 跟手压在整页容器上的 translationX 清零，避免「容器偏 60dp + 两页再各滑一屏」多出一截。新增 2 条单测（时长阶梯与封顶、弹簧起止与 1% 过冲） |
 | v689 | 2026-12-22 | 浮条左下角灰影：真因是 `view_bottom_tabs.xml` 的 `elevation=12dp` 系统投影——阴影从 32dp 圆角缺口露出，而浮条下方正对页面底部的 `liquid_depth` 压深带，于是左下角一块硬边灰影。去掉浮条 elevation（不再有投影），改由四套底栏皮各加一层 1dp 冷灰描边 `#1F2C414D` 定边，玻璃的镜面高光与底部内阴影保留；右侧米家圆钮是独立按钮，自身投影未动 |
 | v688 | 2026-12-22 | 浮条两修。①「多余阴影」：v686 的模糊层是插在 index 0 的子 View，子 View 画在 background 之上，等于盖掉半透白玻璃皮（白条上糊一层灰）；改为 `DockBlur` 用 `LayerDrawable [模糊图, 玻璃皮]` 作背景，模糊垫在皮肤下面；采样走 `drawWithout()` 逐个子 View 画、整块跳过浮条容器（`bottom_dock`，含 elevation 阴影与米家圆钮），不再把浮条自己的影子烙进模糊图；`UiSettings.blurRadius` 由 `/90`（下限 2、上限 10）调到 `/22`（下限 3、上限 12），1080 宽屏取 6。②「上滑没有弹出动画」：`BottomTabs.show()` 原本在 `!hidden` 时 `cancel()` + 归位，而上滑每帧都会调 `show()`，刚起的 220ms 动画第二帧就被吃掉；改为只认状态、动画带 `OvershootInterpolator(0.85)`，另加 `showNow()` 给切页 / 回前台 / 换 tab 立刻归位。修正 `applyAppearance()` 里 detach→apply→attach 的顺序（否则旧皮会覆盖新皮） |
 | v687 | 2026-12-22 | 修「小白条不沉浸」：根因是 EdgeToEdge 按手势条高度给内容垫了底内边距，卡片正好在那条被切断、下面只剩窗口渐变底（叠了 liquid_depth 压深），看着是「白卡 + 冷蓝带」两截。改为主界面内容真过底：内容不再让手势条，列表画到屏幕最底、手势条压在卡片上；浮条 marginBottom 加一个手势条高度，仍离手势条 12dp；设备列表 / 更多 / 型号库 / 语音表四处底部留白各加一份手势条高度，滚到底不压内容；键盘弹起仍按键盘高度让位；子页不动。新增 `EdgeToEdge.behindBars` / `padBehind`，只对声明过的 Activity 生效 |
