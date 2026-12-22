@@ -2,9 +2,12 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 02:34:00 +08:00
+  Last Modified At: 2026-12-22 17:40:00 +08:00
 -->
-<!-- 选中胶囊（v480）：比外框更亮的一小块玻璃，带主题绿细描边 + 顶部高光。 -->
+<!--
+  选中胶囊（v480 原观感，v667 撤掉、v692 原样恢复）：比外框更亮的一小块玻璃，
+  带主题绿细描边 + 顶部高光。v691 试过换成 Mishka 那种主题绿 15% 淡片，观感不合适，退回这一版。
+-->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item>

@@ -2,16 +2,14 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 17:17:00 +08:00
+  Last Modified At: 2026-12-22 17:40:00 +08:00
 -->
 <!--
   底部四 tab 浮条：
   · 64dp 高的白色玻璃药丸，两侧 16dp、离手势条 12dp；
-  · v667：选中态不再铺一块白色胶囊 —— 只把图标与文字转成主题绿，未选中项保持中性灰，
-    整条底栏是一块干净的白玻璃（用户明确要求「不加底色铺块」）；
-  · v691：对照「节点 / Mishka」补回选中胶囊 —— 那块「白色铺块」观感不对，但 Mishka 的指示器
-    是主题绿 15% 的淡胶囊（顶部略亮、底部略淡），压在玻璃皮上不抢眼；这里照它补回来，
-    宽 = item 宽减 8dp、高 56dp 的整条胶囊，滑动时按速度拉长一点再落回。
+  · 选中态是可见的白色胶囊（tab_indicator）+ 主题绿细描边，图标/文字同时转主题绿：
+    v667 曾把胶囊整个撤掉（只留文字变色），v691 又按「节点 / Mishka」的样子加了一块主题绿 15% 的淡片，
+    两版用户都不满意，v692 起退回 v480–v666 这一版外观（bg_tab_indicator）并保留；
   · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开；
   · v689：去掉 elevation=12dp 的系统投影 —— 圆角缺口处会露出一块硬边灰影（左下角最明显），
     改用皮里的 1dp 冷灰描边定义边缘，浮条不再带投影。
@@ -25,14 +23,14 @@
     android:clipToPadding="false"
     android:padding="4dp">
 
-    <!-- v691：选中胶囊。宽与位移由 BottomTabs 按 item 边界算（宽 = item 宽 - 8dp、高 = 浮条内高 56dp），
-         垫在图标文字下面一层，跟着选中项滑过去；滑动的瞬间会被拉长一点，落定回到原宽。
-         注释里说的「v667 撤掉白色底块」仍然有效：这块是主题绿 15% 的淡胶囊，不是白色实块。-->
+    <!-- v692：选中胶囊退回 v480–v666 那一版外观（v691 那块主题绿 15% 淡片观感不合适）。
+         宽与位移由 BottomTabs 按 item 边界算（宽 = item 宽 −6dp），高度占满浮条内高，
+         垫在图标文字下面一层，跟着选中项滑过去。-->
     <View
         android:id="@+id/tab_indicator"
         android:layout_width="0dp"
-        android:layout_height="56dp"
-        android:background="@drawable/bg_tab_pill" />
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tab_indicator" />
 
     <LinearLayout
         android:layout_width="match_parent"
