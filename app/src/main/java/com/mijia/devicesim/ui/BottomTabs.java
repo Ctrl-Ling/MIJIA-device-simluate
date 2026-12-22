@@ -1,10 +1,13 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 11:20:00 +08:00
+ * Last Modified At: 2026-12-22 17:17:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
@@ -19,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.UiSettings;
 
 /**
  * 底部四 tab 的接线员（v482 起四页同窗）。
@@ -62,6 +66,8 @@ public final class BottomTabs {
     private int current;
     private boolean hidden;
     private boolean placed;
+    /** v691：胶囊的位移动画，快速连点 tab 时要能打断上一次。*/
+    private ValueAnimator pillAnim;
 
     private BottomTabs(AppCompatActivity act, View dock, int current) {
         this.act = act;
@@ -69,7 +75,9 @@ public final class BottomTabs {
         // v667：选中态不再铺一块白色胶囊，布局里的 tab_indicator 已经撤掉。
         // 位置动画那套代码留着（indicator 为空时 placeIndicator 会直接返回），
         // 图标弹一下的手感保持不变。
-        this.indicator = null;
+        // v691：对照「节点 / Mishka」补回来 —— 那块白块观感不对，但 Mishka 的指示器是主题绿 15%
+        // 的淡胶囊，压在玻璃上不抢眼。布局里重新有了 tab_indicator，这里接上。
+        this.indicator = dock.findViewById(R.id.tab_indicator);
         this.items = new View[]{
                 dock.findViewById(R.id.tab_item_devices),
                 dock.findViewById(R.id.tab_item_library),
@@ -150,7 +158,7 @@ public final class BottomTabs {
         View item = items[tab];
         if (dock.getWidth() <= 0 || item.getWidth() <= 0 || indicator == null) return;
 
-        int inset = Ui.dp(act, 3);
+        int inset = Ui.dp(act, 4);
         int width = item.getWidth() - inset * 2;
         ViewGroup.LayoutParams lp = indicator.getLayoutParams();
         if (lp.width != width) {
@@ -158,18 +166,46 @@ public final class BottomTabs {
             indicator.setLayoutParams(lp);
         }
         // item 与 inner 同处浮条内边距里，两者左边重合，所以位移直接用 item.getLeft()
-        float target = item.getLeft() + inset;
+        final float target = item.getLeft() + inset;
         indicator.animate().cancel();
+        if (pillAnim != null) pillAnim.cancel();
+        indicator.setScaleX(1f);
         if (!smooth) {
             indicator.setTranslationX(target);
-            indicator.setScaleX(1f);
             return;
         }
-        indicator.animate()
-                .translationX(target)
-                .setDuration(300L)
-                .setInterpolator(new OvershootInterpolator(1.35f))
-                .start();
+        // v691：照 Mishka 的 dampedDrag —— 位移走弹簧（和切页同一套曲线），
+        // 途中按每帧位移把胶囊横向拉长一点（最多 10%），落定再收回原宽。
+        final float from = indicator.getTranslationX();
+        final int cell = item.getWidth();
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(UiSettings.TAB_SWITCH_MS);
+        anim.setInterpolator(new SpringInterpolator());
+        final float[] last = {from};
+        anim.addUpdateListener(a -> {
+            float p = (Float) a.getAnimatedValue();
+            float x = from + (target - from) * p;
+            indicator.setTranslationX(x);
+            indicator.setScaleX(UiSettings.pillStretch(x - last[0], cell));
+            last[0] = x;
+        });
+        final boolean[] interrupted = {false};
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationCancel(Animator a) {
+                interrupted[0] = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator a) {
+                // 被打断（快速连点）时不要归位到旧目标，交给新动画接着滑
+                if (interrupted[0]) return;
+                indicator.setTranslationX(target);
+                indicator.setScaleX(1f);
+            }
+        });
+        pillAnim = anim;
+        anim.start();
     }
 
     /** 新选中的图标弹起约 2dp 再落回；其余图标立即归位，避免两个一起晃。*/

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 16:45:00 +08:00
+ * Last Modified At: 2026-12-22 17:17:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -243,6 +243,28 @@ public final class UiSettings {
         float phase = (float) Math.cos(wd * t)
                 + SPRING_ZETA * SPRING_OMEGA / wd * (float) Math.sin(wd * t);
         return 1f - decay * phase;
+    }
+
+    /* ================= 底栏选中胶囊 ================= */
+
+    /** 胶囊滑动时的最大拉伸：再长就盖到隔壁 tab 上了。*/
+    public static final float PILL_MAX_STRETCH = 0.10f;
+    /** 拉伸系数：一帧走过约 1/6 个格子宽就到顶，慢速滑过去几乎看不出。*/
+    public static final float PILL_STRETCH_GAIN = 0.6f;
+
+    /**
+     * 胶囊跟随滑动时的横向拉伸（Mishka 那边是按速度把 scaleX 除以 {@code 1 - v*0.75}，
+     * 也就是「越快的瞬间拉得越长」）。这里换成按每帧位移算，等价但不依赖动画内部速度。
+     *
+     * @param deltaPx     这一帧在横向上走了多少像素（正负都算）
+     * @param cellWidthPx 单个 tab 的宽度，用来把像素归一
+     * @return scaleX：1 = 原宽，最大 1 + {@link #PILL_MAX_STRETCH}
+     */
+    public static float pillStretch(float deltaPx, int cellWidthPx) {
+        if (cellWidthPx <= 0) return 1f;
+        float v = Math.abs(deltaPx) / cellWidthPx * PILL_STRETCH_GAIN;
+        if (v > PILL_MAX_STRETCH) v = PILL_MAX_STRETCH;
+        return 1f + v;
     }
 
     private static float clamp01(float v) {

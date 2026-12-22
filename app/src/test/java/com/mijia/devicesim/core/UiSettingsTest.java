@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 16:45:00 +08:00
+ * Last Modified At: 2026-12-22 17:17:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -170,5 +170,22 @@ public class UiSettingsTest {
         }
         assertTrue("过冲应大于 1", peak > 1f);
         assertTrue("过冲应小于 1.02，实际 " + peak, peak < 1.02f);
+    }
+
+    /* ---------- 底栏选中胶囊的拉伸 ---------- */
+
+    @Test
+    public void pillStretchGrowsWithSpeedAndCaps() {
+        // 静止（或格子宽还没量出来）时就是原宽
+        assertEquals(1f, UiSettings.pillStretch(0f, 300), 0.0001f);
+        assertEquals(1f, UiSettings.pillStretch(120f, 0), 0.0001f);
+        // 慢速：一帧走格子宽的 1/30，几乎看不出
+        float slow = UiSettings.pillStretch(10f, 300);
+        assertTrue(slow > 1f && slow < 1.03f);
+        // 中速：一帧走 1/10 格子宽，拉长约 6%
+        assertEquals(1.06f, UiSettings.pillStretch(30f, 300), 0.005f);
+        // 快速：到顶也就 10%，不会盖到隔壁 tab
+        assertEquals(1f + UiSettings.PILL_MAX_STRETCH, UiSettings.pillStretch(200f, 300), 0.0001f);
+        assertEquals(1f + UiSettings.PILL_MAX_STRETCH, UiSettings.pillStretch(-200f, 300), 0.0001f);
     }
 }
