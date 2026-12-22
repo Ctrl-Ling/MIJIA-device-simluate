@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 17:29:00 +08:00
+  Last Modified At: 2026-12-22 17:33:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v693 | 2026-12-22 | 底栏胶囊圆角与浮条不一致。浮条是 64dp 高、`radius=32dp` 的整条药丸，胶囊高 56dp（上下各让 4dp 内边距），同心圆的半径应为 32 − 4 = 28dp，恰好等于胶囊自身高度的一半；`bg_tab_indicator` 原来写 26dp，两端不是完整半圆，和浮条外轮廓并排看会显得「方一点」。改 28dp，内层白色高光（四周内缩 1dp）随之 25dp → 27dp；底、描边、尺寸与位移都不动 |
 | v692 | 2026-12-22 | 底栏选中胶囊退回 v480–v666 的外观，起因是「还是喜欢以前这个版本的胶囊」。v667 撤胶囊只留文字变色、v691 又照「节点 / Mishka」加了主题绿 15% 的淡片，两版都不是想要的那块。这版把 `res/drawable/bg_tab_indicator.xml` 原样恢复（26dp 全圆角、`#F7FFFFFF` 白底、1dp `#3D2BB673` 主题绿描边、内缩 1dp 的白色高光渐变），`tab_indicator` 高度改回 `match_parent`（浮条 64dp 减上下 4dp 内边距 = 56dp），`BottomTabs.placeIndicator` 的 inset 回 3dp、去掉 `pillStretch` 拉伸调用，位移仍用 `SpringInterpolator` + `ValueAnimator`（300ms，与 v690 切页同一套曲线，比 v666 的 `OvershootInterpolator(1.35)` 收得稳）。清理：删除 `UiSettings.pillStretch` / `PILL_MAX_STRETCH` / `PILL_STRETCH_GAIN` 与其单测、删除 `bg_tab_pill.xml`。单测回到 81 类 / 709 条 |
 | v691 | 2026-12-22 | 底栏补回选中胶囊。起因是「相比节点项目，底栏没有胶囊」：Mishka 的 iOS 液态玻璃底栏用一块主题绿 15% 的淡胶囊做选中指示器（`accentColor.copy(alpha = 0.15f)`，62dp 容器里 54dp 高、四周 4dp 余量、按速度 `scaleX /= 1 - v*0.75` 拉长），而本项目 v667 撤掉的是「白色底块」。这版按 Mishka 的口径补：新增 `res/drawable/bg_tab_pill.xml`（28dp 全圆角、`#2BB673` 自 17% 渐到 10%），`view_bottom_tabs.xml` 里 `tab_indicator` 作为根 FrameLayout 第一个子 View（在图标文字下层），`BottomTabs` 重新接上 `indicator`：宽 = item 宽 −8dp（两侧 4dp）、高 56dp（64dp 浮条减上下各 4dp），位移用 `ValueAnimator` + `SpringInterpolator`（300ms，与切页同一套弹簧），每帧按位移调用 `UiSettings.pillStretch()` 把胶囊拉长（上限 10%），落定归位；快速连点时取消上一次动画并从当前位置接着滑（`onAnimationCancel` 标记，不跳回旧目标）。新增 1 条单测（拉伸起止与上限），合计 81 类 / 710 条全绿 |
 | v690 | 2026-12-22 | 底栏切页过渡照「节点 / Mishka」重做。那边是 Compose `HorizontalPager` + `PagerNavigationSpringSpec` / `springAnimateToPage`（真实整页横移 + 弹簧收尾）；这边 `MainActivity.showPage()` 原来只做「新页从 ±35% 宽滑入淡入 280ms、旧页滑 25% 淡出 200ms」，不是 pager。改为新增 `slidePages()`：两个页视图用同一个位移量驱动——离场页 0→∓一屏、入场页 ±一屏→0，所以是「一页推走另一页」，全程不透明不加淡出；曲线抽到 `core/UiSettings.springProgress()`（二阶欠阻尼阶跃响应，阻尼比 `SPRING_ZETA=0.78`、角频率 `SPRING_OMEGA=6.5`，归一化到 t=1 正好落 1，峰过冲约 1% ≈ 1200 宽屏 12px），`ui/SpringInterpolator` 接到 `ValueAnimator`；时长 `tabSwitchDurationMs(pages)`：1 页 300ms、每多 1 页 +70ms、封顶 520ms。页宽改取容器宽（首屏那次页还是 GONE，自身 `getWidth()` 为 0，否则永远走瞬切）；切页先把 `TabSwipeLayout` 跟手压在整页容器上的 translationX 清零，避免「容器偏 60dp + 两页再各滑一屏」多出一截。新增 2 条单测（时长阶梯与封顶、弹簧起止与 1% 过冲） |

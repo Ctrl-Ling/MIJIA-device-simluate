@@ -2,17 +2,21 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 17:40:00 +08:00
+  Last Modified At: 2026-12-22 17:36:00 +08:00
 -->
 <!--
   选中胶囊（v480 原观感，v667 撤掉、v692 原样恢复）：比外框更亮的一小块玻璃，
-  带主题绿细描边 + 顶部高光。v691 试过换成 Mishka 那种主题绿 15% 淡片，观感不合适，退回这一版。
+  带主题绿细描边 + 顶部高光；v691 试过换成 Mishka 那种主题绿 15% 淡片，观感不合适，退回这一版。
+
+  v693：圆角跟浮条对齐 —— 浮条是 64dp 高、radius 32dp 的整条药丸，胶囊高 56dp（上下各让 4dp），
+  同心的话半径就该是 32 − 4 = 28dp（正好是它自己高度的一半）；原来写 26dp，看着比浮条「方」一点。
+  内层高光比外层再小 1dp，所以 27dp。
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="26dp" />
+            <corners android:radius="28dp" />
             <solid android:color="#F7FFFFFF" />
             <stroke
                 android:width="1dp"
@@ -26,7 +30,7 @@
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <corners android:radius="25dp" />
+            <corners android:radius="27dp" />
             <gradient
                 android:angle="270"
                 android:endColor="#00FFFFFF"
