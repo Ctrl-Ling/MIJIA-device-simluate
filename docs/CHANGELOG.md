@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 15:55:00 +08:00
+  Last Modified At: 2026-12-22 16:10:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v687 | 2026-12-22 | 修「小白条不沉浸」：根因是 EdgeToEdge 按手势条高度给内容垫了底内边距，卡片正好在那条被切断、下面只剩窗口渐变底（叠了 liquid_depth 压深），看着是「白卡 + 冷蓝带」两截。改为主界面内容真过底：内容不再让手势条，列表画到屏幕最底、手势条压在卡片上；浮条 marginBottom 加一个手势条高度，仍离手势条 12dp；设备列表 / 更多 / 型号库 / 语音表四处底部留白各加一份手势条高度，滚到底不压内容；键盘弹起仍按键盘高度让位；子页不动。新增 `EdgeToEdge.behindBars` / `padBehind`，只对声明过的 Activity 生效 |
 | v686 | 2026-12-22 | 「界面与手势」六项照「节点 / Mishka」设置页重写（Compose → Java + 传统 View，只对齐行为不拷代码）：① 模糊效果：页面根视图按底栏矩形缩 1/8 → 三遍盒式模糊 → 铺在底栏下层，底栏皮同时降到 0.7 白，滚动停下 120ms 才抓帧；② 预测性返回：清单开 `enableOnBackInvokedCallback`，API 34+ 用 `OnBackAnimationCallback` 跟手缩到 92% / 右移 12% 屏宽，33 上只接管返回；③ 界面缩放 80–110%：`attachBaseContext` 里 `createConfigurationContext` 重算 densityDpi，整页 dp/sp 同步缩；④ 页面切换手势「默认 / 跨轴拦截」：跨轴模式起手纵向即整段不接管；⑤ 横移返回：子页外层包 `SwipeBackLayout`，位移过 32% 屏宽或速度过 900dp/s 返回，主界面右滑仍回上一个 tab；⑥ 悬浮底栏「玻璃 / iOS 液态玻璃」两套皮。逻辑参数集中在 `core/UiSettings`，12 条单测；顶栏不做模糊（内容不从顶栏下滚过），设置页写明 |
 | v685 | 2026-12-22 | 完整备份补齐全量：自建本地场景经 Provider 镜像进备份并在还原后自动采纳；已删设备墓碑进备份；属性历史按台追加并去重；schema 升 3，回执逐项报 |
 | v684 | 2026-12-21 | v683 之后的**夜间自查 22 轮**，每轮一个真因、只改一处，逐轮记录见 `docs/night-check-log.md`，规则见 `docs/night-check-lessons.md`。① 映射复制链：`HaMapBulk.applyAsync`/`applyManyAsync` 与两张页的 Toast 一律按 `HaMapWrites.plan`/`written`/`missedCount`/`skippedNote` 说话，回执带 `missing`；`HaMapWrites.usable` 拒 `[]`/`{}`，空映射不再清空别人；`HaCopySection.applyPlans` 的分母分子都改成「真写进去的那批」；② spec 链：`SpecRepository` 三份缓存统一 `key(model)`（trim+小写）、`importSpec`/`deleteSpec`/还原走 `invalidate`、删除后 `SpecMirror.purge`、新增 `watchSpecChanges` 在 `PATH_SPEC` 上作废米家侧正缓存、`ConfigChannel.readSpec` 用 `specSource`/`mirrorStale` 分清「没有/没读到」，`CALL_GET_SPEC` 带回 `EXTRA_SPEC_STATE`；③ 配置链：`ConfigRepository.beginSaveAttempt()` 逐次作废失败原因、`BLIND_REJECT` 常量、`allMissingNote(asked,total)` 把「读到 0 台」与「设备被删」分开；④ `FetchGate` 把在线取的判在跑/摘队做成同锁原子；⑤ `ConfigMerge.replaceDevice` 让编辑页写盘不吞别台改动；⑥ 撤销回读 `HaMapRestore`、`applyAsync` 按 did 认活实例 |

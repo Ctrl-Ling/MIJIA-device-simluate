@@ -325,6 +325,12 @@ import java.util.Set;
         // 底部保持透明：窗口背景就是主题里的液态渐变，手势条那块不再盖白，直接透出背景
         setContentView(shell);
         EdgeToEdge.apply(this);
+        // v687：内容过底 —— 列表一直画到屏幕最底，手势条压在列表上，浮条自己抬一个手势条高度。
+        // 不然卡片会在手势条上沿被切断，那条只剩窗口渐变底，看着是「上白下蓝两条」。
+        EdgeToEdge.behindBars(this, dock);
+        EdgeToEdge.padBehind(b.pageDevices.deviceList);
+        ViewGroup moreInner = (ViewGroup) b.pageMore.getRoot();
+        if (moreInner.getChildCount() > 0) EdgeToEdge.padBehind(moreInner.getChildAt(0));
         freeHorizontalRows(shell);
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
@@ -521,7 +527,10 @@ import java.util.Set;
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             freeHorizontalRows(v);
             RecyclerView list = libraryPage.list();
-            if (list != null) tabs.bindHideOnScroll(list);
+            if (list != null) {
+                EdgeToEdge.padBehind(list);
+                tabs.bindHideOnScroll(list);
+            }
             invalidateOptionsMenu();
         }
         return b.pageLibrary;
@@ -535,7 +544,10 @@ import java.util.Set;
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             freeHorizontalRows(v);
             ScrollView sc = voicePage.scroll();
-            if (sc != null) tabs.bindHideOnScroll(sc);
+            if (sc != null) {
+                if (sc.getChildCount() > 0) EdgeToEdge.padBehind(sc.getChildAt(0));
+                tabs.bindHideOnScroll(sc);
+            }
         }
         return b.pageVoice;
     }

@@ -40,6 +40,79 @@ public final class EdgeToEdge {
     private EdgeToEdge() {
     }
 
+    /* ================= v687：主界面「内容过底」 ================= */
+
+    /** 声明为「内容过底」的 content（等价于 android.R.id.content）。*/
+    private static View behindContent;
+    /** 过底模式下的浮条：底部外边距会加上手势条高度。*/
+    private static View behindDock;
+    private static int behindDockBaseMargin = -1;
+    /** 需要额外吃一份手势条高度的内边距容器（列表内容容器，clipToPadding=false 的那层）。*/
+    private static final java.util.List<View> behindPads = new java.util.ArrayList<>();
+    private static final java.util.Map<View, Integer> behindPadBase = new java.util.IdentityHashMap<>();
+    private static int behindNavBottom = -1;
+
+    /**
+     * 让主界面变成「真·内容过底」：内容不再为手势条让位，列表一直画到屏幕最底，
+     * 手势条直接压在列表/页面底色上；浮条自己往上抬一个手势条高度，仍然离手势条 12dp。
+     *
+     * <p>为什么需要这个：{@link #apply(Activity)} 默认按手势条高度给内容加底内边距，
+     * 卡片会在那里被切断，手势条那条只剩窗口渐变底，看起来是「上白下蓝两条」。
+     * Mishka 那边整页底色连成一片，所以没有这个问题。
+     */
+    public static void behindBars(Activity act, View dock) {
+        if (act == null || dock == null) return;
+        View content = act.findViewById(android.R.id.content);
+        if (content == null) return;
+        behindContent = content;
+        behindDock = dock;
+        ViewGroup.LayoutParams lp = dock.getLayoutParams();
+        behindDockBaseMargin = (lp instanceof ViewGroup.MarginLayoutParams)
+                ? ((ViewGroup.MarginLayoutParams) lp).bottomMargin : 0;
+        behindPads.clear();
+        behindPadBase.clear();
+        behindNavBottom = -1;
+        View decor = act.getWindow() == null ? null : act.getWindow().getDecorView();
+        if (decor != null) ViewCompat.requestApplyInsets(decor);
+    }
+
+    /**
+     * 让某个滚动容器在自身底内边距之外再吃一份手势条高度（内容过底后，
+     * 「最后一行能滚到浮条上方」的那个固定值要从屏幕底算起，得多加一截）。
+     */
+    public static void padBehind(View view) {
+        if (view == null || behindDock == null) return;
+        if (!behindPadBase.containsKey(view)) {
+            behindPadBase.put(view, view.getPaddingBottom());
+            behindPads.add(view);
+        }
+        if (behindNavBottom > 0) applyBehind(behindNavBottom);
+    }
+
+    private static void applyBehind(int navBottom) {
+        behindNavBottom = navBottom;
+        if (behindDock != null && behindDockBaseMargin >= 0) {
+            ViewGroup.LayoutParams lp = behindDock.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams m = (ViewGroup.MarginLayoutParams) lp;
+                int want = behindDockBaseMargin + navBottom;
+                if (m.bottomMargin != want) {
+                    m.bottomMargin = want;
+                    behindDock.setLayoutParams(m);
+                }
+            }
+        }
+        for (int i = 0; i < behindPads.size(); i++) {
+            View v = behindPads.get(i);
+            Integer base = behindPadBase.get(v);
+            if (base == null) continue;
+            int want = base + navBottom;
+            if (v.getPaddingBottom() != want) {
+                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), want);
+            }
+        }
+    }
+
     /** 给一个 Activity 打开 edge-to-edge。onCreate 里 setContentView 之后调一次。*/
     public static void apply(Activity act) {
         if (act == null) return;
@@ -109,7 +182,13 @@ public final class EdgeToEdge {
         int left = Math.max(bars.left, cut.left);
         int right = Math.max(bars.right, cut.right);
         int top = Math.max(bars.top, cut.top);
-        int bottom = Math.max(Math.max(bars.bottom, cut.bottom), ime.bottom);
+        int navBottom = Math.max(bars.bottom, cut.bottom);
+        int bottom = Math.max(navBottom, ime.bottom);
+        // v687：主界面走「内容过底」，底部只给键盘让位，手势条那截交给页面自己画
+        if (content == behindContent && behindDock != null) {
+            applyBehind(navBottom);
+            bottom = Math.max(0, bottom - navBottom);
+        }
 
         if (actionBar != null) {
             ViewGroup.LayoutParams raw = actionBar.getLayoutParams();
