@@ -9,7 +9,9 @@
   · 64dp 高的白色玻璃药丸，两侧 16dp、离手势条 12dp；
   · v667：选中态不再铺一块白色胶囊 —— 只把图标与文字转成主题绿，未选中项保持中性灰，
     整条底栏是一块干净的白玻璃（用户明确要求「不加底色铺块」）；
-  · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开。
+  · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开；
+  · v689：去掉 elevation=12dp 的系统投影 —— 圆角缺口处会露出一块硬边灰影（左下角最明显），
+    改用皮里的 1dp 冷灰描边定义边缘，浮条不再带投影。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -18,7 +20,6 @@
     android:background="@drawable/bg_tab_dock"
     android:clipChildren="false"
     android:clipToPadding="false"
-    android:elevation="12dp"
     android:padding="4dp">
 
     <LinearLayout
