@@ -605,4 +605,25 @@
     <string name="what_real_sub_keys">按键显示</string>
     <!-- v659：homes.json 丢了/还没重建时的兜底提示 -->
     <string name="hint_real_scope_missing">家庭/房间还没采到，重启米家后进一次设备列表再回来</string>
+
+    <!-- v686：界面与手势（照「节点 / Mishka」设置页的六项重写） -->
+    <string name="title_appearance">界面与手势</string>
+    <string name="row_appearance">界面与手势</string>
+    <string name="appearance_subtitle">模糊、缩放、返回手势与底栏样式</string>
+    <string name="appearance_group_interface">界面与效果</string>
+    <string name="appearance_group_navigation">导航</string>
+    <string name="appearance_blur">模糊效果</string>
+    <string name="appearance_blur_summary">底栏表面做真实背景模糊</string>
+    <string name="appearance_predictive">预测性返回手势</string>
+    <string name="appearance_predictive_summary">跟随手指进度缩放页面（Android 13 起可用）</string>
+    <string name="appearance_scale">界面缩放</string>
+    <string name="appearance_scale_summary">全局显示比例（80% - 110%）</string>
+    <string name="appearance_pager">页面切换手势</string>
+    <string name="appearance_swipe_back">横移返回手势</string>
+    <string name="appearance_swipe_back_summary">任意位置右滑返回上一页</string>
+    <string name="appearance_bar_style">悬浮底栏样式</string>
+    <string name="appearance_note">顶栏下方没有内容滚过，模糊作用在浮动的底栏；预测性返回的跟手缩放在 Android 14 起才有进度回调，13 上等同系统默认动画；横移返回只作用于子页，主界面右滑仍是回上一个 tab。</string>
+    <string name="appearance_saved">已保存</string>
+    <string name="appearance_unsupported">当前系统版本不支持这一项</string>
+    <string name="appearance_scale_applied">已按 %1$s 重新布局</string>
 </resources>

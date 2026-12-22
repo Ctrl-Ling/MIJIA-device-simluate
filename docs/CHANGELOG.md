@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-22 00:53:00 +08:00
+  Last Modified At: 2026-12-22 15:55:00 +08:00
 -->
 
 # 版本历史
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v686 | 2026-12-22 | 「界面与手势」六项照「节点 / Mishka」设置页重写（Compose → Java + 传统 View，只对齐行为不拷代码）：① 模糊效果：页面根视图按底栏矩形缩 1/8 → 三遍盒式模糊 → 铺在底栏下层，底栏皮同时降到 0.7 白，滚动停下 120ms 才抓帧；② 预测性返回：清单开 `enableOnBackInvokedCallback`，API 34+ 用 `OnBackAnimationCallback` 跟手缩到 92% / 右移 12% 屏宽，33 上只接管返回；③ 界面缩放 80–110%：`attachBaseContext` 里 `createConfigurationContext` 重算 densityDpi，整页 dp/sp 同步缩；④ 页面切换手势「默认 / 跨轴拦截」：跨轴模式起手纵向即整段不接管；⑤ 横移返回：子页外层包 `SwipeBackLayout`，位移过 32% 屏宽或速度过 900dp/s 返回，主界面右滑仍回上一个 tab；⑥ 悬浮底栏「玻璃 / iOS 液态玻璃」两套皮。逻辑参数集中在 `core/UiSettings`，12 条单测；顶栏不做模糊（内容不从顶栏下滚过），设置页写明 |
 | v685 | 2026-12-22 | 完整备份补齐全量：自建本地场景经 Provider 镜像进备份并在还原后自动采纳；已删设备墓碑进备份；属性历史按台追加并去重；schema 升 3，回执逐项报 |
 | v684 | 2026-12-21 | v683 之后的**夜间自查 22 轮**，每轮一个真因、只改一处，逐轮记录见 `docs/night-check-log.md`，规则见 `docs/night-check-lessons.md`。① 映射复制链：`HaMapBulk.applyAsync`/`applyManyAsync` 与两张页的 Toast 一律按 `HaMapWrites.plan`/`written`/`missedCount`/`skippedNote` 说话，回执带 `missing`；`HaMapWrites.usable` 拒 `[]`/`{}`，空映射不再清空别人；`HaCopySection.applyPlans` 的分母分子都改成「真写进去的那批」；② spec 链：`SpecRepository` 三份缓存统一 `key(model)`（trim+小写）、`importSpec`/`deleteSpec`/还原走 `invalidate`、删除后 `SpecMirror.purge`、新增 `watchSpecChanges` 在 `PATH_SPEC` 上作废米家侧正缓存、`ConfigChannel.readSpec` 用 `specSource`/`mirrorStale` 分清「没有/没读到」，`CALL_GET_SPEC` 带回 `EXTRA_SPEC_STATE`；③ 配置链：`ConfigRepository.beginSaveAttempt()` 逐次作废失败原因、`BLIND_REJECT` 常量、`allMissingNote(asked,total)` 把「读到 0 台」与「设备被删」分开；④ `FetchGate` 把在线取的判在跑/摘队做成同锁原子；⑤ `ConfigMerge.replaceDevice` 让编辑页写盘不吞别台改动；⑥ 撤销回读 `HaMapRestore`、`applyAsync` 按 did 认活实例 |
 | v683 | 2026-12-20 | 用户回执「这个功能并不生效，而且不会自动匹配相关实体」，随后定调「复制可以留，但要提醒去改各自实体」。① 原样复制保留为主按钮，成功后弹可点设备清单（`HaCopySection.remindChangeEntities`），点哪台进哪台的编辑页改实体，并说明同型号只保证属性结构相同；② 新增次选「自动匹配」：`bridge/SameModelRemap.planAll` 逐台跑 `HaAutoMapper.proposeDevice`，候选池先摘掉目标之外设备已占用的实体、再按设备名/房间相似度只留最像的一批，本轮已分配的实体不复用，匹配不到的设备保持原配置；③ `HaMapBulk.applyManyAsync` 支持按 did 分别写；④ 两种批量写入成功后 `ConfigRepository.reload()` 读回核对，只报真正落盘台数 |

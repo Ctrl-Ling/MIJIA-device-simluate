@@ -299,6 +299,23 @@
             <View
                 style="@style/MenuDivider" />
 
+            <!-- v686：界面与手势（模糊 / 预测性返回 / 缩放 / 页面切换 / 横移返回 / 底栏样式） -->
+            <LinearLayout
+                android:id="@+id/row_appearance"
+                style="@style/MenuRow">
+
+                <TextView
+                    style="@style/MenuRowLabel"
+                    android:text="@string/row_appearance" />
+
+                <ImageView
+                    style="@style/MenuRowChevron"
+                    android:importantForAccessibility="no" />
+            </LinearLayout>
+
+            <View
+                style="@style/MenuDivider" />
+
             <LinearLayout
                 android:id="@+id/row_check_update"
                 style="@style/MenuRow">

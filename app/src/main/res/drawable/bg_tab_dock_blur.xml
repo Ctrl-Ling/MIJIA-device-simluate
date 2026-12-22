@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 22:12:00 +08:00
+-->
+<!--
+  液态玻璃 + 背景模糊（v686）：与 bg_tab_dock 同一套层，只把白色压到 0.7 左右，
+  让下面那层模糊过的页面透上来；模糊层由 ui/DockBlur 铺在本 drawable 之下。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="32dp" />
+            <gradient
+                android:angle="90"
+                android:centerColor="#B0FFFFFF"
+                android:endColor="#C2FFFFFF"
+                android:startColor="#A0FFFFFF" />
+            <stroke
+                android:width="1dp"
+                android:color="#B3FFFFFF" />
+        </shape>
+    </item>
+
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="31dp" />
+            <gradient
+                android:angle="90"
+                android:centerColor="#00000000"
+                android:endColor="#00000000"
+                android:startColor="#14000000" />
+        </shape>
+    </item>
+
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="31dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:startColor="#66FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

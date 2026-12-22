@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 22:13:00 +08:00
+-->
+<!-- 悬浮底栏「玻璃」+ 背景模糊（v686）：平玻璃压到 0.7 白，下面的模糊层透上来。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="32dp" />
+    <solid android:color="#B8FFFFFF" />
+    <stroke
+        android:width="1dp"
+        android:color="#99FFFFFF" />
+</shape>

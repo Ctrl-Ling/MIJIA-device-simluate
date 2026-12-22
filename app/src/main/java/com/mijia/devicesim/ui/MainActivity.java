@@ -97,11 +97,17 @@ import java.util.Set;
  * <p>行的交互：点整行 = 进编辑；按住左边 ≡ = 拖拽排序；长按整行 = 复制/删除/重置状态；
  * 行尾开关 = 启用/停用这一台（停用不删数据，随时开回来）。
  */
-    public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
+    public class MainActivity extends SimActivity implements BottomTabs.Host {
 
     private ActivityMainBinding b;
     /** 底部浮条：四个 tab 页都住在同一个窗口里，切页只切可见性。*/
     private BottomTabs tabs;
+    /** v686：整页横滑容器（页面切换手势的设置每次进前台都往它身上贴）。*/
+    private TabSwipeLayout swipeLayout;
+    /** v686：底栏背景模糊（只在「模糊效果」开着时才有实例）。*/
+    private DockBlur dockBlur;
+    /** v686：贴上去的界面设置版本号；从设置页回来时对不上就重建一次。*/
+    private int uiVersion;
     /** 设备库页：第一次切到「设备库」才建，之后常驻复用。*/
     private DeviceLibraryPage libraryPage;
     /** 语音指令表页：第一次切到「语音指令表」才建，之后常驻复用。*/
@@ -292,6 +298,9 @@ import java.util.Set;
         final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
         ((ViewGroup) dock.getParent()).removeView(dock);
         TabSwipeLayout swipe = new TabSwipeLayout(this);
+        // v686：页面切换手势的「默认 / 跨轴拦截」由设置决定
+        swipe.setMode(UiPrefs.pagerMode(this));
+        swipeLayout = swipe;
         swipe.addView(b.getRoot(), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         swipe.setListener(new TabSwipeLayout.Listener() {
@@ -320,6 +329,7 @@ import java.util.Set;
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
+        applyAppearance();
         bindListAndGestures();
         bindActions();
         restoreViewState(savedInstanceState);
@@ -993,6 +1003,9 @@ import java.util.Set;
         b.pageMore.rowHaSettings.setOnClickListener(v ->
                 HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.pageMore.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
+        // v686：六项外观能力（模糊 / 预测性返回 / 缩放 / 页面切换 / 横移返回 / 底栏样式）
+        b.pageMore.rowAppearance.setOnClickListener(v ->
+                startActivity(new Intent(this, AppearanceActivity.class)));
         b.pageMore.rowRestorePrevious.setOnClickListener(v ->
                 Ui.list(this, "恢复什么", new String[]{"设备配置上一版", "语音指令表上一版"}, (d, which) -> {
                     if (which == 1) {
@@ -1075,6 +1088,13 @@ import java.util.Set;
     @Override
     protected void onResume() {
         super.onResume();
+        // v686：从「界面与手势」回来，外观设置动过就整页重建一次，
+        // 模糊层与底栏皮不是能热换的东西（背景是 XML drawable，模糊层要重新抓背景）
+        if (uiVersion != 0 && uiVersion != UiPrefs.version(this)) {
+            recreate();
+            return;
+        }
+        if (swipeLayout != null) swipeLayout.setMode(UiPrefs.pagerMode(this));
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
         // 语音页的回前台重画（含诊断轮询）；别的页不受影响
         if (tabs != null && tabs.currentTab() == BottomTabs.TAB_VOICE && voicePage != null) {
@@ -1099,11 +1119,40 @@ import java.util.Set;
     @Override
     protected void onDestroy() {
         stopStatusPoll();
+        if (dockBlur != null) {
+            dockBlur.detach();
+            dockBlur = null;
+        }
         // 页面销毁后不该再有回调落进来：refreshStatusSoon() 的两个复位检查（2s/6s）、
         // 设备库静默检查（4s）都还在队列里，按 token=null 一次清空这个 Handler。
         if (statusTickHandler != null) statusTickHandler.removeCallbacksAndMessages(null);
         searchUi.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    /**
+     * v686：把「界面与手势」里的外观项贴到浮条上。
+     *
+     * <p>两件事：换底栏的皮（玻璃 / iOS 液态玻璃），以及按「模糊效果」决定要不要挂背景模糊层。
+     * 模糊层必须挂在底栏背景之上、tab 内容之下 —— {@code DockBlur} 自己按 index 0 插进去。
+     */
+    private void applyAppearance() {
+        uiVersion = UiPrefs.version(this);
+        if (b == null) return;
+        final android.widget.FrameLayout dockFrame = b.bottomTabs.getRoot();
+        DockStyle.apply(this, dockFrame);
+        if (dockBlur != null) {
+            dockBlur.detach();
+            dockBlur = null;
+        }
+        dockBlur = DockBlur.attach(b.getRoot(), dockFrame);
+        if (dockBlur != null) dockBlur.refreshNow();
+    }
+
+    /** 主界面右滑是「回上一个 tab」，横移返回在这里关掉，两者不抢同一个手势。*/
+    @Override
+    protected boolean swipeBackEnabled() {
+        return false;
     }
 
     /** 从米家/小爱切回来时立刻对一次，不必等下一个 3 秒节拍。*/

@@ -12,6 +12,8 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
+import com.mijia.devicesim.core.UiSettings;
+
 /**
  * 把整页内容包一层，在内容区左右滑就能切 tab。
  *
@@ -42,6 +44,10 @@ public class TabSwipeLayout extends FrameLayout {
     private boolean dragging;
     /** 本条手势起手压在能横滚的子树里（家庭 / 房间 chip 行等）：整段让给它，不接管切页。*/
     private boolean blocked;
+    /** v686：页面切换手势模式（默认 / 跨轴拦截），由宿主按设置注入。*/
+    private int mode = UiSettings.PAGER_NATIVE;
+    /** v686：本条手势锁定的方向；跨轴模式下纵向一旦锁定，整段都不切页。*/
+    private int axisLock = UiSettings.AXIS_NONE;
 
     public TabSwipeLayout(Context context) {
         super(context);
@@ -54,6 +60,11 @@ public class TabSwipeLayout extends FrameLayout {
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    /** v686：切换「默认 / 跨轴拦截」，切页时立即生效。*/
+    public void setMode(int mode) {
+        this.mode = mode;
     }
 
     @Override
@@ -69,6 +80,7 @@ public class TabSwipeLayout extends FrameLayout {
                 downX = e.getX();
                 downY = e.getY();
                 dragging = false;
+                axisLock = UiSettings.AXIS_NONE;
                 blocked = hitsHorizontalScroller(this, e.getX(), e.getY());
                 break;
             case MotionEvent.ACTION_MOVE:
@@ -76,7 +88,13 @@ public class TabSwipeLayout extends FrameLayout {
                 if (!dragging && e.getPointerCount() == 1) {
                     float dx = e.getX() - downX;
                     float dy = e.getY() - downY;
-                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                    // v686：起手先判方向。跨轴拦截模式下纵向起手 = 整段不切页；
+                    // 默认模式保持 v652 的老口径（横向超过 touchSlop 且是纵向 1.6 倍才接管）。
+                    if (axisLock == UiSettings.AXIS_NONE) {
+                        axisLock = UiSettings.lockAxis(mode, dx, dy, slop);
+                        if (axisLock == UiSettings.AXIS_VERTICAL) blocked = true;
+                    }
+                    if (axisLock == UiSettings.AXIS_HORIZONTAL) {
                         dragging = true;
                         return true;
                     }
