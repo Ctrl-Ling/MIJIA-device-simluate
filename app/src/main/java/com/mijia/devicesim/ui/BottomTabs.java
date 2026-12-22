@@ -7,6 +7,7 @@ package com.mijia.devicesim.ui;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
@@ -105,7 +106,7 @@ public final class BottomTabs {
     }
 
     private void onTabClick(int tab) {
-        show();
+        showNow();
         if (tab == current) return;
         if (act instanceof Host) {
             ((Host) act).onTabSelected(tab);
@@ -125,7 +126,7 @@ public final class BottomTabs {
             placeIndicator(tab, false);
             resetIcons();
         }
-        show();
+        showNow();
     }
 
     public int currentTab() {
@@ -220,6 +221,7 @@ public final class BottomTabs {
         else if (dy < -7) show();
     }
 
+    /** 往下翻：浮条滑出屏幕（200ms）。已经在外面就不重复播。*/
     private void hide() {
         if (hidden) return;
         hidden = true;
@@ -227,23 +229,36 @@ public final class BottomTabs {
                 .translationY(dock.getHeight() > 0 ? dock.getHeight() + Ui.dp(act, 18) : Ui.dp(act, 80))
                 .alpha(0.85f)
                 .setDuration(200L)
+                .setInterpolator(new AccelerateInterpolator(1.4f))
                 .start();
     }
 
-    /** 切页、回到前台、点 tab 时都要确保浮条在。*/
+    /**
+     * 往上翻：浮条弹回来（220ms，带一点过冲）。
+     *
+     * <p>v688：以前这里是「{@code !hidden} 就 cancel + 归位」。上滑时 RecyclerView 每帧都
+     * 调一次 {@code applyScroll}，第一帧刚起动画、第二帧就把它取消掉直接归位，看上去
+     * 就是「没有弹出动画」。现在只认状态：已经在该露出的状态就什么都不做，让正在播的
+     * 动画自己走完；真要立刻归位走 {@link #showNow()}。
+     */
     public void show() {
-        if (!hidden) {
-            dock.animate().cancel();
-            dock.setTranslationY(0f);
-            dock.setAlpha(1f);
-            return;
-        }
+        if (!hidden) return;
         hidden = false;
+        dock.animate().cancel();
         dock.animate()
                 .translationY(0f)
                 .alpha(1f)
                 .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(0.85f))
                 .start();
+    }
+
+    /** 立刻归位、不带动画：切页 / 回前台 / 换 tab 时用，避免浮条在屏幕上滑来滑去。*/
+    public void showNow() {
+        hidden = false;
+        dock.animate().cancel();
+        dock.setTranslationY(0f);
+        dock.setAlpha(1f);
     }
 
 }

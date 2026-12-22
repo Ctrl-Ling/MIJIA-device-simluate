@@ -180,11 +180,17 @@ public final class UiSettings {
         return widthPx > 0 && widthPx < 240 ? 4 : 8;
     }
 
-    /** 盒式模糊半径（采样图坐标系）：约等于实际像素的 1/8。*/
+    /**
+     * 盒式模糊半径（采样图坐标系）。
+     *
+     * <p>v688 上调：v686 用的 {@code /90} 在实际浮条上只能取到 2，三遍下来等同十几个
+     * 实际像素的糊，字还看得清，看上去更像「脏」而不是「磨砂」。改成 {@code /22}（下限 3、
+     * 上限 12），1080 宽屏上取 6，才是 Mishka 那种把文字彻底化开的观感。
+     */
     public static int blurRadius(int sampledWidth) {
-        int r = sampledWidth / 90;
-        if (r < 2) return 2;
-        if (r > 10) return 10;
+        int r = sampledWidth / 22;
+        if (r < 3) return 3;
+        if (r > 12) return 12;
         return r;
     }
 

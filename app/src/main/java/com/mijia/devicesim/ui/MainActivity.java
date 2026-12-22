@@ -1146,17 +1146,18 @@ import java.util.Set;
      * v686：把「界面与手势」里的外观项贴到浮条上。
      *
      * <p>两件事：换底栏的皮（玻璃 / iOS 液态玻璃），以及按「模糊效果」决定要不要挂背景模糊层。
-     * 模糊层必须挂在底栏背景之上、tab 内容之下 —— {@code DockBlur} 自己按 index 0 插进去。
+     * v688：模糊层改成背景的下一层（{@code LayerDrawable}），不再插子 View，也就不用抢 z 序了。
+     * 顺序不能反：先 detach 旧的（它会把皮还原），再 apply 新的，否则新皮会被旧皮覆盖回去。
      */
     private void applyAppearance() {
         uiVersion = UiPrefs.version(this);
         if (b == null) return;
         final android.widget.FrameLayout dockFrame = b.bottomTabs.getRoot();
-        DockStyle.apply(this, dockFrame);
         if (dockBlur != null) {
             dockBlur.detach();
             dockBlur = null;
         }
+        DockStyle.apply(this, dockFrame);
         dockBlur = DockBlur.attach(b.getRoot(), dockFrame);
         if (dockBlur != null) dockBlur.refreshNow();
     }

@@ -131,8 +131,10 @@ public class UiSettingsTest {
     public void blurTuningIsSane() {
         assertEquals(8, UiSettings.blurSample(1080));
         assertEquals(4, UiSettings.blurSample(200));
-        assertEquals(2, UiSettings.blurRadius(100));
-        assertEquals(10, UiSettings.blurRadius(4000));
+        // 采样图 100 宽取不到比值，落到下限 3；4000 宽落到上限 12；中间按 /22 走
+        assertEquals(4, UiSettings.blurRadius(100));
+        assertEquals(12, UiSettings.blurRadius(4000));
+        assertEquals(6, UiSettings.blurRadius(135));
         assertEquals(120L, UiSettings.blurRefreshDelayMs());
         assertFalse(UiSettings.blurSupported(22));
         assertTrue(UiSettings.blurSupported(28));

@@ -1,35 +1,45 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-22 22:05:00 +08:00
+ * Last Modified At: 2026-12-22 20:40:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Outline;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
 
 import com.mijia.devicesim.core.UiSettings;
 
 /**
- * 底栏「表面模糊」（v686）：把浮条下面那一条页面真正模糊掉。
- *
- * <p>Mishka 那边是 Compose 的 backdrop 层；这边没有 backdrop API，做法是：
+ * 底栏「表面模糊」（v686，v688 重做层级）：
  * <ol>
  *   <li>把页面根视图按浮条所在的窗口矩形，缩到 1/8 画进一张 Bitmap；</li>
- *   <li>在采样图上做三遍盒式模糊（半径按图宽换算）；</li>
- *   <li>把结果铺在浮条最底层，再由半透明的玻璃底（alpha 调低）压一层。</li>
+ *   <li>在采样图上做三遍盒式模糊（半径按采样宽度换算）；</li>
+ *   <li>把结果垫在浮条背景的<b>最下面一层</b>，上面的半透白玻璃皮压着它透上来。</li>
  * </ol>
  *
- * <p>刷新时机：页面滚动停止 120ms 后、布局变化后、切页后。滚动过程中不刷 ——
+ * <p><b>v688 两个修正</b>：
+ * <ul>
+ *   <li>v686 把模糊图当子 View 插在 index 0，子 View 画在 background 之上，等于直接盖掉了
+ *       玻璃皮 —— 看上去就是「白条上糊了一层灰」。现在改成 {@link LayerDrawable}
+ *       [模糊图, 玻璃皮]，模糊永远在玻璃皮下面；</li>
+ *   <li>采样时把浮条自己（连同它的 elevation 阴影、右侧米家圆钮）整棵子树跳掉，
+ *       否则模糊图里会烙进浮条自己的影子，边框处多出一圈洗不掉的灰。</li>
+ * </ul>
+ *
+ * <p>刷新时机：滚动停止 120ms 后、布局变化后、切页后。滚动过程中不刷 ——
  * 每次滚动都抓一帧会把列表的滑动帧率拖下来，而磨砂本身在滚动中也看不出细节。
  *
  * <p>顶栏没有做：本模块的内容区在 ActionBar 下方开始，没有内容从顶栏下面滚过，
@@ -39,7 +49,11 @@ public final class DockBlur {
 
     private final View source;
     private final ViewGroup dockFrame;
-    private final ImageView backdrop;
+    /** 浮条自己的外层容器（含米家圆钮），采样时要整块跳过。*/
+    private final View dockHost;
+    private final Drawable skin;
+    private final BlurDrawable blurLayer;
+    private final LayerDrawable background;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refreshTask = this::refresh;
     private Bitmap last;
@@ -47,12 +61,17 @@ public final class DockBlur {
     private DockBlur(View source, ViewGroup dockFrame) {
         this.source = source;
         this.dockFrame = dockFrame;
-        this.backdrop = new ImageView(source.getContext());
-        backdrop.setScaleType(ImageView.ScaleType.FIT_XY);
-        backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        dockFrame.addView(backdrop, 0, lp);
+        this.dockHost = hostOf(source, dockFrame);
+
+        // 模糊图垫在玻璃皮下面：LayerDrawable 的两层顺序就是绘制顺序
+        skin = dockFrame.getBackground();
+        blurLayer = new BlurDrawable();
+        // skin 是浮条自己那份实例，换下来后没有别人再用，直接当第二层
+        background = skin == null
+                ? new LayerDrawable(new Drawable[]{blurLayer})
+                : new LayerDrawable(new Drawable[]{blurLayer, skin});
+        dockFrame.setBackground(background);
+
         // 圆角裁剪：浮条外框是 32dp 圆角，模糊层不能露出直角
         final float radius = Ui.dp(source.getContext(), 32);
         dockFrame.setOutlineProvider(new ViewOutlineProvider() {
@@ -62,6 +81,21 @@ public final class DockBlur {
             }
         });
         dockFrame.setClipToOutline(true);
+    }
+
+    /** 找到浮条在 source 下的最外层祖先；找不到就退回浮条自己。*/
+    private static View hostOf(View source, View dockFrame) {
+        View host = dockFrame;
+        View cur = dockFrame;
+        while (cur != null) {
+            if (cur.getParent() == source) {
+                host = cur;
+                break;
+            }
+            if (!(cur.getParent() instanceof View)) break;
+            cur = (View) cur.getParent();
+        }
+        return host;
     }
 
     /** 给浮条挂上模糊层；返回 null 表示当前设置下不需要模糊。*/
@@ -125,12 +159,74 @@ public final class DockBlur {
         Canvas canvas = new Canvas(bmp);
         canvas.scale(1f / sample, 1f / sample);
         canvas.translate(-left, -top);
-        source.draw(canvas);
+        drawWithout(canvas, source, dockHost);
         boxBlur(bmp, UiSettings.blurRadius(sw));
 
-        backdrop.setImageBitmap(bmp);
-        // 旧图不主动 recycle：ImageView 可能还有一帧没画完，交给 GC 更省事（每张也就几 KB）
+        blurLayer.set(bmp);
+        // 旧图不主动 recycle：绘制指令可能还有一帧没画完，交给 GC 更省事
         last = bmp;
+    }
+
+    /**
+     * 画 source，但跳过 skip 这棵子树（浮条自己 + 它的阴影）。
+     * 走逐个子 View 的方式，父容器本身的 background 仍会由 source.draw 负责不了，
+     * 所以额外单独补上 source 自己的背景。
+     */
+    private static void drawWithout(Canvas canvas, View source, View skip) {
+        if (!(source instanceof ViewGroup) || skip == null || skip.getParent() != source) {
+            source.draw(canvas);
+            return;
+        }
+        Drawable bg = source.getBackground();
+        if (bg != null) {
+            canvas.save();
+            canvas.translate(source.getScrollX(), source.getScrollY());
+            bg.draw(canvas);
+            canvas.restore();
+        }
+        ViewGroup group = (ViewGroup) source;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child == skip || child.getVisibility() != View.VISIBLE) continue;
+            canvas.save();
+            canvas.translate(child.getX(), child.getY());
+            child.draw(canvas);
+            canvas.restore();
+        }
+    }
+
+    /** 一层只负责把最新那张模糊图铺满底栏的 Drawable；换图不重新建对象。*/
+    private static final class BlurDrawable extends Drawable {
+
+        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private Bitmap bitmap;
+
+        void set(Bitmap bmp) {
+            bitmap = bmp;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Bitmap bmp = bitmap;
+            if (bmp == null || bmp.isRecycled()) return;
+            canvas.drawBitmap(bmp, null, getBounds(), paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter cf) {
+            paint.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     /** 三遍盒式模糊：足够得到「磨砂」观感，采样图上几十微秒一趟。*/
@@ -157,15 +253,25 @@ public final class DockBlur {
                 int to = Math.min(w - 1, x + r);
                 for (int i = from; i <= to; i++) {
                     int c = in[row + i];
-                    a += (c >>> 24) & 0xFF;
-                    rr += (c >> 16) & 0xFF;
-                    gg += (c >> 8) & 0xFF;
-                    bb += c & 0xFF;
+                    int ca = (c >>> 24) & 0xFF;
+                    // 按 alpha 加权：卡片缝隙是透明的，直接平均会把透明处的黑拖进来发灰
+                    a += ca;
+                    rr += ((c >> 16) & 0xFF) * ca;
+                    gg += ((c >> 8) & 0xFF) * ca;
+                    bb += (c & 0xFF) * ca;
                     n++;
                 }
-                out[row + x] = ((a / n) << 24) | ((rr / n) << 16) | ((gg / n) << 8) | (bb / n);
+                out[row + x] = pack(a / n, rr, gg, bb, a);
             }
         }
+    }
+
+    private static int pack(int a, int aa, int gg, int bb, int weight) {
+        if (weight <= 0 || a <= 0) return 0;
+        int r = aa / weight;
+        int g = gg / weight;
+        int b = bb / weight;
+        return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
     private static void blurVertical(int[] in, int[] out, int w, int h, int r) {
@@ -176,13 +282,14 @@ public final class DockBlur {
                 int to = Math.min(h - 1, y + r);
                 for (int i = from; i <= to; i++) {
                     int c = in[i * w + x];
-                    a += (c >>> 24) & 0xFF;
-                    rr += (c >> 16) & 0xFF;
-                    gg += (c >> 8) & 0xFF;
-                    bb += c & 0xFF;
+                    int ca = (c >>> 24) & 0xFF;
+                    a += ca;
+                    rr += ((c >> 16) & 0xFF) * ca;
+                    gg += ((c >> 8) & 0xFF) * ca;
+                    bb += (c & 0xFF) * ca;
                     n++;
                 }
-                out[y * w + x] = ((a / n) << 24) | ((rr / n) << 16) | ((gg / n) << 8) | (bb / n);
+                out[y * w + x] = pack(a / n, rr, gg, bb, a);
             }
         }
     }
@@ -194,8 +301,12 @@ public final class DockBlur {
             source.getViewTreeObserver().removeOnScrollChangedListener(scrollListener);
         }
         source.removeOnLayoutChangeListener(layoutListener);
-        backdrop.setImageDrawable(null);
-        // 不 recycle：最后一张可能仍被 ImageView 的绘制指令引用，交给 GC
+        blurLayer.set(null);
+        // 背景换回纯玻璃皮，避免浮条带着空图层
+        if (skin != null && dockFrame.getBackground() == background) {
+            dockFrame.setBackground(skin);
+        }
+        // 不 recycle：最后一张可能仍被绘制指令引用，交给 GC
         last = null;
     }
 }
