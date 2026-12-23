@@ -27,3 +27,7 @@ hookapk/
 # Qoder IDE：只忽略本地索引，wiki 正文（.qoder/repowiki）入库
 .qoder/*
 !.qoder/repowiki/
+
+# Python 缓存（tools/ 下的审计脚本会生成）
+__pycache__/
+*.pyc

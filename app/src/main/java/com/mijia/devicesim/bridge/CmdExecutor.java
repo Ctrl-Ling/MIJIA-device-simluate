@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 14:22:10 +08:00
+ * Last Modified At: 2026-12-22 16:30:00 +08:00
  */
 package com.mijia.devicesim.bridge;
 
@@ -120,6 +120,32 @@ public final class CmdExecutor {
         String key = cmd.optString("key", "").trim();
         String mode = cmd.optString("mode", "local").trim().toLowerCase(java.util.Locale.ROOT);
 
+        // v663：moveRoom 要等宿主回调（转发 plugin service + 云端同步，可能几秒），
+        // 而 once() 是在 ContentObserver 的回调里跑的 —— 一直占着这条线程会把界面上的
+        // 后续命令全堵在 LOCK 后面。挪到工作线程执行，回执由那边写。
+        // v665：op 已经是小写，比 camelCase 永远不会成立（v663 就是这么写的，两条分支都是死码）
+        if ("moveroom".equals(op)) {
+            if (!inHostMainProcess()) {
+                // v667：子进程里搬房间必失败（homeroom 缓存与插件单例都在主进程），
+                // 不写回执、不置位 sLastSeq 的持久痕迹 —— 这条命令留给主进程执行。
+                Log.w(TAG + " moveRoom 命令落到子进程，留给米家主进程执行 seq=" + seq);
+                return;
+            }
+            sLastSeq = seq;
+            final Context workCtx = ctx;
+            final JSONObject workCmd = cmd;
+            final String workDid = did;
+            final String workKey = key;
+            final long workSeq = seq;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runMoveRoom(workCtx, workCmd, workDid, workKey, workSeq);
+                }
+            }, "mijia-move-room").start();
+            return;
+        }
+
         JSONObject ack = new JSONObject();
         try {
             ack.put("seq", seq);
@@ -143,6 +169,36 @@ public final class CmdExecutor {
                 ok ? "ok" : ack.optString("error", "fail"));
     }
 
+    /**
+     * v667：这条命令只能在米家<b>主进程</b>里执行。
+     *
+     * <p>为什么不加这道门就一定失败：{@code homeroom} 的房间缓存、{@code XmPluginHostApi}
+     * 的单例都只在主进程（{@code com.xiaomi.smarthome}）里有货。模块被 LSPosed 装进
+     * {@code :plugin0} 这类子进程时，两条通道各自报的错正是用户截图里的那两句 ——
+     * 插件: {@code no-host-api}（instance() 为空）、直连: {@code no such room}（缓存是空的）。
+     * 命令本身没错，执行的地方错了。
+     *
+     * <p>做法：子进程直接跳过、<b>不写回执</b>，把 cmd.json 留给主进程
+     * （它 bootstrap 时 {@link #install} 会先跑一次 onCmd）。界面那边看到的是
+     * 「还没回执」，等主进程起来执行完再拿到 ack —— 比报一条假失败诚实。
+     *
+     * <p>判断不出来时返回 true（照旧执行）：宁可维持现状，也不要因为读不到进程名把功能锁死。
+     */
+    private static boolean inHostMainProcess() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            java.lang.reflect.Method m = at.getDeclaredMethod("currentProcessName");
+            m.setAccessible(true);
+            Object name = m.invoke(null);
+            if (name instanceof String) {
+                String p = (String) name;
+                return p.indexOf(':') < 0;
+            }
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     private static long ackedSeq(Context ctx) {
         String raw = ConfigChannel.readCmdAck(ctx);
         if (raw == null || raw.trim().isEmpty()) return 0L;
@@ -155,6 +211,23 @@ public final class CmdExecutor {
 
     private static void exec(Context ctx, JSONObject cmd, String did, String op,
                              String key, String mode, JSONObject ack) throws Exception {
+        // v665：同上，比小写；这一支是 once() 之外的兜底（脚本直发 exec 时）
+        if ("moveroom".equals(op)) {
+            moveRoom(ctx, cmd, ack);
+            return;
+        }
+        // v661：模块界面打开「真实设备」页时 ping 一次，让清单采集无视转发开关跑一遍，
+        // 把后来才加的 parentId / isSub 补进 realdevs.json（否则旧清单永远认不出按键）
+        if ("pingreallist".equals(op)) {
+            // v667：采集标记是进程内的静态位，落在子进程等于没设；交给主进程去采。
+            if (!inHostMainProcess()) {
+                putAck(ack, false, "defer-main");
+                return;
+            }
+            com.mijia.devicesim.hook.DeviceListHook.forceCaptureOnce();
+            putAck(ack, true, "");
+            return;
+        }
         if (did.isEmpty()) {
             putAck(ack, false, "no-did");
             return;
@@ -265,6 +338,64 @@ public final class CmdExecutor {
         // 没有现值：只有 bool 属性才敢默认开
         MiotSpec.Prop p = spec == null ? null : spec.findProp(siid, piid);
         return p != null && p.isBool() ? Boolean.TRUE : null;
+    }
+
+    /**
+     * v663：工作线程里的 moveRoom —— 自己组回执、自己落盘，不回到 once() 的统一出口。
+     *
+     * <p>为什么要绕开统一出口：那条出口要求 exec() 同步返回，而这里要等宿主回调（最长
+     * 十几秒）。分开写还有一个好处：等待期间 cmdack.json 不会因为别的命令先执行而被覆盖
+     * 掉目标 seq 的回执。
+     */
+    private static void runMoveRoom(Context ctx, JSONObject cmd, String did, String key, long seq) {
+        JSONObject ack = new JSONObject();
+        try {
+            ack.put("seq", seq);
+            ack.put("did", did);
+            ack.put("op", "moveRoom");
+            ack.put("key", key);
+            ack.put("ts", System.currentTimeMillis());
+            moveRoom(ctx, cmd, ack);
+        } catch (Throwable t) {
+            Log.w(TAG + " moveRoom 执行异常: " + t);
+            putAck(ack, false, "exception");
+        }
+        boolean ok = ack.optBoolean("ok", false);
+        if (!ConfigChannel.writeCmdAck(ctx, ack.toString())) {
+            Log.w(TAG + " moveRoom 回执写入失败 seq=" + seq);
+        }
+        record(ctx, did, "moveRoom", key, cmd.opt("roomId"),
+                ok ? "ok" : ack.optString("error", "fail"));
+    }
+
+    /**
+     * v658：把真实设备挪到另一个房间（同家庭）。
+     *
+     * <p>命令形状：{@code {"op":"moveRoom","roomId":"<米家房间 id>","dids":["...","..."]}}。
+     * 走 {@link RoomMover} 反射宿主 {@code XmPluginHostApi.moveDevicesToRoom}，
+     * 全程只用米家公开给插件的 API，不写库、不造记录。
+     */
+    private static void moveRoom(Context ctx, JSONObject cmd, JSONObject ack) throws Exception {
+        String roomId = cmd.optString("roomId", "").trim();
+        org.json.JSONArray arr = cmd.optJSONArray("dids");
+        if (roomId.isEmpty()) {
+            putAck(ack, false, "no-room");
+            return;
+        }
+        java.util.List<String> dids = new java.util.ArrayList<String>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String d = arr.optString(i, "").trim();
+                if (!d.isEmpty() && !dids.contains(d)) dids.add(d);
+            }
+        }
+        if (dids.isEmpty()) {
+            putAck(ack, false, "no-did");
+            return;
+        }
+        String err = RoomMover.move(ctx, roomId, dids);
+        ack.put("roomId", roomId);
+        putAck(ack, err == null, err);
     }
 
     /* ---------- 真设备：借宿主 API 下发 ---------- */

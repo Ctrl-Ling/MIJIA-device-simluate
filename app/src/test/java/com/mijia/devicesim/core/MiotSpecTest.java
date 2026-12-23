@@ -146,6 +146,46 @@ public class MiotSpecTest {
         assertTrue(empty.allProps().isEmpty());
     }
 
+    /**
+     * 夜间自查第 32 轮：写侧闸门必须与读侧同一把尺子。
+     *
+     * <p>读侧（{@code SpecRepository.lookup}）判一份 spec 能不能用只看 {@code isValid()}；
+     * 写侧（{@code importSpec}）以前只验 JSON 语法，于是这三种空壳都能落盘、回执还报
+     * 「入库 1 个型号」，型号库里也确实多了一行 —— 可米家每次读都判无效，面板永远空白。</p>
+     */
+    @Test
+    public void whyUnusable_与isValid同一把尺子_三种空壳都被拦下() {
+        String urn = "urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1";
+
+        // 能用的那份：不拦，与 isValid() 一致
+        JSONObject good = official(urn);
+        assertEquals("", MiotSpec.whyUnusable(good));
+        assertTrue(new MiotSpec(good).isValid());
+
+        // ①压根没有 services 键 ②services 是空数组 ③services 里全是 null
+        JSONObject noKey = official(urn);
+        noKey.remove("services");
+        JSONObject emptyArr = official(urn);
+        put(emptyArr, "services", new JSONArray());
+        JSONObject allNull = official(urn);
+        JSONArray nulls = new JSONArray();
+        add(nulls, JSONObject.NULL);
+        add(nulls, JSONObject.NULL);
+        put(allNull, "services", nulls);
+
+        for (JSONObject raw : new JSONObject[]{noKey, emptyArr, allNull}) {
+            assertFalse("这三种都要判无效", new MiotSpec(raw).isValid());
+            assertFalse("写侧不许比读侧松", MiotSpec.whyUnusable(raw).isEmpty());
+        }
+
+        // 原因要能直接给人看：说到 services、说到「读不到」，不用「操作失败」一句盖住
+        String why = MiotSpec.whyUnusable(noKey);
+        assertTrue(why, why.contains("services"));
+        assertTrue(why, why.contains("读不到"));
+        // 空内容不许 NPE
+        assertFalse(MiotSpec.whyUnusable(null).isEmpty());
+    }
+
     @Test
     public void allProps_摊平结果被缓存() {
         MiotSpec s = spec();
@@ -265,5 +305,115 @@ public class MiotSpecTest {
 
         MiotSpec s = new MiotSpec(raw);
         assertEquals("", s.defaultValue(s.findProp(2, 1)));
+    }
+
+    // ---------- v599：遥控属性 key（复刻米家 nff.OooO0o 的行为） ----------
+
+    /** 造一台只带一个服务的 spec，service / property 的 type 可指定。*/
+    private static MiotSpec oneService(String svcType, int siid, String propType, int piid) {
+        JSONObject raw = new JSONObject();
+        JSONArray services = new JSONArray();
+        JSONObject svc = new JSONObject();
+        put(svc, "iid", siid);
+        if (svcType != null) put(svc, "type", svcType);
+        JSONArray props = new JSONArray();
+        JSONObject p = prop(piid, "remote", "bool", new String[]{"read", "write"}, null, null);
+        if (propType != null) put(p, "type", propType);
+        add(props, p);
+        put(svc, "properties", props);
+        add(services, svc);
+        put(raw, "services", services);
+        return new MiotSpec(raw);
+    }
+
+    @Test
+    public void remoteControlPropKey_命中recommended服务里的controllable属性() {
+        MiotSpec s = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 2);
+        assertEquals("prop.3.2", s.remoteControlPropKey());
+    }
+
+    @Test
+    public void remoteControlPropKey_没有这条属性时返回空串() {
+        // 只有服务名对、属性是别的短名（remote-control 与 remote-controllable 是两个不同的定义）
+        MiotSpec other = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-control:00000001:demo:1", 2);
+        assertEquals("", other.remoteControlPropKey());
+
+        // 属性对、服务不对
+        MiotSpec wrongSvc = oneService(
+                "urn:miot-spec-v2:service:air-conditioner:0000780A:demo:1", 2,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 1);
+        assertEquals("", wrongSvc.remoteControlPropKey());
+
+        // 连 type 都没有
+        assertEquals("", oneService(null, 2, null, 1).remoteControlPropKey());
+
+        // 米家原实现的第一行就是 isEmpty(urn) 直接返回空串
+        assertEquals("", new MiotSpec(new JSONObject()).remoteControlPropKey());
+    }
+
+    @Test
+    public void remoteControlPropKey_返回的key能被SpecKey认作属性() {
+        // 这条 key 是要并进订阅表的，格式必须和 "prop.siid.piid" 一致，否则会被前一步的过滤剔掉
+        MiotSpec s = oneService(
+                "urn:miot-spec-v2:service:recommended-standard:0000780A:demo:1", 3,
+                "urn:miot-spec-v2:property:remote-controllable:00000001:demo:1", 2);
+        String key = s.remoteControlPropKey();
+        assertTrue(SpecKey.isProp(key));
+        assertEquals(3, SpecKey.siid(key));
+        assertEquals(2, SpecKey.piid(key));
+    }
+
+    /* ---------- 夜间自查第 29 轮：导出时给 spec 补上型号 ---------- */
+
+    /** 官方 instance 的真实形状：只有 type/description/services，没有 model。*/
+    private static JSONObject official(String urn) {
+        JSONObject o = new JSONObject();
+        put(o, "type", urn);
+        put(o, "description", "demo");
+        JSONArray svcs = new JSONArray();
+        add(svcs, new JSONObject());
+        put(o, "services", svcs);
+        return o;
+    }
+
+    @Test
+    public void withModel_官方原文没有型号时才补_补进去后能按型号读回() {
+        JSONObject raw = official("urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-3rf1r1:1");
+        assertEquals("", raw.optString("model", ""));
+
+        JSONObject stamped = MiotSpec.withModel(raw, "xiaomi.airc.3rf1r1");
+        // 「写后立刻读」：补完再解析一遍，型号必须读得出来，且 services 一条没丢
+        assertEquals("xiaomi.airc.3rf1r1", new MiotSpec(stamped).model);
+        assertEquals(1, new MiotSpec(stamped).services.size());
+        // 原对象不许被改（型号库缓存里那份 raw 还要照旧用）
+        assertEquals("", raw.optString("model", ""));
+    }
+
+    @Test
+    public void withModel_已有的型号一个字都不改() {
+        JSONObject raw = official("urn:miot-spec-v2:device:lock:0000A038:xiaomi-s1:1");
+        put(raw, "model", "用户手写的.型号");
+        // 返回同一个对象，不做副本、不覆盖 —— 不许顶掉用户已有的显式设置
+        assertSame(raw, MiotSpec.withModel(raw, "xiaomi.lock.s1"));
+        assertEquals("用户手写的.型号", raw.optString("model"));
+    }
+
+    @Test
+    public void withModel_空型号与坏输入原样返回() {
+        JSONObject raw = official("urn:miot-spec-v2:device:light:0000A001:yeelink-bslamp2:1");
+        // 型号为空 / 空白 / null：不补，免得把一份 spec 挂到空键上
+        assertSame(raw, MiotSpec.withModel(raw, ""));
+        assertSame(raw, MiotSpec.withModel(raw, "   "));
+        assertSame(raw, MiotSpec.withModel(raw, null));
+        assertNull(MiotSpec.withModel(null, "xiaomi.lock.s1"));
+        assertEquals("", raw.optString("model", ""));
+        // 型号首尾空白先 trim 再写进去，落盘键不会带空格
+        JSONObject other = official("urn:miot-spec-v2:device:air-purifier:0000A007:xiaomi-ua3:1");
+        assertEquals("xiaomi.airp.ua3",
+                MiotSpec.withModel(other, "  xiaomi.airp.ua3  ").optString("model"));
     }
 }

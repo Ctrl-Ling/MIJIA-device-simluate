@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 10:30:00 +08:00
+ * Last Modified At: 2026-12-22 17:17:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -9,8 +9,12 @@ import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.TimeFmt;
 import com.mijia.devicesim.core.Toasts;
+import com.mijia.devicesim.core.UiSettings;
 import com.mijia.devicesim.logic.Values;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -30,11 +34,12 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
+import android.view.ViewParent;
 
 import android.widget.AdapterView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -53,7 +58,9 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.BuildConfig;
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.ConfigBundle;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
@@ -75,6 +82,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -92,11 +100,17 @@ import java.util.Set;
  * <p>行的交互：点整行 = 进编辑；按住左边 ≡ = 拖拽排序；长按整行 = 复制/删除/重置状态；
  * 行尾开关 = 启用/停用这一台（停用不删数据，随时开回来）。
  */
-public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
+    public class MainActivity extends SimActivity implements BottomTabs.Host {
 
     private ActivityMainBinding b;
     /** 底部浮条：四个 tab 页都住在同一个窗口里，切页只切可见性。*/
     private BottomTabs tabs;
+    /** v686：整页横滑容器（页面切换手势的设置每次进前台都往它身上贴）。*/
+    private TabSwipeLayout swipeLayout;
+    /** v686：底栏背景模糊（只在「模糊效果」开着时才有实例）。*/
+    private DockBlur dockBlur;
+    /** v686：贴上去的界面设置版本号；从设置页回来时对不上就重建一次。*/
+    private int uiVersion;
     /** 设备库页：第一次切到「设备库」才建，之后常驻复用。*/
     private DeviceLibraryPage libraryPage;
     /** 语音指令表页：第一次切到「语音指令表」才建，之后常驻复用。*/
@@ -104,6 +118,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 进程被回收后重建时留下的 bundle：懒建页面时转交，「全部导入」中断提示靠它。*/
     private Bundle savedState;
     private DeviceAdapter adapter;
+    /** v654：模拟设备的家庭 / 房间两级筛选（空串 = 全部，与真实设备那两排同规则）。*/
+    private String simHomeId = "";
+    private String simRoomId = "";
     private ItemTouchHelper touchHelper;
     private SimConfig cfg;
     /** 「新增设备」刚建出来、还没进编辑器的那台半成品 did；编辑器没存就把它清掉。*/
@@ -278,10 +295,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
         // 整页包一层横向滑动：内容区左滑去下一个 tab、右滑回上一个（这里只处理自己的两页 + 相邻页）
         // 浮条先从根里摘出来，留在外层不跟着滑：四页共用同一条，滑动时它应该纹丝不动
-        final View dock = b.bottomTabs.getRoot();
+        // v667：底栏外面多包了一层 bottom_dock（四 tab 浮条 + 米家圆钮）——
+        // 摘出去的是外层容器，这样两颗东西始终一起收放，不会一个滑走一个留下。
+        final View dock = b.bottomDock;
         final ViewGroup.LayoutParams dockLp = dock.getLayoutParams();
         ((ViewGroup) dock.getParent()).removeView(dock);
         TabSwipeLayout swipe = new TabSwipeLayout(this);
+        // v686：页面切换手势的「默认 / 跨轴拦截」由设置决定
+        swipe.setMode(UiPrefs.pagerMode(this));
+        swipeLayout = swipe;
         swipe.addView(b.getRoot(), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         swipe.setListener(new TabSwipeLayout.Listener() {
@@ -306,9 +328,17 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // 底部保持透明：窗口背景就是主题里的液态渐变，手势条那块不再盖白，直接透出背景
         setContentView(shell);
         EdgeToEdge.apply(this);
+        // v687：内容过底 —— 列表一直画到屏幕最底，手势条压在列表上，浮条自己抬一个手势条高度。
+        // 不然卡片会在手势条上沿被切断，那条只剩窗口渐变底，看着是「上白下蓝两条」。
+        EdgeToEdge.behindBars(this, dock);
+        EdgeToEdge.padBehind(b.pageDevices.deviceList);
+        ViewGroup moreInner = (ViewGroup) b.pageMore.getRoot();
+        if (moreInner.getChildCount() > 0) EdgeToEdge.padBehind(moreInner.getChildAt(0));
+        freeHorizontalRows(shell);
 
         // 浮条先接上，再挂列表滚动收放；attach 里会把当前 tab 的高亮点亮
         tabs = BottomTabs.attach(this, dock, BottomTabs.TAB_DEVICES);
+        applyAppearance();
         bindListAndGestures();
         bindActions();
         restoreViewState(savedInstanceState);
@@ -352,7 +382,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     /**
      * 四个 tab 页之间切换。四页同窗，只切可见性：
-     * animate=true 时新页从侧边滑入、旧页反向退一小段并淡出（序号大 = 往左切）；
+     * animate=true 时两页整屏同步横移（序号大 = 往左切），收尾走弹簧；
      * 目标页第一次出现时懒创建，创建完直接显示，不做位移动画。
      */
     private void showPage(int tab, boolean animate) {
@@ -380,34 +410,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             v.setAlpha(1f);
         }
         in.animate().cancel();
-        if (!animate || in.getWidth() <= 0) {
+        // 页宽取容器宽：首次显示的页还是 GONE，自己的 getWidth() 会是 0，拿它就永远不动画了
+        final int width = b.getRoot().getWidth() > 0 ? b.getRoot().getWidth() : in.getWidth();
+        if (!animate || width <= 0) {
             in.setVisibility(View.VISIBLE);
             in.setTranslationX(0f);
             in.setAlpha(1f);
         } else {
-            final float w = in.getWidth();
-            final boolean forward = t > old;
-            in.setVisibility(View.VISIBLE);
-            in.setTranslationX(forward ? w * 0.35f : -w * 0.35f);
-            in.setAlpha(0f);
-            in.animate()
-                    .translationX(0f)
-                    .alpha(1f)
-                    .setDuration(280L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
-            if (prev != null && prev != in) {
-                prev.animate()
-                        .translationX(forward ? -w * 0.25f : w * 0.25f)
-                        .alpha(0f)
-                        .setDuration(200L)
-                        .withEndAction(() -> {
-                            prev.setVisibility(View.GONE);
-                            prev.setTranslationX(0f);
-                            prev.setAlpha(1f);
-                        })
-                        .start();
-            }
+            slidePages(in, prev, t > old, width, Math.abs(t - old));
         }
         if (old == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onHidden();
         tabs.select(t);
@@ -415,6 +425,59 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         else if (old == BottomTabs.TAB_LIBRARY) invalidateOptionsMenu();
         if (t == BottomTabs.TAB_VOICE && voicePage != null) voicePage.onShown();
         tabs.show();
+    }
+
+    /**
+     * v690：照「节点 / Mishka」的 HorizontalPager 切页手感重写 —— 两页整屏同步横移（而不是旧的
+     * 「新页只滑 35% + 淡入、旧页滑 25% + 淡出」），收尾用弹簧曲线，落定时会轻微弹一下。
+     *
+     * <p>那边是 Compose 的 {@code HorizontalPager} + {@code springAnimateToPage}，
+     * 这里用同一个位移量（整屏宽）驱两个页视图，视觉上就是「一页推一页」。
+     *
+     * <p>顺带把 {@link TabSwipeLayout} 跟手时压在整页容器上的那点位移清零：否则手势切页会
+     * 变成「容器偏 60dp + 两页再各滑一屏」，多出一截。
+     */
+    private void slidePages(final View in, final View prev, boolean forward, int width,
+                            int pages) {
+        final View root = b.getRoot();
+        root.animate().cancel();
+        root.setTranslationX(0f);
+        root.setAlpha(1f);
+
+        final float w = width;
+        final float from = forward ? w : -w;
+        final float to = forward ? -w : w;
+        in.setVisibility(View.VISIBLE);
+        in.setAlpha(1f);
+        in.setTranslationX(from);
+        final boolean hasPrev = prev != null && prev != in;
+        if (hasPrev) {
+            prev.animate().cancel();
+            prev.setVisibility(View.VISIBLE);
+            prev.setAlpha(1f);
+            prev.setTranslationX(0f);
+        }
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(UiSettings.tabSwitchDurationMs(pages));
+        anim.setInterpolator(new SpringInterpolator());
+        anim.addUpdateListener(a -> {
+            float p = (Float) a.getAnimatedValue();
+            in.setTranslationX(from * (1f - p));
+            if (hasPrev) prev.setTranslationX(to * p);
+        });
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator a) {
+                in.setTranslationX(0f);
+                in.setAlpha(1f);
+                if (hasPrev) {
+                    prev.setVisibility(View.GONE);
+                    prev.setTranslationX(0f);
+                    prev.setAlpha(1f);
+                }
+            }
+        });
+        anim.start();
     }
 
     /** v557：四个 tab 的顶栏不再一律显示 app 名，跟当前页对齐。*/
@@ -464,14 +527,46 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
+    /**
+     * v651：横向 chip 行（真实设备的家庭 / 房间）在 TabSwipeLayout 里会被整页滑动抢走手势 ——
+     * 房间多了划不动，手指一动反而切到型号库。规则：按下时若这一行内容确实超出可视宽度，
+     * 就 {@code requestDisallowInterceptTouchEvent(true)} 让外层不再接管，事件留在行里做滚动；
+     * 内容没超出（本来就能一眼看完）则照旧让整页滑动切 tab。
+     */
+    /**
+     * v651 挂的兜底口子；v652 起真正的判定挪到 {@link TabSwipeLayout#onInterceptTouchEvent} 的命中判定
+     * （chip 里每颗按钮可点，DOWN 被子 View 消费，这里挂的 OnTouchListener 收不到 DOWN，挡不住拦截）。
+     * 保留它是为了让「按在行内空白处」也能声明手势，命中判定兜住 chip 上的那次。
+     */
+    private void freeHorizontalRows(View root) {
+        if (root instanceof HorizontalScrollView) {
+            root.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN
+                        && (v.canScrollHorizontally(1) || v.canScrollHorizontally(-1))) {
+                    ViewParent p = v.getParent();
+                    if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                }
+                return false;
+            });
+            return;
+        }
+        if (!(root instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) root;
+        for (int i = 0; i < g.getChildCount(); i++) freeHorizontalRows(g.getChildAt(i));
+    }
+
     private View ensureLibrary() {
         if (libraryPage == null) {
             libraryPage = new DeviceLibraryPage(this, false, libraryImport, libraryExport, null);
             View v = libraryPage.create(savedState);
             b.pageLibrary.addView(v, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            freeHorizontalRows(v);
             RecyclerView list = libraryPage.list();
-            if (list != null) tabs.bindHideOnScroll(list);
+            if (list != null) {
+                EdgeToEdge.padBehind(list);
+                tabs.bindHideOnScroll(list);
+            }
             invalidateOptionsMenu();
         }
         return b.pageLibrary;
@@ -483,8 +578,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             View v = voicePage.create(savedState);
             b.pageVoice.addView(v, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            freeHorizontalRows(v);
             ScrollView sc = voicePage.scroll();
-            if (sc != null) tabs.bindHideOnScroll(sc);
+            if (sc != null) {
+                if (sc.getChildCount() > 0) EdgeToEdge.padBehind(sc.getChildAt(0));
+                tabs.bindHideOnScroll(sc);
+            }
         }
         return b.pageVoice;
     }
@@ -550,7 +649,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private static final String KEY_Q_OPEN = "main.qOpen";
     private static final String KEY_SORT = "main.sortField";
     private static final String KEY_SORT_DESC = "main.sortDesc";
-    /** v563：排序字段也要跨进程重启活着 —— 顺序本身写进了 sort，chip 却回到「未排序」会自相矛盾。*/
     private static final String PREFS_VIEW = "main_view";
     private static final String KEY_ROOM = "main.roomView";
 
@@ -578,6 +676,290 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         updateSearchHit();
     }
 
+    private static String parentOfDid(String did, java.util.Set<String> present) {
+        if (did == null || did.isEmpty() || present == null) return "";
+        int dot = did.lastIndexOf('.');
+        if (dot <= 0 || dot >= did.length() - 1) return "";
+        String tail = did.substring(dot + 1);
+        for (int i = 0; i < tail.length(); i++) {
+            if (!Character.isDigit(tail.charAt(i))) return "";
+        }
+        String parent = did.substring(0, dot);
+        return present.contains(parent) ? parent : "";
+    }
+
+
+    private interface ScopePick {
+        void onPick(String id);
+    }
+
+
+    private void bindScopeDrop(final TextView pill, final String label, final String allText,
+                               final List<String> ids, final List<String> names,
+                               final String selected, final ScopePick pick) {
+        if (pill == null) return;
+        pill.setVisibility(View.VISIBLE);
+        String current = allText;
+        int at = selected == null || selected.isEmpty() ? -1 : ids.indexOf(selected);
+        if (at >= 0) current = names.get(at);
+        pill.setText(getString(R.string.scope_drop_format, label, current));
+        pill.setOnClickListener(v -> {
+            // v668：这里原来用 PopupMenu —— 那是系统默认皮肤（直角、自带大留白、
+            // 跟模块的玻璃卡完全两套语言）。改用 Ui.list：跟行菜单、家庭/房间选择
+            // 同一套标题 + 列表弹窗，圆角与底色都跟模块一致。
+            String mark = "✓  ";
+            final CharSequence[] items = new CharSequence[ids.size() + 1];
+            items[0] = (at < 0 ? mark : "") + allText;
+            for (int i = 0; i < ids.size(); i++) {
+                String id = ids.get(i);
+                items[i + 1] = ((selected != null && id.equals(selected)) ? mark : "") + names.get(i);
+            }
+            Ui.list(this, label, items, (d, which) -> {
+                d.dismiss();
+                pick.onPick(which == 0 ? "" : ids.get(which - 1));
+            });
+        });
+    }
+
+
+    private void confirmResetState(final SimDevice d) {
+        Ui.confirm(this, "重置实时状态",
+                "只清「" + d.name + "」在米家面板上被手动改过的值，回到配置初值；"
+                        + "不动配置、房间和 HA 映射，已绑定的真机也不受影响。"
+                        + "\n\n重置后可以点底部「撤销」整份还原。",
+                getString(R.string.action_reset_state), () -> {
+                    Map<String, Object> before = StateBridge.readDevice(this, d.did);
+                    // v567：与详情页共用 DeviceActions.resetState，失败原因只说一种
+                    String err = DeviceActions.resetState(this, d);
+                    if (err != null) {
+                        Toasts.show(this, err);
+                        return;
+                    }
+                    BatchUndo undo = new BatchUndo("重置状态「" + d.name + "」");
+                    undo.stateBefore.put(d.did, before);
+                    pushUndo(undo);
+                    showUndoBar();
+                    Toasts.show(this, getString(R.string.msg_state_reset));
+                    refreshStatus();
+                }, null);
+    }
+
+
+    private void confirmDelete(final SimDevice d) {
+        Ui.confirm(this, null,
+                DeviceActions.deleteConfirmText(this, d),
+                getString(R.string.action_delete), () -> {
+                    boolean[] nothing = new boolean[1];
+                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d, nothing);
+                    if (receipt == null) {
+                        if (nothing[0]) {
+                            // v685：这一行已经不在配置里了（别处删过 / 重载过），不是写盘失败，
+                            // 也不再让用户「下拉刷新后再删」—— 列表直接刷成真相。
+                            adapter.reload();
+                            refreshStatus();
+                            Toasts.show(this, R.string.msg_device_gone);
+                            return;
+                        }
+                        Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
+                        return;
+                    }
+                    if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
+                    final BatchUndo undo = new BatchUndo("删除「" + d.name + "」");
+                    undo.restoreVoice = receipt.voiceSnapshot;
+                    undo.voiceRemoved = receipt.voiceRemoved;
+                    undo.removed.add(receipt.device);
+                    undo.removedAt.add(receipt.index);
+                    applyHomeRoomOrder();
+                    refreshStatus();
+                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
+                    adapter.reload();
+                    pushUndo(undo);
+                    showUndoBar();
+                    afterEdit("已删除「" + d.name + "」");
+                });
+    }
+
+
+    private String keyBaseName(String name) {
+        if (name == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^\\s*(按键|情景|开关|子键|键)\\s*\\d+\\s*[-－—_]\\s*(.+?)\\s*$")
+                .matcher(name);
+        if (!m.matches()) return null;
+        String base = m.group(2).trim();
+        return base.isEmpty() ? null : base;
+    }
+
+
+    private class ReorderCallback extends ItemTouchHelper.SimpleCallback {
+
+        ReorderCallback() {
+            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
+        }
+
+        @Override
+        public boolean isLongPressDragEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
+                              @NonNull RecyclerView.ViewHolder to) {
+            // 房间视图/批量模式/搜索过滤下，行与 cfg.devices 不是一一对应，拖拽一律不接
+            if (roomView || selectionMode || filtered()) return false;
+            // recyclerview 1.1.0 里还没有 getBindingAdapterPosition，用当时的等价 API
+            int a = from.getAdapterPosition();
+            int c = to.getAdapterPosition();
+            // v562：按 did 定位，而不是直接拿行下标去 swap。上面已经挡掉「行序≠配置序」的几种情况，
+            // 这里再按 did 找一次，是为了将来任何新增视图都不用重新审一遍这段。
+            SimDevice da = adapter.deviceAt(a);
+            SimDevice dc = adapter.deviceAt(c);
+            if (da == null || dc == null) return false;
+            int ia = cfg.devices.indexOf(da);
+            int ic = cfg.devices.indexOf(dc);
+            if (ia < 0 || ic < 0) return false;
+            Collections.swap(cfg.devices, ia, ic);
+            adapter.swapRows(a, c);
+            adapter.notifyItemMoved(a, c);
+            return true;
+        }
+
+        @Override
+        public void onSelectedChanged(RecyclerView.ViewHolder vh, int actionState) {
+            super.onSelectedChanged(vh, actionState);
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
+                // 拖之前把顺序拍个快照：松手才发现挪错位置时，还能一键回到拖之前
+                dragStartOrder = cfg == null ? null : new ArrayList<SimDevice>(cfg.devices);
+            }
+        }
+
+        @Override
+        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
+            super.clearView(rv, vh);
+            // v563：拖完紧跟一条「刚改了：拖拽调整顺序」的撤销条，再弹「已保存」是同一件事说两遍，
+            // 还盖住撤销条。这里静默落库，反馈交给撤销条。
+            persistQuiet();
+            List<SimDevice> before = dragStartOrder;
+            dragStartOrder = null;
+            if (before != null && cfg != null && !before.equals(cfg.devices)) {
+                BatchUndo undo = new BatchUndo("拖拽调整顺序");
+                undo.order = before;
+                pushUndo(undo);
+                showUndoBar();
+            }
+            // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人
+            if (sortField != 0) {
+                sortField = 0;
+                sortDesc = false;
+                orderBeforeSort = null;
+                updateSortButtons();
+                saveSortState();
+            }
+        }
+
+        @Override
+        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
+        }
+    }
+
+    /**
+     * v654：模拟设备的「家庭 / 房间」两排 chip —— 与真实设备面板同一套交互、同一套规则。
+     *
+     * <p>数据全来自本模块自己的设备清单（{@code SimDevice#homeId} / {@code roomName}），
+     * 顺序与组头沿用 {@code DeviceOrder.Layout}（= homes.json 里米家自己的家庭/房间顺序），
+     * 所以这两排的先后跟「房间视图」的组顺序完全一致，不会出现两处排序打架。
+     *
+     * <p>只列「确实有设备」的家庭/房间：只有一个家庭时家庭行整行收起（选了也没得筛），
+     * 房间里只剩一个时房间行也收起；当前选中的家庭/房间若被删空，自动退回「全部」。
+     */
+    private void bindSimScopeChips() {
+        final TextView homeDrop = b.pageDevices.simHomeDrop;
+        final TextView roomDrop = b.pageDevices.simRoomDrop;
+        if (cfg == null) {
+            if (homeDrop != null) homeDrop.setVisibility(View.GONE);
+            if (roomDrop != null) roomDrop.setVisibility(View.GONE);
+            simHomeId = "";
+            simRoomId = "";
+            return;
+        }
+        // 家庭：去重后按 homeRank 排；空 homeId 记为「未归属」，不进下拉
+        final java.util.LinkedHashSet<String> homes = new java.util.LinkedHashSet<String>();
+        for (SimDevice d : cfg.devices) {
+            if (!d.enabled) continue;
+            homes.add(d.homeId == null ? "" : d.homeId.trim());
+        }
+        final List<String> homeList = new ArrayList<String>(homes);
+        Collections.sort(homeList, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(orderLayout.homeRank(a), orderLayout.homeRank(b));
+            }
+        });
+        int realHomes = 0;
+        for (String h : homeList) if (!h.isEmpty()) realHomes++;
+        if (realHomes <= 1) {
+            simHomeId = "";
+            if (homeDrop != null) homeDrop.setVisibility(View.GONE);
+        } else {
+            if (!simHomeId.isEmpty() && !homeList.contains(simHomeId)) simHomeId = "";
+            List<String> ids = new ArrayList<String>();
+            List<String> names = new ArrayList<String>();
+            for (String id : homeList) {
+                if (id.isEmpty()) continue;
+                String name = orderLayout.homeName(id);
+                ids.add(id);
+                names.add(name == null || name.isEmpty() ? id : name);
+            }
+            bindScopeDrop(homeDrop, getString(R.string.scope_home),
+                    getString(R.string.real_home_all), ids, names, simHomeId, id -> {
+                        simHomeId = id;
+                        simRoomId = "";
+                        bindSimScopeChips();
+                        adapter.reload();
+                        refreshStatus();
+                    });
+        }
+
+        // 房间：跟着当前家庭走；家庭没选就列所有家庭下的房间（同名只留一个）
+        final java.util.LinkedHashSet<String> rooms = new java.util.LinkedHashSet<String>();
+        for (SimDevice d : cfg.devices) {
+            if (!d.enabled) continue;
+            if (!simHomeId.isEmpty()) {
+                String home = d.homeId == null ? "" : d.homeId.trim();
+                if (!simHomeId.equals(home)) continue;
+            }
+            rooms.add(Consts.effectiveRoom(d.roomName));
+        }
+        final List<String> roomList = new ArrayList<String>(rooms);
+        Collections.sort(roomList, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return Integer.compare(orderLayout.roomRank(simHomeId, a), orderLayout.roomRank(simHomeId, b));
+            }
+        });
+        if (roomList.size() <= 1) {
+            simRoomId = "";
+            if (roomDrop != null) roomDrop.setVisibility(View.GONE);
+            return;
+        }
+        if (!simRoomId.isEmpty() && !roomList.contains(simRoomId)) simRoomId = "";
+        List<String> roomIds = new ArrayList<String>();
+        List<String> roomNames = new ArrayList<String>();
+        for (String room : roomList) {
+            roomIds.add(room);
+            roomNames.add(room);
+        }
+        bindScopeDrop(roomDrop, getString(R.string.scope_room),
+                getString(R.string.real_room_all), roomIds, roomNames, simRoomId, id -> {
+                    simRoomId = id;
+                    // v668：选完必须把胶囊重画一遍 —— 只 reload 列表的话，胶囊上还是
+                    // 上一次的「全部房间」，要切一次页才更新（用户报的就是这个）。
+                    bindSimScopeChips();
+                    adapter.reload();
+                    refreshStatus();
+                });
+    }
+
     /**
      * 列表装配 + 底部浮条的滚动收放：往下翻滑走、往上翻回来。
      * 点击 / 长按 / 拖拽排序照常，收放只动浮条自身，不拦事件。
@@ -594,10 +976,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** 功能栏、批量栏、搜索框、「更多」页各行的点击与文本监听。*/
     private void bindActions() {
         b.pageDevices.btnAdd.setOnClickListener(v -> addBlank());
-        b.pageDevices.btnOpenMijia.setOnClickListener(v -> openMijiaApp());
+        b.btnMijiaEntry.setOnClickListener(v -> openMijiaApp());
         checkCatalogQuietly();
-        b.pageDevices.btnSortName.setOnClickListener(v -> toggleSort(1));
-        b.pageDevices.btnSortTime.setOnClickListener(v -> toggleSort(2));
+        b.pageDevices.sortDrop.setOnClickListener(v -> showSortMenu());
         b.pageDevices.btnSearch.setOnClickListener(v -> {
             boolean open = b.pageDevices.searchRow.getVisibility() != View.VISIBLE;
             b.pageDevices.searchRow.setVisibility(open ? View.VISIBLE : View.GONE);
@@ -627,12 +1008,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageDevices.searchClear.setOnClickListener(v -> {
             b.pageDevices.searchBox.setText("");
             updateSearchHit();
-        });
-        b.pageDevices.btnRoom.setOnClickListener(v -> {
-            roomView = !roomView;
-            syncFilterChips();
-            adapter.reload();
-            lastReloadKey = reloadKey();   // v565：手势重建过就别在下次回前台再白重建一遍
         });
         b.pageDevices.batchExit.setOnClickListener(v -> exitSelection());
         b.pageDevices.batchAll.setOnClickListener(v -> {
@@ -670,12 +1045,24 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 startActivity(new Intent(this, IrShellCommandActivity.class)));
         b.pageMore.rowHealth.setOnClickListener(v ->
                 startActivity(new Intent(this, HealthActivity.class)));
+        b.pageMore.rowConfigDoctor.setOnClickListener(v -> showConfigDoctor());
         b.pageMore.rowHaOverview.setOnClickListener(v ->
                 startActivity(new Intent(this, HaOverviewActivity.class)));
         b.pageMore.rowHaSettings.setOnClickListener(v ->
                 HaSettingsSheet.show(this, cfg, this::persist, () -> persistQuiet(), this::refreshStatus));
         b.pageMore.rowMoreSwitches.setOnClickListener(v -> GlobalSwitches.show(this, this::refreshStatus));
-        b.pageMore.rowRestorePrevious.setOnClickListener(v -> restorePreviousConfig());
+        // v686：六项外观能力（模糊 / 预测性返回 / 缩放 / 页面切换 / 横移返回 / 底栏样式）
+        b.pageMore.rowAppearance.setOnClickListener(v ->
+                startActivity(new Intent(this, AppearanceActivity.class)));
+        b.pageMore.rowRestorePrevious.setOnClickListener(v ->
+                Ui.list(this, "恢复什么", new String[]{"设备配置上一版", "语音指令表上一版"}, (d, which) -> {
+                    if (which == 1) {
+                        showPage(BottomTabs.TAB_VOICE, true);
+                        if (voicePage != null) voicePage.rollbackFromCenter();
+                        return;
+                    }
+                    restorePreviousConfig();
+                }));
         b.pageMore.rowRestartScope.setOnClickListener(v -> confirmRestartScope());
         b.pageMore.rowCheckUpdate.setOnClickListener(v -> checkUpdate());
         // v562：启动时自动检查的开关（重开即查一次，供「刚关又想验证」的场景）
@@ -686,13 +1073,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             if (on) checkUpdate(true);
         });
         b.pageMore.rowUsageAbout.setOnClickListener(v -> showUsageAbout());
-        b.pageMore.rowImportConfig.setOnClickListener(v -> {
-            // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
-            Ui.list(this, "从哪里导入", new String[]{"从文件", "从剪贴板"}, (d, which) -> {
-                if (which == 0) importLauncher.launch("application/json");
-                else importFromClipboard();
-            });
-        });
+        // v637：语音页那三颗「导出 / 导入 / 回退到备份」收进这里，同一件事只留一套入口。
+        b.pageMore.rowImportConfig.setOnClickListener(v ->
+                Ui.list(this, "导入什么", new String[]{"全部设备配置", "语音指令表"}, (d, kind) -> {
+                    if (kind == 1) {
+                        showPage(BottomTabs.TAB_VOICE, true);
+                        if (voicePage != null) voicePage.importFromCenter();
+                        return;
+                    }
+                    // 文件 / 剪贴板共用同一套识别逻辑，入口原来拆成两个菜单项，这里合成一步
+                    Ui.list(this, "从哪里导入", new String[]{"从文件", "从剪贴板"}, (d2, which) -> {
+                        if (which == 0) importLauncher.launch("application/json");
+                        else importFromClipboard();
+                    });
+                }));
         // v555：导出入口收成一个「导出中心」：先选范围，再选落点，避免首页/批量/更多三处的
         // 导出各说各话；语音指令表和历史流水也在这里统一分流。
         b.pageMore.rowExportConfig.setOnClickListener(v -> Ui.list(this, "导出什么", new String[]{
@@ -742,6 +1136,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     @Override
     protected void onResume() {
         super.onResume();
+        // v686：从「界面与手势」回来，外观设置动过就整页重建一次，
+        // 模糊层与底栏皮不是能热换的东西（背景是 XML drawable，模糊层要重新抓背景）
+        if (uiVersion != 0 && uiVersion != UiPrefs.version(this)) {
+            recreate();
+            return;
+        }
+        if (swipeLayout != null) swipeLayout.setMode(UiPrefs.pagerMode(this));
         if (tabs != null) tabs.show(); // 从别的 tab 回来先让浮条露出来
         // 语音页的回前台重画（含诊断轮询）；别的页不受影响
         if (tabs != null && tabs.currentTab() == BottomTabs.TAB_VOICE && voicePage != null) {
@@ -766,11 +1167,41 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     @Override
     protected void onDestroy() {
         stopStatusPoll();
+        if (dockBlur != null) {
+            dockBlur.detach();
+            dockBlur = null;
+        }
         // 页面销毁后不该再有回调落进来：refreshStatusSoon() 的两个复位检查（2s/6s）、
         // 设备库静默检查（4s）都还在队列里，按 token=null 一次清空这个 Handler。
         if (statusTickHandler != null) statusTickHandler.removeCallbacksAndMessages(null);
         searchUi.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    /**
+     * v686：把「界面与手势」里的外观项贴到浮条上。
+     *
+     * <p>两件事：换底栏的皮（玻璃 / iOS 液态玻璃），以及按「模糊效果」决定要不要挂背景模糊层。
+     * v688：模糊层改成背景的下一层（{@code LayerDrawable}），不再插子 View，也就不用抢 z 序了。
+     * 顺序不能反：先 detach 旧的（它会把皮还原），再 apply 新的，否则新皮会被旧皮覆盖回去。
+     */
+    private void applyAppearance() {
+        uiVersion = UiPrefs.version(this);
+        if (b == null) return;
+        final android.widget.FrameLayout dockFrame = b.bottomTabs.getRoot();
+        if (dockBlur != null) {
+            dockBlur.detach();
+            dockBlur = null;
+        }
+        DockStyle.apply(this, dockFrame);
+        dockBlur = DockBlur.attach(b.getRoot(), dockFrame);
+        if (dockBlur != null) dockBlur.refreshNow();
+    }
+
+    /** 主界面右滑是「回上一个 tab」，横移返回在这里关掉，两者不抢同一个手势。*/
+    @Override
+    protected boolean swipeBackEnabled() {
+        return false;
     }
 
     /** 从米家/小爱切回来时立刻对一次，不必等下一个 3 秒节拍。*/
@@ -903,13 +1334,58 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v545：确认后同步删除米家侧已删掉的那几台（从对话框回调里抽出来，别把循环塞进 lambda）。*/
     private void syncDeleteRemoved(java.util.List<SimDevice> hits) {
         if (cfg == null || hits == null || hits.isEmpty()) return;
-        if (DeviceActions.deleteMany(this, cfg, hits) == null) {
-            Toasts.show(this, Ui.fail(this, R.string.what_delete, R.string.fail_channel));
+        List<DeviceActions.DeleteReceipt> receipts = DeviceActions.deleteMany(this, cfg, hits);
+        if (receipts == null) {
+            Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
             return;
         }
         applyHomeRoomOrder();
         loadAndRefresh();
-        Toasts.show(this, "已同步删除 " + hits.size() + " 台");
+        // v685：全都不在清单里时不报「删除失败」，也不让用户下拉刷新再删；
+        // 有删掉的按**实际删掉的台数**报，不再拿 hits.size() 冒充（部分过期时会虚高）。
+        Toasts.show(this, receipts.isEmpty()
+                ? DeviceActions.alreadyGoneNote(hits.size(), cfg.size())
+                : "已同步删除 " + receipts.size() + " 台");
+    }
+
+    /**
+     * v675：配置自检与一键修复。
+     *
+     * <p>「导入说新增了 15 台、列表还是 0 台」这类问题，光看界面永远分不清是写坏了还是读错了。
+     * 这里把 Provider / 本机镜像 / adb 兜底 / 上一版备份四个通道各自的台数摆出来，
+     * 外加一次落盘探针，再给一个「用台数最多的那份写回去」的按钮。</p>
+     */
+    private void showConfigDoctor() {
+        Toasts.show(this, "正在检查配置通道…");
+        Bg.io("config-doctor", () -> {
+            final com.mijia.devicesim.core.ConfigDoctor.Scan scan =
+                    com.mijia.devicesim.core.ConfigDoctor.scan(this);
+            final String text = com.mijia.devicesim.core.ConfigDoctor.describe(scan);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                final androidx.appcompat.app.AlertDialog.Builder b =
+                        new androidx.appcompat.app.AlertDialog.Builder(this)
+                                .setTitle("配置自检")
+                                .setMessage(text)
+                                .setNegativeButton(Ui.cancelText(this), null);
+                if (scan.best != null) {
+                    b.setPositiveButton("用 " + scan.best.devices + " 台那份修复",
+                            (d, w) -> repairConfig(scan));
+                }
+                b.show();
+            });
+        });
+    }
+
+    private void repairConfig(final com.mijia.devicesim.core.ConfigDoctor.Scan scan) {
+        Bg.io("config-repair", () -> {
+            final String result = com.mijia.devicesim.core.ConfigDoctor.repair(this, scan);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                loadAndRefresh();
+                Ui.confirm(this, "修复结果", result, "知道了", null);
+            });
+        });
     }
 
     private void loadAndRefresh() {
@@ -917,6 +1393,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         cfg = UiBackend.config();
         b.pageMore.switchInject.setChecked(cfg.injectEnabled);
         applyHomeRoomOrder();
+        bindSimScopeChips();
         // v564：内容没变就别整表重建。从编辑页/详情页切回来时，以前每次都会
         // notifyDataSetChanged 一遍（所有行重新绑定 + 图标重新解码），设备多时回去那一下明显发涩。
         String key = reloadKey();
@@ -933,7 +1410,8 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     private String reloadKey() {
         if (cfg == null) return "";
         return cfg.updatedAt + "|" + cfg.devices.size() + "|" + cfg.injectEnabled
-                + "|" + filter + "|" + roomView + "|" + sortField + "|" + sortDesc;
+                + "|" + filter + "|" + roomView + "|" + sortField + "|" + sortDesc
+                + "|" + simHomeId + "|" + simRoomId;
     }
 
     /**
@@ -1038,6 +1516,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // 第二行只剩保存时间：设备台数已经挪到下面功能栏那行，同一个数不在这儿再说一遍
         sb.append('\n').append("保存时间：")
                 .append(UiBackend.timeText(cfg == null ? 0L : cfg.updatedAt));
+        // v677：adoptInMemory 之后界面有设备、盘上没有，必须说清楚 —— 以前这一段看起来和正常一模一样
+        if (ConfigRepository.memoryOnly() && cfg != null && cfg.size() > 0) {
+            sb.append("（未落盘：").append(cfg.size()).append(" 台只在内存里，关掉应用就没了）");
+        }
 
         // 第三行：本机模块版本；只有与米家进程 Hook 版本不一致时才提示重启（细节在 UiBackend）
         sb.append('\n').append(UiBackend.localVersionLine(this, report));
@@ -1131,8 +1613,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         b.pageDevices.deviceCount.setText(enabledN == cfg.size()
                 ? "共 " + cfg.size() + " 台"
                 : "共 " + cfg.size() + " 台 · 启用 " + enabledN);
+        boolean blind = cfg.size() == 0 && ConfigRepository.blindRead();
         b.pageDevices.emptyHint.setVisibility(cfg.size() == 0 ? View.VISIBLE : View.GONE);
-        b.pageDevices.emptyHint.setText(getString(R.string.hint_no_device)
+        b.pageDevices.emptyHint.setText(blind
+                // v670：这份「0 台」多半不是用户删空的，而是这个进程压根没读到配置。
+                // 直说清楚，并顺手指一条能找回的路，别让人以为数据被删了。
+                ? getString(R.string.hint_config_not_loaded)
+                : getString(R.string.hint_no_device)
                 + (isAnyPathActive() ? "" : "\n" + getString(R.string.msg_module_inactive)));
         refreshBatchBar();
     }
@@ -1221,92 +1708,28 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         editorLauncher.launch(i);
     }
 
-    /**
-     * v559：单台「重置实时状态」以前点下去就执行、不留退路 —— 面板上手动调过的值
-     * （开关、温度、档位）一按全没，而且没有任何回退入口。现在先确认，并把重置前的
-     * 覆盖值存进撤销栈，点「撤销」就整份写回。
-     */
-    private void confirmResetState(final SimDevice d) {
-        Ui.confirm(this, "重置实时状态",
-                "只清「" + d.name + "」在米家面板上被手动改过的值，回到配置初值；"
-                        + "不动配置、房间和 HA 映射，已绑定的真机也不受影响。"
-                        + "\n\n重置后可以点底部「撤销」整份还原。",
-                getString(R.string.action_reset_state), () -> {
-                    Map<String, Object> before = StateBridge.readDevice(this, d.did);
-                    // v567：与详情页共用 DeviceActions.resetState，失败原因只说一种
-                    String err = DeviceActions.resetState(this, d);
-                    if (err != null) {
-                        Toasts.show(this, err);
-                        return;
-                    }
-                    BatchUndo undo = new BatchUndo("重置状态「" + d.name + "」");
-                    undo.stateBefore.put(d.did, before);
-                    pushUndo(undo);
-                    showUndoBar();
-                    Toasts.show(this, getString(R.string.msg_state_reset));
-                    refreshStatus();
-                }, null);
-    }
-
-    private void confirmDelete(final SimDevice d) {
-        Ui.confirm(this, null,
-                DeviceActions.deleteConfirmText(this, d),
-                getString(R.string.action_delete), () -> {
-                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, d);
-                    if (receipt == null) {
-                        Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
-                        return;
-                    }
-                    if (d.did != null && d.did.equals(pendingBlankDid)) pendingBlankDid = null;
-                    final BatchUndo undo = new BatchUndo("删除「" + d.name + "」");
-                    undo.restoreVoice = receipt.voiceSnapshot;
-                    undo.voiceRemoved = receipt.voiceRemoved;
-                    undo.removed.add(receipt.device);
-                    undo.removedAt.add(receipt.index);
-                    applyHomeRoomOrder();
-                    refreshStatus();
-                    // 删除后列表要立刻少一行：适配器持有的是 cfg.devices 的副本，不 reload 就不会变
-                    adapter.reload();
-                    pushUndo(undo);
-                    showUndoBar();
-                    afterEdit("已删除「" + d.name + "」");
-                });
-    }
-
     private void showRowMenu(SimDevice d) {
         // v383：编辑模拟设备（点行直接进）、真设备转发（转发开关已在编辑页）从长按菜单移除。
         // v397：新增「导出此设备配置」，导出后可直接粘回来按 DID 增量导入。
-        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前，
-        // 顺序＝看 → 复制 → 导 → 查历史 → 重置 → 批量 → 删
-        // v549：「复制」与「复制到…」本来就是同一件事，旧入口走 copyAsNew 会绕过
-        // v547 的副本编号 / 实体后缀 / 共用提醒，这里只留统一入口。
-        // v562：「置顶」排在详情之后 —— 它是最轻的一个开关，不该跟复制/导出抢位置
-        // v564：房间视图里顺序由房间决定，移动项不出现（放上来也是白点）
-        // v565：房间视图里也给上移/下移（只在同一房间内换），原来这里整组不显示 ——
-        // 而这个视图恰恰是拖拽被禁掉的那个，等于房间内的顺序完全没法调。
+        // v473：危险项（删除）沉到最后，常用项（复制、导出）提前。
+        // v638：置顶 / 上移 / 下移 / 卡片大小 / 多选 全部撤掉 ——
+        //   排序在列表里拖就是（右侧拖拽条），卡片大小在编辑页那个下拉里，
+        //   多选改成「长按行直接进选择态」，都不该在这里再摆一份入口。
         String[] items = {
                 getString(R.string.title_device_detail),
-                d.pinned ? getString(R.string.action_unpin) : getString(R.string.action_pin),
-                "上移一位" + (roomView ? "（同房间内）" : ""),
-                "下移一位" + (roomView ? "（同房间内）" : ""),
                 "复制到…（新设备 / 同型号已有）",
                 "导出此设备配置",
                 "属性历史",
                 getString(R.string.action_reset_state),
-                "多选（批量操作）",
                 getString(R.string.action_delete),
         };
         Ui.list(this, d.name + "\n" + d.did, items, (dialog, which) -> {
             if (which == 0) openDetail(d);
-            else if (which == 1) togglePin(d);
-            else if (which == 2) moveDevice(d, -1);
-            else if (which == 3) moveDevice(d, 1);
-            else if (which == 4) showCopyMenu(d);
-            else if (which == 5) exportDevice(d);
-            else if (which == 6) showHistory(d);
-            else if (which == 7) confirmResetState(d);
-            else if (which == 8) enterSelection(d.did);
-            else if (which == 9) confirmDelete(d);
+            else if (which == 1) showCopyMenu(d);
+            else if (which == 2) exportDevice(d);
+            else if (which == 3) showHistory(d);
+            else if (which == 4) confirmResetState(d);
+            else if (which == 5) confirmDelete(d);
         });
     }
 
@@ -1573,7 +1996,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             // 却什么都不改，就是个假动作。宁可不动，把话说明白。
             if (orderBeforeSort == null) {
                 Toasts.show(this, "排序结果已经写进设备顺序，重启后回不到排之前的排列；"
-                        + "想调整位置请拖动，或长按行用「上移 / 下移」");
+                        + "想调整位置直接拖动行右侧把手");
                 return;
             }
             sortField = 0;
@@ -1601,78 +2024,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
     /** v563：实现搬到 {@link DeviceOrder#liftPinned}，详情页切置顶也走同一份。*/
     private List<SimDevice> liftPinned(List<SimDevice> src) {
         return DeviceOrder.liftPinned(src);
-    }
-
-    /**
-     * v564：上移 / 下移一位（拖拽的无障碍替代）。
-     *
-     * <p>为什么要有：拖动只认手指，TalkBack 用户完全排不了序；搜索态和房间视图里把手是藏起来的，
-     * 普通用户也拖不动；再加上「拖不准」这件小事。菜单里给两个明确的方向键，三种情况一起解决。</p>
-     *
-     * <p>只在同「置顶 / 非置顶」段内移动：跨段的移动会被 {@link #applyOrder} 的置顶优先规则
-     * 立刻拉回来，点了等于没反应。</p>
-     */
-    private void moveDevice(SimDevice d, int dir) {
-        if (cfg == null || d == null) return;
-        int i = cfg.devices.indexOf(d);
-        if (i < 0) return;
-        // 房间视图里只跟「同一个房间」的邻居换：跨房间换过去，分组顺序会把它拉回原房间，
-        // 看着就是点了没反应。
-        final String mine = roomView ? DeviceOrder.groupKey(d) : null;
-        int j = i + dir;
-        while (j >= 0 && j < cfg.devices.size()
-                && (cfg.devices.get(j).pinned != d.pinned
-                    || (mine != null && !mine.equals(DeviceOrder.groupKey(cfg.devices.get(j)))))) {
-            j += dir;
-        }
-        if (j < 0 || j >= cfg.devices.size()) {
-            Toasts.show(this, mine != null
-                    ? (dir < 0 ? "这个房间里的第一台了" : "这个房间里的最后一台了")
-                    : (dir < 0 ? "已经是第一台了" : "已经是最后一台了"));
-            return;
-        }
-        Collections.swap(cfg.devices, i, j);
-        // 手动改过顺序就不再是「按名称/时间排」的状态，与拖拽保持同一套语义
-        if (sortField != 0) {
-            sortField = 0;
-            sortDesc = false;
-            orderBeforeSort = null;
-            updateSortButtons();
-            saveSortState();
-        }
-        persistQuiet();
-        adapter.reload();
-        lastReloadKey = null;   // 顺序变了，下一次 loadAndRefresh 必须整表重建
-    }
-
-    /** 置顶 / 取消置顶：改一个字段、重排、落库；同一份配置在米家首页也会跟着挪到最前。*/
-    private void togglePin(SimDevice d) {
-        if (d == null || cfg == null) return;
-        // v565：置顶也进撤销栈。拖拽、排序、删除、重置都能退，唯独「置顶」点错了只能再点一次，
-        // 而它恰恰是最容易点错的那一类（行菜单第二项、手指刚好在那一带）。
-        final List<SimDevice> before = new ArrayList<>(cfg.devices);
-        String snapshot = null;
-        if (d.did != null) {
-            try {
-                snapshot = d.toJson().toString();
-            } catch (Throwable ignored) {
-                // 快照取不到就不带这条撤销；置顶本身照旧生效
-            }
-        }
-        final String devBefore = snapshot;
-        d.pinned = !d.pinned;
-        applyOrder(liftPinned(new ArrayList<>(cfg.devices)));
-        BatchUndo undo = new BatchUndo(d.pinned
-                ? "置顶「" + SimDevice.plainName(d.name, d.model) + "」"
-                : "取消置顶「" + SimDevice.plainName(d.name, d.model) + "」");
-        undo.order = before;
-        if (d.did != null && devBefore != null) undo.devicesBefore.put(d.did, devBefore);
-        pushUndo(undo);
-        showUndoBar();
-        updateSortButtons();
-        Toasts.show(this, d.pinned
-                ? "已置顶「" + SimDevice.plainName(d.name, d.model) + "」，排序时也留在最前"
-                : "已取消置顶「" + SimDevice.plainName(d.name, d.model) + "」");
     }
 
     /** 按 did 在配置里找一台（撤销插回前的重复检查用）。*/
@@ -1709,12 +2060,15 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         applyOrder(restored);
     }
 
-    /** 字眼固定「名称 / 时间」，方向交给右边那颗固定 12dp 的双箭头，按钮宽度不跟着跳。*/
+    /**
+     * v667：四段筛选并成一颗「排序：xxx ▾」——文本只反映当前用的那一种，
+     * 方向（正序/倒序）留在弹出层的勾选里，胶囊本身不再被箭头撑宽。
+     */
     private void updateSortButtons() {
-        b.pageDevices.btnSortName.setText(R.string.sort_name);
-        b.pageDevices.btnSortTime.setText(R.string.sort_time);
-        setSortIcon(b.pageDevices.btnSortName, sortField == 1);
-        setSortIcon(b.pageDevices.btnSortTime, sortField == 2);
+        TextView pill = b.pageDevices.sortDrop;
+        if (pill == null) return;
+        String field = getString(sortField == 2 ? R.string.sort_time : R.string.sort_name);
+        pill.setText(getString(R.string.sort_prefix, field));
         syncFilterChips();
     }
 
@@ -1722,13 +2076,45 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      *  选中段亮淡绿底 + 深绿字，未选中段透明只留水波 —— 四段在同一颗胶囊里看不出边界，
      *  所以必须有明确的「哪个是开着的」。*/
     private void syncFilterChips() {
-        styleChip(b.pageDevices.btnSortName, sortField == 1);
-        styleChip(b.pageDevices.btnSortTime, sortField == 2);
-        // v565：房间视图里排序不受理，两颗 chip 压到半透明，别让人以为点了没反应
-        b.pageDevices.btnSortName.setAlpha(roomView ? 0.4f : 1f);
-        b.pageDevices.btnSortTime.setAlpha(roomView ? 0.4f : 1f);
-        styleChip(b.pageDevices.btnRoom, roomView);
+        TextView pill = b.pageDevices.sortDrop;
+        if (pill != null) {
+            boolean sorting = sortField != 0 && !roomView;
+            pill.setTextColor(getColor(sorting || roomView ? R.color.accent_deep : R.color.ink));
+            // 房间视图是「排序」里的第三项，选中时胶囊文本改成「排序：房间」
+            if (roomView) pill.setText(getString(R.string.sort_prefix, getString(R.string.row_room)));
+        }
         styleChip(b.pageDevices.btnSearch, b.pageDevices.searchRow.getVisibility() == View.VISIBLE);
+    }
+
+    /**
+     * v667：排序下拉 —— 名称 / 时间 / 房间。
+     *
+     * <p>「房间」就是原来的房间视图（按米家家庭/房间顺序分组），合并进来之后
+     * 顶栏不再需要单独的「房间」段；选中项前面打勾，方向（正序/倒序）跟着名称/时间走。
+     */
+    private void showSortMenu() {
+        if (cfg == null) return;
+        String mark = "✓  ";
+        CharSequence[] items = new CharSequence[]{
+                (sortField == 1 && !roomView ? mark : "") + getString(R.string.sort_by_name),
+                (sortField == 2 && !roomView ? mark : "") + getString(R.string.sort_by_time),
+                (roomView ? mark : "") + getString(R.string.sort_by_room)};
+        Ui.list(this, getString(R.string.sort_title), items, (d, which) -> {
+            d.dismiss();
+            if (which == 2) {
+                roomView = !roomView;
+                syncFilterChips();
+                updateSortButtons();
+                adapter.reload();
+                lastReloadKey = reloadKey();
+                return;
+            }
+            if (roomView) {
+                roomView = false;
+                syncFilterChips();
+            }
+            toggleSort(which == 1 ? 2 : 1);
+        });
     }
 
     private void styleChip(TextView v, boolean on) {
@@ -1737,15 +2123,6 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v562：未选中态的字色从 ink 改成 ink_muted，与 HA 总览页的筛选胶囊同一条视觉规则
         //（关＝淡墨、开＝绿底白字）。底不同只是因为它套在白药丸外壳里，透明段才看得出边界。
         UiKit.chip(v, on, R.drawable.bg_pill_ripple, R.color.ink_muted);
-    }
-
-    /** 正在排序的那颗：正序亮上箭头、倒序亮下箭头；没参与的上下都淡，形状占位照留。*/
-    private void setSortIcon(TextView v, boolean active) {
-        int icon = !active ? R.drawable.ic_sort_idle
-                : (sortDesc ? R.drawable.ic_sort_desc : R.drawable.ic_sort_asc);
-        // 选中段是绿色实心底，墨色箭头压上去几乎看不见 —— 选中态把图标刷白，
-        // 图标自带的 alpha 差异（一颗实心一颗淡）保留，方向仍然分得清。
-        UiKit.tintIcon(v, icon, active);
     }
 
     /** 排完立刻落库：界面顺序就是注入顺序（sort 重新编号）。
@@ -1922,7 +2299,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         Bg.io("restart-scope", () -> {
             final ProcessRestarter.Result r = ProcessRestarter.restartAll();
             runOnUiThread(() -> {
-                Toasts.show(this, r.ok ? "已重启作用域，下次打开生效" : r.message);
+                // v644：成功文案带上「到底停掉了几个」，失败文案带上杀不掉的包名
+                Toasts.show(this, r.ok
+                        ? (r.message.isEmpty() ? "已重启作用域，下次打开生效"
+                        : r.message + "，下次打开生效")
+                        : r.message);
                 if (r.ok) markRestarted();
             });
         });
@@ -1984,8 +2365,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             } catch (Throwable t) {
                 Log.w("导入解析失败: " + t);
             }
+            if (text == null) {
+                // v672：文件根本没读出来（SAF 没给读权限 / 选到了别的应用私有目录 / 超过体积上限）
+                Log.w("导入失败：文件读不出来 uri=" + uri);
+                Toasts.show(this, "打不开这个文件（读取被拒或格式不支持）。把内容复制后用「从剪贴板导入」，或换到「下载」目录再选一次");
+                return;
+            }
             if (parsed == null || parsed.kind == ClipCandidate.NONE) {
-                Toasts.show(this, getString(R.string.msg_import_failed));
+                String why = parsed == null ? "" : parsed.problem;
+                Log.w("导入失败：认不出内容 why=" + why);
+                Toasts.show(this, why == null || why.isEmpty()
+                        ? getString(R.string.msg_import_failed)
+                        : "导入失败：" + why);
                 return;
             }
             actOnCandidate(parsed);
@@ -2009,6 +2400,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     private void doExport(final Uri uri) {
         if (uri == null) return;
+        // v680：导出的就是内存里这份。读到 0 台时导出去是一份「看起来完整的空备份」，
+        // 用户会拿它当保底 —— 比不导出更糟。先确认这次导的东西真有设备。
+        if (!exportGuardOk()) return;
         final boolean redact = exportRedacted;
         // v569：拼装也挪到后台。exportJson 里是 2~3 次跨进程读附属表 + 整份 toString(2) + 脱敏正则，
         // 以前这一段压在主线程上，设备一多，从点「保存」到弹出系统文件框之间就明显顿一下。
@@ -2025,6 +2419,30 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
      * <p>整份配置导出（文件 / 剪贴板）与批量导出共用这条路径 —— 以前每处都自己
      * {@code exportJson()} 同步跑一遍，等于把最贵的那段留在 UI 线程。</p>
      */
+    /**
+     * v680：导出前的兜底检查。
+     *
+     * <p>内存 0 台时先重读一趟（放到后台，别卡住文件选择框）；仍然 0 台就拦下来，
+     * 并告诉用户盘上还有没有能救的 —— 有就让他去「配置自检与修复」，没有就说清楚。
+     */
+    private boolean exportGuardOk() {
+        SimConfig cur = UiBackend.config();
+        if (cur != null && cur.size() > 0) return true;
+        com.mijia.devicesim.core.ConfigRepository.reload();
+        cur = UiBackend.config();
+        if (cur != null && cur.size() > 0) return true;
+        final com.mijia.devicesim.core.ConfigDoctor.Scan scan =
+                com.mijia.devicesim.core.ConfigDoctor.scan(this);
+        final int best = scan.best == null ? 0 : scan.best.devices;
+        final String msg = best > 0
+                ? "当前读到 0 台，先别导出 —— 盘上还有一份 " + best + " 台（"
+                        + scan.best.label + "）。去「更多 → 配置自检与修复」点一下修复，再回来导出"
+                : "当前读到 0 台，盘上也没有能救的配置。先确认 LSPosed 里模块对米家已生效、"
+                        + "米家进程在跑，再到「配置自检与修复」看哪条通道坏了";
+        Ui.confirm(this, "这次导不了", msg, "去自检修复", null, () -> showConfigDoctor(), null);
+        return false;
+    }
+
     private void withExportJson(final boolean redact, final java.util.function.Consumer<String> then) {
         Bg.io("config-export", () -> {
             final String json = exportJson(redact);
@@ -2053,6 +2471,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         String raw;
         /** 完整备份里带的附属数据（语音指令表 / 房间 / 真设备绑定）；老备份没有这个键。*/
         JSONObject extras;
+        /**
+         * v672：没认出来时到底卡在哪 —— null=认出来了，非空=给人看的一句话原因。
+         *
+         * <p>以前所有失败都弹「不是合法 JSON 或写入被拒」，一句话兼了三种情况
+         * （文件打不开 / JSON 坏了 / 结构不对），用户回报时说不清，我这边也只能猜。</p>
+         */
+        String problem;
     }
 
     private String readClipboardText() {
@@ -2091,12 +2516,26 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 JSONObject o = new JSONObject(json);
                 if (o.has("devices") && (o.has("version") || o.has("haEnabled") || o.has("injectEnabled"))) {
                     SimConfig parsed = SimConfig.parse(json);
+                    if (parsed == null || parsed.size() == 0) {
+                        // v672：结构对但一条设备都没落下来 —— 不直接判死，单独逐条解一遍，
+                        // 免得某个字段让整体解析失败时整份备份都导不进来
+                        List<SimDevice> loose = SimDevice.listFromJson(o.optJSONArray("devices"));
+                        if (!loose.isEmpty()) {
+                            parsed = new SimConfig();
+                            parsed.devices = loose;
+                            Log.w("配置整体解析出 0 台，按逐条兜底读出 " + loose.size() + " 台");
+                        }
+                    }
                     if (parsed != null && parsed.size() > 0) {
                         c.kind = ClipCandidate.CONFIG;
                         c.config = parsed;
                         c.configRaw = json;
                         c.extras = o.optJSONObject("extras");
+                    } else {
+                        c.problem = "这份 JSON 里有 devices，但一条设备都读不出来（字段可能被别的工具改坏了）";
                     }
+                } else if (o.has("devices")) {
+                    c.problem = "这份 JSON 有 devices，但缺 version / injectEnabled 这些标记，不像本模块导出的配置";
                 } else if (o.has("did") && o.has("model")) {
                     c.kind = ClipCandidate.DEVICE;
                     c.device = SimDevice.fromJson(o);
@@ -2119,7 +2558,10 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            // v672：JSON 坏了要说出坏在哪，而不是统一一句「不是合法 JSON」
+            c.problem = "JSON 解析失败：" + t;
+            Log.w("导入识别异常: " + t);
         }
         return c;
     }
@@ -2343,41 +2785,20 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         return redact ? HealthCheck.redactConfig(json) : json;
     }
 
+    /**
+     * v670：附属数据改成一份全量包（见 {@link ConfigBundle}）。
+     *
+     * <p>v555–v669 这里只带 {@code voicecmd / rooms / realdevs}，其中 {@code voicecmd} 是转发命令队列
+     * 而非语音指令表 —— 「完整备份」其实漏了语音表、自定义图标、型号收藏、设备库源与规格。
+     * 现在统一交给 ConfigBundle 采集，旧三个键仍然照写（老版本>=v555 读得懂）。
+     */
     private JSONObject bundleExtras(boolean redact) {
-        JSONObject ex = new JSONObject();
-        putExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
-        putExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
-        if (!redact) putExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
-        return ex.length() > 0 ? ex : null;
+        return ConfigBundle.collect(this, redact);
     }
 
-    /** v548：撤销用的附属数据快照。与导出不同，空值也记成 [] —— 撤销时要把导入写进去的内容清掉。*/
+    /** v548：撤销用的附属数据快照（含语音表 / 收藏 / 设备库源），撤销时要把导入写进去的内容清掉。*/
     private JSONObject snapshotExtras() {
-        JSONObject ex = new JSONObject();
-        snapshotExtra(ex, "voicecmd", Consts.CALL_GET_VOICECMD);
-        snapshotExtra(ex, "rooms", Consts.CALL_GET_ROOMS);
-        snapshotExtra(ex, "realdevs", Consts.CALL_GET_REALDEVS);
-        return ex;
-    }
-
-    private void snapshotExtra(JSONObject ex, String key, String getMethod) {
-        String payload = ConfigChannel.providerGet(this, getMethod, null);
-        // 读失败（null）就不记这一 key：撤销时宁可保留导入值，也不能把原本有内容的表清空
-        if (payload == null) return;
-        if (payload.trim().isEmpty()) payload = "[]";
-        try {
-            ex.put(key, payload);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void putExtra(JSONObject ex, String key, String getMethod) {
-        String payload = ConfigChannel.providerGet(this, getMethod, null);
-        if (payload == null || payload.trim().isEmpty() || "[]".equals(payload.trim())) return;
-        try {
-            ex.put(key, payload);
-        } catch (Throwable ignored) {
-        }
+        return ConfigBundle.snapshot(this);
     }
 
     /** 导入完设备后还原附属数据；失败只提示不阻断（设备已经落地了）。*/
@@ -2393,7 +2814,11 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         // v548：语音表 / 房间 / 真设备绑定也要能一起退回去，只留设备快照等于半截撤销
         final String undoExtras = mode == 1 ? null : snapshotExtras().toString();
         if (!UiBackend.save(this, r.config)) {
-            Toasts.show(this, getString(R.string.msg_save_failed));
+            // v675：失败原因不再只报「保存失败」——Provider 拒写、Binder 异常、镜像也写不进去，
+            // 处理方式完全不同，把原文带出来才有下一步可走
+            String why = com.mijia.devicesim.core.ConfigRepository.lastSaveError();
+            Toasts.show(this, getString(R.string.msg_save_failed)
+                    + (why == null || why.isEmpty() ? "" : "：" + why));
             return;
         }
         if (mode == 0) {
@@ -2405,6 +2830,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         loadAndRefresh();
         Toasts.show(this, "导入完成：新增 " + r.added + " / 覆盖 " + r.replaced + " / 跳过 " + r.unchanged);
+        // v673：写完立刻回读一次。写进去、读回来却是 0 台，说明读取侧把这份配置解空了
+        //（历史上有过：整份解析崩掉 → parse 兜底出空配置，界面一直 0 台，导入多少次都没用）
+        if ((r.added + r.replaced) > 0 && (cfg == null || cfg.size() == 0)) {
+            Log.w("导入回读异常：写入 " + (r.added + r.replaced) + " 台，读回来 0 台");
+            Toasts.show(this, "配置写进去了，但读回来是 0 台 —— 读取侧的问题，去「更多 → 体检与调试 → 导出诊断包」，"
+                    + "把诊断包发我；先别急着再导一遍");
+        }
+        if (!com.mijia.devicesim.core.ConfigChannel.lastConfigWriteReachedProvider()) {
+            // v671 起写不进去也不会丢，但注入要靠米家进程那份，所以得说清楚
+            Toasts.show(this, "已存到本机（列表能看到）。米家进程没收到这份配置，"
+                    + "注入还不会生效 —— 去 LSPosed 里启用本模块、作用域勾「米家」，再重启米家");
+        }
         if (undoJson != null && (r.added > 0 || r.replaced > 0)) {
             BatchUndo undo = new BatchUndo("导入配置");
             undo.restoreJson = undoJson;
@@ -2421,31 +2858,46 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
 
     /** 只替换语音指令表，房间与真设备绑定保持当前值。*/
     private void applyExtrasVoiceOnly() {
-        JSONObject ex = pendingExtras;
+        final JSONObject ex = pendingExtras;
         pendingExtras = null;
         if (ex == null) return;
-        if (restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD) > 0) {
-            Toasts.show(this, "已替换语音指令表（房间 / 真设备绑定没动）");
-        } else {
-            Toasts.show(this, "这份备份里没有语音指令表，已按只导设备处理");
-        }
+        Bg.io("extras-voice-only", () -> {
+            final ConfigBundle.Restored r = ConfigBundle.restoreVoiceOnly(this, ex);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (r.voice > 0) {
+                    Toasts.show(this, "已替换语音指令表（房间 / 真设备绑定没动）");
+                    if (voicePage != null) voicePage.onShown();
+                } else if (r.legacyVoice) {
+                    Toasts.show(this, "这份是旧格式备份：只带转发命令，没有语音表；"
+                            + "语音表要用新包（v670 起）或「导出语音指令表」单独备份");
+                } else {
+                    Toasts.show(this, "这份备份里没有语音指令表，已按只导设备处理");
+                }
+            });
+        });
     }
 
     private void applyExtras() {
-        JSONObject ex = pendingExtras;
+        final JSONObject ex = pendingExtras;
         pendingExtras = null;
         if (ex == null) return;
-        int n = 0;
-        n += restoreExtra(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
-        n += restoreExtra(ex, "rooms", Consts.CALL_PUT_ROOMS);
-        n += restoreExtra(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
-        if (n > 0) Toasts.show(this, "同时替换了 " + n + " 份附属数据（语音指令表 / 房间 / 真设备绑定）");
-    }
-
-    private int restoreExtra(JSONObject ex, String key, String putMethod) {
-        String payload = ex.optString(key, "");
-        if (payload == null || payload.trim().isEmpty()) return 0;
-        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
+        Bg.io("extras-restore", () -> {
+            final ConfigBundle.Restored r = ConfigBundle.restore(this, ex);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String s = r.summary();
+                if (s.isEmpty()) {
+                    Toasts.show(this, "这份备份没带附属数据，只导入了设备");
+                    return;
+                }
+                Toasts.show(this, "同时恢复了：" + s
+                        + (r.legacyVoice ? "（旧格式，语音表未随包）" : ""));
+                if (r.voice > 0 && voicePage != null) voicePage.onShown();
+                // 界面偏好（排序 / 房间视图）要重建列表才看得到
+                if (r.prefs > 0) adapter.reload();
+            });
+        });
     }
 
     private void applyMerge(final MergeResult r, boolean redacted) {
@@ -2474,15 +2926,16 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
         final boolean hasExtras = pendingExtras != null && pendingExtras.length() > 0;
         if (hasExtras) {
-            msg.append("\n\n备份里还带了附属数据（语音指令表 / 房间 / 真设备绑定），默认整份替换；"
-                    + "只想要其中一部分，按下面选。");
+            String desc = ConfigBundle.describe(pendingExtras);
+            msg.append("\n\n备份里还带了附属数据（").append(desc.isEmpty() ? "无" : desc).append("），"
+                    + "默认整份替换；只想要其中一部分，按下面选。");
         }
         AlertDialog.Builder ib = new AlertDialog.Builder(this)
                 .setTitle("增量导入配置")
                 .setMessage(msg.toString());
         if (hasExtras) {
             ib.setItems(new String[]{
-                    "全部导入：设备 + 语音表 + 房间 + 真设备绑定",
+                    "全部导入：设备 + 上面列的全部附属数据",
                     "只导设备：附属数据保持现状",
                     "只导语音表：房间 / 真设备绑定保持现状"},
                     (d, which) -> commitImport(r, which));
@@ -3003,8 +3456,18 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     // 状态机复位与语音清理一口价，撤销靠回执里的原位置插回
                     List<DeviceActions.DeleteReceipt> receipts =
                             DeviceActions.deleteMany(this, cfg, list);
-                    if (receipts == null || receipts.isEmpty()) {
+                    if (receipts == null) {
                         Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
+                        exitSelection();
+                        return;
+                    }
+                    if (receipts.isEmpty()) {
+                        // v685：勾的这几台已经不在清单里了 —— 不是写盘失败，也不用下拉刷新再删一次。
+                        // 列表刷成真相，告诉他还剩几台。
+                        applyHomeRoomOrder();
+                        refreshStatus();
+                        adapter.reload();
+                        Toasts.show(this, DeviceActions.alreadyGoneNote(list.size(), cfg.size()));
                         exitSelection();
                         return;
                     }
@@ -3182,24 +3645,14 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         showUndoBar();
     }
 
-    /** 把快照里的附属数据原样写回（包括 []，用来清掉导入写进去的内容）。*/
+    /** 把快照里的附属数据原样写回（包括空值，用来清掉导入写进去的内容）。*/
     private int restoreSnapshotExtras(String json) {
         if (json == null || json.trim().isEmpty()) return 0;
-        int n = 0;
         try {
-            JSONObject ex = new JSONObject(json);
-            n += restoreExtraRaw(ex, "voicecmd", Consts.CALL_PUT_VOICECMD);
-            n += restoreExtraRaw(ex, "rooms", Consts.CALL_PUT_ROOMS);
-            n += restoreExtraRaw(ex, "realdevs", Consts.CALL_PUT_REALDEVS);
+            return ConfigBundle.restoreSnapshot(this, new JSONObject(json));
         } catch (Throwable ignored) {
+            return 0;
         }
-        return n;
-    }
-
-    private int restoreExtraRaw(JSONObject ex, String key, String putMethod) {
-        String payload = ex.optString(key, null);
-        if (payload == null) return 0;
-        return ConfigChannel.providerPut(this, putMethod, null, payload) ? 1 : 0;
     }
 
     /** v547：撤销导入 —— 用导入前的整份快照覆盖回去，再落盘重载。*/
@@ -3333,7 +3786,7 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                     // v565：组内不再按名称重排。以前这里偷偷排一遍（理由是「组内拖不动，按名称
                     // 至少可预期」），结果房间视图显示的组内顺序和米家首页房间里的实际顺序是两回事：
                     // 底层顺序改了这边看不出来，这边看到的顺序米家又不认。现在只保留分组，
-                    // 组内保持底层顺序，和首页真正一致；要调就长按行「上移 / 下移」（同房间内）。
+                    // 组内保持底层顺序，和首页真正一致；要调就拖行右侧把手（同一房间内换位）。
                     for (Map.Entry<String, List<SimDevice>> e : groups.entrySet()) {
                         List<SimDevice> list = e.getValue();
                         String[] meta = groupMeta.get(e.getKey());
@@ -3412,6 +3865,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
          * 搜不到的时候最想按它们找。</p>
          */
         private boolean matches(SimDevice d) {
+            // v654：家庭 / 房间两级先过，再谈搜索词
+            if (!simHomeId.isEmpty()) {
+                String home = d.homeId == null ? "" : d.homeId.trim();
+                if (!simHomeId.equals(home)) return false;
+            }
+            if (!simRoomId.isEmpty() && !simRoomId.equals(Consts.effectiveRoom(d.roomName))) return false;
             if (filter == null || filter.isEmpty()) return true;
             String q = filter.toLowerCase(java.util.Locale.ROOT);
             String[] fields = {d.name, d.roomName, d.model, d.did};
@@ -3582,9 +4041,9 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         private final ItemDeviceBinding i;
         private SimDevice device;
 
-        // v564：这个把手是「按住就拖」的手势面，本身不是可点控件；读屏用户走长按菜单里的
-        // 「上移 / 下移」，所以这里不需要 performClick，也把 lint 的 ClickableViewAccessibility
-        // 提示显式消掉（不是漏改）。
+        // v564：这个把手是「按住就拖」的手势面，本身不是可点控件，所以不需要 performClick，
+        // 也把 lint 的 ClickableViewAccessibility 提示显式消掉（不是漏改）。
+        // v638：菜单里的「上移 / 下移」撤了（用户只在列表里拖），把手是唯一排序入口。
         @android.annotation.SuppressLint("ClickableViewAccessibility")
         RowHolder(ItemDeviceBinding binding) {
             super(binding.getRoot());
@@ -3602,12 +4061,12 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
                 }
                 if (device != null) openEditor(device.did);
             });
+            // v638：长按整行 = 进入多选（原来长按弹行菜单，与右侧「⋮」两个手势进同一份菜单，
+            // 既重复又让人分不清该点哪儿；菜单只留「⋮」一个入口）。
             i.getRoot().setOnLongClickListener(v -> {
-                if (selectionMode) {
-                    if (device != null) toggleSelect(device.did);
-                } else if (device != null) {
-                    showRowMenu(device);
-                }
+                if (device == null) return true;
+                if (selectionMode) toggleSelect(device.did);
+                else enterSelection(device.did);
                 return true;
             });
             i.deviceMore.setOnClickListener(v -> {
@@ -3638,13 +4097,13 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
             boolean picked = selectionMode && selected.contains(d.did);
             i.deviceName.setText(d.name.isEmpty() ? "(未命名)" : d.name);
             i.deviceName.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
-            i.deviceMeta.setText(Labels.meta(MainActivity.this, d));
+            // v655：家庭/房间已被 chip 筛到具体值时，那一项不再重复写在行里
+            i.deviceMeta.setText(Labels.meta(MainActivity.this, d,
+                    simHomeId.isEmpty(), simRoomId.isEmpty()));
             i.deviceType.setText(Labels.typeRowLabel(MainActivity.this, d.type));
             i.deviceType.setTextColor(ContextCompat.getColor(MainActivity.this, Labels.typeColorRes(d.type)));
-            i.onlineBadge.setText(d.online
-                    ? getString(R.string.label_online) : getString(R.string.lbl_offline_word));
-            i.onlineBadge.setTextColor(ContextCompat.getColor(MainActivity.this,
-                    d.online ? R.color.accent : R.color.offline));
+            // v655：行首设备图（换过的图标 → 型号内置图标 → 云端产品图）
+            RowIcon.bind(i.deviceIcon, d.iconId, d.model, Ui.dp(MainActivity.this, 40));
 
             // 批量态：拖拽条让位给勾选框，三点与开关收起，避免误触改到单台
             i.check.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
@@ -3690,75 +4149,4 @@ public class MainActivity extends AppCompatActivity implements BottomTabs.Host {
         }
     }
 
-    /** 只处理上下拖动；左右滑动手势留空，避免误删。*/
-    private class ReorderCallback extends ItemTouchHelper.SimpleCallback {
-
-        ReorderCallback() {
-            super(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
-        }
-
-        @Override
-        public boolean isLongPressDragEnabled() {
-            return false;
-        }
-
-        @Override
-        public boolean onMove(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder from,
-                              @NonNull RecyclerView.ViewHolder to) {
-            // 房间视图/批量模式/搜索过滤下，行与 cfg.devices 不是一一对应，拖拽一律不接
-            if (roomView || selectionMode || filtered()) return false;
-            // recyclerview 1.1.0 里还没有 getBindingAdapterPosition，用当时的等价 API
-            int a = from.getAdapterPosition();
-            int c = to.getAdapterPosition();
-            // v562：按 did 定位，而不是直接拿行下标去 swap。上面已经挡掉「行序≠配置序」的几种情况，
-            // 这里再按 did 找一次，是为了将来任何新增视图都不用重新审一遍这段。
-            SimDevice da = adapter.deviceAt(a);
-            SimDevice dc = adapter.deviceAt(c);
-            if (da == null || dc == null) return false;
-            int ia = cfg.devices.indexOf(da);
-            int ic = cfg.devices.indexOf(dc);
-            if (ia < 0 || ic < 0) return false;
-            Collections.swap(cfg.devices, ia, ic);
-            adapter.swapRows(a, c);
-            adapter.notifyItemMoved(a, c);
-            return true;
-        }
-
-        @Override
-        public void onSelectedChanged(RecyclerView.ViewHolder vh, int actionState) {
-            super.onSelectedChanged(vh, actionState);
-            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) {
-                // 拖之前把顺序拍个快照：松手才发现挪错位置时，还能一键回到拖之前
-                dragStartOrder = cfg == null ? null : new ArrayList<SimDevice>(cfg.devices);
-            }
-        }
-
-        @Override
-        public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder vh) {
-            super.clearView(rv, vh);
-            // v563：拖完紧跟一条「刚改了：拖拽调整顺序」的撤销条，再弹「已保存」是同一件事说两遍，
-            // 还盖住撤销条。这里静默落库，反馈交给撤销条。
-            persistQuiet();
-            List<SimDevice> before = dragStartOrder;
-            dragStartOrder = null;
-            if (before != null && cfg != null && !before.equals(cfg.devices)) {
-                BatchUndo undo = new BatchUndo("拖拽调整顺序");
-                undo.order = before;
-                pushUndo(undo);
-                showUndoBar();
-            }
-            // 手动拖过就是自己排的顺序：排序状态即时作废，两颗按钮回到空闲，别让箭头继续骗人
-            if (sortField != 0) {
-                sortField = 0;
-                sortDesc = false;
-                orderBeforeSort = null;
-                updateSortButtons();
-                saveSortState();
-            }
-        }
-
-        @Override
-        public void onSwiped(@NonNull RecyclerView.ViewHolder vh, int direction) {
-        }
-    }
 }

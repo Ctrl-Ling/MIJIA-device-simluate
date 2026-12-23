@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 22:30:00 +08:00
+-->
+<!--
+  v686「界面与手势」设置页：分组照「节点 / Mishka」的主题设置页抄 ——
+  上面「界面与效果」（模糊、预测性返回、界面缩放），下面「导航」（页面切换手势、横移返回、悬浮底栏样式）。
+  样式沿用更多页那套 glass 卡片 + 发丝线，不另起一套皮肤。
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:scrollbars="none">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/space_14"
+        android:paddingTop="5dp"
+        android:paddingEnd="@dimen/space_14"
+        android:paddingBottom="96dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_6"
+            android:text="@string/appearance_subtitle"
+            android:textColor="@color/ink_muted"
+            android:textSize="@dimen/text_11" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_18"
+            android:text="@string/appearance_group_interface"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_8"
+            android:background="@drawable/bg_glass_list_faint"
+            android:orientation="vertical"
+            android:padding="@dimen/space_4">
+
+            <!-- 模糊效果 -->
+            <LinearLayout
+                android:id="@+id/row_blur"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_ripple"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_14"
+                android:paddingTop="@dimen/space_8"
+                android:paddingEnd="@dimen/space_10"
+                android:paddingBottom="@dimen/space_8">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/appearance_blur"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/appearance_blur_summary"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="@dimen/text_11" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switch_blur"
+                    style="@style/MenuRowSwitch" />
+            </LinearLayout>
+
+            <View style="@style/MenuDivider" />
+
+            <!-- 预测性返回手势 -->
+            <LinearLayout
+                android:id="@+id/row_predictive"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_ripple"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_14"
+                android:paddingTop="@dimen/space_8"
+                android:paddingEnd="@dimen/space_10"
+                android:paddingBottom="@dimen/space_8">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/appearance_predictive"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <TextView
+                        android:id="@+id/text_predictive_summary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/appearance_predictive_summary"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="@dimen/text_11" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switch_predictive"
+                    style="@style/MenuRowSwitch" />
+            </LinearLayout>
+
+            <View style="@style/MenuDivider" />
+
+            <!-- 界面缩放 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="@dimen/space_14"
+                android:paddingTop="@dimen/space_10"
+                android:paddingEnd="@dimen/space_14"
+                android:paddingBottom="@dimen/space_6">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/appearance_scale"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <TextView
+                        android:id="@+id/text_scale"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="@dimen/text_13"
+                        tools:text="100%" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/appearance_scale_summary"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_11" />
+
+                <SeekBar
+                    android:id="@+id/seek_scale"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="@dimen/space_4"
+                    android:max="110"
+                    android:min="80"
+                    android:progress="100" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_18"
+            android:text="@string/appearance_group_navigation"
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_13"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_8"
+            android:background="@drawable/bg_glass_list_faint"
+            android:orientation="vertical"
+            android:padding="@dimen/space_4">
+
+            <!-- 页面切换手势：点一下在「默认 / 跨轴拦截」之间切 -->
+            <LinearLayout
+                android:id="@+id/row_pager"
+                style="@style/MenuRow">
+
+                <TextView
+                    style="@style/MenuRowLabel"
+                    android:text="@string/appearance_pager" />
+
+                <TextView
+                    android:id="@+id/text_pager"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/space_6"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_13"
+                    tools:text="跨轴拦截" />
+
+                <ImageView style="@style/MenuRowChevron" />
+            </LinearLayout>
+
+            <View style="@style/MenuDivider" />
+
+            <!-- 横移返回手势 -->
+            <LinearLayout
+                android:id="@+id/row_swipe_back"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_ripple"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/space_14"
+                android:paddingTop="@dimen/space_8"
+                android:paddingEnd="@dimen/space_10"
+                android:paddingBottom="@dimen/space_8">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/appearance_swipe_back"
+                        android:textColor="@color/ink"
+                        android:textSize="@dimen/text_14" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/appearance_swipe_back_summary"
+                        android:textColor="@color/ink_muted"
+                        android:textSize="@dimen/text_11" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switch_swipe_back"
+                    style="@style/MenuRowSwitch" />
+            </LinearLayout>
+
+            <View style="@style/MenuDivider" />
+
+            <!-- 悬浮底栏样式：点一下在「玻璃 / iOS 风格（液态玻璃）」之间切 -->
+            <LinearLayout
+                android:id="@+id/row_bar_style"
+                style="@style/MenuRow">
+
+                <TextView
+                    style="@style/MenuRowLabel"
+                    android:text="@string/appearance_bar_style" />
+
+                <TextView
+                    android:id="@+id/text_bar_style"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/space_6"
+                    android:textColor="@color/ink_muted"
+                    android:textSize="@dimen/text_13"
+                    tools:text="iOS 风格（液态玻璃）" />
+
+                <ImageView style="@style/MenuRowChevron" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_14"
+            android:lineSpacingExtra="3dp"
+            android:text="@string/appearance_note"
+            android:textColor="@color/ink_muted"
+            android:textSize="@dimen/text_11" />
+    </LinearLayout>
+</ScrollView>

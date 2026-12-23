@@ -8,6 +8,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import com.mijia.devicesim.core.ChangelogFormat;
 import com.mijia.devicesim.core.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -124,7 +125,7 @@ public final class AboutSheet {
                 JSONObject entry = list.getJSONObject(i);
                 if (sb.length() > 0) sb.append("\n\n");
                 int headFrom = sb.length();
-                sb.append(entry.optString("label"));
+                sb.append(ChangelogFormat.labelOf(entry));
                 String date = entry.optString("date");
                 if (!date.isEmpty()) sb.append("  ").append(date);
                 int accent = ContextCompat.getColor(act, R.color.accent_deep);
@@ -132,9 +133,8 @@ public final class AboutSheet {
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.setSpan(new ForegroundColorSpan(accent), headFrom, sb.length(),
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                JSONArray items = entry.optJSONArray("items");
-                for (int j = 0; items != null && j < items.length(); j++) {
-                    sb.append("\n• ").append(items.getString(j));
+                for (String item : ChangelogFormat.itemsOf(entry)) {
+                    sb.append("\n• ").append(item);
                 }
             }
             title.setText(R.string.about_changelog_title);

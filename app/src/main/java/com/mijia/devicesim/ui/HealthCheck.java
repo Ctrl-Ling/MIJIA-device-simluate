@@ -14,12 +14,12 @@ import com.mijia.devicesim.bridge.HaBridge;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
-import com.mijia.devicesim.core.HaHealth;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HaMapRefs;
 import com.mijia.devicesim.core.HookReport;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.MijiaCompat;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.ProcessRestarter;
 import com.mijia.devicesim.core.SimConfig;
@@ -152,29 +152,15 @@ public final class HealthCheck {
             r.checks.add(new Check(WARN, "HA 未配置或未开启",
                     "小爱语音走本地米家路线不受影响；要发 HA 需填地址与令牌。", "ha"));
         } else if (haResult.ok) {
-            r.checks.add(new Check(OK, "HA 连接", haResult.detail, "ha"));
+            r.checks.add(new Check(OK, "HA 连接", Ui.maskIp(haResult.detail), "ha"));
         } else {
             r.checks.add(new Check(haResult.code == 401 || haResult.code == 403 ? FAIL : WARN,
-                    "HA 连接失败", haResult.detail, "ha"));
+                    "HA 连接失败", Ui.maskIp(haResult.detail), "ha"));
         }
 
-        // ④.2 HA 同步流水（v546）：即时 ping 只说明「这一刻能连上」，
-        // 令牌过期、HA 重启后轮询连续失败时，看的是米家进程写的健康条目。
-        // 分开成一行，避免出现「体检绿、实际一直同步失败」或反过来的口径打架。
-        if (haResult != null) {
-            HaHealth.Status hs = HaHealth.read(System.currentTimeMillis(),
-                    ConfigChannel.readCallLog(ctx));
-            if (hs.known && hs.ok) {
-                r.checks.add(new Check(OK, "HA 同步流水", HaHealth.describe(hs), "ha"));
-            } else if (hs.known) {
-                r.checks.add(new Check(hs.streak >= 3 ? FAIL : WARN, "HA 同步流水有失败",
-                        HaHealth.describe(hs), "ha"));
-            } else {
-                r.checks.add(new Check(WARN, "HA 同步流水未知",
-                        "还没跑过一次同步；点「测试连接」或在设置面板保存一次即可。", "ha"));
-            }
-        }
-
+        // v638：删掉「HA 同步流水」这一项。它读的是米家进程写的健康条目，
+        // 从没跑过同步时永远显示「未知」，用户跑过同步也照样未知 —— 一根只会
+        // 输出黄字的行，信息量为零；HA 到底通不通已经由上面「HA 连接」直测给出。
         // ④.5 HA 映射校验（v532）：haMap 引用的实体在 HA 侧是否还在。
         // 只测「地址通不通、令牌对不对」不够——实体改名/删除/手抄错一个字母时，
         // 米家侧的操作会被静默丢弃：面板照常响应、HA 一动不动，旧体检却是绿灯。
@@ -278,6 +264,53 @@ public final class HealthCheck {
             }
             r.checks.add(new Check(fails == 0 ? OK : WARN, "钩子命中",
                     fails == 0 ? "没有失败的钩子点。" : "有 " + fails + " 个钩子点失败，去实时调试看是哪一组。", "debug"));
+        }
+
+        // ⑧c 首页卡片大小（v633）：档位存模块配置、米家侧靠 card-size 组钩子回值。
+        //    这里只说「设成几台 + 钩子挂没挂上」，具体渲染效果得真机看。
+        if (cfg != null && cfg.devices != null && !cfg.devices.isEmpty()) {
+            int big = 0;
+            int small = 0;
+            int mid = 0;
+            for (com.mijia.devicesim.core.SimDevice d : cfg.devices) {
+                if (d.cardSize == 2) big++;
+                else if (d.cardSize == 1) small++;
+                else mid++;
+            }
+            String hookLine = cardSizeHookLine(report);
+            if (big + small == 0) {
+                r.checks.add(new Check(OK, "首页卡片大小：全中卡片",
+                        "设备编辑页「首页卡片大小」可选大/中/小；" + hookLine, null));
+            } else {
+                r.checks.add(new Check(OK,
+                        "首页卡片大小 " + big + " 大 / " + small + " 小 / " + mid + " 中",
+                        hookLine + "改完要让米家重建首页：最近任务里划掉米家再打开，或长按该设备重选一次档位。", null));
+            }
+        }
+
+        // ⑧d 真实设备换图标（v660）：原来这两组只上报「挂载结果」，挂上了却没命中时体检页仍是绿的。
+        //    这里按「挂没挂 → 有没有真命中」两级说，图标改了不生效时能直接分清是哪一段断了。
+        if (cfg != null && cfg.realIcons != null && !cfg.realIcons.isEmpty()) {
+            String iconLine = iconHookLine(report);
+            r.checks.add(new Check(OK, "真实设备换图标 " + cfg.realIcons.size() + " 台", iconLine, "debug"));
+        }
+
+        // ⑧b 米家版本适配：601 这一档模块已改在房间分组拼装处补写模拟设备，但还没真机验证，
+        //    所以显示成「实验性接管 + 怎么反馈」，而不是之前那句「接不上」。
+        try {
+            String mijiaVer = ctx.getPackageManager()
+                    .getPackageInfo(Consts.TARGET_PACKAGE, 0).versionName;
+            String note = MijiaCompat.sceneEditorNote(mijiaVer);
+            if (MijiaCompat.sceneEditorExperimental(mijiaVer)) {
+                r.checks.add(new Check(WARN, "场景编辑：实验性接管（未真机验证）", note, "debug"));
+            } else if (note != null) {
+                r.checks.add(new Check(WARN, "场景编辑：当前米家版本接不上", note, null));
+            } else {
+                r.checks.add(new Check(OK, "米家版本适配",
+                        "米家 " + mijiaVer + "，场景/自动化编辑可正常接管。", null));
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // 没装米家就不用提这一项，别凭空多一条黄
         }
 
         // ⑨ 语音口令：和语音页状态卡用同一套口径（VoiceHealth），两页不再各算各的。
@@ -718,6 +751,61 @@ public final class HealthCheck {
     }
 
     /** 全量检查所有启用设备的 forwardMap，给体检页用。*/
+    /** card-size 组在钩子报告里的那句话；没上报就告诉用户怎么让它上报。*/
+    private static String cardSizeHookLine(JSONObject report) {
+        if (report == null) return "米家还没上报钩子状态：去「实时调试」点「重启作用域」，再回米家点开一台假设备。";
+        JSONArray rows = report.optJSONArray("rows");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null || !"card-size".equals(row.optString("group"))) continue;
+                return "钩子 " + row.optString("status") + "：" + row.optString("detail") + "。";
+            }
+        }
+        return "这一版米家里没有 card-size 钩子记录（米家版本可能改了类名）。";
+    }
+
+    /**
+     * 真实设备换图标那两组（{@code real-icon} 回图标串 / {@code icon-draw} 换本地图）的状态，
+     * 按「挂没挂 → 有没有真命中」两级说（v660 第 79 轮补）。
+     */
+    private static String iconHookLine(JSONObject report) {
+        if (report == null) {
+            return "米家还没上报钩子状态：去「实时调试」点「重启作用域」，再回米家看一次设备列表。";
+        }
+        String mount = null;
+        String mountStatus = null;
+        String hit = null;
+        JSONArray rows = report.optJSONArray("rows");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String group = row.optString("group");
+                if (!"real-icon".equals(group) && !"icon-draw".equals(group)) continue;
+                String target = row.optString("target");
+                String detail = row.optString("detail");
+                if (target.endsWith("#hit")) {
+                    if ("real-icon".equals(group)) hit = detail;
+                } else if ("real-icon".equals(group) && mount == null) {
+                    mount = detail;
+                    mountStatus = row.optString("status");
+                }
+            }
+        }
+        if (mount == null && hit == null) {
+            return "这一版米家里没有 real-icon 钩子记录（米家版本可能改了类名，或米家进程还没重启加载新模块）。";
+        }
+        StringBuilder sb = new StringBuilder();
+        if (mount != null) sb.append("取图标钩子 ").append(mountStatus).append("：").append(mount).append("。");
+        if (hit != null) {
+            sb.append("已真命中一次（").append(hit).append("）；列表里没变就重启米家重建首页。");
+        } else {
+            sb.append("还没命中过：说明宿主没来取这些设备的图，先重启米家并进一次设备列表看看。");
+        }
+        return sb.toString();
+    }
+
     public static List<String> validateAllForwardMaps(Context ctx, SimConfig cfg) {
         List<String> all = new ArrayList<String>();
         if (cfg == null) return all;

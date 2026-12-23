@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 11:20:00 +08:00
+-->
+<!--
+  v666：下拉胶囊右侧的收起箭头（家庭 / 房间 / 排序三处共用）。
+  12dp 的小下箭头，跟原来排序那颗双三角的淡墨色同一档，避免下拉和排序长得不像一家。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="12dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF5C6B7A"
+        android:pathData="M5.6,9.2 L12,15.2 L18.4,9.2 L17,7.8 L12,12.4 L7,7.8 Z" />
+</vector>

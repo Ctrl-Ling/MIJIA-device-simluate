@@ -705,8 +705,15 @@ public class DeviceDetailActivity extends SimActivity {
         Ui.confirm(this, "删除「" + src.name + "」",
                 DeviceActions.deleteConfirmText(this, src),
                 getString(R.string.action_delete), null, () -> {
-                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, src);
+                    boolean[] nothing = new boolean[1];
+                    DeviceActions.DeleteReceipt receipt = DeviceActions.delete(this, cfg, src, nothing);
                     if (receipt == null) {
+                        if (nothing[0]) {
+                            // v685：这台已经不在配置里了，不是写盘失败；详情页没有可停留的对象
+                            Toasts.show(this, R.string.msg_device_gone);
+                            finish();
+                            return;
+                        }
                         Toasts.show(this, Ui.saveFail(this, R.string.what_delete));
                         return;
                     }

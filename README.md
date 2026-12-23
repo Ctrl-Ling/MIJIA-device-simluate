@@ -1,7 +1,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-16 08:55:00 +08:00
+  Last Modified At: 2026-12-22 00:53:00 +08:00
 -->
 
 # 米家设备模拟 / MIJIA Device Simulator
@@ -10,7 +10,7 @@
 
 本 fork 在原版之上加了七块能力：**HA 双向桥接**、**小爱语音控制**、**真设备转发（夺舍）**、**门锁模拟**、**红外抓码 → service call**、**一键体检 + 诊断包**、**系统控制中心在线态**。
 
-当前版本 **v596**（`1.26.12181002-v596-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601。
+当前版本 **v693**（`1.26.12221733-v693-release`）｜Android 9.0（API 28）及以上｜实测 HyperOS + 米家 11.11.501 / 11.11.601 / 11.10.623。
 
 | 米家首页里的模拟设备 | 模块主界面 | 设备详情页（可控制） |
 |---|---|---|
@@ -33,7 +33,7 @@
 - **批量操作**：一次改房间、启用/停用、导出、删除（级联清理），改完弹撤销条按 did 还原；拖拽调序也能撤销。
 - **详情页与控制面板**：Host API 层直接应答 `getPropertyValues` / `setPropertyValue` / `doAction`；RN 插件详情页本地应答 `callSmartHomeAPI`（`batchdevicedatas` / `prop.get` / `prop.set` / `action` / `getsettingv2`），不再报「数据获取异常」。
 - **自动化**：创建自动化时能选到模拟设备，触发条件页、执行动作页按设备**自身 spec** 生成可选项；「不在当前家庭」黄条/灰行/保存失败已放行。
-- **系统控制中心也能用**：下拉控制中心点开「融合设备中心」，模拟设备按模块里的在线开关显示，展开卡片不会被云端在线表翻成「设备离线」；离线开关关掉的那台，这里也照样显示离线（与米家 App 语义一致）。原理：融合面板走的是 `control_state` Provider + 云端批量在线接口，模块在这两处补假 did，并守住 `Device#toggleOnline`。
+- **系统控制中心也能用**：下拉控制中心点开「融合设备中心」，模拟设备按模块里的在线开关显示，展开卡片不会被云端在线表翻成「设备离线」；离线开关关掉的那台，这里也照样显示离线（与米家 App 语义一致）。原理：融合面板走的是 `control_state` Provider + 云端批量在线接口，模块在这两处补假 did，并守住 `Device#toggleOnline`。防线口径已抽成「核心 2/2（副标题刷新跳过 + 卡片侧改参）· 加强 2/2（属性仓库的两个 `prop.online` 入口）」，体检页按这两栏分别报；501/601/623 三版逐字节码核过，在线态只有四条来源（`Device` 字段 / 属性仓库 / 云端下发 JSON / 首页环境测量的云端 content），本地设备表的 `isOnline` 列不参与，结论与证据在 [`docs/HOOKS.md`](docs/HOOKS.md) 附四十六–附七十九。
 - **配置可回滚**：每次保存前自动留一版（保留 3 代，内容没变不刷新），菜单「恢复上一版配置」按时间列出版本整表回滚，恢复后自动重启作用域。
 
 ### 三、走米家自己的添加流程
@@ -142,7 +142,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 ## 已知边界
 
-- **米家版本**：11.11.501 实测通过；钩子按「形状指纹」定位而不是写死混淆类名，小版本升级大概率仍有效，改名后「实时调试」会标出失败组，按 [`docs/HOOKS.md`](docs/HOOKS.md) 补候选。
+- **米家版本**：11.11.501 实测通过；**11.11.601 是逐字节码核过的实验性一档**（v603 起接管，未真机验证全流程）；**11.10.623 属于未混淆锚点那一版，v603–v605 针对 601 的修复对它没有行为变化** —— 在 623 上如果仍遇到场景相关的问题，那不是这几版能修的，需要单独的包来核；钩子按「形状指纹」定位而不是写死混淆类名，小版本升级大概率仍有效，改名后「实时调试」会标出失败组，按 [`docs/HOOKS.md`](docs/HOOKS.md) 补候选。
 - **小爱走云端按 did 找设备**，模拟设备没有合法云端 did，所以语音落点只能是 HA 或转发到的真设备；小爱 TTS 改不了，模块成功另用 toast 告知。
 - **语音口令表要先生成**：新装或更换 HA 实体后必须点一次「生成语音指令表」，否则喊口令不会命中。
 - **门锁安全密码是账号级**：弹的是账号校验页，当前是判断层旁路，不是伪造账号凭证；门锁状态只在长按开锁/关锁成功后上报一次，重读 `0107` 回到「已关门」是设备侧语义。
@@ -163,6 +163,7 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 改代码的人 | 双进程模型、数据落点、线程模型、热路径缓存、关键不变量、源码地图 |
 | [`docs/HOOKS.md`](docs/HOOKS.md) | 改 Hook 的人 | 钩子点清单与形状指纹 |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | 所有人 | 完整版本记录 |
+| [`docs/night-check-log.md`](docs/night-check-log.md) | 改 Hook 的人 | 静态自查窗口的逐轮记录（跑了什么、关键数字、结论、下轮建议） |
 | [`.qoder/repowiki/`](.qoder/repowiki/zh/content/项目总览.md) | 想一次看全的人 | 仓库 wiki：总览、架构、Hook 挂点、子系统逐层说明（Qoder 生成，随版本手动同步） |
 | [`docs/OFFICIAL_API_MAP.md`](docs/OFFICIAL_API_MAP.md)<br>[`docs/VOICE_NLU_RESEARCH.md`](docs/VOICE_NLU_RESEARCH.md)<br>[`docs/THIRD_PARTY_POSSESSION.md`](docs/THIRD_PARTY_POSSESSION.md) | 设计参考 | 官方 API 对齐表、语音模糊指令调研、第三方设备夺舍可行性 |
 
@@ -170,13 +171,19 @@ adb shell run-as com.mijia.devicesim cat files/calllog.json
 
 最近 5 版；完整记录见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)，App 内「关于 → 更新日志」读 `app/src/main/assets/changelog.json`。
 
+### 分支与上游 PR
+
+- 开发主线在 `feat/v433-order`；**提交到上游的 PR 用 head 分支 `feat/v683-order`**（PR [#29](https://github.com/Ctrl-Ling/MIJIA-device-simluate/pull/29)，从 v602 一路覆盖到当前版本）。旧的 `feat/v558-upstream` / PR #28 停在 v640，已由 #29 取代并关闭。
+- 两条分支的关系：`feat/v683-order` 是主线的一个快照分支，推送用 `git push origin HEAD:feat/v683-order`。本地的 `feat/v433-order` 与 fork 上的同名分支早已分叉（远端停在 v587 一带），**不强推**，保持原样。
+- 每个版本先在本地出 release 包验收（签名、`check_version_consistency --apk`、单测、`check_hooks_index`），PR 里只推进源码与文档，不带 APK 产物（`app/build/` 已在 `.gitignore`）。
+
 | 版本 | 日期 | 内容 |
 |---|---|---|
-| v596 | 2026-12-18 | 修 CI 上 `TimeFmtTest` 三例 `parseIso` 用例失败：用例用 JVM 默认时区拼期望值，CI runner 是 UTC 而本地是 UTC+8；测试类改为 `@BeforeClass` 钉死 Asia/Shanghai、`@AfterClass` 还原，生产代码不变 |
-| v595 | 2026-12-18 | 订阅登记入口加唯一性判定（精确 Map 优先、多候选记日志）；补齐 17 个 `_m_j.*` 锚点的静态排查（全部静默失效但不误挂），并把 601 场景系「无同步注入点」的结论固化进 `docs/HOOKS.md` 附三 |
-| v594 | 2026-12-18 | 修 601 标准插件候选出口误挂：601 把白名单方法占了老候选名 `OooO0oO(String,String):Z`，按名兜底会让候选钩子挂到白名单上、`setResult(List)` 覆盖 boolean 返回值并让米家崩；改用真名 `OooO0OO` + 严格形状 |
-| v593 | 2026-12-18 | 挂点加严格形状（名字在但形状全变时宁可不挂），场景配置两处改严格模式；`docs/HOOKS.md` 补 601 适配现状表，标明哪些点位实测可用、哪些类已被合并 |
-| v592 | 2026-12-18 | 全屋频次列表在 601 上重新接上（`homeroom.o00Ooo#OooO0Oo(String)` 按 homeId 取家庭设备缓存），并修掉「同名静态方法被误选」的坑：出口识别改成名字 + 形状双重校验 |
+| v693 | 2026-12-22 | 底栏胶囊圆角对齐浮条：浮条 64dp 高 / radius 32dp，胶囊 56dp 高的同心半径应当是 28dp（正好是自身高度一半），原来的 26dp 两端不是完整半圆、看着比浮条方；内层高光随之由 25dp 改 27dp |
+| v692 | 2026-12-22 | 底栏胶囊退回以前那一版（v480–v666 的 `bg_tab_indicator`）：26dp 全圆角、97% 白底、1dp 主题绿细描边、顶部白色高光，比浮条亮一块；宽 = item 宽 −6dp、高占满浮条内高。v691 那块主题绿 15% 淡片连同它的「按速度拉长」一起去掉（白玻璃拉长像被捏扁的肥皂），位移仍走 v690 那条弹簧曲线；顺带删掉只为拉伸存在的 `UiSettings.pillStretch` 与 `bg_tab_pill` |
+| v691 | 2026-12-22 | 底栏补回选中胶囊（对照「节点 / Mishka」）：Mishka 的指示器是主题绿 15% 的淡胶囊，不是 v667 撤掉的那种白色铺块。新增 `bg_tab_pill`（28dp 全圆角、2BB673 从 17% 渐到 10%），宽 = item 宽 −8dp、高 56dp，垫在图标文字下层；位移走 v690 那条弹簧曲线，途中按每帧位移把胶囊拉长最多 10% 再收回，快速连点会接着上次位置继续滑 |
+| v690 | 2026-12-22 | 底栏切页照「节点 / Mishka」的 pager 手感重做：两页**整屏同步横移**（离场页 0→∓一屏、入场页 ±一屏→0，一页把另一页推走），收尾走二阶欠阻尼弹簧（`UiSettings.springProgress`，阻尼比 0.78 / 角频率 6.5，过冲约 1% 再收回）；时长按跨页数给：1 页 300ms、每多 1 页 +70ms、封顶 520ms；切页先清掉手势跟手压在容器上的位移 |
+| v689 | 2026-12-22 | 浮条去投影：`view_bottom_tabs` 的 `elevation=12dp` 去掉——阴影从 32dp 圆角缺口里露出来、下方又是页面底部压深带，左下角就有一块灰影；改由四套皮里各加一层 1dp 冷灰描边（`#1F2C414D`）定边，玻璃高光与内阴影不变；米家圆钮仍保留自身投影 |
 
 ## 环境与兼容性
 

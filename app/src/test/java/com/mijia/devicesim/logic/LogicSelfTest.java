@@ -100,6 +100,164 @@ public final class LogicSelfTest {
         check("11e hash 极小值不越界",
                 TcaSeq.of(TcaSeq.CONDITION_BASE, "polygenelubricants") >= TcaSeq.CONDITION_BASE);
 
+        // 12. DeviceInfo.getId() 的前缀还原（v616）
+        //     601 建卡字节码里 id 先 removePrefix("d:") 才交给 getDeviceByDid，
+        //     v609 漏了这一步，所有无 Device 入参的入口都查不到设备、静默放行。
+        eq("12a 去掉 d: 前缀", DeviceIds.stripDidPrefix("d:123456"), "123456");
+        eq("12b 没前缀原样返回", DeviceIds.stripDidPrefix("123456"), "123456");
+        eq("12c 只有前缀算无效", DeviceIds.stripDidPrefix("d:"), null);
+        eq("12d 空串算无效", DeviceIds.stripDidPrefix(""), null);
+        eq("12e null 算无效", DeviceIds.stripDidPrefix(null), null);
+        eq("12f 非 did 前缀不动", DeviceIds.stripDidPrefix("c:env"), "c:env");
+        eq("12g 只剥开头一处", DeviceIds.stripDidPrefix("d:d:9"), "d:9");
+
+        // 13. 建卡标记栈（v618）
+        //   v615 用单值 ThreadLocal 记「这次建卡是不是在线模拟设备」，after 里无条件清掉。
+        //   601 的卡片入口会嵌套调自己，内层出栈顺手清掉外层的标记，回到外层后
+        //   纯函数那层就不再把离线参数按成 FALSE —— 副标题又写「设备离线」。
+        BuildMarkStack st = new BuildMarkStack();
+        check("13a 空栈不当成模拟设备", !st.topIsSimDevice());
+        st.pop();
+        check("13b 空栈出栈不抛且仍为空", st.isEmpty());
+        st.push(true);
+        check("13c 入栈后栈顶生效", st.topIsSimDevice() && st.depth() == 1);
+        st.push(false);
+        check("13d 内层是别的设备 → 栈顶不再生效", !st.topIsSimDevice());
+        st.pop();
+        check("13e 内层出栈后恢复外层标记", st.topIsSimDevice() && st.depth() == 1);
+        st.push(true);
+        st.pop();
+        st.pop();
+        check("13f 出到栈空且不再残留", st.isEmpty() && !st.topIsSimDevice());
+
+        // 14. 模拟设备的 prop.online 由模块直接回答在线（v619）
+        //   601 的 y4f.OooOO0(did,key) 查本地状态仓库，模拟 did 永远查不到 → null，
+        //   卡片副标题就把 null 当「不是 FALSE」照拼「设备离线」。
+        check("14a 在线模拟设备读在线属性 → 接管",
+                PropOnlineFill.shouldClaim(true, PropOnlineFill.KEY_ONLINE));
+        check("14b 离线模拟设备不接管", !PropOnlineFill.shouldClaim(false, PropOnlineFill.KEY_ONLINE));
+        check("14c 别的属性不接管", !PropOnlineFill.shouldClaim(true, "prop.power"));
+        check("14d 空键 / null 不接管",
+                !PropOnlineFill.shouldClaim(true, null) && !PropOnlineFill.shouldClaim(true, ""));
+        check("14e 键必须严格相等（带空格不算）",
+                !PropOnlineFill.shouldClaim(true, "prop.online ")
+                        && !PropOnlineFill.shouldClaim(true, "prop.Online"));
+        check("14f 非字符串键不接管", !PropOnlineFill.shouldClaim(true, Integer.valueOf(1)));
+        eq("14g 键常量与 601 字节码一致", PropOnlineFill.KEY_ONLINE, "prop.online");
+
+        // 15. 属性仓库类名定位（v621）
+        //   同一个类：501 叫 com.xiaomi.smarthome.state.SmartHomePropManager，
+        //   601 被 R8 改名成 _m_j.y4f，方法名也整套重分配。硬编码任一名字都只在那一版生效。
+        //   保留下来的内部类（SmartHomePropManager$onChanged$1 / $1$1）构造函数第一个参数
+        //   就是改名后的属性仓库类，所以「取第一个非基本类型的引用参数」可以跨版本推出来。
+        eq("15a 601 的混淆类可从构造参数推出",
+                PropStoreLocator.pickFromCtorParams(new String[]{
+                        "_m_j.y4f", "java.lang.String", "java.lang.String",
+                        "java.lang.Object", "long", "byte"}),
+                "_m_j.y4f");
+        eq("15b 501 的真名同样推得出",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"com.xiaomi.smarthome.state.SmartHomePropManager"}),
+                "com.xiaomi.smarthome.state.SmartHomePropManager");
+        eq("15c 全是值类型时挑不出",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"java.lang.String", "java.lang.Object", "int"}),
+                null);
+        eq("15d null 数组 / 空数组挑不出",
+                PropStoreLocator.pickFromCtorParams(null) == null
+                        && PropStoreLocator.pickFromCtorParams(new String[0]) == null ? null : "x",
+                null);
+        eq("15e 跳过 null 与空串",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{null, "", "_m_j.Abc", "java.lang.String"}),
+                "_m_j.Abc");
+        eq("15f 基本类型在前也不误取",
+                PropStoreLocator.pickFromCtorParams(
+                        new String[]{"boolean", "long", "_m_j.Abc"}),
+                "_m_j.Abc");
+
+        // ---- 第 16 组：离线防线档位（v626）----
+        // 501 的形状：融合面板 (DeviceInfo,Device,View) 命中、卡片入口 (DeviceInfo,View) 命中，
+        // 但纯函数不在候选名单里（当时还是 v623 的口径，报成了「核心 1/2」）
+        eq("16a 501 双入口直挡 → 核心 2/2",
+                OfflineGuardLevel.core(true, 1, 1, 0), 2);
+        eq("16a 文案走入口直挡",
+                OfflineGuardLevel.cardRoute(1, 1, 0), "入口直挡");
+        // 601 的形状：卡片入口两个形状都没有，靠建卡 + 纯函数兜底
+        eq("16b 601 只靠兜底 → 核心 2/2",
+                OfflineGuardLevel.core(true, 0, 1, 1), 2);
+        eq("16b 文案走兜底",
+                OfflineGuardLevel.cardRoute(0, 1, 1), "建卡 + 改参兜底");
+        // 半套：只有建卡标记、纯函数没挂上 —— 不构成兜底
+        eq("16c 只有建卡标记不算挡住",
+                OfflineGuardLevel.core(true, 0, 1, 0), 1);
+        eq("16c 只有纯函数也不算挡住",
+                OfflineGuardLevel.core(true, 0, 0, 1), 1);
+        // 全无
+        eq("16d 全无 → 核心 0/2",
+                OfflineGuardLevel.core(false, 0, 0, 0), 0);
+        eq("16d 缺失清单两条都列",
+                OfflineGuardLevel.missing(false, 0, 0, 0), "融合面板副标题刷新、卡片副标题");
+        eq("16e 只缺融合面板",
+                OfflineGuardLevel.missing(false, 1, 0, 0), "融合面板副标题刷新");
+        eq("16e 只缺卡片",
+                OfflineGuardLevel.missing(true, 0, 0, 0), "卡片副标题");
+        eq("16f 齐了返回空串",
+                OfflineGuardLevel.missing(true, 1, 0, 0), "");
+        eq("16f 两条都不通文案",
+                OfflineGuardLevel.cardRoute(0, 0, 0), "两条都不通");
+
+        // 17. 宽松形状兜底（v628）：方法名在、签名漂移时还能不能挂上
+        //     目标版本 623 没有包可核对，这一组盯的是「别整条掉线」
+        String[] wantSubtitle = {"DeviceInfo", "Device", "View"};
+        // 17a 严格形状原样命中 —— 601/501 的现状
+        check("17a 形状完全一致 → 宽松也认",
+                ShapeLoose.matches("void", wantSubtitle, "void", wantSubtitle));
+        // 17b 中间插一个参数（米家最常见的一种漂移）
+        check("17b 插入一个参数 → 认",
+                ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "int", "Device", "View"}));
+        // 17c 末尾多一个参数
+        check("17c 末尾多一个参数 → 认",
+                ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "Device", "View", "boolean"}));
+        // 17d 返回类型变了 —— 这是另一个方法，必须不认
+        check("17d 返回 Unit → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "Unit",
+                        new String[]{"DeviceInfo", "Device", "View"}));
+        // 17e 参数被换掉（不是插入）
+        check("17e View 换了类型 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"DeviceInfo", "Device", "String"}));
+        // 17f 顺序反了
+        check("17f 参数顺序反了 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void",
+                        new String[]{"Device", "DeviceInfo", "View"}));
+        // 17g 多出太多参数（超过 2 个）→ 已经不是插参数，是换了方法
+        check("17g 多出 3 个参数 → 不认",
+                !ShapeLoose.matches("void", new String[]{"DeviceInfo", "View"}, "void",
+                        new String[]{"DeviceInfo", "int", "int", "View", "boolean"}));
+        // 17h 完全对不上
+        check("17h 毫不相干 → 不认",
+                !ShapeLoose.matches("void", wantSubtitle, "void", new String[]{"String"}));
+        // 17i 无参期望：只能多 2 个
+        check("17i 无参期望 + 实参 2 个 → 认",
+                ShapeLoose.matches("void", new String[0], "void", new String[]{"int", "int"}));
+        check("17i 无参期望 + 实参 3 个 → 不认",
+                !ShapeLoose.matches("void", new String[0], "void", new String[]{"int", "int", "int"}));
+        // 17j null 期望参数 = 任意（和 Shape.of 的语义一致）
+        check("17j null 期望参数 → 任意",
+                ShapeLoose.matches("void", new String[]{"DeviceInfo", null}, "void",
+                        new String[]{"DeviceInfo", "Whatever"}));
+        // 17k Object 返回 = 不看返回类型
+        check("17k wantRet=Object → 不看返回",
+                ShapeLoose.retMatches("Object", "int"));
+        check("17k wantRet=null → 不看返回",
+                ShapeLoose.retMatches(null, "int"));
+        // 17l 描述串（体检页/日志里出现的那句）
+        eq("17l 描述串", ShapeLoose.describe("void", new String[]{"View", "JSONObject"}),
+                "(View,JSONObject)void ±2");
+
         System.out.println("LogicSelfTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

@@ -117,6 +117,42 @@ public final class SceneTcaDataHook {
     private static final String CL_GXO_LIST = "_m_j.gxo$OooOO0O";
     private static final String F_ITEM_DETAIL = "OooO0O0";
 
+    /*
+     * ---- 501 / 601 为什么都没有对应的构造链（v605 收尾核对，结论：不挂） ----
+     *
+     * 上面这批 623 的名字，在 601 里全被 R8 重新分配给了毫不相干的类：
+     *   _m_j.aps        整个类不存在（触发详情消失了）
+     *   _m_j.x38        accept(File) + onAnimationEnd —— 文件过滤器/动画回调
+     *   _m_j.a94        <init>(ViewGroup,View,boolean,Fragment,Fragment) —— 动画监听
+     *   _m_j.oOO00000   <init>(BigInteger) —— 数值包装
+     *   _m_j.und        <init>(long,int,byte[]) —— 缓冲/编解码
+     * 所以 601 既不能复用这批类名，也不能沿用「造条目再套 gxo/und」的写法。
+     *
+     * 501 更麻烦：类名大多还在，语义却全变了 ——
+     *   _m_j.aps        只剩一个 OooO00o(bxa)bxa 转换函数，没有详情构造
+     *   _m_j.x38        只有 OooO00o(JSONObject,List,pxa)，是 JSON 解析工具
+     *   _m_j.oa7        有 <init>() 和 List 字段，但是另一套东西（不是 new oa7(did)）
+     *   _m_j.aps$OooO00o / _m_j.u2$OooO00o  两个工厂类都不存在
+     * 而 newAps/newU2 全靠那两个工厂（factoryCall 找不到类就返回 null），
+     * 于是 fromSpec 造出来的每一条都会被 `aps == null` 跳过 —— 501 上「本地没有该型号
+     * 配置就按自身 spec 现造」这条路是断的，不是没跑，是必然返回空。
+     *
+     * 601 的真实条目类型是 _m_j.t14（POJO，extends Object），详见
+     * o00oO0o#OooOO0o(List, je6) 的第一段：check-cast t14 → 读 t14.OooO0O0(wzf)
+     * → 读 wzf.OooO0o(int) → 为 null 就跳过这条。t14 还挂着 rbf / xd6 / zhb
+     * 三个对象字段，wzf 的构造器有 14 个参数。
+     *
+     * 想「自己造能力列表」就得把 wzf 那 14 个参数、t14 那三个对象字段的语义全部逆出来，
+     * 并且保证造出来的对象能通过后续所有消费（isSameTcaItem、OooO0o0(SpecDevice,...)
+     * 的匹配判定、OooO00o(SpecItem,g0g,SpecDevice) 的标题生成）。这不是补一个挂点，
+     * 是重做一套 UI 数据模型；而且没有真机可验，造错的后果是场景编辑页崩溃，
+     * 比现在「列表为空」更糟。所以这条明确不挂，能力列表只走米家自己的数据。
+     *
+     * 因此两个版本上让能力列表有内容的办法是同一个：模拟设备的型号，选米家里已经配过
+     * TCA 配置的真实型号（601 的说明见 MijiaCompat#sceneEditorNote；501 判为可用、
+     * 不显示提示，但这条限制一样存在）。
+     */
+
     /** 从 TCA 库里读到的型号行：model -> {scIds JSON, saIds JSON}。只缓存成功读到的那一份。*/
     private static volatile Map<String, String[]> sCatalog;
     /** 米家的 ClassLoader：{@code _m_j.cif} 这类混淆类只在这个 loader 里找得到。*/
@@ -142,10 +178,18 @@ public final class SceneTcaDataHook {
         // 623 的 OooOo00 上已经没有 OooOoo0/OooOoo（旧触发缓存与远端追踪），这两条挂点在
         // 这一版是死的；能力页的生效点统一由 SceneTcaSeedHook 负责，这里只留仍存在的观测点。
         // 执行动作侧：同一仓库的缓存方法 (String did, ContinuationImpl)
-        boolean action = HookSniper.hook(loader, GROUP,
-                new String[]{CL_REPO, CL_REPO_623}, new String[]{M_ACTION_CACHE_BY},
-                HookSniper.Shape.of(null, "String", "Continuation"),
-                M_ACTION_CACHE_BY, ACTION_CACHE_BY) > 0;
+        //
+        // v598：两个候选类在实测版本上都不是仓库 —— 11.11.501 的 `specscene.manager.OooOo00`
+        // 只有 `<init>(ZZ,List,String,Ref$ObjectRef)` 和 `invoke()`（是个 lambda），601 的同名
+        // 类只有 `<init>(FlowCollector)` 和 `emit(Object,sm3)`（Flow 收集器）。名字正则又是精确的
+        // `OooOO0`，扫不到就是扫不到，不会误挂；但用 hook 会记 FAIL、把体检刷红。
+        // 这类「跨版本被 R8 挪走」的锚点按可选挂点处理，只记 SKIP。
+        boolean action = false;
+        for (String repo : new String[]{CL_REPO, CL_REPO_623}) {
+            action |= HookSniper.hookOptional(loader, GROUP, repo, new String[]{M_ACTION_CACHE_BY},
+                    HookSniper.Shape.of(null, "String", "Continuation"),
+                    M_ACTION_CACHE_BY, ACTION_CACHE_BY) > 0;
+        }
 
         Log.d("TCA 挂点安装 进程=" + HookReport.process() + " 过期=" + expire + " 型号=" + models
                 + " 详情=" + hif + " 动作=" + action);

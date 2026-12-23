@@ -69,6 +69,23 @@ public class SimDevice {
      * 老配置没有这个键，读出来是 false，行为与以前完全一致。</p>
      */
     public boolean pinned = false;
+    /**
+     * v632：首页卡片大小。取值与米家 {@code Device.getCardSize()} 一致：
+     * 0 = 中卡片（默认，老配置读出来就是它）、1 = 小卡片、2 = 大卡片。
+     *
+     * <p>米家自己的档位存在 {@code comFlag} 的第 6/11 位里（bit6=大、bit11=小），
+     * 那是宿主内存里的临时状态，模拟设备每次重建实例就没了；所以档位存在模块配置里，
+     * 由 {@code CardSizeHook} 在 {@code getCardSize()} 上回答。</p>
+     */
+    public int cardSize = 0;
+    /**
+     * v642：自定义设备图标 id（{@link IconStore}）。
+     *
+     * <p>空 = 跟型号走（云端 product-center 的图，见 {@link MijiaIcons}）；
+     * 非空 = 用 {@code files/icons/<id>.png}，注入层把它换成 Provider 的 content:// URL。
+     * 只作用于这一台设备，同型号的其它模拟设备不受影响。
+     */
+    public String iconId = "";
     /** 面板初始属性：键 "siid:piid"，值按 spec 的 format 给。*/
     public Map<String, Object> initialProps = new LinkedHashMap<>();
     /** 原样透传给 Device.extra 的字段（icon、partnerId 等）。*/
@@ -205,6 +222,8 @@ public class SimDevice {
         o.put("sort", sort);
         o.put("addedAt", addedAt);
         if (pinned) o.put("pinned", true);
+        if (cardSize != 0) o.put("cardSize", cardSize);
+        if (iconId != null && !iconId.isEmpty()) o.put("iconId", iconId);
         o.put("props", new JSONObject(initialProps));
         o.put("extra", new JSONObject(extra));
         return o;
@@ -227,6 +246,9 @@ public class SimDevice {
         d.sort = o.optInt("sort");
         d.addedAt = o.optLong("addedAt", 0);
         d.pinned = o.optBoolean("pinned", false);
+        d.iconId = o.optString("iconId", "");
+        int cs = o.optInt("cardSize", 0);
+        d.cardSize = (cs == 1 || cs == 2) ? cs : 0;
         JSONObject props = o.optJSONObject("props");
         if (props != null) {
             JSONArray keys = props.names();

@@ -172,14 +172,19 @@ public class HealthActivity extends SimActivity {
         dirRow.setOrientation(LinearLayout.HORIZONTAL);
         dirRow.setPadding(0, Ui.dp(this, Ui.SPACE_SM), 0, Ui.dp(this, Ui.SPACE_XS));
         dirLabel = text("导出位置：下载/米家设备模拟", 12, false, C_SUB);
-        dirLabel.setLayoutParams(weight(1f));
+        // v641：标签自己吃剩余宽度，不跟药丸共用 weight()，免得被一起钉成 40dp 高。
+        dirLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         dirRow.addView(dirLabel);
         Button pickDir = button("指定目录");
         pickDir.setOnClickListener(v -> dirLauncher.launch(null));
-        dirRow.addView(pickDir);
+        LinearLayout.LayoutParams plp = pillLp(ViewGroup.LayoutParams.WRAP_CONTENT);
+        dirRow.addView(pickDir, plp);
         Button resetDir = button("默认");
         resetDir.setOnClickListener(v -> resetDir());
-        dirRow.addView(resetDir);
+        LinearLayout.LayoutParams rlp = pillLp(ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.leftMargin = Ui.dp(this, Ui.SPACE_M);
+        dirRow.addView(resetDir, rlp);
         root.addView(dirRow);
 
         updateDirLabel();
@@ -218,9 +223,9 @@ public class HealthActivity extends SimActivity {
         toOverview.setOnClickListener(v -> startActivity(new Intent(this, HaOverviewActivity.class)));
         // v584：这颗入口原来是 wrap_content 的小药丸，缩在说明卡左下角，点击热区只有标签那么宽，
         // 和页面上其他整行宽的按钮也不一致。改成整行宽的药丸：左右靠卡片内边距（14dp）内缩，
-        // 上留 8dp、下留与左右同宽的 14dp，高度沿用 pillButton 的 44dp 最小高。
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // 上留 8dp、下留与左右同宽的 14dp。
+        // v641：高度由 pillButton 的 44dp 最小高改成固定 40dp，与本页其他药丸 / 语音页 / 型号库一致。
+        LinearLayout.LayoutParams lp = pillLp(ViewGroup.LayoutParams.MATCH_PARENT);
         lp.topMargin = Ui.dp(this, Ui.SPACE_M);
         lp.bottomMargin = footer.getPaddingLeft();   // = 卡片横向内边距 14dp，四边留白成比例
         footer.addView(toOverview, lp);
@@ -781,11 +786,22 @@ public class HealthActivity extends SimActivity {
 
     /** 药丸按钮：统一由 {@link Ui#pillButton} 构建（v532）。*/
     private Button button(String s) {
-        return Ui.pillButton(this, s);
+        Button b = Ui.pillButton(this, s);
+        // v641：本页药丸高度统一压到 40dp（与语音页 / 型号库的「一键补齐缺失口令」同高）。
+        // pillButton 给的是 44dp 最小高；这里连最小高一起改，动态生成的「清理 N 条…」「一键迁移…」
+        // 这些只挂 addView(b)、没有自己 LayoutParams 的按钮也就跟着变成 40dp，不会一页两种高度。
+        b.setMinimumHeight(Ui.dp(this, 40));
+        return b;
     }
 
+    /** v641：固定 40dp 高的药丸 LayoutParams；宽度按调用点给（通栏 / wrap_content）。*/
+    private LinearLayout.LayoutParams pillLp(int width) {
+        return new LinearLayout.LayoutParams(width, Ui.dp(this, 40));
+    }
+
+    /** 等分一行的药丸（0dp + weight），高度同样 40dp。*/
     private LinearLayout.LayoutParams weight(float w) {
-        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
+        return new LinearLayout.LayoutParams(0, Ui.dp(this, 40), w);
     }
 
 

@@ -45,6 +45,13 @@
 
     <string name="label_did">设备 ID (did)</string>
     <string name="label_model">型号 (model)</string>
+    <string name="label_icon">设备图标</string>
+    <string name="title_icon_picker">选择图标</string>
+    <string name="hint_icon_search">搜型号，如 yeelink.light</string>
+    <string name="hint_icon_pick_note">内置 1602 张产品图，文件名就是型号；也可以从相册挑一张</string>
+    <string name="action_pick_icon">换图标</string>
+    <string name="action_icon_from_album">从相册选择</string>
+    <string name="action_icon_follow_model">跟随型号</string>
     <string name="label_name">设备名称</string>
     <string name="label_room">所属房间</string>
     <string name="label_home">所属家庭</string>
@@ -54,6 +61,7 @@
     <string name="msg_homes_empty">没读到家庭列表：先开一次米家首页，再回来选；也可直接粘家庭 ID。</string>
     <string name="home_all">所有家庭</string>
     <string name="label_type">接入类型</string>
+    <string name="label_card_size">首页卡片大小</string>
     <string name="label_parent_gateway">父网关 did</string>
     <string name="label_online">在线</string>
     <string name="label_props">属性初值 / 属性处置</string>
@@ -62,6 +70,8 @@
     <string name="label_mac">MAC 地址</string>
 
     <string name="hint_no_device">还没有设备。点「新增设备」挑个型号开始。</string>
+    <!-- v670：不是「设备被删空」，而是这个进程一次都没读到配置（Provider 没连上）。 -->
+    <string name="hint_config_not_loaded">这里显示「0 台」不是设备被删空，是这个进程一次都没读到配置（模块和米家进程暂时没连上）。\n先别在这里保存任何修改，否则会写回一份空配置。去「更多 → 恢复上一版配置」，或到系统设置里给本模块开自启动后重进；实在不行再导入你手上的备份 json。</string>
     <string name="msg_loading">读取中…</string>
     <string name="msg_module_inactive">LSPosed 里启用本模块并勾选米家，再重启米家。</string>
 
@@ -85,9 +95,27 @@
         <item>网关本体</item>
     </string-array>
 
+    <!-- 首页卡片大小：顺序与 Labels.cardSizeIndex 对应（大 / 中 / 小） -->
+    <string-array name="card_sizes">
+        <item>大卡片</item>
+        <item>中卡片</item>
+        <item>小卡片</item>
+    </string-array>
+
     <!-- ===== 界面文案（Phase 2B）===== -->
     <string name="status_placeholder">状态检测中…</string>
     <string name="count_placeholder">—</string>
+    <!-- v645：设备列表页顶栏两段切换（模拟 / 真实） -->
+    <string name="seg_sim_devices">模拟设备</string>
+    <string name="seg_real_devices">真实设备</string>
+    <string name="real_home_all">全部家庭</string>
+    <string name="real_room_all">全部房间</string>
+    <string name="count_real_placeholder">—</string>
+    <string name="hint_no_real_device">还没读到米家真实设备。\n回米家首页让设备列表刷新一次，再切回来。</string>
+    <string name="hint_real_no_scope_data">这批真实设备还没带上家庭 / 房间归属：回米家首页刷一次房间列表，再回来看。</string>
+    <string name="hint_no_real_in_scope">这个家庭 / 房间下没有真实设备。换个范围看看。</string>
+    <string name="hint_real_binding_off">「绑定真实设备」开关关着，读不到真实设备清单。\n到「更多 → 更多开关」打开它，再重启一次米家。</string>
+
     <string name="label_master_switch">总开关：向米家注入模拟设备</string>
     <string name="action_more_switches">更多开关</string>
     <string name="drag_handle_glyph">≡</string>
@@ -185,7 +213,13 @@
     <string name="lbl_root_hint">同名文件（/data/local/tmp/mijia_devicesim）Hook 优先读，界面保存可能被盖。</string>
     <!-- v549：体检页统一叫「体检与调试」，和主界面入口、页内说明一致 -->
     <string name="title_health">体检与调试</string>
-    <string name="usage_text">底部四个 tab：模拟设备 / 型号库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，按用途分四段：脚本与红外抓码（生成米家Shell命令 / 生成红外Shell命令）、调试与诊断（体检与调试）、连接与数据（HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置）、进程与开关（重启作用域 / 更多开关），最后是使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启作用域」——它一次停掉你勾选的那几个进程（米家 / 小爱 / 万能遥控），下次打开才加载新 Hook。只改配置不用点这里，保存后米家会自己热重载。\n\n② 加设备：模拟设备页「新增设备」→ 选型号（型号库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏。\n\n②-1 行菜单（点行右端「⋯」或长按行）：置顶 / 上移 / 下移 / 复制到同型号设备 / 导出此设备 / 属性历史 / 重置实时状态 / 批量多选 / 删除，顺序固定，两处入口一致。上移下移只在本房间内换位；右侧拖拽条不受房间限制，拖到哪算哪。\n\n②-2 房间视图：右上「房间视图」按房间分组。组内顺序跟米家走，所以两颗排序 chip 会变灰——要换位用行菜单的上移 / 下移。置顶只在设备视图生效，房间视图里不参与排序（否则整组房间会提前，组内也不再是米家那套顺序）。搜索时组头显示「筛选后 N 台」，不是该房间总数。\n\n②-3 复制到…：编辑页的「复制到…」和详情页「更多」里的同一入口，可把整台设备的型号、规格、映射、语音口令一次复制到其它设备（同型号最省事）。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成」→ 选「只补齐缺失」或「整表覆盖」，可导出 JSON / CSV、导入、回退备份；对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置，可选存文件 / 剪贴板与脱敏 / 完整；完整备份含语音表、房间、真设备绑定，换机一个文件；「恢复上一版配置」保留最近 3 版可选。\n\n⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
+    <!-- v675：配置自检与修复入口 -->
+    <string name="row_config_doctor">配置自检与修复</string>
+    <string name="usage_text">底部四个 tab：设备列表 / 型号库 / 语音指令表 / 更多。状态块、总开关和所有工具入口都在「更多」页，按用途分四段：脚本与红外抓码（生成米家Shell命令 / 生成红外Shell命令）、调试与诊断（体检与调试）、连接与数据（HA 连接设置 / 导入配置 / 导出配置 / 恢复上一版配置）、进程与开关（重启作用域 / 更多开关），最后是使用说明与关于。列表往下翻时浮条自动让位，往上翻回来。\n\n① 生效：LSPosed 启用模块，作用域勾「米家 + 本模块自身」；用小爱语音再加勾「小爱同学」，要抓红外码再加勾「万能遥控」。改完去「更多」点「重启作用域」——它一次停掉你勾选的那几个进程（米家 / 小爱 / 万能遥控），下次打开才加载新 Hook。只改配置不用点这里，保存后米家会自己热重载。\n\n② 加设备：设备列表页「新增设备」→ 选型号（型号库可同步米家型号 / 在线更新 / 导入 spec）→ 选房间 → 保存，回米家下拉刷新即见。行尾开关临时隐藏。\n\n②-1 行菜单（点行右端「⋯」）：详情 / 复制到… / 导出此设备 / 属性历史 / 重置实时状态 / 删除。排序不在这里 —— 直接拖行右侧把手；置顶与卡片大小也撤了，卡片大小在编辑页的下拉里。\n\n②-2 房间视图：右上「房间视图」按房间分组。组内顺序跟米家走，所以两颗排序 chip 会变灰——要换位就拖行右侧把手（只在同一房间内换）。搜索时组头显示「筛选后 N 台」，不是该房间总数。长按行随时进多选。\n\n②-3 复制到…：编辑页的「复制到…」和详情页「更多」里的同一入口，可把整台设备的型号、规格、映射、语音口令一次复制到其它设备（同型号最省事）。\n\n③ 控设备：面板走本地状态机、不联网，开关、亮度、挡位、模式、门锁密码与指纹都改完即存。\n\n④ 接 HA：「更多」→ HA 连接设置，填地址与令牌；编辑页「多实体映射」选实体，米家面板即可控 HA。\n\n⑤ 语音：底部「语音指令表」tab →「生成语音指令表」= 整表重新生成（生成前自动备份）；只想补新设备，点状态卡里的「一键补齐缺失口令」。导出 / 导入 / 回退备份都在「更多」页。对小爱说口令即下发（需 root）。\n\n⑥ 转发真机：「更多」→ 更多开关，开「绑定真实设备」→ 编辑页选真设备，操作假设备即落到真机。\n\n⑦ 抓红外：在万能遥控里按一次键，「更多」→ 生成红外Shell命令，可选码、试发、生成命令。\n\n⑧ 体检：「更多」→ 体检与调试，一键看绿 / 黄 / 红，红的点一下直达修复；「实时调试」看钩子与属性，「导出诊断包」把现场打进一个文件。\n\n⑨ 备份：「更多」→ 导出配置。「完整（自己备份）」一个文件带走全部设置 —— 设备清单与真设备的图标/卡片大小/别名/父子/拆开、全局开关、HA 地址与令牌、语音指令表、房间、真设备绑定、自定义图标、型号库收藏、设备库源、手动导入的型号规格、界面偏好（排序/房间视图/更新检查）、自建本地场景、已删设备墓碑、属性历史。「脱敏」版只留设备配置与语音表：真设备清单（含真机 token）与自定义图标不带，方便发给别人看。换机恢复时全是整份替换，某一样不想动就在导入确认框里选「只导设备」或「只导语音表」。「恢复上一版配置」保留最近 3 版，只回滚设备配置本身（语音表、图标这类不随它走）。
+
+⑩ 列表空白：设备列表一直「共 0 台」时先别急着导。去「更多」→ 配置自检与修复，它会打开 Provider / 本机镜像 / adb 兜底 / 上一版备份四个通道各有多少台，再做一次落盘探针：探针失败是写不进去，探针成功却读回 0 台是读的路径不对。台数最多的那份点一下就能写回 Provider 与本机镜像；写不进 Provider 也会先挂在内存里显示出来，这时先去「导出配置」存一份，别关应用。
+
+⑩ 排障：米家升级后列表空了 →「更多」→ 更多开关，开「详细日志」→ 实时调试看哪行红了 → 按 docs/HOOKS.md 补候选类名。\n\n⑪ 说明与仓库：「更多」→ 使用说明与关于，底部是版本、更新日志与仓库入口；再分发请保留署名与上游链接。</string>
 
     <!-- 米家侧（Hook 进程）上报的状态 -->
     <string name="lbl_host_report">米家侧上报</string>
@@ -209,7 +243,7 @@
     <string name="lbl_provider">Provider 通道</string>
     <string name="lbl_ok">通</string>
     <string name="lbl_fail">不通</string>
-    <string name="lbl_devices">模拟设备</string>
+    <string name="lbl_devices">设备列表</string>
     <string name="lbl_offline_word">离线</string>
     <string name="lbl_hit_ok">挂上</string>
     <string name="lbl_hit_skip">跳过</string>
@@ -224,6 +258,12 @@
     <string name="filter_all_cats">全部类型</string>
     <string name="filter_all_subs">全部子类</string>
     <string name="filter_pick_cat_first">先选类型</string>
+    <!-- v647：品牌 / 类型 / 子类 收成一颗按钮，点开先选维度 -->
+    <string name="filter_dimension_label">品牌 / 类型 / 子类</string>
+    <string name="filter_dimension_count">品牌 / 类型 / 子类 · %1$d</string>
+    <string name="dim_brand">品牌</string>
+    <string name="dim_cat">类型</string>
+    <string name="dim_sub">子类</string>
     <string name="title_pick_cat">选择类型（可多选）</string>
     <string name="title_pick_sub">选择子类（可多选）</string>
     <string name="title_pick_brand">选择品牌（可多选）</string>
@@ -246,7 +286,7 @@
     <string name="action_update_catalog">从仓库更新型号库</string>
     <string name="action_catalog_source">型号库更新源</string>
     <string name="action_check_on_start">启动时检查型号库更新</string>
-    <string name="action_restore_previous_config">恢复上一版配置（整表回滚）</string>
+    <string name="action_restore_previous_config">恢复上一版配置</string>
     <string name="msg_restore_previous_vs_undo">这是整表回滚到某次保存之前，跟底部「撤销」不是一回事：撤销只退最近 5 步操作，这里退的是整份配置。</string>
     <string name="msg_catalog_syncing">正在读米家自带的型号目录（约 17MB，几秒）…</string>
     <string name="msg_catalog_synced">已同步 %1$d 个型号（米家 %2$s）</string>
@@ -262,6 +302,14 @@
     <string name="label_sort">排序</string>
     <string name="sort_name">名称</string>
     <string name="sort_time">时间</string>
+    <string name="sort_prefix">排序：%1$s</string>
+    <string name="sort_by_name">按名称</string>
+    <string name="sort_by_time">按加入时间</string>
+    <string name="sort_by_room">按房间分组</string>
+    <string name="sort_title">排序方式</string>
+    <string name="scope_home">家庭</string>
+    <string name="scope_room">房间</string>
+    <string name="scope_drop_format">%1$s：%2$s</string>
     <!-- 方向不再拼字符箭头（宽度会跳），改用固定尺寸图标；摘要文字要方向时用这两条 -->
     <string name="sort_asc_word">正序</string>
     <string name="sort_desc_word">倒序</string>
@@ -354,7 +402,7 @@
     <!-- v558：布局里的硬编码文案收进资源，跟 Java 侧共用一个来源 -->
     <string name="glyph_unchecked">○</string>
     <string name="glyph_checked">✓</string>
-    <string name="tab_devices">模拟设备</string>
+    <string name="tab_devices">设备列表</string>
     <string name="tab_library">型号库</string>
     <string name="tab_voice">语音指令表</string>
 
@@ -395,6 +443,8 @@
     <string name="batch_model_note">型号决定这台设备的属性表（spec）和能在详情页控制什么。改完请到详情页确认功能清单；映射到 HA 的实体名可能对不上新型号，需要重新映射。可撤销。</string>
     <string name="msg_model_empty">型号不能为空</string>
     <string name="msg_inject_off_hint">总开关「向米家注入模拟设备」关着，先打开它这台才会出现在米家</string>
+    <!-- v647：全部 / 收藏 / 最近 三颗并成一颗，点一下顺序换档 -->
+    <string name="scope_cycle_label">全部 / 收藏 / 最近</string>
     <string name="scope_all">全部</string>
     <string name="scope_fav">收藏</string>
     <string name="scope_recent">最近</string>
@@ -436,6 +486,41 @@
     <string name="fail_write">写不进这个位置</string>
     <string name="what_save">保存</string>
     <string name="what_room">房间</string>
+    <!-- v653：真实设备换图标（写 config 的 realIcons，不碰宿主库/云端）-->
+    <string name="what_device_icon">设备图标</string>
+    <!-- v656：真实设备的本地重命名与本地排序 -->
+    <string name="msg_name_empty">名字不能为空</string>
+    <string name="msg_real_order_saved">已保存本地顺序（米家里的顺序不变）</string>
+    <string name="what_real_order">真实设备顺序</string>
+    <string name="action_change_icon">更换设备图标</string>
+    <string name="action_restore_icon">恢复米家原图</string>
+    <string name="msg_real_icon_saved">图标已换，回米家刷新一次列表就生效</string>
+    <string name="msg_real_icon_restored">已恢复米家原图</string>
+    <!-- v660：多实体设备（多键开关的按键 / 情景开关）在主设备行里逐键维护图标与名称 -->
+    <string name="action_manage_entities">按键/情景开关（共 %1$d 个）</string>
+    <string name="title_entities">%1$s 的按键</string>
+    <string name="msg_entities_note">这里只改每个按键自己的图标和本模块显示名；卡片大小是整台设备的，不在这里设。</string>
+    <string name="msg_entity_icon_saved">该按键图标已换，回米家刷新一次列表就生效</string>
+    <string name="msg_entity_name_saved">该按键名称已改（只在本模块生效）</string>
+    <string name="msg_real_icon_saved_with_subs">图标已换，并同步给 %1$d 个还没单独设过的按键</string>
+    <string name="msg_entities_expand_hint">需要按米家的台数逐条看时，点顶上的「收起 N 个按键」切换展开。</string>
+    <!-- v653：真实设备卡片大小（写 realCardSizes，与宿主档位同为 0 中 / 1 小 / 2 大）-->
+    <string name="action_card_size_real">卡片大小</string>
+    <string name="title_card_size_real">卡片大小 · %1$s</string>
+    <string name="msg_card_size_real_scope">模块设了就按模块的来；米家那边再改一次（长按卡片设大/小），模块会自动跟着变 —— 谁后改谁生效。</string>
+    <string name="action_card_size_follow_host">跟随米家</string>
+    <string name="msg_card_size_saved">已设为%1$s</string>
+    <string name="msg_card_size_followed">已改回跟随米家</string>
+    <string name="what_device_card_size">卡片大小</string>
+    <!-- v663：真实设备「归到父设备」——米家读不到 parentId 时靠手动指定把按键收成一行-->
+    <string name="action_pick_parent">归到父设备…</string>
+    <string name="action_clear_parent">取消归属</string>
+    <string name="title_pick_parent">%1$s 属于哪台</string>
+    <string name="msg_pick_parent_scope">选一台父设备：这台以后会收进它那一行（米家的归属不变，只影响本列表的折叠）。</string>
+    <string name="msg_parent_saved">已归到「%1$s」</string>
+    <string name="msg_parent_cleared">已取消归属</string>
+    <string name="msg_parent_no_candidate">清单里没有可当父设备的其它设备</string>
+    <string name="what_device_parent">按键归属</string>
     <string name="what_model">型号</string>
     <string name="what_enable">启用状态</string>
     <string name="what_delete">删除</string>
@@ -502,4 +587,43 @@
     <string name="msg_loading_table">正在读口令表…</string>
     <!-- v575：属性行的手输框。读屏念不出「这是什么」，只能听到「编辑框」-->
     <string name="desc_prop_input">属性值输入</string>
+    <!-- v658：真实设备「移动到房间」与子设备（按键）折叠 -->
+    <string name="action_move_room">移动到房间</string>
+    <string name="title_move_room">移动到房间</string>
+    <string name="msg_move_room_scope">只能在同一个家庭内换房间 —— 米家的设备归属挂在家庭账号上，跨家庭要重新绑定，模块这里不提供。</string>
+    <string name="msg_move_room_hint">选一个房间。米家那边的归属会一起变，不是只改本模块显示。</string>
+    <string name="msg_move_room_working">正在移动到「%1$s」…</string>
+    <string name="msg_move_room_done">已移动到「%1$s」</string>
+    <string name="msg_move_room_fail">移动失败：%1$s</string>
+    <string name="err_move_no_reason">米家回了失败但没给原因</string>
+    <string name="err_move_no_ack">米家没回执：命令没被米家进程收走（进程没运行 / 模块没加载 / 被系统冻结）</string>
+    <string name="err_move_rejected">命令没写进队列（%1$s）</string>
+    <string name="action_split_child">拆成独立一行（不参与自动合并）</string>
+    <string name="msg_child_split">已拆成独立一行，刷新后不会再被合并</string>
+    <string name="msg_move_no_rooms">还没读到家庭/房间清单，先在米家里进一次设备列表再回来</string>
+    <string name="msg_move_same_room">已经在这个房间里了</string>
+    <string name="what_real_sub_keys">按键显示</string>
+    <!-- v659：homes.json 丢了/还没重建时的兜底提示 -->
+    <string name="hint_real_scope_missing">家庭/房间还没采到，重启米家后进一次设备列表再回来</string>
+
+    <!-- v686：界面与手势（照「节点 / Mishka」设置页的六项重写） -->
+    <string name="title_appearance">界面与手势</string>
+    <string name="row_appearance">界面与手势</string>
+    <string name="appearance_subtitle">模糊、缩放、返回手势与底栏样式</string>
+    <string name="appearance_group_interface">界面与效果</string>
+    <string name="appearance_group_navigation">导航</string>
+    <string name="appearance_blur">模糊效果</string>
+    <string name="appearance_blur_summary">底栏表面做真实背景模糊</string>
+    <string name="appearance_predictive">预测性返回手势</string>
+    <string name="appearance_predictive_summary">跟随手指进度缩放页面（Android 13 起可用）</string>
+    <string name="appearance_scale">界面缩放</string>
+    <string name="appearance_scale_summary">全局显示比例（80% - 110%）</string>
+    <string name="appearance_pager">页面切换手势</string>
+    <string name="appearance_swipe_back">横移返回手势</string>
+    <string name="appearance_swipe_back_summary">任意位置右滑返回上一页</string>
+    <string name="appearance_bar_style">悬浮底栏样式</string>
+    <string name="appearance_note">顶栏下方没有内容滚过，模糊作用在浮动的底栏；预测性返回的跟手缩放在 Android 14 起才有进度回调，13 上等同系统默认动画；横移返回只作用于子页，主界面右滑仍是回上一个 tab。</string>
+    <string name="appearance_saved">已保存</string>
+    <string name="appearance_unsupported">当前系统版本不支持这一项</string>
+    <string name="appearance_scale_applied">已按 %1$s 重新布局</string>
 </resources>

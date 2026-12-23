@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-09 09:53:00 +08:00
+ * Last Modified At: 2026-12-21 00:30:00 +08:00
  */
 package com.mijia.devicesim.core;
 
@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 整份配置 = 设备清单 + 全局开关。界面和 Hook 层读写的是同一份 JSON，
@@ -85,6 +86,59 @@ public class SimConfig {
      * 先探活再决定是否拉起，米家在跑时什么也不做，不会抢屏幕。
      */
     public boolean autoLaunchHome = false;
+    /**
+     * v653：真实设备的「本地改写」，按 did 存，不写米家账号与云端 ——
+     *
+     * <p>did → 图标 id（{@link IconStore} 的 id，内置型号名或 {@code custom_} 前缀）。
+     * 空/缺键 = 跟随米家原图。注入层在 {@code Device.getIcon()} 处换成本模块的假 https 地址，
+     * 再由 {@code IconDrawHook} 落地成本地 content://，与模拟设备走同一条渲染链。
+     */
+    public Map<String, String> realIcons = new HashMap<>();
+    /**
+     * v653：did → 卡片大小档位，口径与宿主一致（0 中 / 1 小 / 2 大；<b>缺键 = 跟随米家</b>）。
+     * 与 {@link SimDevice#cardSize} 同义，只是键落在真实设备上 —— 真实设备没有 SimDevice 记录。
+     * 注意 0 是合法档位（中卡片），所以「没设过」只能靠缺键表达，不能用 0 当哨兵。
+     */
+    public Map<String, Integer> realCardSizes = new HashMap<>();
+    /**
+     * v656：真实设备清单的本地显示顺序（did 列表，按用户拖出来的先后）。
+     *
+     * <p>只影响本模块「设备列表 → 真实设备」那一段的排列，<b>不改米家里的顺序</b>：
+     * 米家的设备顺序由账号侧决定，模块没有任何合法入口去改它（附一百一十八 已确认
+     * 真实设备 bean 上的归属字段都读不到，写入更无从谈起）。空列表 = 按清单原顺序。
+     */
+    public List<String> realOrder = new ArrayList<>();
+    /**
+     * v656：真实设备在<b>本模块内</b>的显示名（did → 别名）。空/缺键 = 用米家给的名字。
+     * 同样不写米家账号 —— 米家里的名字只有它自己能改，这里只是让列表好认一点。
+     */
+    public Map<String, String> realNames = new HashMap<>();
+    /**
+     * v663：真实设备的父子关系（子 did → 父 did），只在米家没给 parentId 时用。
+     *
+     * <p>米家的按键/情景开关在上游都被当成独立 did，宿主 bean 的 {@code parentId}、
+     * {@code getParentId()}、{@code isSubDevice()} 三级都可能读不到，did 也不一定带
+     * 「父 did + .序号」的形状 —— 三条兜底全落空时，只能让用户在界面里指定一次。
+     * 这里存的就是那次指定；读侧优先级排在宿主 parentId 之后、did 形状兜底之前。
+     */
+    public Map<String, String> realParents = new HashMap<>();
+    /**
+     * v658：真实设备列表里要不要把「按键」摊开显示。
+     *
+     * <p>多键开关的每个按键、情境面板的每个情景开关在米家里都是独立 did 的虚拟设备，
+     * 采集时它们和主设备平铺在一份清单里 —— 105 台里有一半是按键。默认收起
+     * （只列主设备，主设备行第二行标「含 N 键」），需要逐键改图标时再展开。
+     */
+    public boolean realShowSubKeys = false;
+    /**
+     * v665：这些真实设备 did <b>不参与自动合并</b>（用户从父设备行里拆出来过一次）。
+     *
+     * <p>为什么要单独记一份：折叠规则有三条自动来源 —— 宿主 {@code parentId}、
+     * 手动 {@code realParents}、did 形状（父 did + .序号）。只清 {@code realParents}
+     * 挡不住另外两条，拆开的按键下一次刷新又被吸回父设备行，用户看到的还是「撤回无效」。
+     * 拆开 = 往这里记一笔，折叠时三条来源全部让路，直到用户重新「归到父设备」或自己再收起。
+     */
+    public Set<String> realSplit = new java.util.LinkedHashSet<>();
     /** 保存时间戳，界面上显示「上次生效」。*/
     public long updatedAt = 0L;
 
@@ -146,6 +200,19 @@ public class SimConfig {
         for (SimDevice d : devices) {
             if (d != null && d.did != null) fresh.put(d.did, d);
         }
+        // v687：兜底索引 —— 原文命不中时，再用 trim 后的 did 找一次。
+        // did 是从 config.json 原样读进来的（{@link SimDevice#fromJson} 不归一），手改或导入的
+        // 配置可能带首尾空白；而米家侧墓碑、HA 映射写入、hook 读属性全拿<b>真实 did</b> 来查。
+        // 两边只差空白就等于「这台设备在米家里根本不存在」：注入不出去、墓碑同步删不掉
+        // （墓碑清空后不再提醒），属回溯红线里「只在重启 / 重进后才好」那一类。
+        // 只补缺：原文键永远优先，别让带空白的条目顶掉干净的那台（两台只差空白时原文更可信）。
+        // 空白 did 不参与兜底 —— 那本来就是「认不出是哪一台」，不能让它去接别人的查询。
+        for (SimDevice d : devices) {
+            if (d == null || d.did == null) continue;
+            String k = d.did.trim();
+            if (k.isEmpty() || fresh.containsKey(k)) continue;
+            fresh.put(k, d);
+        }
         sByDid = fresh;
         sByDidStamp = stamp;
         return fresh;
@@ -187,6 +254,92 @@ public class SimConfig {
         return (d != null && d.enabled && injectEnabled) ? d : null;
     }
 
+    /** 真实设备的自定义图标 id；没设过返回空串（= 跟随米家原图）。*/
+    public String realIcon(String did) {
+        if (did == null || did.isEmpty() || realIcons == null) return "";
+        String id = realIcons.get(did);
+        return id == null ? "" : id.trim();
+    }
+
+    /** 写入/清除真实设备图标。id 为空即删除该条（恢复跟随原图）。*/
+    public void putRealIcon(String did, String iconId) {
+        if (did == null || did.isEmpty()) return;
+        if (realIcons == null) realIcons = new HashMap<>();
+        String id = iconId == null ? "" : iconId.trim();
+        if (id.isEmpty()) realIcons.remove(did);
+        else realIcons.put(did, id);
+    }
+
+    /**
+     * 真实设备卡片大小档位；<b>没设过返回 -1</b>（= 跟随米家）。
+     * 0/1/2 分别对应 中/小/大，与 {@link com.mijia.devicesim.hook.CardSizeHook} 的档位语义一致。
+     */
+    public int realCardSize(String did) {
+        if (did == null || did.isEmpty() || realCardSizes == null) return -1;
+        Integer v = realCardSizes.get(did);
+        return v == null ? -1 : v.intValue();
+    }
+
+    /** 写入档位（0/1/2）；传负数即删除该条（恢复跟随米家）。*/
+    public void putRealCardSize(String did, int size) {
+        if (did == null || did.isEmpty()) return;
+        if (realCardSizes == null) realCardSizes = new HashMap<>();
+        if (size < 0) realCardSizes.remove(did);
+        else realCardSizes.put(did, Integer.valueOf(size));
+    }
+
+    /** 真实设备在本地顺序里的位次；没排过返回 {@link Integer#MAX_VALUE}（排在后面）。*/
+    public int realRank(String did) {
+        if (did == null || did.isEmpty() || realOrder == null) return Integer.MAX_VALUE;
+        int i = realOrder.indexOf(did);
+        return i < 0 ? Integer.MAX_VALUE : i;
+    }
+
+    /** 真实设备的本地显示名；没改过返回空串（= 用米家原名）。*/
+    public String realName(String did) {
+        if (did == null || did.isEmpty() || realNames == null) return "";
+        String n = realNames.get(did);
+        return n == null ? "" : n.trim();
+    }
+
+    /** 写入/清除真实设备别名。空串即恢复米家原名。*/
+    public void putRealName(String did, String name) {
+        if (did == null || did.isEmpty()) return;
+        if (realNames == null) realNames = new HashMap<>();
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) realNames.remove(did);
+        else realNames.put(did, n);
+    }
+
+    /** v663：这台真实设备在本地指定的父设备 did；没指定返回空串。*/
+    public String realParent(String did) {
+        if (did == null || did.isEmpty() || realParents == null) return "";
+        String p = realParents.get(did);
+        return p == null ? "" : p.trim();
+    }
+
+    /** v663：写入/清除父子关系。父 did 为空即删除该条。*/
+    public void putRealParent(String did, String parentDid) {
+        if (did == null || did.isEmpty()) return;
+        if (realParents == null) realParents = new HashMap<>();
+        String p = parentDid == null ? "" : parentDid.trim();
+        if (p.isEmpty() || p.equals(did)) realParents.remove(did);
+        else realParents.put(did, p);
+    }
+
+    /** v665：这台真实设备是否被用户拆成了独立一行（不参与自动合并）。*/
+    public boolean isRealSplit(String did) {
+        return did != null && !did.isEmpty() && realSplit != null && realSplit.contains(did);
+    }
+
+    /** v665：记/取消「拆成独立一行」。*/
+    public void putRealSplit(String did, boolean split) {
+        if (did == null || did.isEmpty()) return;
+        if (realSplit == null) realSplit = new java.util.LinkedHashSet<>();
+        if (split) realSplit.add(did);
+        else realSplit.remove(did);
+    }
+
     public JSONObject toJson() throws JSONException {
         JSONObject o = new JSONObject();
         o.put("version", CURRENT_VERSION);
@@ -209,6 +362,59 @@ public class SimConfig {
         o.put("haPollMs", haPollMs);
         // 只在有请求时才写，平时保持配置干净（避免每次保存都多一行 diff 噪音）
         if (haSyncReq > 0L) o.put("haSyncReq", haSyncReq);
+        // v653：真实设备改写按 did 存，空表不写，保持配置干净
+        if (realIcons != null && !realIcons.isEmpty()) {
+            JSONObject icons = new JSONObject();
+            for (Map.Entry<String, String> e : realIcons.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                    icons.put(e.getKey(), e.getValue());
+                }
+            }
+            if (icons.length() > 0) o.put("realIcons", icons);
+        }
+        if (realCardSizes != null && !realCardSizes.isEmpty()) {
+            JSONObject sizes = new JSONObject();
+            for (Map.Entry<String, Integer> e : realCardSizes.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && e.getValue() >= 0) {
+                    sizes.put(e.getKey(), e.getValue().intValue());
+                }
+            }
+            if (sizes.length() > 0) o.put("realCardSizes", sizes);
+        }
+        // v656：本地顺序与别名，同样空表不写
+        if (realOrder != null && !realOrder.isEmpty()) {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String did : realOrder) if (did != null && !did.isEmpty()) arr.put(did);
+            if (arr.length() > 0) o.put("realOrder", arr);
+        }
+        if (realNames != null && !realNames.isEmpty()) {
+            JSONObject names = new JSONObject();
+            for (Map.Entry<String, String> e : realNames.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().trim().isEmpty()) {
+                    names.put(e.getKey(), e.getValue().trim());
+                }
+            }
+            if (names.length() > 0) o.put("realNames", names);
+        }
+        if (realParents != null && !realParents.isEmpty()) {
+            JSONObject parents = new JSONObject();
+            for (Map.Entry<String, String> e : realParents.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().trim().isEmpty()) {
+                    parents.put(e.getKey(), e.getValue().trim());
+                }
+            }
+            if (parents.length() > 0) o.put("realParents", parents);
+        }
+        // v665：拆开过的设备 did 清单（不参与自动合并）
+        if (realSplit != null && !realSplit.isEmpty()) {
+            org.json.JSONArray split = new org.json.JSONArray();
+            for (String did : realSplit) {
+                if (did != null && !did.trim().isEmpty()) split.put(did.trim());
+            }
+            if (split.length() > 0) o.put("realSplit", split);
+        }
+        // v658：默认 false 不写，保持 config.json 干净
+        if (realShowSubKeys) o.put("realShowSubKeys", true);
         return o;
     }
 
@@ -239,6 +445,59 @@ public class SimConfig {
         c.haToken = o.optString("haToken", "");
         c.haPollMs = o.optLong("haPollMs", 1500L);
         c.haSyncReq = o.optLong("haSyncReq", 0L);
+        // v653：真实设备改写（缺键即空表，老配置照常可读）
+        JSONObject icons = o.optJSONObject("realIcons");
+        if (icons != null) {
+            java.util.Iterator<String> it = icons.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String id = icons.optString(did, "").trim();
+                if (!did.isEmpty() && !id.isEmpty()) c.realIcons.put(did, id);
+            }
+        }
+        JSONObject sizes = o.optJSONObject("realCardSizes");
+        if (sizes != null) {
+            java.util.Iterator<String> it = sizes.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                int v = sizes.optInt(did, -1);
+                if (!did.isEmpty() && v >= 0) c.realCardSizes.put(did, Integer.valueOf(v));
+            }
+        }
+        // v656：真实设备本地顺序与别名（缺键即空，老配置照常可读）
+        org.json.JSONArray order = o.optJSONArray("realOrder");
+        if (order != null) {
+            for (int i = 0; i < order.length(); i++) {
+                String did = order.optString(i, "").trim();
+                if (!did.isEmpty() && !c.realOrder.contains(did)) c.realOrder.add(did);
+            }
+        }
+        JSONObject names = o.optJSONObject("realNames");
+        if (names != null) {
+            java.util.Iterator<String> it = names.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String n = names.optString(did, "").trim();
+                if (!did.isEmpty() && !n.isEmpty()) c.realNames.put(did, n);
+            }
+        }
+        JSONObject parents = o.optJSONObject("realParents");
+        if (parents != null) {
+            java.util.Iterator<String> it = parents.keys();
+            while (it.hasNext()) {
+                String did = it.next();
+                String p = parents.optString(did, "").trim();
+                if (!did.isEmpty() && !p.isEmpty() && !p.equals(did)) c.realParents.put(did, p);
+            }
+        }
+        org.json.JSONArray split = o.optJSONArray("realSplit");
+        if (split != null) {
+            for (int i = 0; i < split.length(); i++) {
+                String did = split.optString(i, "").trim();
+                if (!did.isEmpty()) c.realSplit.add(did);
+            }
+        }
+        c.realShowSubKeys = o.optBoolean("realShowSubKeys", false);
         for (int i = 0; i < c.devices.size(); i++) {
             SimDevice d = c.devices.get(i);
             if (d.sort == 0) d.sort = i + 1;

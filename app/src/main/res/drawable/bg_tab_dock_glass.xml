@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author: Ctrl-Ling
+  Last Modified By: Ctrl-Ling
+  Last Modified At: 2026-12-22 16:20:00 +08:00
+-->
+<!-- 悬浮底栏「玻璃」样式（v686）：一层半透白 + 细描边，去掉镜面高光与内阴影，比液态玻璃更平。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="32dp" />
+            <solid android:color="#E6FFFFFF" />
+            <stroke
+                android:width="1dp"
+                android:color="#B3FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- v689：1dp 冷灰描边定边（投影去掉后靠它把浮条从卡片上分出来） -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="32dp" />
+            <solid android:color="#00000000" />
+            <stroke
+                android:width="1dp"
+                android:color="#1F2C414D" />
+        </shape>
+    </item>
+</layer-list>

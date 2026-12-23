@@ -1,12 +1,16 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:55:00 +08:00
+ * Last Modified At: 2026-12-22 17:29:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
@@ -18,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.mijia.devicesim.R;
+import com.mijia.devicesim.core.UiSettings;
 
 /**
  * 底部四 tab 的接线员（v482 起四页同窗）。
@@ -61,10 +66,17 @@ public final class BottomTabs {
     private int current;
     private boolean hidden;
     private boolean placed;
+    /** v692：胶囊的位移动画，快速连点 tab 时要能打断上一次。*/
+    private ValueAnimator pillAnim;
 
     private BottomTabs(AppCompatActivity act, View dock, int current) {
         this.act = act;
         this.dock = dock;
+        // v667：选中态不再铺一块白色胶囊，布局里的 tab_indicator 已经撤掉。
+        // 位置动画那套代码留着（indicator 为空时 placeIndicator 会直接返回），
+        // 图标弹一下的手感保持不变。
+        // v692：选中胶囊按用户要求退回 v480–v666 那一版（白色玻璃 + 主题绿细描边），
+        // 布局里的 tab_indicator 用 bg_tab_indicator，这里接上。
         this.indicator = dock.findViewById(R.id.tab_indicator);
         this.items = new View[]{
                 dock.findViewById(R.id.tab_item_devices),
@@ -102,7 +114,7 @@ public final class BottomTabs {
     }
 
     private void onTabClick(int tab) {
-        show();
+        showNow();
         if (tab == current) return;
         if (act instanceof Host) {
             ((Host) act).onTabSelected(tab);
@@ -122,7 +134,7 @@ public final class BottomTabs {
             placeIndicator(tab, false);
             resetIcons();
         }
-        show();
+        showNow();
     }
 
     public int currentTab() {
@@ -154,18 +166,41 @@ public final class BottomTabs {
             indicator.setLayoutParams(lp);
         }
         // item 与 inner 同处浮条内边距里，两者左边重合，所以位移直接用 item.getLeft()
-        float target = item.getLeft() + inset;
+        final float target = item.getLeft() + inset;
         indicator.animate().cancel();
+        if (pillAnim != null) pillAnim.cancel();
+        indicator.setScaleX(1f);
         if (!smooth) {
             indicator.setTranslationX(target);
-            indicator.setScaleX(1f);
             return;
         }
-        indicator.animate()
-                .translationX(target)
-                .setDuration(300L)
-                .setInterpolator(new OvershootInterpolator(1.35f))
-                .start();
+        // v692：外观退回 v480–v666 那一版，位移沿用和切页同一套弹簧曲线（300ms，过冲约 1%）。
+        // v691 那块绿淡片上的「按速度拉长」一并去掉 —— 白玻璃被拉长像被捏扁的肥皂，用户更喜欢原来那块。
+        final float from = indicator.getTranslationX();
+        final ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(UiSettings.TAB_SWITCH_MS);
+        anim.setInterpolator(new SpringInterpolator());
+        anim.addUpdateListener(a -> {
+            float p = (Float) a.getAnimatedValue();
+            indicator.setTranslationX(from + (target - from) * p);
+        });
+        final boolean[] interrupted = {false};
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationCancel(Animator a) {
+                interrupted[0] = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator a) {
+                // 被打断（快速连点）时不要归位到旧目标，交给新动画接着滑
+                if (interrupted[0]) return;
+                indicator.setTranslationX(target);
+                indicator.setScaleX(1f);
+            }
+        });
+        pillAnim = anim;
+        anim.start();
     }
 
     /** 新选中的图标弹起约 2dp 再落回；其余图标立即归位，避免两个一起晃。*/
@@ -217,6 +252,7 @@ public final class BottomTabs {
         else if (dy < -7) show();
     }
 
+    /** 往下翻：浮条滑出屏幕（200ms）。已经在外面就不重复播。*/
     private void hide() {
         if (hidden) return;
         hidden = true;
@@ -224,23 +260,36 @@ public final class BottomTabs {
                 .translationY(dock.getHeight() > 0 ? dock.getHeight() + Ui.dp(act, 18) : Ui.dp(act, 80))
                 .alpha(0.85f)
                 .setDuration(200L)
+                .setInterpolator(new AccelerateInterpolator(1.4f))
                 .start();
     }
 
-    /** 切页、回到前台、点 tab 时都要确保浮条在。*/
+    /**
+     * 往上翻：浮条弹回来（220ms，带一点过冲）。
+     *
+     * <p>v688：以前这里是「{@code !hidden} 就 cancel + 归位」。上滑时 RecyclerView 每帧都
+     * 调一次 {@code applyScroll}，第一帧刚起动画、第二帧就把它取消掉直接归位，看上去
+     * 就是「没有弹出动画」。现在只认状态：已经在该露出的状态就什么都不做，让正在播的
+     * 动画自己走完；真要立刻归位走 {@link #showNow()}。
+     */
     public void show() {
-        if (!hidden) {
-            dock.animate().cancel();
-            dock.setTranslationY(0f);
-            dock.setAlpha(1f);
-            return;
-        }
+        if (!hidden) return;
         hidden = false;
+        dock.animate().cancel();
         dock.animate()
                 .translationY(0f)
                 .alpha(1f)
                 .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(0.85f))
                 .start();
+    }
+
+    /** 立刻归位、不带动画：切页 / 回前台 / 换 tab 时用，避免浮条在屏幕上滑来滑去。*/
+    public void showNow() {
+        hidden = false;
+        dock.animate().cancel();
+        dock.setTranslationY(0f);
+        dock.setAlpha(1f);
     }
 
 }

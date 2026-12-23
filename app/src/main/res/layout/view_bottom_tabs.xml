@@ -2,14 +2,17 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-12-18 02:34:00 +08:00
+  Last Modified At: 2026-12-22 17:40:00 +08:00
 -->
 <!--
   底部四 tab 浮条：
   · 64dp 高的白色玻璃药丸，两侧 16dp、离手势条 12dp；
-  · 选中态是可见的白色胶囊（tab_indicator）+ 主题绿细描边，图标/文字变主题绿（恢复 v480 观感，
-    撤掉 v551 那枚几乎看不见的玻璃镜片和 v553 常开的磨砂遮罩，底栏重新透出下层内容）；
-  · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开。
+  · 选中态是可见的白色胶囊（tab_indicator）+ 主题绿细描边，图标/文字同时转主题绿：
+    v667 曾把胶囊整个撤掉（只留文字变色），v691 又按「节点 / Mishka」的样子加了一块主题绿 15% 的淡片，
+    两版用户都不满意，v692 起退回 v480–v666 这一版外观（bg_tab_indicator）并保留；
+  · 四个 item 的图标 + 文字作为一组垂直居中，间距 4dp，不再上下拉开；
+  · v689：去掉 elevation=12dp 的系统投影 —— 圆角缺口处会露出一块硬边灰影（左下角最明显），
+    改用皮里的 1dp 冷灰描边定义边缘，浮条不再带投影。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -18,10 +21,11 @@
     android:background="@drawable/bg_tab_dock"
     android:clipChildren="false"
     android:clipToPadding="false"
-    android:elevation="12dp"
     android:padding="4dp">
 
-    <!-- 选中胶囊：位置和宽度由 BottomTabs 按 item 的实际边界算，别在 XML 里写死 -->
+    <!-- v692：选中胶囊退回 v480–v666 那一版外观（v691 那块主题绿 15% 淡片观感不合适）。
+         宽与位移由 BottomTabs 按 item 边界算（宽 = item 宽 −6dp），高度占满浮条内高，
+         垫在图标文字下面一层，跟着选中项滑过去。-->
     <View
         android:id="@+id/tab_indicator"
         android:layout_width="0dp"

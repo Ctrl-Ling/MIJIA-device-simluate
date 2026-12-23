@@ -134,45 +134,17 @@ public final class HaSettingsSheet {
                 final HaBridge.TestResult r = HaBridge.testConnection(u, t);
                 act.runOnUiThread(() -> {
                     btnTest.setEnabled(true);
-                    testResult.setText(r.detail);
+                    // v638：测试结果里常带完整地址，展示层打码（同一份文本会被截图）
+                    testResult.setText(Ui.maskIp(r.detail));
                     testResult.setTextColor(r.ok ? Ui.OK_COLOR : Ui.ERR_COLOR);
                     refreshHealth(healthLine);
                 });
             });
         });
 
-        // 手动同步所有 HA 映射设备：真正的拉取在米家进程做（回写要落那份内存状态机），
-        // 这里只投递请求号，再回读流水。
-        TextView syncHint = hint("同步 HA 设备状态（把所有已映射设备从 HA 拉一遍当前值，"
-                + "用于 HA 侧改过状态后立即对齐）", 13f, Ui.dp(act, 16), Ui.dp(act, Ui.SPACE_XS));
-        box.addView(syncHint);
-        Button btnSync = pillButton("立即同步 HA 设备状态");
-        box.addView(btnSync);
-        TextView syncResult = hint(act.getString(R.string.ha_sync_hint),
-                12f, Ui.dp(act, Ui.SPACE_S), Ui.dp(act, Ui.SPACE_S));
-        box.addView(syncResult);
-        btnSync.setOnClickListener(v -> {
-            if (!on.isChecked()) {
-                syncResult.setText(R.string.ha_need_enable);
-                syncResult.setTextColor(Ui.ERR_COLOR);
-                return;
-            }
-            // 先把输入框里的地址/令牌落盘，否则米家进程还在用旧配置拉取
-            applyFields(on, url, token, poll);
-            saveQuiet.run();
-
-            boolean ok = ConfigRepository.requestHaSync(act);
-            if (ok) {
-                syncResult.setText(R.string.ha_syncing);
-                syncResult.setTextColor(Ui.DIM_COLOR);
-                refresh.run();
-                awaitHaSyncResult(syncResult, healthLine);
-            } else {
-                syncResult.setText(R.string.ha_sync_fail);
-                syncResult.setTextColor(Ui.ERR_COLOR);
-            }
-        });
-
+        // v638：删掉「立即同步 HA 设备状态」。它只往米家进程投一个请求号，
+        // 用户点完看不到任何结果（流水那行也一直是「未知」），而 HA → 米家的
+        // 状态对齐本来就跟着轮询走，不需要这个手动入口。
         final AlertDialog dlg = new AlertDialog.Builder(act).setView(shell).create();
         shell.findViewById(R.id.settings_cancel).setOnClickListener(v -> dlg.dismiss());
         TextView neutral = shell.findViewById(R.id.settings_neutral);
@@ -231,20 +203,6 @@ public final class HaSettingsSheet {
         }
     }
 
-    private void awaitHaSyncResult(final TextView out, final TextView health) {
-        awaitHaSync(act, System.currentTimeMillis(), hit -> {
-            if (hit != null) {
-                out.setText(act.getString(R.string.ha_sync_done, hit));
-                out.setTextColor(Ui.OK_COLOR);
-                refresh.run();
-                CallLogCache.invalidate();   // 刚跑完一轮同步，别让 2 秒缓存把旧健康度端回来
-                refreshHealth(health);
-            } else {
-                out.setText(R.string.ha_sync_delivered);
-                out.setTextColor(Ui.WARN_COLOR);
-            }
-        });
-    }
 
     /**
      * 手动同步结果回读：每 800ms 读一次调用流水，最多 8 次（约 6 秒）。

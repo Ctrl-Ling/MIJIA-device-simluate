@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-12 10:02:33 +08:00
+  Last Modified At: 2026-12-21 00:30:00 +08:00
 -->
 <!--
   设备行：皮肤跟编辑页输入框同一套（半透白 + 1dp 高光描边，按下更白），
@@ -45,6 +45,21 @@
         android:text="@string/drag_handle_glyph"
         android:textColor="@color/drag_handle"
         android:textSize="@dimen/text_20" />
+
+    <!-- v656：换位后，设备图排在排序把手之后 —— 真实设备那一段也是同一顺序，
+         左起固定是「排序把手 / 设备图 / 名称」，两段列表逐行对齐。 -->
+    <ImageView
+        android:id="@+id/device_icon"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="@dimen/space_2"
+        android:layout_marginEnd="@dimen/space_2"
+        android:background="@drawable/bg_model_icon"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:padding="4dp"
+        android:scaleType="fitCenter"
+        android:visibility="invisible" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -110,13 +125,6 @@
                 android:textSize="@dimen/text_13" />
         </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/online_badge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:paddingEnd="@dimen/space_2"
-        android:textSize="@dimen/text_12" />
 
     <!-- 行尾三点：和长按整行弹的是同一个菜单，手短也够得着 -->
     <TextView

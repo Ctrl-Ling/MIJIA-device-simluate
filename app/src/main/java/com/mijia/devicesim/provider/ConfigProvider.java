@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.os.Process;
 
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigPreference;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.HomeLaunch;
 import com.mijia.devicesim.core.Log;
@@ -76,12 +77,17 @@ public class ConfigProvider extends ContentProvider {
     /** v407：小爱语音延时任务队列。*/
     private static final String FILE_DELAYTASKS = "delaytasks.json";
     private static final String FILE_REMOVED = "removed.json";
+    /** v685：本地场景登记表的镜像（米家进程写、界面侧备份/还原读写）。*/
+    private static final String FILE_SCENES = "scenes.json";
     private static final String FILE_HISTORY = "history.json";
     /** v558：属性历史改成 append-only 行日志，一行一个采样点。*/
     private static final String FILE_HISTORY_LOG = "history.log";
     /** v469：万能遥控按键抓到的红外波形（hook/IrCaptureHook 写，界面读）。*/
     private static final String FILE_IRCAP = "ircap.json";
     private static final String DIR_SPECS = "specs";
+    /** v642：自定义设备图标的 URI 段（{@code content://…/icon/<id>}）与磁盘目录（files/icons）。*/
+    private static final String PATH_ICON = "icon";
+    private static final String DIR_ICON = "icons";
     /** 单个 Blob 上限：spec 最大也就几百 KB，1MB 足够，超出直接拒绝而不是截断。*/
     private static final int MAX_BYTES = 2 * 1024 * 1024;
 
@@ -170,7 +176,47 @@ public class ConfigProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        String path = uri == null ? null : uri.getPath();
+        if (path != null && path.startsWith("/" + PATH_ICON + "/")) return "image/webp";
         return "application/json";
+    }
+
+    /**
+     * v642：把自定义设备图标（{@code content://…/icon/<id>}）递给米家进程的图片加载器。
+     *
+     * <p>为什么走 Provider：米家读的是它自己 uid 能访问的路径，模块私有目录里的
+     * {@code files/icons} 它读不到；{@code file://} 直接被 SELinux 挡回，只有跨进程
+     * 的文件描述符这条路是通的，而且本 Provider 已经在入口按 callingUid 做过白名单，
+     * 不会把图标目录开放给手机上任意 App。
+     *
+     * <p>只放行读：mode 含写标志直接拒绝。
+     */
+    @Override
+    public android.os.ParcelFileDescriptor openFile(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        String path = uri == null ? null : uri.getPath();
+        if (path == null || !path.startsWith("/" + PATH_ICON + "/")) {
+            throw new java.io.FileNotFoundException("未知路径: " + path);
+        }
+        boolean write = mode != null && (mode.contains("w") || mode.contains("a")
+                || mode.contains("t"));
+        if (write) throw new java.io.FileNotFoundException("图标只读: " + mode);
+        if (!callerTrusted("openFile:" + path)) {
+            throw new java.io.FileNotFoundException("调用方未授权: " + path);
+        }
+        String id = path.substring(path.lastIndexOf('/') + 1);
+        File f = new File(new File(getContext().getFilesDir(), DIR_ICON), id + ".webp");
+        if (!f.isFile()) throw new java.io.FileNotFoundException("没有这张图标: " + f);
+        return android.os.ParcelFileDescriptor.open(f,
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    /** 老 API 的加载器走这个入口（openFile 是它的默认实现，这里显式转发一下更直观）。*/
+    @Override
+    public android.content.res.AssetFileDescriptor openAssetFile(Uri uri, String mode)
+            throws java.io.FileNotFoundException {
+        android.os.ParcelFileDescriptor pfd = openFile(uri, mode);
+        return pfd == null ? null : new android.content.res.AssetFileDescriptor(pfd, 0, -1);
     }
 
     @Override
@@ -224,6 +270,16 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_PING:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, "1");
                     break;
+                case Consts.CALL_PUT_PROBE: {
+                    // v675：配置读不到时，必须能分清是「Provider 写不进去」还是「读的路径不对」。
+                    // 这里只写一个几十字节的探针文件，失败时把异常原样带回去给界面显示。
+                    String probe = extras == null ? null
+                            : extras.getString(ConfigChannel.EXTRA_PAYLOAD);
+                    String err = probeWrite(probe);
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, err == null);
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, err == null ? "ok" : err);
+                    break;
+                }
                 case Consts.CALL_GET_CONFIG: {
                     String cfgJson = read(FILE_CONFIG);
                     // v559：uid 1000（system / 超级小爱）能读整份配置，但读回来的 HA 长期令牌
@@ -235,10 +291,34 @@ public class ConfigProvider extends ContentProvider {
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, cfgJson);
                     break;
                 }
-                case Consts.CALL_PUT_CONFIG:
+                case Consts.CALL_PUT_CONFIG: {
+                    // v678：整份配置的最后一道闸。米家进程（uid 白名单里有 com.xiaomi.smarthome）
+                    // 冷启动读不到配置时内存里是 0 台，它的卡片大小钩子照样会 save 一次 ——
+                    // 那次写入以前会把整份 15 台写成 0 台，顺手把镜像是也盖掉。
+                    // 这里直接按「盘上这份」比：非强制时，「0 台」不许覆盖「有设备」的配置。
+                    boolean force = extras != null
+                            && extras.getBoolean(Consts.EXTRA_FORCE_EMPTY, false);
+                    int incoming = ConfigPreference.deviceCount(payload);
+                    int existing = ConfigPreference.deviceCount(read(FILE_CONFIG));
+                    if (!force && incoming == 0 && existing > 0) {
+                        Log.w("Provider 拒绝用 0 台覆盖盘上的 " + existing + " 台（调用方 uid="
+                                + android.os.Binder.getCallingUid() + "）");
+                        ConfigChannel.notePutBlockedEmpty(existing);
+                        reply.putBoolean(ConfigChannel.EXTRA_OK, false);
+                        reply.putString(ConfigChannel.EXTRA_PAYLOAD, "blocked-empty:" + existing);
+                        break;
+                    }
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_CONFIG, payload));
                     notify(Consts.PATH_CONFIG);
                     break;
+                }
+                case Consts.CALL_MERGE_CONFIG: {
+                    // v678：米家进程（宿主）不再整份覆盖配置，只提交「它改动的设备」。
+                    // 合并 base=盘上这份，在 Provider 内部读-改-写，宿主永远没法把清单写少。
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, mergeConfig(payload));
+                    notify(Consts.PATH_CONFIG);
+                    break;
+                }
                 case Consts.CALL_GET_STATE:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_STATE));
                     break;
@@ -246,9 +326,17 @@ public class ConfigProvider extends ContentProvider {
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_STATE, payload));
                     notify(Consts.PATH_STATE);
                     break;
-                case Consts.CALL_GET_SPEC:
-                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, readSpec(arg));
+                case Consts.CALL_GET_SPEC: {
+                    // 第 22 轮：带上「这份 spec 到底怎么了」，客户端才敢决定能不能清镜像。
+                    boolean[] failed = new boolean[1];
+                    String specJson = readSpec(arg, failed);
+                    reply.putString(ConfigChannel.EXTRA_SPEC_STATE, specJson != null
+                            ? ConfigChannel.SPEC_STATE_PRESENT
+                            : (failed[0] ? ConfigChannel.SPEC_STATE_FAILED
+                                         : ConfigChannel.SPEC_STATE_ABSENT));
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, specJson);
                     break;
+                }
                 case Consts.CALL_PUT_SPEC:
                     reply.putBoolean(ConfigChannel.EXTRA_OK, writeSpec(arg, payload));
                     notify(Consts.PATH_SPEC);
@@ -256,10 +344,15 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_LIST_SPEC:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, specManifest());
                     break;
-                case Consts.CALL_DELETE_SPEC:
-                    reply.putBoolean(ConfigChannel.EXTRA_OK, deleteSpec(arg));
+                case Consts.CALL_DELETE_SPEC: {
+                    // 第 24 轮：把「删掉了几份」一起回过去 —— 一个型号可能有两份（仅大小写不同），
+                    // 界面要按真实份数报，不能一律说「已删除」。
+                    int dropped = deleteSpec(arg);
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, dropped >= 0);
+                    reply.putInt(ConfigChannel.EXTRA_DELETED, dropped < 0 ? 0 : dropped);
                     notify(Consts.PATH_SPEC);
                     break;
+                }
                 case Consts.CALL_GET_REPORT:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REPORT));
                     break;
@@ -319,6 +412,13 @@ public class ConfigProvider extends ContentProvider {
                 case Consts.CALL_PUT_DELAYTASKS:
                     reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_DELAYTASKS, payload));
                     notify(Consts.PATH_DELAYTASKS);
+                    break;
+                case Consts.CALL_GET_SCENES:
+                    reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_SCENES));
+                    break;
+                case Consts.CALL_PUT_SCENES:
+                    reply.putBoolean(ConfigChannel.EXTRA_OK, write(FILE_SCENES, payload));
+                    notify(Consts.PATH_SCENES);
                     break;
                 case Consts.CALL_GET_REMOVED:
                     reply.putString(ConfigChannel.EXTRA_PAYLOAD, read(FILE_REMOVED));
@@ -422,6 +522,7 @@ public class ConfigProvider extends ContentProvider {
         if (Consts.PATH_CMD.equals(path)) return FILE_CMD;
         if (Consts.PATH_CMDACK.equals(path)) return FILE_CMDACK;
         if (Consts.PATH_IRCAP.equals(path)) return FILE_IRCAP;
+        if (Consts.PATH_SCENES.equals(path)) return FILE_SCENES;
         if ("/voice".equals(path)) return FILE_VOICE;
         List<String> seg = uri.getPathSegments();
         if (seg.size() >= 2 && Consts.PATH_SPEC.substring(1).equals(seg.get(0))) return specFile(seg.get(1));
@@ -597,6 +698,30 @@ public class ConfigProvider extends ContentProvider {
             // v458：op=wait 不是控制命令，是「等某条命令的回执」——它不落 cmd.json，
             // 直接在 Provider 线程上盯 cmdack.json，最多等 timeout 毫秒。
             if ("wait".equals(op)) return waitAck(o);
+            // v658：op=moveRoom 是「把真实设备挪到另一个房间」——它按房间 + did 清单发，
+            // 没有单台 did 也没有属性 key，走的是和脚本命令同一条 cmd.json 通道；
+            // 真正的执行在米家进程的 CmdExecutor 里（反射宿主 moveDevicesToRoom）。
+            // v665：op 在上面已经 toLowerCase 过，这里必须比小写 —— v663 比的是 "moveRoom"，
+            // 永远不成立，于是 moveRoom 掉进下面的 no-did 分支：返回里没有 seq，
+            // 界面拿不到 seq 就当成「命令没被米家进程收走」，实际是这条分支根本没进过。
+            if ("moveroom".equals(op) || "pingreallist".equals(op)) {
+                long seq = o.optLong("seq", 0L);
+                if (seq <= 0) seq = nextCmdSeq();
+                o.put("seq", seq);
+                if ("pingreallist".equals(op)) o.put("op", "pingRealList");
+                boolean ok = write(FILE_CMD, o.toString());
+                if (ok) {
+                    notify(Consts.PATH_CMD);
+                    // v668：只有真的要让宿主干活（搬房间）才把米家拉起来。
+                    // pingRealList 只是请宿主顺手补采一次清单，冒然拉前台等于用户
+                    // 每点一下「真实设备」页就被弹去米家一次 —— 用户明确说不要。
+                    if ("moveroom".equals(op)) maybeLaunchHome();
+                }
+                r.put("accepted", ok);
+                r.put("seq", seq);
+                if (!ok) r.put("error", "write-failed");
+                return r;
+            }
             if (did.isEmpty()) return cmdErr(r, "no-did");
             if (!"set".equals(op) && !"call".equals(op)
                     && !"toggle".equals(op) && !"reset".equals(op)) {
@@ -1115,6 +1240,34 @@ public class ConfigProvider extends ContentProvider {
         }
     }
 
+    /** v675：落盘探针。返回 null 表示写成功，否则返回「异常类名: 消息」。*/
+    private String probeWrite(String payload) {
+        File f = new File(root(), "probe.json");
+        try {
+            File dir = root();
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                return "files 目录建不出来: " + dir.getAbsolutePath();
+            }
+            String body0 = payload == null || payload.isEmpty()
+                    ? ("{\"ts\":" + System.currentTimeMillis() + "}") : payload;
+            byte[] body = body0.getBytes(UTF8);
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(body);
+                out.flush();
+                try {
+                    out.getFD().sync();
+                } catch (Throwable ignored) {
+                }
+            }
+            long len = f.length();
+            if (len <= 0) return "写进去长度是 0: " + f.getAbsolutePath();
+            return null;
+        } catch (Throwable t) {
+            return t.getClass().getSimpleName() + ": " + t.getMessage()
+                    + " @ " + f.getAbsolutePath();
+        }
+    }
+
     private String read(String rel) {
         if (rel == null) return null;
         File f = new File(root(), rel);
@@ -1129,6 +1282,60 @@ public class ConfigProvider extends ContentProvider {
         } catch (Throwable t) {
             Log.e("Provider 读取失败 " + rel, t);
             return null;
+        }
+    }
+
+    /**
+     * v678：字段级合并写。
+     *
+     * <p>载荷：{@code {"upsert":[设备对象...], "realCardSizes":{did:size}}}。
+     * 以盘上那份为基底：同 did 只覆盖「宿主爱改的那几格」（cardSize），没有的 did 追加；
+     * 不删任何设备 —— 删设备的只有模块自己的界面。
+     */
+    private boolean mergeConfig(String payload) {
+        if (payload == null) return false;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(payload);
+            String cur = read(FILE_CONFIG);
+            com.mijia.devicesim.core.SimConfig base = com.mijia.devicesim.core.SimConfig.parse(cur);
+            if (base == null) base = new com.mijia.devicesim.core.SimConfig();
+            org.json.JSONArray upsert = o.optJSONArray("upsert");
+            int added = 0, touched = 0;
+            if (upsert != null) {
+                java.util.List<com.mijia.devicesim.core.SimDevice> list =
+                        com.mijia.devicesim.core.SimDevice.listFromJson(upsert);
+                for (com.mijia.devicesim.core.SimDevice d : list) {
+                    // v679：这里只要求有 did。isValid 还要 token/型号齐全，缺一样就把这台整条丢掉，
+                    // 卡片档位跟着一起丢。合并写只补不删，放宽准入没有风险。
+                    if (d == null || d.did == null || d.did.trim().isEmpty()) continue;
+                    com.mijia.devicesim.core.SimDevice have = base.findByDid(d.did);
+                    if (have == null) {
+                        base.devices.add(d);
+                        added++;
+                    } else {
+                        if (d.cardSize >= 0) have.cardSize = d.cardSize;
+                        if (d.enabled) have.enabled = true;
+                        touched++;
+                    }
+                }
+            }
+            org.json.JSONObject sizes = o.optJSONObject("realCardSizes");
+            if (sizes != null) {
+                java.util.Iterator<String> it = sizes.keys();
+                while (it.hasNext()) {
+                    String did = it.next();
+                    int v = sizes.optInt(did, -1);
+                    if (did != null && !did.isEmpty()) base.putRealCardSize(did, v);
+                }
+            }
+            base.version = com.mijia.devicesim.core.SimConfig.CURRENT_VERSION;
+            base.updatedAt = System.currentTimeMillis();
+            boolean ok = write(FILE_CONFIG, base.toJsonString());
+            Log.d("宿主合并写配置：新增 " + added + " 台、更新 " + touched + " 台，盘上共 " + base.size() + " 台，结果=" + ok);
+            return ok;
+        } catch (Throwable t) {
+            Log.w("宿主合并写配置失败: " + t);
+            return false;
         }
     }
 
@@ -1159,8 +1366,55 @@ public class ConfigProvider extends ContentProvider {
     }
 
     private String readSpec(String model) {
-        if (model == null || model.isEmpty()) return null;
-        return read(specFile(model));
+        return readSpec(model, null);
+    }
+
+    /**
+     * 夜间自查第 22 轮：读 spec 时把「这份确实没有」与「文件在但这次读不出来」分开。
+     *
+     * <p>老实现两者都回 null，客户端只能靠「有没有应答」粗分，于是「应答了但瞬时读失败」
+     * 会被判成「确实没有」，顺手清掉它的本地镜像。{@code failed} 不为空时，只有 IO 出错
+     * （文件在、读不出来）才置 true；文件不存在、内容空白都算「确实没有」。</p>
+     */
+    private String readSpec(String model, boolean[] failed) {
+        if (failed != null) failed[0] = false;
+        if (model == null || model.trim().isEmpty()) return null;
+        File exact = new File(root(), specFile(model));
+        if (exact.isFile()) {
+            String json = readSpecFile(exact, model, failed);
+            if (json != null) return json;
+            // 逐字同名那份是空文件：当坏副本处理，接着试同一型号的其它副本。
+            // 读失败（IO 异常）不在此列 —— 那趟说不清有没有，直接回 null 让客户端保留镜像。
+            if (failed != null && failed[0]) return null;
+        }
+        // 第 27 轮：副本一份坏了换下一份，跟清单（specManifest 逐份试）用同一套判断 ——
+        // 否则同一个目录会出现「清单说有、读说没有」，好的副本被坏副本挡住。
+        List<String> stems = listSpecModels();
+        java.util.Collections.sort(stems);
+        String exactName = exact.getName();
+        for (String stem : com.mijia.devicesim.core.SpecMirror.candidates(stems, model)) {
+            File f = new File(root(), DIR_SPECS + File.separator + stem + ".json");
+            if (!f.isFile() || f.getName().equals(exactName)) continue;
+            String json = readSpecFile(f, stem, failed);
+            if (json != null) return json;
+        }
+        return null;
+    }
+
+    /** 读一份 spec 文件：内容空白算「没有」，IO 出错才算「读失败」（置 failed）。*/
+    private String readSpecFile(File f, String model, boolean[] failed) {
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.max(64, f.length()));
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            String s = new String(bos.toByteArray(), UTF8);
+            return s.trim().isEmpty() ? null : s;
+        } catch (Throwable t) {
+            if (failed != null) failed[0] = true;
+            Log.e("Provider 读取 spec 失败 " + model, t);
+            return null;
+        }
     }
 
     private boolean writeSpec(String model, String payload) {
@@ -1168,10 +1422,40 @@ public class ConfigProvider extends ContentProvider {
         return write(specFile(model), payload);
     }
 
-    private boolean deleteSpec(String model) {
-        if (model == null || model.isEmpty()) return false;
-        File f = new File(root(), specFile(model));
-        return !f.exists() || f.delete();
+    /**
+     * 夜间自查第 23 轮：删除必须与读取同一把尺子。
+     *
+     * <p>读侧 {@code SpecRepository.loadJson} 会把「仅大小写 / 首尾空白不同」的型号认成同一份，
+     * 而这里以前只删 {@code safeFileName(model)} 恰好那一个文件：删掉 {@code xiaomi.airp.ua3}
+     * 之后兄弟文件 {@code XIAOMI.AIRP.UA3.json} 还在，读侧兜底立刻把它端回来 ——
+     * 「删了还在」，重启也一样。现在把目录里所有同一型号的文件一起删，
+     * 全部删成功才算成功；一个都没找到（本来就没有）仍旧回 true，保持幂等。</p>
+     */
+    private int deleteSpec(String model) {
+        if (model == null || model.trim().isEmpty()) return -1;
+        File dir = new File(root(), DIR_SPECS);
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
+        List<String> stems = new ArrayList<>();
+        if (files != null) {
+            for (File f : files) {
+                String name = f.getName();
+                stems.add(name.substring(0, name.length() - 5));
+            }
+        }
+        List<String> victims = com.mijia.devicesim.core.SpecMirror.victims(stems, model);
+        int dropped = 0;
+        for (String stem : victims) {
+            File f = new File(dir, stem + ".json");
+            if (f.delete()) {
+                dropped++;
+            } else if (f.exists()) {
+                // 文件还在却没删掉（锁/权限）：整趟算失败，别让界面报「已删除」
+                Log.w("删 spec 文件失败（仍在）: " + f.getName());
+                return -1;
+            }
+            // delete() 返回 false 且 exists() 为 false：另一进程刚好也删了，算删掉
+        }
+        return dropped;
     }
 
     private List<String> listSpecModels() {
@@ -1191,14 +1475,31 @@ public class ConfigProvider extends ContentProvider {
         File[] files = dir.listFiles((d, name) -> name.endsWith(".json"));
         if (files != null) {
             Arrays.sort(files);
+            List<String> stems = new ArrayList<>();
+            for (File f : files) stems.add(f.getName().substring(0, f.getName().length() - 5));
+            // 第 25 轮：清单按「读侧同一把尺子」合并 —— 同一型号的大小写兄弟是一个型号两份文件，
+            // 不是两个型号。以前按文件逐条列，型号库多一行、导出全库 spec 同一型号写两遍、
+            // 整份备份多存一份，导回来还会再繁殖一对大小写兄弟。
+            java.util.Map<String, List<String>> groups =
+                    com.mijia.devicesim.core.SpecMirror.byModel(stems);
             boolean first = true;
-            for (File f : files) {
-                String json = read(DIR_SPECS + File.separator + f.getName());
-                if (json == null) continue;
+            for (List<String> group : groups.values()) {
+                // 组内取第一份**读得出来**的：兄弟里有一份坏了，不能让整个型号从清单里消失
+                String picked = null;
+                String json = null;
+                for (String stem : group) {
+                    json = read(DIR_SPECS + File.separator + stem + ".json");
+                    if (json != null) {
+                        picked = stem;
+                        break;
+                    }
+                }
+                if (picked == null || json == null) continue;
                 if (!first) sb.append(',');
                 first = false;
-                sb.append("{\"model\":\"").append(escape(f.getName().substring(0, f.getName().length() - 5)))
-                        .append("\",\"bytes\":").append(json.length()).append('}');
+                sb.append("{\"model\":\"").append(escape(picked))
+                        .append("\",\"bytes\":").append(json.length())
+                        .append(",\"copies\":").append(group.size()).append('}');
             }
         }
         return sb.append(']').toString();

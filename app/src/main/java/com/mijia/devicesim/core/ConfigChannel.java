@@ -46,6 +46,23 @@ public final class ConfigChannel {
     public static final String EXTRA_ARG = "arg";
     /** Provider 返回 Bundle 里的结果键。*/
     public static final String EXTRA_OK = "ok";
+    /**
+     * 夜间自查第 22 轮：{@code CALL_GET_SPEC} 的应答里带上「这份 spec 到底怎么了」。
+     * 老版 Provider 不带这个键 —— 那时只能靠 payload 是否为空粗分。
+     */
+    public static final String EXTRA_SPEC_STATE = "specState";
+    /** 有内容（payload 里就是 spec 原文）。*/
+    public static final String SPEC_STATE_PRESENT = "present";
+    /** 文件确实不存在，或存在但内容为空 —— 这份 spec 就是没有。*/
+    public static final String SPEC_STATE_ABSENT = "absent";
+    /** 文件在、这次读不出来（IO 错、权限、正在被替换）—— 说不清有没有。*/
+    public static final String SPEC_STATE_FAILED = "failed";
+    /**
+     * 夜间自查第 24 轮：{@code CALL_DELETE_SPEC} 的应答里带上「这一趟到底删掉了几份文件」。
+     * 一个型号可能有两份（仅大小写不同），所以份数不是布尔能表达的；
+     * 老版 Provider 不带这个键 —— 那时只知道删成功，不知道删了几份，不能当成 0 份。
+     */
+    public static final String EXTRA_DELETED = "deleted";
     /** 本地镜像上限：配置最多几百 KB，超了说明数据有问题，宁可不写也别把宿主目录塞满。*/
     public static final int MAX_MIRROR_BYTES = 1024 * 1024;
 
@@ -133,16 +150,99 @@ public final class ConfigChannel {
     }
 
     public static boolean providerPut(Context ctx, String method, String arg, String payload) {
-        if (ctx == null) return false;
+        return providerPutError(ctx, method, arg, payload) == null;
+    }
+
+    /** v678：写整份配置时可以声明「这次允许写成 0 台」（只有用户真的删空了才带上）。*/
+    public static boolean providerPutAllowEmpty(Context ctx, String method, String payload) {
+        return providerPutError(ctx, method, null, payload, true) == null;
+    }
+
+    /** v678：被 Provider 以「0 台不许覆盖 N 台」拦下的次数（进程内累计，诊断用）。*/
+    private static final java.util.concurrent.atomic.AtomicInteger sPutBlockedEmpty =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static void notePutBlockedEmpty(int existing) {
+        sPutBlockedEmpty.incrementAndGet();
+        CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PUT_BLOCKED_EMPTY",
+                "incoming=0", "existing=" + existing, 0, "provider-guard");
+    }
+
+    public static int putBlockedEmptyCount() {
+        return sPutBlockedEmpty.get();
+    }
+
+    /** v678：为了保住非空镜像，主动放弃「0 台覆盖」的次数。*/
+    private static final java.util.concurrent.atomic.AtomicInteger sMirrorKept =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static int mirrorKeptCount() {
+        return sMirrorKept.get();
+    }
+
+    /** v675：最近一次 Provider 写入失败的原因；成功时清空。界面失败提示直接用它。*/
+    private static volatile String sLastPutError;
+
+    public static String lastPutError() {
+        return sLastPutError;
+    }
+
+    /**
+     * v675：和 {@link #providerPut} 一样，但把失败原因带出来 —— 配置写了却没生效时，
+     * 「ok=false」这四个字帮不上忙，异常类名与消息才是唯一线索。
+     *
+     * @return null 表示写成功；否则是「异常类名: 消息」或者「服务端拒绝」
+     */
+    public static String providerPutError(Context ctx, String method, String arg, String payload) {
+        return providerPutError(ctx, method, arg, payload, false);
+    }
+
+    public static String providerPutError(Context ctx, String method, String arg, String payload,
+                                          boolean allowEmpty) {
+        if (ctx == null) return "ctx 为空";
         try {
             Bundle in = new Bundle();
             in.putString(EXTRA_PAYLOAD, payload);
             if (arg != null) in.putString(EXTRA_ARG, arg);
+            // v678：允许 0 台写盘时带标记；Provider 侧只有见到它才放行「清空」
+            if (allowEmpty) in.putBoolean(Consts.EXTRA_FORCE_EMPTY, true);
             Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG), method, arg, in);
-            return out != null && out.getBoolean(EXTRA_OK, false);
+            if (out == null) return "Provider 返回 null（进程没起来或 authority 不匹配）";
+            if (out.getBoolean(EXTRA_OK, false)) {
+                sLastPutError = null;
+                return null;
+            }
+            String detail = out.getString(EXTRA_PAYLOAD);
+            String why = detail == null ? "服务端拒绝（鉴权或写入失败）" : detail;
+            sLastPutError = method + ": " + why;
+            Log.w("providerPut " + method + " 失败: " + why);
+            return why;
         } catch (Throwable t) {
+            sLastPutError = method + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
             Log.w("providerPut " + method + " 失败: " + t);
-            return false;
+            return sLastPutError;
+        }
+    }
+
+    /** v675：落盘探针，null=可写；否则是原因。用来区分「写不进去」和「读的路径不对」。*/
+    public static String probeProviderWrite(Context ctx) {
+        if (ctx == null) return "ctx 为空";
+        try {
+            Bundle in = new Bundle();
+            // v676：探针写 64KB —— 只写十几字节测不出「空间不够」，而整份配置就是几十 KB 这个量级
+            StringBuilder sb = new StringBuilder(64 * 1024 + 32);
+            sb.append("{\"probe\":\"");
+            for (int i = 0; i < 64 * 1024; i++) sb.append('x');
+            sb.append("\"}");
+            in.putString(EXTRA_PAYLOAD, sb.toString());
+            Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG),
+                    Consts.CALL_PUT_PROBE, null, in);
+            if (out == null) return "Provider 返回 null";
+            if (out.getBoolean(EXTRA_OK, false)) return null;
+            String detail = out.getString(EXTRA_PAYLOAD);
+            return detail == null ? "未返回原因" : detail;
+        } catch (Throwable t) {
+            return t.getClass().getSimpleName() + ": " + t.getMessage();
         }
     }
 
@@ -218,24 +318,64 @@ public final class ConfigChannel {
 
     /** 先写 .tmp 再 rename：镜像永远是一份完整 JSON，不会出现半截。*/
     public static boolean mirrorWrite(Context ctx, String name, String payload) {
+        sLastMirrorError = null;
         File f = mirrorFile(ctx, name);
-        if (f == null || payload == null) return false;
+        if (f == null || payload == null) {
+            sLastMirrorError = "镜像路径取不到（ctx 为空？）";
+            return false;
+        }
         if (payload.getBytes(UTF8).length > MAX_MIRROR_BYTES) {
             Log.w("本地镜像内容过大，跳过写入: " + name);
+            sLastMirrorError = "内容超过镜像上限 " + MAX_MIRROR_BYTES + " 字节";
             return false;
         }
         File parent = f.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return false;
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            sLastMirrorError = "目录建不出来: " + parent.getAbsolutePath();
+            return false;
+        }
         File tmp = new File(parent, f.getName() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(payload.getBytes(UTF8));
             out.flush();
+            try {
+                out.getFD().sync();
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable t) {
             Log.v("写本地镜像失败 " + name + ": " + t);
+            sLastMirrorError = t.getClass().getSimpleName() + ": " + t.getMessage()
+                    + " @ " + tmp.getAbsolutePath();
             return false;
         }
-        if (f.exists() && !f.delete()) return false;
-        return tmp.renameTo(f);
+        if (f.exists() && !f.delete()) {
+            sLastMirrorError = "旧镜像删不掉: " + f.getAbsolutePath();
+            return false;
+        }
+        if (!tmp.renameTo(f)) {
+            sLastMirrorError = "改名失败: " + tmp.getAbsolutePath();
+            return false;
+        }
+        return true;
+    }
+
+    /** v676：最近一次本地镜像写入失败的原因（成功时为空）。*/
+    private static volatile String sLastMirrorError;
+
+    public static String lastMirrorError() {
+        return sLastMirrorError;
+    }
+
+    /** v676：数据目录（本模块 files）剩余空间，写不进去时第一个要看的数字。*/
+    public static long freeBytes(Context ctx) {
+        try {
+            File dir = ctx == null ? null : ctx.getFilesDir();
+            if (dir == null) return -1;
+            android.os.StatFs st = new android.os.StatFs(dir.getAbsolutePath());
+            return st.getAvailableBytes();
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     /* ---------- 语义化读写 ---------- */
@@ -265,7 +405,15 @@ public final class ConfigChannel {
      */
     public static Payload readConfigWithSource(Context ctx) {
         String root = rootFile("config.json");
-        if (root != null) return new Payload(Consts.SOURCE_ROOT, root);
+        // v673：根兜底文件以前无条件优先。只要 /data/local/tmp 里躺着一份旧的（或空壳）
+        // config.json，它就会盖住 Provider 里那份真配置 —— 界面「共 0 台」，导入怎么导都不显示。
+        // 现在只有当它确实能解出设备时才采用，否则记一条日志跳过。
+        if (root != null) {
+            if (SimConfig.parse(root).size() > 0) {
+                return new Payload(Consts.SOURCE_ROOT, root);
+            }
+            Log.w("根兜底 config.json 解析出 0 台，忽略它改用 Provider / 镜像");
+        }
         // v425：Provider 冷启动未就绪时的退避窗口。
         // 三路全空的瞬间，紧接着会有几十上百个 hook 来问配置（诊断包里 3 秒内 3 条
         // FALLBACK_UNAVAILABLE 就是这波），每次都是一趟跨进程读（v422 起还带 800ms 上限）。
@@ -273,9 +421,15 @@ public final class ConfigChannel {
         boolean backoff = sLastConfigMissMs > 0
                 && System.currentTimeMillis() - sLastConfigMissMs < CONFIG_MISS_BACKOFF_MS;
         String viaProvider = backoff ? null : providerGet(ctx, Consts.CALL_GET_CONFIG, null);
-        if (viaProvider != null) {
+        // v671：Provider 活着但文件是空的（米家被清过数据 / 配置还没播种）时，
+        // 以前会把它当「读到了一份 0 台配置」，直接把本地镜像跳过 —— 界面永远空白，
+        // 导入也像是没生效。空串等同于没读到，继续往镜像落。
+        if (viaProvider != null && !viaProvider.trim().isEmpty()) {
             sLastConfigMissMs = 0;
             return new Payload(Consts.SOURCE_PROVIDER, viaProvider);
+        }
+        if (viaProvider != null) {
+            Log.w("Provider 返回了空配置，改读本地镜像");
         }
         String mirror = mirrorRead(ctx, Consts.MIRROR_CONFIG);
         if (mirror != null) {
@@ -312,8 +466,83 @@ public final class ConfigChannel {
         return readConfigWithSource(ctx).json;
     }
 
+    /**
+     * v671：写配置 = 写米家进程那份 + 模块自己留一份。
+     *
+     * <p>以前只写 Provider：米家进程没起、Provider 没注册、或米家的 files 被清过，
+     * 写就失败，而界面读到的仍是「0 台」—— 用户看到的现象就是「导入成功但列表空」。
+     * 现在无论 Provider 收没收单，配置都落一份到模块自己的 files 目录（镜像），
+     * 界面立刻能读到；等米家进程回来，{@code ConfigRepository} 会把镜像回灌给它。</p>
+     */
+    /** v672：上一次写配置有没有真的落到米家进程（false = 只写了本地镜像）。*/
+    private static volatile boolean sLastPutReachedProvider = true;
+
+    /** 上一次写配置是否被米家进程收单；界面用它区分「已存本机」和「注入已经能生效」。*/
+    public static boolean lastConfigWriteReachedProvider() {
+        return sLastPutReachedProvider;
+    }
+
     public static boolean writeConfig(Context ctx, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_CONFIG, null, json);
+        return writeConfig(ctx, json, false);
+    }
+
+    /**
+     * v678：整份配置写入。
+     *
+     * @param allowEmpty 允许把配置写成 0 台。只有模块自己的界面在用户真的删空时才传 true ——
+     *                   米家进程里那些「顺手存一下」的钩子永远不传，它们读到 0 台时写不进去。
+     */
+    public static boolean writeConfig(Context ctx, String json, boolean allowEmpty) {
+        boolean ok = providerPutError(ctx, Consts.CALL_PUT_CONFIG, null, json, allowEmpty) == null;
+        sLastPutReachedProvider = ok;
+        // v678：镜像是「最后一份能用的」，不许被一份 0 台盖掉。
+        // 这条堵的是：米家进程冷启动读不到配置 → 它的钩子回写 0 台 → 连镜像一起清空。
+        int incoming = ConfigPreference.deviceCount(json);
+        int existing = ConfigPreference.deviceCount(mirrorRead(ctx, Consts.MIRROR_CONFIG));
+        boolean mirrored;
+        if (incoming == 0 && existing > 0 && !allowEmpty) {
+            sMirrorKept.incrementAndGet();
+            sLastMirrorError = "这次是 0 台，镜像里 " + existing + " 台原样保留（没覆盖）";
+            mirrored = true;   // 旧镜像仍在，算「有一份能用的」
+            Log.w("镜像守护：拒绝用 0 台覆盖 " + existing + " 台");
+        } else {
+            mirrored = mirrorWrite(ctx, Consts.MIRROR_CONFIG, json);
+        }
+        if (!ok && mirrored) Log.w("Provider 未收单，配置只写进了本地镜像（" + json.length() + " 字节）");
+        return ok || mirrored;
+    }
+
+    /**
+     * v678：宿主进程（米家自己）的写入口 —— 只提交「它改动的那部分」。
+     *
+     * <p>整份覆盖在这里是致命的：米家进程冷启动没读到配置时内存里是 0 台，
+     * 它的卡片大小钩子照样会存一次，那份 0 台会顶掉 Provider 里真配置。
+     * 合并由 Provider 在自己的进程里读-改-写完成，宿主连「写少」这个机会都没有。
+     */
+    public static boolean mergeConfig(Context ctx, String payload) {
+        if (ctx == null || payload == null) return false;
+        try {
+            Bundle in = new Bundle();
+            in.putString(EXTRA_PAYLOAD, payload);
+            Bundle out = ctx.getContentResolver().call(uri(Consts.PATH_CONFIG),
+                    Consts.CALL_MERGE_CONFIG, null, in);
+            if (out == null) {
+                sLastPutError = Consts.CALL_MERGE_CONFIG + ": Provider 返回 null";
+                return false;
+            }
+            boolean ok = out.getBoolean(EXTRA_OK, false);
+            if (!ok) {
+                String detail = out.getString(EXTRA_PAYLOAD);
+                sLastPutError = Consts.CALL_MERGE_CONFIG + ": " + (detail == null ? "合并被拒" : detail);
+            } else {
+                sLastPutError = null;
+            }
+            return ok;
+        } catch (Throwable t) {
+            sLastPutError = Consts.CALL_MERGE_CONFIG + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
+            Log.w("宿主合并写失败: " + t);
+            return false;
+        }
     }
 
     public static String readState(Context ctx) {
@@ -403,27 +632,222 @@ public final class ConfigChannel {
      * 每次从 Provider 读到就顺手落一份镜像，下一次 Provider 不在也能用。
      */
     public static String readSpec(Context ctx, String model) {
+        return readSpec(ctx, model, null);
+    }
+
+    /**
+     * 夜间自查第 35 轮：读回 null 时把「这一趟没读到结论」带出去。
+     *
+     * <p>{@link #providerSay} 早就分了三种，可 {@link #readSpec} 只回一个 String，三种都被压成
+     * null —— 调用方（{@code SpecRepository.loadJson} → {@code lookup}）只能当成「本地没有」记进
+     * 负缓存。于是 Provider 超时（{@code SPEC_SAY_UNREAD}）或者文件在但这次读不出来
+     * （{@code SPEC_SAY_FAILED}）也会把型号钉成「没有」：明明有 spec 的设备面板一直空白，
+     * 只有重进米家或者点带 invalidate 的入口才好（红线「只在重启后生效」）。
+     * 出参为 true 只表示这两种「说不清有没有」；「Provider 明确答没有」仍是确定结论。</p>
+     */
+    public static String readSpec(Context ctx, String model, boolean[] inconclusive) {
+        if (inconclusive != null) inconclusive[0] = false;
         if (model == null || model.isEmpty()) return null;
         String name = "specs/" + safeFileName(model) + ".json";
         String root = rootFile(name);
-        if (root != null) return root;
-        String viaProvider = providerGet(ctx, Consts.CALL_GET_SPEC, model);
-        if (viaProvider != null) {
-            mirrorWrite(ctx, name, viaProvider);
-            return viaProvider;
+        // 夜间自查第 21 轮：root 命中就不打扰 Provider，否则这趟要能分清「应答了」与「没读到」。
+        // 第 22 轮：应答里再分清「确实没有」「有内容」「读失败」三种（见 EXTRA_SPEC_STATE）。
+        Bundle reply = root == null ? specReply(ctx, model) : null;
+        String viaProvider = reply == null ? null : reply.getString(EXTRA_PAYLOAD);
+        int say = reply == null ? SPEC_SAY_UNREAD
+                : providerSay(reply.getString(EXTRA_SPEC_STATE), viaProvider != null);
+        String viaMirror = null;
+        if (root == null && say != SPEC_SAY_PRESENT) viaMirror = mirrorRead(ctx, name);
+        switch (specSource(root != null, say, viaMirror != null)) {
+            case SPEC_SRC_ROOT:
+                return root;
+            case SPEC_SRC_PROVIDER:
+                mirrorWrite(ctx, name, viaProvider);
+                return viaProvider;
+            case SPEC_SRC_MIRROR:
+                Log.d("spec 走本进程镜像: " + model);
+                return viaMirror;
+            default:
+                // 第 35 轮：UNREAD（超时 / 没应答）与 FAILED（文件在、这次读不出来）都是
+                // 「说不清有没有」，调用方的负缓存不许把它们当成「确实没有」。
+                if (inconclusive != null) inconclusive[0] = noVerdict(say);
+                if (mirrorStale(say)) {
+                    // Provider 明确说「没有这份 spec」：本进程镜像里那份一定是过期的
+                    // （用户删了 / 换了），留着它就会让「删了还在」一直复活。
+                    int dropped = SpecMirror.purge(ctx.getFilesDir(), model);
+                    if (dropped > 0) Log.d("Provider 说没有，清掉过期镜像 " + dropped + " 份: " + model);
+                }
+                return null;
         }
-        String viaMirror = mirrorRead(ctx, name);
-        if (viaMirror != null) Log.d("spec 走本进程镜像: " + model);
-        return viaMirror;
+    }
+
+    /** 「Provider 应答了但内容为空」＝ 确实没有；这根线以前被 {@link #providerGet} 的 null 吞掉了。*/
+    static final int SPEC_SRC_NONE = 0;
+    static final int SPEC_SRC_ROOT = 1;
+    static final int SPEC_SRC_PROVIDER = 2;
+    static final int SPEC_SRC_MIRROR = 3;
+
+    /** 这一趟没能问出结论：Provider 没读到（超时 / 进程没起来 / 异常）。*/
+    static final int SPEC_SAY_UNREAD = 0;
+    /** Provider 答了：有内容，就是 payload 里那份。*/
+    static final int SPEC_SAY_PRESENT = 1;
+    /** Provider 答了：这份 spec 确实没有（文件不存在 / 内容为空）。可以清镜像。*/
+    static final int SPEC_SAY_ABSENT = 2;
+    /** Provider 答了：文件在，但这次读不出来 —— 说不清有没有，不许清镜像。*/
+    static final int SPEC_SAY_FAILED = 3;
+
+    /**
+     * 第 22 轮：把 Provider 应答里的状态串折成三态（纯函数，见 {@code SpecSourceTest}）。
+     * 老版 Provider 不带 {@link #EXTRA_SPEC_STATE}，仍按第 21 轮的口径：有 payload 就是有、
+     * 没有 payload 就当确实没有 —— 与那版行为一致，不会因为升级前后错判。
+     */
+    static int providerSay(String state, boolean hasPayload) {
+        if (hasPayload) return SPEC_SAY_PRESENT;
+        if (SPEC_STATE_FAILED.equals(state)) return SPEC_SAY_FAILED;
+        return SPEC_SAY_ABSENT;
+    }
+
+    /**
+     * 读 spec 三条来源的取舍表（纯函数，见 {@code SpecSourceTest}）：
+     * root 兜底 &gt; Provider 说「有」 &gt; Provider 说「没有」= 真的没有 &gt;
+     * 没读到或读失败才退回镜像。
+     */
+    static int specSource(boolean hasRoot, int providerSay, boolean hasMirror) {
+        if (hasRoot) return SPEC_SRC_ROOT;
+        if (providerSay == SPEC_SAY_PRESENT) return SPEC_SRC_PROVIDER;
+        if (providerSay == SPEC_SAY_ABSENT) return SPEC_SRC_NONE;
+        return hasMirror ? SPEC_SRC_MIRROR : SPEC_SRC_NONE;
+    }
+
+    /**
+     * 夜间自查第 35 轮：这一趟有没有问出结论。{@code UNREAD}（超时 / 没应答）与
+     * {@code FAILED}（文件在、这次读不出来）都答不上「到底有没有这份 spec」，
+     * 调用方的负缓存不许把它们当成「确实没有」长期生效。
+     */
+    static boolean noVerdict(int providerSay) {
+        return providerSay == SPEC_SAY_UNREAD || providerSay == SPEC_SAY_FAILED;
+    }
+
+    /** 只有「Provider 明确说没有」才能清本进程镜像；读失败、没读到都不算。*/
+    static boolean mirrorStale(int providerSay) {
+        return providerSay == SPEC_SAY_ABSENT;
+    }
+
+    /**
+     * 夜间自查第 21 轮：一次同步读取，并把「Provider 明确应答（payload 可能为空）」与
+     * 「压根没读到（进程没起来 / 超时 / 异常）」分开。
+     *
+     * <p>{@link #providerGet} 两种情况都回 null，读 spec 时就分不出「这份 spec 确实被删了」
+     * 和「模块 App 被 MIUI 摁着没起来」—— 前者绝不能用本进程镜像顶上（那就是「删了还在」），
+     * 后者必须用（冷启动全靠它）。返回 null 表示没读到；返回 Bundle（payload 可能是 null）
+     * 表示 Provider 答了这一趟。</p>
+     */
+    private static Bundle specReply(Context ctx, final String model) {
+        try {
+            Future<Bundle> f = PROVIDER_IO.submit(new Callable<Bundle>() {
+                @Override
+                public Bundle call() {
+                    try {
+                        Bundle in = new Bundle();
+                        in.putString(EXTRA_ARG, model);
+                        return ctx.getContentResolver().call(
+                                uri(Consts.PATH_CONFIG), Consts.CALL_GET_SPEC, model, in);
+                    } catch (Throwable t) {
+                        Log.v("spec 读取失败: " + t);
+                        return null;
+                    }
+                }
+            });
+            return f.get(PROVIDER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException te) {
+            CallLog.recordQuiet(CallLog.OP_EVENT, "", "", "PROVIDER_TIMEOUT",
+                    Consts.CALL_GET_SPEC, model, PROVIDER_TIMEOUT_MS, "provider-get-timeout");
+            Log.v("spec 读取超时 " + PROVIDER_TIMEOUT_MS + "ms，走镜像兜底");
+            return null;
+        } catch (Throwable t) {
+            Log.v("spec 读取失败: " + t);
+            return null;
+        }
     }
 
     public static boolean writeSpec(Context ctx, String model, String json) {
-        return providerPut(ctx, Consts.CALL_PUT_SPEC, model, json);
+        return writeSpecError(ctx, model, json) == null;
+    }
+
+    /**
+     * 夜间自查第 33 轮：写 spec 失败时把原因带出来（null = 写进去了）。
+     *
+     * <p>以前这里只回 {@code boolean}，调用方只能报「没导入」或干脆不报 ——
+     * 真相（进程没起来、authority 不匹配、服务端拒绝、异常类名）全丢在
+     * {@link #lastPutError()} 这个进程级单值里，多个写入挤在一起还会互相盖掉。
+     * 走返回值就不会被别的写入顶掉。</p>
+     */
+    public static String writeSpecError(Context ctx, String model, String json) {
+        return providerPutError(ctx, Consts.CALL_PUT_SPEC, model, json);
     }
 
     /** 移除一份导入的 spec（内置 assets 里的那份不受影响）。*/
     public static boolean deleteSpec(Context ctx, String model) {
-        return providerPut(ctx, Consts.CALL_DELETE_SPEC, model, null);
+        return deleteSpecCount(ctx, model) != DELETE_FAILED;
+    }
+
+    /**
+     * 没问到 Provider（进程没起来 / 超时 / 异常），或 Provider 答了但没删成。
+     * 这一支**不许**被当成「本来就没有」——那会让界面把「没删掉」说成「没导入过」。
+     */
+    public static final int DELETE_FAILED = -1;
+    /** 删成了，但老版 Provider 没报份数：只能说「删了」，不能说「删了 0 份」。*/
+    public static final int DELETE_UNKNOWN = -2;
+
+    /**
+     * 夜间自查第 24 轮：删 spec 的回执要能说明「删掉了几份」。
+     *
+     * <p>老接口只回 true/false，而 Provider 侧本来就是「一个型号可能有大小写不同的两份」
+     * （第 23 轮起一起删）。于是：本来就没导入过的型号也回 true，界面照旧说「已删除」——
+     * 用户回到型号库，看到那份 spec 还在（退回了内置版本），又成了「删了还在」；
+     * 删掉两份时更是连一个字都没提。这里把份数带回调用方，界面才报得准。</p>
+     *
+     * @return &gt;= 0 删掉的份数（0 ＝ 本来就没有，删除是幂等的成功）；
+     *         {@link #DELETE_UNKNOWN} 删成功但没拿到份数；{@link #DELETE_FAILED} 没删成
+     */
+    public static int deleteSpecCount(Context ctx, String model) {
+        if (ctx == null) return DELETE_FAILED;
+        try {
+            Bundle in = new Bundle();
+            if (model != null) in.putString(EXTRA_ARG, model);
+            Bundle out = ctx.getContentResolver().call(
+                    uri(Consts.PATH_CONFIG), Consts.CALL_DELETE_SPEC, model, in);
+            boolean answered = out != null;
+            boolean ok = answered && out.getBoolean(EXTRA_OK, false);
+            boolean hasCount = answered && out.containsKey(EXTRA_DELETED);
+            int count = hasCount ? out.getInt(EXTRA_DELETED, 0) : 0;
+            int n = deleteResult(answered, ok, hasCount, count);
+            if (n == DELETE_FAILED) {
+                sLastPutError = Consts.CALL_DELETE_SPEC + ": "
+                        + (answered ? "Provider 答了但没删成" : "Provider 没答（进程没起来或超时）");
+                Log.w("删 spec 失败: " + sLastPutError);
+            } else {
+                sLastPutError = null;
+            }
+            return n;
+        } catch (Throwable t) {
+            sLastPutError = Consts.CALL_DELETE_SPEC + ": " + t.getClass().getSimpleName() + ": " + t.getMessage();
+            Log.w("删 spec 失败: " + t);
+            return DELETE_FAILED;
+        }
+    }
+
+    /**
+     * 把 {@code CALL_DELETE_SPEC} 的应答折成「删掉几份」（纯函数，见 {@code SpecSourceTest}）。
+     *
+     * <p>三件事必须分开：没问到（说什么都不能算删成功）、答了没删成、删成了但份数未知。
+     * 旧版 Provider 只回 ok，没有份数键 —— 那时按 {@link #DELETE_UNKNOWN} 报「已删除」，
+     * 既不会谎报 0 份，也不会因为缺键就把成功当失败。</p>
+     */
+    static int deleteResult(boolean answered, boolean ok, boolean hasCount, int count) {
+        if (!answered || !ok) return DELETE_FAILED;
+        if (!hasCount) return DELETE_UNKNOWN;
+        return count > 0 ? count : 0;
     }
 
     /** 型号库清单：JSON 数组，元素是 {model, urn, source, plugin}。*/
@@ -501,6 +925,21 @@ public final class ConfigChannel {
         return providerPut(ctx, Consts.CALL_PUT_REMOVED, null, json);
     }
 
+    /**
+     * v685：本地场景登记表的镜像（{@code {"at":毫秒,"records":[...]}}）。
+     *
+     * <p>真正的表在米家进程的 SharedPreferences 里，界面进程读不到；整份备份要带上自建场景，
+     * 只能走这份镜像。没有返回 null（「还没有」与「没读到」在这里不做区分，调用方按空表处理）。
+     */
+    public static String readScenes(Context ctx) {
+        return providerGet(ctx, Consts.CALL_GET_SCENES, null);
+    }
+
+    /** 覆盖写场景镜像；调用方负责把 {@code at} 写成当前时刻，米家进程据此判断「该采纳这份」。*/
+    public static boolean writeScenes(Context ctx, String json) {
+        return providerPut(ctx, Consts.CALL_PUT_SCENES, null, json);
+    }
+
     /** 某台设备的属性历史（JSON 数组，元素 {"t","k","v"}）；没有返回 null。*/
     public static String readHistory(Context ctx, String did) {
         return providerGet(ctx, Consts.CALL_GET_HISTORY, did);
@@ -573,14 +1012,27 @@ public final class ConfigChannel {
             v = loader.load();
         } catch (Throwable t) {
             Log.v("读清单 " + key + " 失败: " + t);
-            return null;
+            v = null;
         }
         if (v != null) {
             synchronized (LIST_LOCK) {
                 sListCache.put(key, new Object[]{v, System.currentTimeMillis()});
             }
+            return v;
         }
-        return v;
+        // v658：这一次没读到（米家进程被冻、Provider 超时、文件正在被重写）时不能把空值
+        // 交给界面 —— homes 一空，真实设备页的家庭/房间两排 chip 就整块消失，用户只能反复
+        // 切页等它自己回来。这里退回上一次成功读到的那份（不看 TTL），从未成功读过才真返回 null。
+        // 真要把清单写成空表时走 writeHomes → invalidateList，缓存已被删，不会在这里复活旧值。
+        synchronized (LIST_LOCK) {
+            Object[] stale = sListCache.get(key);
+            if (stale != null && stale[0] != null) {
+                Log.v("读清单 " + key + " 这次为空，沿用上次成功值（"
+                        + ((String) stale[0]).length() + " 字符）");
+                return (String) stale[0];
+            }
+        }
+        return null;
     }
 
     /** 写完清单立刻让缓存失效，自己写的东西不能读回旧的。*/

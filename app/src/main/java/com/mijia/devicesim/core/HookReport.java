@@ -28,6 +28,8 @@ public final class HookReport {
     public static final String FAIL = "FAIL";
 
     private static final List<Row> sRows = new ArrayList<>();
+    /** once() 已上报过的 group::target；避免每次取图都往 rows 里塞一条。*/
+    private static final List<String> sOnce = new ArrayList<>();
     private static volatile String sProcess = "";
 
     public static class Row {
@@ -55,6 +57,23 @@ public final class HookReport {
 
     public static void fail(String group, String target, String detail) {
         add(group, target, FAIL, detail);
+    }
+
+    /**
+     * 运行时「第一次真的命中」——挂上 ≠ 命中（v660 第 79 轮）。
+     *
+     * <p>图标链两组（{@code real-icon} 取图标 / {@code icon-draw} 换本地图）原来只有挂载结果，
+     * 挂上了但 did 不匹配、宿主根本没取图时，体检页看到的仍是绿字 OK，用户只能凭肉眼猜。
+     * 这里在同一 group 下再记一条 OK 行（target 带 {@code #hit} 后缀），同一 group+target 只记一次，
+     * 体检页据此区分「挂了没命中」和「命中了但没画出来」。
+     */
+    public static void once(String group, String target, String detail) {
+        String key = group + "::" + target;
+        synchronized (HookReport.class) {
+            if (sOnce.contains(key)) return;
+            sOnce.add(key);
+        }
+        add(group, target, OK, detail);
     }
 
     private static synchronized void add(String group, String target, String status, String detail) {

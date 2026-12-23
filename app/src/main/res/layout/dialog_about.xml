@@ -75,7 +75,7 @@
             android:paddingTop="@dimen/space_10"
             android:paddingEnd="@dimen/space_12"
             android:paddingBottom="@dimen/space_10"
-            android:scrollbars="vertical">
+            android:scrollbars="none">
 
             <TextView
                 android:id="@+id/about_log_body"

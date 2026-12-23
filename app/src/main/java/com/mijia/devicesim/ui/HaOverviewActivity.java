@@ -22,8 +22,11 @@ import com.mijia.devicesim.core.Bg;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.bridge.HaBridge;
+import com.mijia.devicesim.bridge.HaMapCompare;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.core.HaMapCopy;
+import com.mijia.devicesim.core.HaMapWrites;
+import com.mijia.devicesim.core.HaMapRestore;
 import com.mijia.devicesim.core.HaOverview;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
@@ -564,18 +567,54 @@ public class HaOverviewActivity extends SimActivity {
                 return;
             }
             copyUndo.putAll(receipt.before);
-            Toasts.show(this, "已复制到 " + receipt.count + " 台，可撤销一次");
+            // 夜间自查第 10 轮：save 回调 ok 不等于 Provider 里真是这份。第 5 轮给这一页的
+            // 「撤销」补了回读，可「复制」还直接报请求条数 —— 写盘真没落地时这一页说
+            // 「已复制到 8 台」，同一件事编辑页却说「只写入 0/8 台」，用户不知道该信哪个。
+            // 改成读回来逐台核对，只报真正落地的台数。
+            ConfigRepository.reload();
+            SimConfig after = ConfigRepository.current();
+            Map<String, String> readBack = new LinkedHashMap<>();
+            Map<String, String> want = new LinkedHashMap<>();
+            for (String did : receipt.before.keySet()) {
+                want.put(did, json);
+                if (after == null) continue;
+                SimDevice d = after.findByDid(did);
+                // 读不到的设备不放进来，HaMapCompare.count 会按「没落地」计
+                if (d != null) readBack.put(did, HaBridge.haMapOf(d));
+            }
+            int confirmed = HaMapCompare.count(want, readBack);
+            // 夜间自查第 19 轮：与编辑页同口径 —— 勾选里已被删掉的台数单独带一句，别让它在回执里消失
+            Toasts.show(this, (confirmed == receipt.count
+                    ? "已复制到 " + confirmed + " 台，可撤销一次"
+                    : "只写入 " + confirmed + "/" + receipt.count + " 台，写盘没生效")
+                    + HaMapWrites.skippedNote(receipt.missing));
             reload();
         });
     }
 
     private void undoCopy() {
         if (copyUndo.isEmpty()) return;
+        // 第 5 轮：撤销台数只能由回读证明。以前只看 HaMapBulk.undo 的返回值就报「已撤销」，
+        // 设备已被删掉、或只写进去一部分，界面照样说撤干净了。
+        Map<String, String> snapshot = new LinkedHashMap<String, String>(copyUndo);
         boolean ok = HaMapBulk.undo(this, copyUndo);
+        int n = snapshot.size();
+        int restored = 0;
+        if (ok) {
+            ConfigRepository.reload();
+            SimConfig after = ConfigRepository.current();
+            restored = HaMapRestore.confirmed(snapshot,
+                    HaMapRestore.readBack(after, snapshot.keySet()));
+        }
         copyUndo.clear();
-        Toasts.show(this, ok ? "已撤销上次批量复制"
-                : Ui.fail(this, com.mijia.devicesim.R.string.what_undo,
-                        com.mijia.devicesim.R.string.fail_channel));
+        if (!ok) {
+            Toasts.show(this, Ui.fail(this, com.mijia.devicesim.R.string.what_undo,
+                    com.mijia.devicesim.R.string.fail_channel));
+        } else if (restored == n) {
+            Toasts.show(this, "已撤销上次批量复制（" + restored + " 台）");
+        } else {
+            Toasts.show(this, "只还原 " + restored + "/" + n + " 台，剩下的写盘没生效");
+        }
         reload();
     }
 

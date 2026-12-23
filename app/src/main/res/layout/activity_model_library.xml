@@ -2,7 +2,7 @@
 <!--
   Author: Ctrl-Ling
   Last Modified By: Ctrl-Ling
-  Last Modified At: 2026-11-12 10:15:24 +08:00
+  Last Modified At: 2026-12-20 16:20:00 +08:00
 -->
 <!--
   液态玻璃版型号库：搜索条、分类/品牌/排序全部药丸化，
@@ -24,12 +24,23 @@
     android:paddingEnd="@dimen/space_14"
     android:paddingBottom="@dimen/space_14">
 
-    <!-- 搜索条按谷歌那套做成一根整条：左边放大镜、中间输入区、右端「搜索」是两个动作内嵌在条里，
-         不再并排两颗控件各占一块。条本身的悬停/聚焦状态由子控件带上（addStatesFromChildren），
-         输入框一被点，整条描边就转主色绿。 -->
+    <!-- v638：搜索条改回两颗独立药丸（输入 + 搜索），中间留 8dp 间距。
+         之前是一根通条、绿按钮嵌在右端，用户觉得「一根长条 + 嵌一颗」丑；
+         两颗同高同圆角的药丸并排，悬停/聚焦态仍由输入框带给外层
+         （addStatesFromChildren），外观与筛选区那排药丸一致。
+         v641 第 60 轮补：v638 写成「同高 40dp」，实际三处高度都还是 @dimen/control_h（44dp），
+         于是这一页成了「8 颗 40dp + 搜索那颗 44dp」两种高度，正是用户说的「样式太多」的那半边。
+         这里把外层行、输入药丸、搜索药丸一起改成写死 40dp，与筛选区对齐；
+         control_h 在别处（批量栏、编辑页）仍是 44dp，不动那个 dimen。 -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/control_h"
+        android:layout_height="40dp"
+        android:orientation="horizontal">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_weight="1"
         android:addStatesFromChildren="true"
         android:background="@drawable/bg_glass_pill_input"
         android:gravity="center_vertical"
@@ -62,25 +73,30 @@
             android:textColorHint="@color/ink_muted"
             android:textSize="@dimen/text_14" />
 
-        <!-- 右端「搜索」：整块主色绿底、白字，右侧跟长条同一弧，像长条末端嵌了一颗绿按钮 -->
+    </LinearLayout>
+
+        <!-- v638：「搜索」独立成第二颗药丸，与输入药丸同高同圆角，中间 8dp 间距 -->
         <TextView
             android:id="@+id/btn_search_online"
             android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:background="@drawable/bg_search_action_green"
+            android:layout_height="40dp"
+            android:layout_marginStart="@dimen/space_8"
+            android:background="@drawable/bg_glass_pill"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:paddingStart="@dimen/space_14"
+            android:paddingStart="@dimen/space_18"
             android:paddingEnd="@dimen/space_18"
             android:text="@string/action_search_online"
-            android:textColor="@android:color/white"
-            android:textSize="@dimen/text_13"
-            android:textStyle="bold" />
+            android:textColor="@color/ink"
+            android:textSize="@dimen/text_14" />
     </LinearLayout>
 
-    <!-- v560：浏览范围三档（全部 / 收藏 / 最近）。一万两千多个型号只能靠搜，
-         常用的几个每次都要重搜一遍；这三颗 36dp 矮药丸常驻，不随筛选面板收起。 -->
+    <!-- v647：范围三颗（全部 / 收藏 / 最近）与筛选三颗（品牌 / 类型 / 子类）各收成一颗，并排一行。
+         v650：维度那颗正文仍是三词全称（有筛选挂 · N），改的是点开后的形态 ——
+         不再弹系统列表，而是贴在按钮下方的一张三行小卡（见 popup_dimension_menu.xml）。
+         范围那颗用分段着色表示当前档（当前段 accent + 粗体，其余 ink），
+         维度那颗点开先问「筛哪一类」，再进对应的多选弹窗。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -88,43 +104,29 @@
         android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/btn_scope_all"
+            android:id="@+id/btn_scope_cycle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/bg_glass_pill"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="@string/scope_all"
+            android:text="@string/scope_cycle_label"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13" />
 
         <TextView
-            android:id="@+id/btn_scope_fav"
+            android:id="@+id/btn_filter_cycle"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="40dp"
             android:layout_marginStart="@dimen/space_8"
             android:layout_weight="1"
             android:background="@drawable/bg_glass_pill"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="@string/scope_fav"
-            android:textColor="@color/ink"
-            android:textSize="@dimen/text_13" />
-
-        <TextView
-            android:id="@+id/btn_scope_recent"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="@dimen/space_8"
-            android:layout_weight="1"
-            android:background="@drawable/bg_glass_pill"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/scope_recent"
+            android:text="@string/filter_dimension_label"
             android:textColor="@color/ink"
             android:textSize="@dimen/text_13" />
     </LinearLayout>
@@ -170,61 +172,9 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
-    <!-- 品牌：跟分类一样一颗下拉按钮，当前筛了谁写在按钮上；点开是全量多选弹窗。
-         不再挂「品牌」小字，按钮自己撑满；品牌块挪到分类上面 —— 先定品牌，再在品牌里挑系列。 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_8"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_pick_brand"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="start|center_vertical"
-            android:minWidth="0dp"
-            android:text="@string/filter_all_brands"
-            android:textSize="@dimen/text_13" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/space_8"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btn_pick_cat"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="start|center_vertical"
-            android:minWidth="0dp"
-            android:text="@string/filter_all_cats"
-            android:textSize="@dimen/text_13" />
-
-        <Button
-            android:id="@+id/btn_pick_sub"
-            style="@style/Widget.MijiaSim.Button.Pill"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/space_8"
-            android:layout_weight="1"
-            android:gravity="start|center_vertical"
-            android:minWidth="0dp"
-            android:text="@string/filter_pick_cat_first"
-            android:textSize="@dimen/text_13" />
-    </LinearLayout>
-
     <!-- 目录同步、导入导出这些都在右上角三点菜单里；这行左边是型号数量 + 同步日期，
-         右边塞名称/时间两颗排序 —— 跟首页同一套：纯文字 + 固定 12dp 三态双三角，
-         排序不再单独占一行，筛选面板少一行、列表多一截。 -->
+         右边塞名称/时间两颗排序 —— v639 起也套同一款 40dp 玻璃药丸（原来是无底色纯文字，
+         一屏里第三种按钮样式），字色与范围三颗一致：未选中 ink、选中 accent。 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -246,40 +196,41 @@
         <TextView
             android:id="@+id/btn_sort_name"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_glass_pill"
             android:clickable="true"
             android:drawablePadding="1dp"
             app:drawableEndCompat="@drawable/ic_sort_idle"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingStart="@dimen/space_4"
-            android:paddingTop="@dimen/space_8"
-            android:paddingEnd="@dimen/space_4"
-            android:paddingBottom="@dimen/space_8"
+            android:gravity="center"
+            android:paddingStart="@dimen/space_12"
+            android:paddingTop="0dp"
+            android:paddingEnd="@dimen/space_12"
+            android:paddingBottom="0dp"
             android:text="@string/sort_name"
             android:textColor="@color/ink"
-            android:textSize="@dimen/text_14" />
+            android:textSize="@dimen/text_13" />
 
         <TextView
             android:id="@+id/btn_sort_time"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@null"
+            android:layout_height="40dp"
+            android:layout_marginStart="@dimen/space_8"
+            android:background="@drawable/bg_glass_pill"
             android:clickable="true"
             android:drawablePadding="1dp"
             app:drawableEndCompat="@drawable/ic_sort_idle"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackgroundBorderless"
-            android:gravity="center_vertical"
-            android:paddingStart="@dimen/space_4"
-            android:paddingTop="@dimen/space_8"
-            android:paddingEnd="@dimen/space_4"
-            android:paddingBottom="@dimen/space_8"
+            android:gravity="center"
+            android:paddingStart="@dimen/space_12"
+            android:paddingTop="0dp"
+            android:paddingEnd="@dimen/space_12"
+            android:paddingBottom="0dp"
             android:text="@string/sort_time"
             android:textColor="@color/ink"
-            android:textSize="@dimen/text_14" />
+            android:textSize="@dimen/text_13" />
     </LinearLayout>
     </LinearLayout>
 
@@ -293,7 +244,7 @@
         android:layout_weight="1"
         android:background="@drawable/bg_glass_list_faint"
         android:padding="@dimen/space_4"
-        android:scrollbars="vertical" />
+        android:scrollbars="none" />
 
     <TextView
         android:id="@+id/online_result"
@@ -302,7 +253,7 @@
         android:maxLines="4"
         android:paddingStart="@dimen/space_4"
         android:paddingTop="@dimen/space_6"
-        android:scrollbars="vertical"
+        android:scrollbars="none"
         android:textColor="@color/ink_muted"
         android:textSize="@dimen/text_13"
         android:visibility="gone" />

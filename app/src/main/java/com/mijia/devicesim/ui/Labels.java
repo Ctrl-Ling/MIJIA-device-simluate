@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-12 10:06:33 +08:00
+ * Last Modified At: 2026-12-20 23:40:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -27,6 +27,34 @@ final class Labels {
         if (Consts.TYPE_ZIGBEE_SUB.equals(type)) return 3;
         if (Consts.TYPE_GATEWAY.equals(type)) return 4;
         return 0;
+    }
+
+    /**
+     * 首页卡片大小：下拉下标 ↔ 米家档位值。
+     * 下拉顺序是「大、中、小」（0→2、1→0、2→1），米家的值保持 0=中 / 1=小 / 2=大 不动。
+     */
+    static int cardSizeIndex(int cardSize) {
+        if (cardSize == 2) return 0;
+        if (cardSize == 1) return 2;
+        return 1;
+    }
+
+    /** 档位的中文名（行菜单/提示里用），与 strings 的 card_sizes 同序。*/
+    static String cardSizeName(int cardSize) {
+        if (cardSize == 2) return "大卡片";
+        if (cardSize == 1) return "小卡片";
+        return "中卡片";
+    }
+
+    static int cardSizeFromIndex(int index) {
+        switch (index) {
+            case 0:
+                return 2;
+            case 2:
+                return 1;
+            default:
+                return 0;
+        }
     }
 
     static String typeFromIndex(Context ctx, int index) {
@@ -61,9 +89,22 @@ final class Labels {
 
     /** 列表第二行：型号 · 家庭 · 房间 · 网关 · 异常；接入类型挪到 did 后面单独一行，不在这。*/
     static String meta(Context ctx, SimDevice d) {
+        return meta(ctx, d, true, true);
+    }
+
+    /**
+     * v655：家庭/房间已经筛到具体某一项时，那一项不再重复写。
+     *
+     * <p>用户规则（对模拟设备与真实设备两段一致）：
+     * 选了具体家庭 + 全部房间 → 只写房间；选了具体家庭 + 具体房间 → 两个都不写；
+     * 全部家庭 + 全部房间 → 都写；全部家庭 + 具体房间 → 只写家庭。
+     * 换句话说：哪个维度被筛到具体值，哪个维度就从第二行消失 —— 屏幕上已经有一排
+     * chip 说明「现在只看这个家庭」，行里再写一遍只是重复占宽度。
+     */
+    static String meta(Context ctx, SimDevice d, boolean showHome, boolean showRoom) {
         StringBuilder sb = new StringBuilder(d.model.isEmpty() ? "?" : d.model);
-        if (!d.homeId.isEmpty()) sb.append(" · 家庭 ").append(homeName(ctx, d.homeId));
-        if (!d.roomName.isEmpty()) sb.append(" · ").append(d.roomName);
+        if (showHome && !d.homeId.isEmpty()) sb.append(" · 家庭 ").append(homeName(ctx, d.homeId));
+        if (showRoom && !d.roomName.isEmpty()) sb.append(" · ").append(d.roomName);
         if (!d.parentDid.isEmpty()) sb.append(" · 网关 ").append(d.parentDid);
         if (!d.isValid()) sb.append(" · ").append(ctx.getString(R.string.msg_row_invalid));
         return sb.toString();

@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 20:35:00 +08:00
+ * Last Modified At: 2026-12-20 20:10:00 +08:00
  */
 package com.mijia.devicesim.ui;
 
@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+
+import com.mijia.devicesim.core.UiSettings;
 
 /**
  * 把整页内容包一层，在内容区左右滑就能切 tab。
@@ -40,6 +42,12 @@ public class TabSwipeLayout extends FrameLayout {
     private float downX;
     private float downY;
     private boolean dragging;
+    /** 本条手势起手压在能横滚的子树里（家庭 / 房间 chip 行等）：整段让给它，不接管切页。*/
+    private boolean blocked;
+    /** v686：页面切换手势模式（默认 / 跨轴拦截），由宿主按设置注入。*/
+    private int mode = UiSettings.PAGER_NATIVE;
+    /** v686：本条手势锁定的方向；跨轴模式下纵向一旦锁定，整段都不切页。*/
+    private int axisLock = UiSettings.AXIS_NONE;
 
     public TabSwipeLayout(Context context) {
         super(context);
@@ -52,6 +60,11 @@ public class TabSwipeLayout extends FrameLayout {
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    /** v686：切换「默认 / 跨轴拦截」，切页时立即生效。*/
+    public void setMode(int mode) {
+        this.mode = mode;
     }
 
     @Override
@@ -67,12 +80,21 @@ public class TabSwipeLayout extends FrameLayout {
                 downX = e.getX();
                 downY = e.getY();
                 dragging = false;
+                axisLock = UiSettings.AXIS_NONE;
+                blocked = hitsHorizontalScroller(this, e.getX(), e.getY());
                 break;
             case MotionEvent.ACTION_MOVE:
+                if (blocked) break;
                 if (!dragging && e.getPointerCount() == 1) {
                     float dx = e.getX() - downX;
                     float dy = e.getY() - downY;
-                    if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                    // v686：起手先判方向。跨轴拦截模式下纵向起手 = 整段不切页；
+                    // 默认模式保持 v652 的老口径（横向超过 touchSlop 且是纵向 1.6 倍才接管）。
+                    if (axisLock == UiSettings.AXIS_NONE) {
+                        axisLock = UiSettings.lockAxis(mode, dx, dy, slop);
+                        if (axisLock == UiSettings.AXIS_VERTICAL) blocked = true;
+                    }
+                    if (axisLock == UiSettings.AXIS_HORIZONTAL) {
                         dragging = true;
                         return true;
                     }
@@ -80,6 +102,34 @@ public class TabSwipeLayout extends FrameLayout {
                 break;
             default:
                 break;
+        }
+        return false;
+    }
+
+    /**
+     * 起手点是否落在「能横滚」的子树里。
+     *
+     * <p>v652：v651 是在每个 HorizontalScrollView 上挂 OnTouchListener，靠
+     * {@code requestDisallowInterceptTouchEvent(true)} 挡拦截。但 chip 行里每颗 chip 都是可点的 TextView，
+     * DOWN 先被子 View 消费，HorizontalScrollView 自己的 onTouch 根本走不到，监听等于没挂 ——
+     * 房间多到溢出时右滑仍然被这里接管去切 tab。改成在拦截层做命中判定：起手压在能横滚的子树里，
+     * 整段手势一律不接管，由子 View 正常分发。
+     */
+    private boolean hitsHorizontalScroller(ViewGroup parent, float x, float y) {
+        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+            View child = parent.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            float left = child.getX() - parent.getScrollX();
+            float top = child.getY() - parent.getScrollY();
+            if (x < left || x > left + child.getWidth()
+                    || y < top || y > top + child.getHeight()) {
+                continue;
+            }
+            if (child.canScrollHorizontally(1) || child.canScrollHorizontally(-1)) return true;
+            if (child instanceof ViewGroup
+                    && hitsHorizontalScroller((ViewGroup) child, x - left, y - top)) {
+                return true;
+            }
         }
         return false;
     }

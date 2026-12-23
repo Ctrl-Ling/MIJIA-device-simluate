@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-11-26 16:37:14 +08:00
+ * Last Modified At: 2026-12-20 16:55:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -11,6 +11,7 @@ import com.mijia.devicesim.core.CallLog;
 import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
+import com.mijia.devicesim.core.DeviceLookupNames;
 import com.mijia.devicesim.core.Devices;
 import com.mijia.devicesim.core.HomeScope;
 import com.mijia.devicesim.core.HookReport;
@@ -378,13 +379,21 @@ public final class DeviceListHook {
      *
      * <p>类名换成 11.10.623 实测认定过的 {@code impl.DeviceManagerImpl}
      * （和 {@link HookRegistry} 的直挂名单同源；11.9 的 {@code impl.OooO0O0} 已不在包里）。
-     * 混淆后的方法名不稳定，所以按「这个类里除了主查询 getDeviceByDid 都不注」来收窄，
+     * 混淆后的方法名不稳定，所以按「这个类里只注主查询、别的全跳过」来收窄，
      * 而不是猜名字 —— 连集合 getter 也一起跳过：首页列表本来由
      * {@code SmartHomeDeviceManager} 那条链负责，这台实现类只需要补上「按 did 查设备」。
+     *
+     * <p>v604：主查询从「只有字面名 {@code getDeviceByDid}」放宽到
+     * {@link com.mijia.devicesim.core.DeviceLookupNames#isMainLookup} 那张表，多放一个
+     * {@code o00Oo0}。依据是 601 的选设备页走接口 {@code _m_j.ri7}，而这个接口的实现类就是
+     * 这台 {@code DeviceManagerImpl}；它调的另一半入口正是 {@code o00Oo0(String) -> Device}，
+     * 与 {@code getDeviceByDid} 同签名。不放行的话模拟 did 在这半边查出来是 null，
+     * 设备在「did 在名单里、按 did 解析 Device 失败」这一步就被丢了 —— 601 上新建自动化
+     * 选不到模拟设备的直接原因。
      */
     private static boolean isAuxTableLookup(Class<?> clazz, Method m) {
-        return "com.xiaomi.smarthome.device.impl.DeviceManagerImpl".equals(clazz.getName())
-                && !"getDeviceByDid".equals(m.getName());
+        return DeviceLookupNames.isDeviceManagerClass(clazz.getName())
+                && !DeviceLookupNames.isMainLookup(m.getName());
     }
 
     /** 返回集合但不敢确定元素是设备：运行时看一眼真实元素再决定补不补。*/
@@ -862,6 +871,15 @@ public final class DeviceListHook {
      * <p>v577：抽出来给两个用途共用 —— 推给模块界面要字符串（{@link #roomsJson}），
      * 登记家庭归属要 JSONArray 本身。原来后一条路是「先序列化再解析」，纯白跑。
      */
+    /**
+     * 房间 → {id, name, dids}。
+     *
+     * <p>v648：把房间里的 did 名单一并写出去。原因是设备 bean 上根本没有家庭/房间字段
+     * （601 的 {@code com.xiaomi.smarthome.device.Device} 直接继承 Object，字段表里
+     * 既无 homeId 也无 roomId，见 HOOKS 附一百一十一），唯一可靠的归属就在
+     * {@code Room.dids} 上 —— 这也是米家自己「按房间看设备」用的那份数据。
+     * 没带 dids 的房间照常只写 id/name，界面侧按「无房间归属」处理。
+     */
     private static JSONArray roomsArray(List<?> rooms) {
         JSONArray arr = new JSONArray();
         try {
@@ -876,11 +894,31 @@ public final class DeviceListHook {
                 String id = strField(r, "id");
                 o.put("id", id == null ? "" : id);
                 o.put("name", name);
+                JSONArray dids = didsOf(r);
+                if (dids.length() > 0) o.put("dids", dids);
                 arr.put(o);
             }
         } catch (Throwable ignored) {
         }
         return arr;
+    }
+
+    /** 读一个房间对象里的 did 名单（字段 dids，可能是 List / 数组 / 单个 bean 列表）。*/
+    private static JSONArray didsOf(Object room) {
+        JSONArray out = new JSONArray();
+        try {
+            Object raw = HookUtil.readFieldQuiet(room, "dids");
+            if (!(raw instanceof Collection)) return out;
+            Set<String> seen = new HashSet<>();
+            for (Object d : (Collection<?>) raw) {
+                String did = d instanceof String ? ((String) d).trim()
+                        : (d == null ? null : strField(d, "did"));
+                if (did == null || did.isEmpty() || Consts.isSimulatedDid(did)) continue;
+                if (seen.add(did)) out.put(did);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static String roomsJson(List<?> rooms) {
@@ -1302,17 +1340,36 @@ public final class DeviceListHook {
     private static final long CAPTURE_GAP_MS = 800L;
     private static volatile long sLastCaptureAt;
 
+    /**
+     * v661：模块界面「真实设备」页打开时，通过 {@code op=pingRealList} 置一次这个标记，
+     * 让下一轮采集无视「绑定真实设备」开关跑一遍（只跑一次）。
+     *
+     * <p>为什么需要：整条采集链由 {@link #bindingEnabled()} 门控，而那是「真设备转发」
+     * 业务开关（默认关）。用户不开转发时清单永远停在第一次采到的那份老数据，
+     * 后来才加的列（v658 的 {@code parentId}/{@code isSub}）永远补不进去 ——
+     * 于是多键开关的按键在界面上依然是「每台一行」，折叠逻辑形同不存在。
+     * 采集是只读旁路，跟转发业务无关，界面要看新数据时就该允许它跑一次。
+     */
+    private static volatile boolean sForceCapture;
+
+    /** v661：界面请求「下次采集跑一遍」。由桥接层的 {@code op=pingRealList} 调用。*/
+    public static void forceCaptureOnce() {
+        sForceCapture = true;
+    }
+
     static void captureRealDevices(Collection<?> devices) {
         if (devices == null || devices.isEmpty()) return;
         // v353：绑定真实设备关闭时整条采集链空转（getDeviceByDid 每次调用都会进来，
         // 这是米家卡顿的最大热点）。开关关闭 = 不做任何反射/JSON/写盘。
-        if (!bindingEnabled()) return;
+        // v661：界面显式 ping 过的话放行一次 —— 只补一次清单，不会变成常开。
+        if (!bindingEnabled() && !sForceCapture) return;
         // v576：开关打开时这条链仍会被首页下拉刷新、房间切换、插件页取设备连着触发，
         // 每次都是「逐台反射读 did/model/name/homeId + 比对旧清单」。真设备清单不会
         // 在半秒内变两次，按 800ms 节流；被跳过的那些 getter 本来也不改结果。
         long capNow = System.currentTimeMillis();
         if (capNow - sLastCaptureAt < CAPTURE_GAP_MS) return;
         sLastCaptureAt = capNow;
+        sForceCapture = false;
         try {
             boolean changed = false;
             for (Object o : devices) {
@@ -1330,10 +1387,29 @@ public final class DeviceListHook {
                 // mphone / miwear / huami / amazfit 等个人穿戴域。
                 if (isPersonalDevice(did, model)) continue;
 
+                // v658：子设备识别。米家里多键开关的每个按键、情境面板的每个情景开关都是
+                // 独立 did 的虚拟设备（Device 类自带 parentId 字段与 isSubDevice()），
+                // 于是它们会作为「一台设备」出现在房间 did 名单里，模块列表照着摊就成了
+                // 一大堆同名同型号的行。这里把归属记下来，界面按需折叠，不改宿主任何东西。
+                String parentId = firstNonEmpty(o, "parentId", "parentID", "parentDid");
+                if (parentId == null || parentId.isEmpty()) {
+                    String viaGetter = callString(o, "getParentId");
+                    if (viaGetter != null && !viaGetter.isEmpty() && !"null".equals(viaGetter)) {
+                        parentId = viaGetter;
+                    }
+                }
+                boolean subDevice = parentId != null && !parentId.isEmpty();
+                if (!subDevice) {
+                    Object flag = HookUtil.invokeQuiet(o, o.getClass(), "isSubDevice", new Class<?>[0]);
+                    subDevice = flag instanceof Boolean && (Boolean) flag;
+                }
+                if (parentId == null) parentId = "";
+
                 // homeId：设备 bean 直读 → roomId 反查 → did 名单反查 → 保留旧值（不覆盖成空）
                 String homeId = firstNonEmpty(o, "homeId", "homeID", "houseId");
+                // v646：roomId 单独留存 —— 模块「真实设备」页要按家庭/房间切，而房间归属只有宿主知道
+                String roomId = firstNonEmpty(o, "roomId", "roomID");
                 if (homeId == null || homeId.isEmpty()) {
-                    String roomId = firstNonEmpty(o, "roomId", "roomID");
                     if (roomId != null && !roomId.isEmpty()) homeId = HomeScope.homeIdOfRoomId(roomId);
                 }
                 if (homeId == null || homeId.isEmpty()) homeId = HomeScope.homeIdOfDevice(did);
@@ -1359,7 +1435,10 @@ public final class DeviceListHook {
                 row.put("model", model == null ? "" : model);
                 row.put("name", name);
                 row.put("homeId", homeId == null ? "" : homeId);
+                row.put("roomId", roomId == null ? "" : roomId);
                 if (shared) row.put("shared", true);
+                if (!parentId.isEmpty()) row.put("parentId", parentId);
+                if (subDevice) row.put("isSub", true);
 
                 // 已有且信息没变化就跳过；homeId 从空补成非空算变化（后来才读到家庭）
                 if (old != null) {
@@ -1368,7 +1447,12 @@ public final class DeviceListHook {
                     String oldModel = old.optString("model", "");
                     boolean homeFilled = (oldHome == null || oldHome.isEmpty())
                             && homeId != null && !homeId.isEmpty();
-                    if (!homeFilled && oldName.equals(name) && oldModel.equals(model == null ? "" : model)
+                    // v658：parentId / isSub 也要参与「有没有变化」的判定，否则旧清单里
+                    // 没有这两列的行永远不补，界面就一直认不出子设备
+                    boolean subChanged = !old.optString("parentId", "").equals(parentId)
+                            || old.optBoolean("isSub", false) != subDevice;
+                    if (!homeFilled && !subChanged && oldName.equals(name)
+                            && oldModel.equals(model == null ? "" : model)
                             && oldHome.equals(homeId == null ? "" : homeId)) {
                         continue;
                     }

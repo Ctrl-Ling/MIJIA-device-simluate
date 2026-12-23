@@ -1,7 +1,7 @@
 /*
  * Author: Ctrl-Ling
  * Last Modified By: Ctrl-Ling
- * Last Modified At: 2026-12-08 16:37:50 +08:00
+ * Last Modified At: 2026-12-20 21:20:00 +08:00
  */
 package com.mijia.devicesim.hook;
 
@@ -162,6 +162,14 @@ public class XposedEntry implements IXposedHookLoadPackage {
             // 在线与否只认云端那张 is_online 表。这里把假 did 补进去，虚拟设备才不显示离线
             // （见 ControlCenterStateHook 注释）
             ControlCenterStateHook.install(lpparam);
+            // 首页卡片大小三档（v632）：模拟设备没有 comFlag/云端大卡配置，档位由模块回答
+            CardSizeHook.install(lpparam);
+            // v643：自定义设备图标最后一公里 —— 宿主两处门只放 https 前缀，给的假 https 地址
+            // 在这里被换成本地 content://（见 IconDrawHook 注释与 docs/HOOKS.md 附一百零六）
+            IconDrawHook.install(lpparam);
+            // v653：真实设备换图标 —— 在 Device.getIcon()/getLogo() 处回答本模块的图标映射
+            // （模拟设备那批是造 bean 时写字段，这里只碰真实 did，见 RealIconHook 注释）
+            RealIconHook.install(lpparam);
             // v588：融合面板/首页 spec 卡的控制不走详情页那几条通道 —— 它自己拼
             // /miotspec/prop/set 与 /miotspec/action（DeviceCardApi$SpecPropertyApi /
             // $SpecActionApi）。假 did 在云端不存在，所以卡片点得动但设备不动。
@@ -343,6 +351,10 @@ public class XposedEntry implements IXposedHookLoadPackage {
                     bindingWasOn[0] = on;
                 }
             });
+            // 夜间自查第 20 轮：Provider 每次 put/delete spec 都 notify PATH_SPEC，但上面那个
+            // 观察者只盯 PATH_CONFIG —— 给米家进程侧的 spec 正缓存补上跨进程作废入口，
+            // 否则模块界面换了同型号 spec 后，这边仍按旧 spec 渲染面板与自动化直到进程重启。
+            com.mijia.devicesim.core.SpecRepository.watchSpecChanges(ctx);
             // v374：先装上监听端，再补一次冷启动的残留检查
             HaSyncWatchdog.install(ctx);
             bindingWasOn[0] = DeviceListHook.bindingEnabled();

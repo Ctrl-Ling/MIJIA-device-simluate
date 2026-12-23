@@ -56,8 +56,53 @@ public class MiotSpec {
         return raw;
     }
 
+    /**
+     * 夜间自查第 29 轮：导出 spec 时把「这份 spec 属于哪个型号」写进内容。
+     *
+     * <p>官方 instance 只有 {@code type/description/services}，<b>没有 {@code model} 字段</b>，
+     * 所以型号库导出的每一份都不带身份。换机 / 重装后「导入 spec」只能靠 urn 反推型号，
+     * 而 urn 里只有「品牌-产品」（{@code xiaomi.airp.ua3} → {@code xiaomi-ua3}），
+     * 三段型号根本还原不回来 —— 结果每份都落到同一个错键上互相覆盖，界面还说「已导入 N 个」。
+     *
+     * <p>只补缺、不改原文：已有非空 {@code model} 的原样返回同一个对象（用户手改过的不顶掉）；
+     * 补的时候返回<b>副本</b>，不污染型号库缓存里那份 raw。
+     */
+    public static JSONObject withModel(JSONObject raw, String model) {
+        if (raw == null || model == null) return raw;
+        String want = model.trim();
+        if (want.isEmpty()) return raw;
+        String has = raw.optString("model", "");
+        if (has != null && !has.trim().isEmpty()) return raw;
+        try {
+            JSONObject copy = new JSONObject(raw.toString());
+            copy.put("model", want);
+            return copy;
+        } catch (Throwable t) {
+            return raw;
+        }
+    }
+
     public boolean isValid() {
         return !services.isEmpty();
+    }
+
+    /**
+     * 夜间自查第 32 轮：一份 spec 为什么<b>读不回来</b>；能用就返回空串。
+     *
+     * <p>读侧（{@code SpecRepository.lookup}）判一份 spec 能不能用只有一条规矩：
+     * {@link #isValid()}，即 services 非空。写侧（{@code SpecRepository.importSpec}）以前
+     * 只验「是不是合法 JSON」—— 于是 {@code {"type":…,"services":[]}} 这种壳子能写进盘、
+     * 回执报「入库 1 个型号」，型号库那行也确实出现了，可米家每次读都被判无效，
+     * 面板永远空白，用户还以为已经补全了（教训 1、6）。</p>
+     *
+     * <p>这里把读侧那条规矩原样暴露给写侧用，不给第二把尺子：判据仍是 {@link #isValid()}，
+     * 构造一份 {@link MiotSpec} 再看它 —— 与读侧解析的是同一个构造函数，连
+     * 「services 里全是 null」这种脏数据也判得一样。</p>
+     */
+    public static String whyUnusable(JSONObject raw) {
+        if (raw == null) return "不是合法的 spec 对象（内容为空）";
+        if (new MiotSpec(raw).isValid()) return "";
+        return "spec 里没有可用的 services（0 个服务），米家按「没有规格」处理 —— 这份写进去也读不到";
     }
 
     /** 从 URN 里取人类可读的类型名，例如 urn:miot-spec-v2:device:light:0000A001:xxx:1 -> light。*/
@@ -79,6 +124,29 @@ public class MiotSpec {
     }
 
     /* ---------- 查询 ---------- */
+
+    /**
+     * 取「遥控」那一条属性的 key，形如 {@code prop.2.1}；没有则返回空串。
+     *
+     * <p>这是复刻米家 {@code nff.OooO0o(String)} 的行为 —— 11.11.601 的
+     * {@code SpecStateUpdater.updateState} 会对每台设备算出这个 key 并**追加**进订阅表，
+     * 逻辑是「在 {@code recommended-standard} 服务里找 {@code remote-controllable} 属性」。
+     * 那个静态工具的名字极具误导性：它的入参是设备的 {@code specUrn}，但返回值是一条
+     * **属性 key**、不是 urn（异常分支的日志就是 {@code getRemoteControlPropKey specInstance is null}）。
+     *
+     * <p>为什么值得单独补：{@code updateState} 被跳过时这一步也一起没了，订阅表里少了这条
+     * 遥控属性，远程控制的回执就走不到卡片。原先的实现把它当「specUrn 噪音」剔掉，方向正好相反。
+     */
+    public String remoteControlPropKey() {
+        for (Service s : services) {
+            if (!"recommended-standard".equals(typeSegment(s.type))) continue;
+            for (Prop p : s.properties) {
+                if (!"remote-controllable".equals(typeSegment(p.type))) continue;
+                return "prop." + s.iid + "." + p.iid;
+            }
+        }
+        return "";
+    }
 
     public Prop findProp(int siid, int piid) {
         Prop p = propIndex().get(indexKey(siid, piid));

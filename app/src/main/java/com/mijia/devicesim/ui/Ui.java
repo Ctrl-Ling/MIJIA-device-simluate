@@ -137,7 +137,17 @@ public final class Ui {
      * 从来没有存储权限，以前让人「检查存储权限」是彻底指错方向。</p>
      */
     public static String saveFail(Context ctx, int actionRes) {
-        return fail(ctx, actionRes, com.mijia.devicesim.R.string.fail_channel);
+        // v676：把 Provider / 本地镜像两头的失败原文带上。「配置通道不可用」这句话
+        // 在用户侧等于没说 —— 到底是拒写、异常、还是磁盘满了，只有原文能指方向。
+        String why = null;
+        try {
+            why = com.mijia.devicesim.core.ConfigRepository.lastSaveError();
+        } catch (Throwable ignored) {
+        }
+        if (why == null || why.isEmpty()) {
+            return fail(ctx, actionRes, com.mijia.devicesim.R.string.fail_channel);
+        }
+        return fail(ctx, actionRes, why);
     }
 
     /**
@@ -176,6 +186,20 @@ public final class Ui {
     public static final int SPACE_XL = 12;
 
     /**
+     * v638：把字符串里的 IPv4 打码成 {@code 192.168.•••.•••}（保留前两段，排障还看得出网段）。
+     *
+     * <p>为什么要它：用户反馈截图里会带出 HA 的局域网地址，问能不能在截图时自动打码。
+     * 系统截屏是别的进程拍的，应用既拦不到也改不了那张图（除非整屏 FLAG_SECURE，
+     * 那等于禁止截图）；能做的是<b>让界面上本来就不出现明文</b> —— 所有「展示用」的
+     * 地址统一过这里，输入框里仍留原文（要编辑）。</p>
+     */
+    public static String maskIp(String s) {
+        if (s == null || s.isEmpty()) return s;
+        return s.replaceAll("(\\d{1,3})\\.(\\d{1,3})\\.\\d{1,3}\\.\\d{1,3}",
+                "$1.$2.•••.•••");
+    }
+
+    /**
      * 药丸按钮（v532 收口）。
      *
      * <p>XML 侧由 {@code @style/Widget.MijiaSim.Button.Pill} 定义：13sp、最小高 44dp、
@@ -186,7 +210,22 @@ public final class Ui {
      * 现在照 style 逐项复现一份，四处统一调用这里。
      */
     public static android.widget.Button pillButton(Context ctx, CharSequence label) {
-        android.widget.Button b = new android.widget.Button(ctx);
+        // v638：药丸统一最大宽度 = 屏宽 − 2×28dp。
+        // 28 = 页面 14dp 内边距 + 卡片 14dp 内边距，也就是「一键补齐缺失口令」那条
+        // 卡片内通栏药丸的实际宽度。以前页面级按钮是 14dp 贴边、卡片内是 28dp，
+        // 同一屏里两种宽度；现在一律不超过这条线，超出部分由下面挂上时补的居中补齐。
+        final int cap = Math.max(0, ctx.getResources().getDisplayMetrics().widthPixels - 2 * dp(ctx, 28));
+        android.widget.Button b = new android.widget.Button(ctx) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                int size = MeasureSpec.getSize(widthSpec);
+                int mode = MeasureSpec.getMode(widthSpec);
+                if (cap > 0 && mode != MeasureSpec.UNSPECIFIED && size > cap) {
+                    widthSpec = MeasureSpec.makeMeasureSpec(cap, mode);
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         b.setText(label);
         textSize(b, 13f);
         b.setBackgroundResource(com.mijia.devicesim.R.drawable.bg_glass_pill);
@@ -199,6 +238,25 @@ public final class Ui {
         int h = dp(ctx, 14), v = dp(ctx, 6);
         b.setPadding(h, v, h, v);
         b.setStateListAnimator(null);
+        // 被削窄之后不能贴左：父容器支持 gravity 就在挂上时补一份水平居中
+        b.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(android.view.View v) {
+                android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+                if (lp instanceof android.widget.LinearLayout.LayoutParams) {
+                    ((android.widget.LinearLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_HORIZONTAL;
+                    v.setLayoutParams(lp);
+                } else if (lp instanceof android.widget.FrameLayout.LayoutParams) {
+                    ((android.widget.FrameLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER_HORIZONTAL;
+                    v.setLayoutParams(lp);
+                }
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(android.view.View v) {
+                // 无需处理
+            }
+        });
         return b;
     }
     /**
@@ -322,7 +380,16 @@ public final class Ui {
         list(act, title, null, items, onClick);
     }
 
-    /** 同上，列表上面再带一段说明文字（型号库长按菜单要先把 spec 概况摆出来）。*/
+    /**
+     * 同上，列表上面再带一段说明文字（型号库长按菜单要先把 spec 概况摆出来）。
+     *
+     * <p>v661：说明<b>不能</b>再走 {@code setMessage} —— 与 {@code setItems} 同时用时，
+     * 部分机型只渲染说明、列表项整块消失，只剩一个「取消」，等于没法选。
+     * v633 在导出弹窗上踩过一次（当时改成两个按钮绕开），v660 的「移动到房间」
+     * 又踩了同一个坑：用户看到的正是「说明 + 取消」，一个房间都选不到。
+     * 现在说明改成列表的**不可点表头**，一条 ListAdapter 同时承载说明与选项，
+     * 不再依赖「message 与 items 能不能共存」这种机型差异。
+     */
     public static void list(android.content.Context act, CharSequence title, CharSequence msg,
                             CharSequence[] items,
                             android.content.DialogInterface.OnClickListener onClick) {
@@ -330,11 +397,78 @@ public final class Ui {
         androidx.appcompat.app.AlertDialog.Builder b =
                 new androidx.appcompat.app.AlertDialog.Builder(act);
         if (title != null && title.length() > 0) b.setTitle(title);
-        if (msg != null && msg.length() > 0) b.setMessage(msg);
+        if (msg != null && msg.length() > 0) {
+            final CharSequence[] merged = new CharSequence[items.length + 1];
+            merged[0] = msg;
+            System.arraycopy(items, 0, merged, 1, items.length);
+            b.setAdapter(new HeaderListAdapter(act, merged), (d, which) -> {
+                if (which <= 0) return;          // 表头不是选项，点了不关窗
+                onClick.onClick(d, which - 1);
+            }).setNegativeButton(cancelText(act), null)
+                    .setCancelable(true)
+                    .show();
+            return;
+        }
         b.setItems(items, onClick)
                 .setNegativeButton(cancelText(act), null)
                 .setCancelable(true)
                 .show();
+    }
+
+    /**
+     * v661：带说明表头的列表适配器。
+     *
+     * <p>第 0 项是说明，画成次要色的多行文字、不响应点击（{@link #isEnabled} 返回 false，
+     * 系统就不会把它当选项、也不会在点击时关窗）；其余项与 {@code setItems} 的行高一致。
+     */
+    private static final class HeaderListAdapter extends android.widget.ArrayAdapter<CharSequence> {
+
+        HeaderListAdapter(android.content.Context ctx, CharSequence[] rows) {
+            super(ctx, android.R.layout.simple_list_item_1, rows);
+        }
+
+        @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            return position > 0;
+        }
+
+        /**
+         * v662：表头与选项分成两种 view type，让 ListView 的回收池也分开。
+         *
+         * <p>只用 {@link #getView} 给第 0 项改颜色/内边距是不够的：那一行滚出屏幕后会被
+         * 回收给普通选项复用，于是普通的房间项带着表头的 20dp 内边距和 13sp 灰字出来 ——
+         * 「移动到房间」这种一屏放得下的弹窗看不出来，设备多的家庭/房间列表一眼就错位。
+         * 分 type 之后两种行各自回收，样式不会串。
+         */
+        @Override
+        public int getViewTypeCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return position == 0 ? 0 : 1;
+        }
+
+        @Override
+        public android.view.View getView(int position, android.view.View convertView,
+                                         android.view.ViewGroup parent) {
+            android.view.View v = super.getView(position, convertView, parent);
+            if (!(v instanceof android.widget.TextView)) return v;
+            android.widget.TextView tv = (android.widget.TextView) v;
+            if (position == 0) {
+                tv.setTextColor(DIM_COLOR);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+                int pad = dp(tv.getContext(), 20);
+                tv.setPadding(pad, pad, pad, dp(tv.getContext(), 8));
+            }
+            return v;
+        }
     }
 
     /**
@@ -360,14 +494,23 @@ public final class Ui {
      */
     public static void redactChoice(android.content.Context ctx, CharSequence title,
                                     CharSequence extra, java.util.function.Consumer<Boolean> then) {
-        String base = "脱敏（推荐分享）：HA 令牌、设备 token 打码成 ***，发给别人求助不会泄露密钥。\n\n"
-                + "完整（自己备份）：保留令牌，恢复时不用重新填，但别外传。";
-        if (extra != null && extra.length() > 0) base += "\n\n" + extra;
-        list(ctx, title == null ? "导出配置：要脱敏吗？" : title, base,
-                new CharSequence[]{"脱敏（分享用）", "完整（备份用）"},
-                (d, which) -> {
-                    if (then != null) then.accept(which == 0);
-                });
+        if (ctx == null) return;
+        // v633：原来用 setMessage + setItems 的列表弹窗，实测在部分机型上列表项不渲染
+        // （只剩说明和「取消」，等于选不了）。改成两个明确的按钮，说明压到两行。
+        String msg = "脱敏：HA 令牌、设备 token 打码，可外发求助。\n"
+                + "完整：保留令牌，仅自己备份，别外传。";
+        if (extra != null && extra.length() > 0) msg += "\n" + extra;
+        new androidx.appcompat.app.AlertDialog.Builder(ctx)
+                .setTitle(title == null ? "导出：要脱敏吗？" : title)
+                .setMessage(msg)
+                .setPositiveButton("脱敏导出", (d, w) -> {
+                    if (then != null) then.accept(Boolean.TRUE);
+                })
+                .setNeutralButton("完整导出", (d, w) -> {
+                    if (then != null) then.accept(Boolean.FALSE);
+                })
+                .setNegativeButton(cancelText(ctx), null)
+                .show();
     }
 
     /**

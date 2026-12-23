@@ -18,8 +18,6 @@ import java.net.URL;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -48,15 +46,15 @@ public final class SpecFetcher {
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    /** 正在取的型号；同一型号并发只打一次网络。*/
-    private static final Set<String> INFLIGHT = ConcurrentHashMap.newKeySet();
-
     /**
-     * 同一型号在取的过程中又有人来要：以前是直接丢弃（界面永远等不到回调），
-     * 现在把他们挂在这儿，结果出来一起通知，保证每个 Listener 都收到一次。
+     * 夜间自查第 14 轮：把「同一型号只跑一轮」的挂号簿换成 {@link FetchGate}。
+     *
+     * <p>以前是两个裸集合：{@code INFLIGHT} 判在跑、{@code WAITERS} 挂等者；判与挂不是原子步，
+     * {@code finish()} 先摘队、{@code INFLIGHT.remove()} 在 {@code finally} 才执行 ——
+     * 刚好落在这两步之间的调用方会「判到在跑 → 挂进刚被摘走的队伍 → 再也没人来叫」，
+     * 回调不来、界面表现是「点了没反应，得再点一次」。现在判/挂与摘/取各在一把锁里。
      */
-    private static final java.util.Map<String, List<Listener>> WAITERS =
-            new ConcurrentHashMap<>();
+    private static final FetchGate GATE = new FetchGate();
 
     public interface Listener {
         /** 成功：model = 真正入库的型号，payload = urn；失败：payload = 原因。*/
@@ -121,46 +119,45 @@ public final class SpecFetcher {
             post(l, false, "", "型号为空");
             return;
         }
-        if (!INFLIGHT.add(want)) {
-            // 已经有人在取这个型号：挂个号等同一份结果，别再开一轮 7MB 下载
-            if (l != null) {
-                WAITERS.compute(want, (k, old) -> {
-                    List<Listener> list = old == null ? new java.util.concurrent.CopyOnWriteArrayList<>()
-                            : old;
-                    list.add(l);
-                    return list;
-                });
-            }
-            return;
-        }
-        POOL.execute(() -> {
-            try {
-                if (skipIfLocal && SpecRepository.hasLocal(ctx, want)) {
-                    finish(want, l, true, want, "本地已有");
-                    return;
-                }
-                List<Hit> hits = scanInstances(want);
-                if (hits.isEmpty()) {
-                    finish(want, l, false, want, "官方库里没有这个型号");
-                    return;
-                }
-                Hit best = pickBest(hits);
-                String spec = get(BASE + "/instance?type=" + best.urn);
-                JSONObject parsed = store(ctx, spec, want, best.urn);
-                finish(want, l, true, parsed.optString("model", want), best.urn);
-            } catch (Throwable t) {
-                finish(want, l, false, want, "出错：" + t.getClass().getSimpleName() + " " + msg(t));
-            } finally {
-                INFLIGHT.remove(want);
-            }
-        });
+        // 已经有人在取这个型号：排进队伍等同一份结果，别再开一轮 7MB 下载
+        if (!GATE.begin(want, l == null ? null : l::onDone)) return;
+        POOL.execute(() -> task(ctx, want, l, skipIfLocal));
     }
 
-    /** 通知首个调用方 + 所有挂号的等待者，然后清空等待队列。*/
-    private static void finish(String want, Listener l, boolean ok, String model, String payload) {
+    /**
+     * 一轮取数的完整过程。所有分支只写结果、不提前回话：回话与「摘在跑标记、取走等者」
+     * 一起放在最后一步，保证这一轮期间排队的调用方一个都不会漏（第 14 轮真因）。
+     */
+    private static void task(Context ctx, String want, Listener l, boolean skipIfLocal) {
+        boolean ok = false;
+        String model = want;
+        String payload;
+        try {
+            if (skipIfLocal && SpecRepository.hasLocal(ctx, want)) {
+                ok = true;
+                payload = "本地已有";
+            } else {
+                List<Hit> hits = scanInstances(want);
+                if (hits.isEmpty()) {
+                    payload = "官方库里没有这个型号";
+                } else {
+                    Hit best = pickBest(hits);
+                    String spec = get(BASE + "/instance?type=" + best.urn);
+                    JSONObject parsed = store(ctx, spec, want, best.urn);
+                    ok = true;
+                    model = parsed.optString("model", want);
+                    payload = best.urn;
+                }
+            }
+        } catch (Throwable t) {
+            payload = "出错：" + t.getClass().getSimpleName() + " " + msg(t);
+        }
+        // 先摘标记 + 取走这一轮期间排队的等者，再统一回话：
+        // 摘取在同一把锁里，之后来的调用方一定看到「没人跑」，会自己当发起者，
+        // 不会再出现「挂进一个没人叫的队伍」。
+        List<FetchGate.Waiter> waiters = GATE.end(want);
         post(l, ok, model, payload);
-        List<Listener> ws = WAITERS.remove(want);
-        if (ws != null) for (Listener x : ws) post(x, ok, model, payload);
+        for (FetchGate.Waiter w : waiters) post(w, ok, model, payload);
     }
 
     /* ---------- 校验 + 入库 ---------- */
@@ -184,7 +181,10 @@ public final class SpecFetcher {
         String model = o.optString("model", wantedModel);
         if (model == null || model.isEmpty()) throw new IllegalStateException("spec 里没有 model 字段");
         String want = safe(wantedModel);
-        if (!want.isEmpty() && !tokenOf(model).equals(tokenOf(want))) {
+        // 夜间自查第 28 轮：这里以前是 tokenOf(model).equals(tokenOf(want))，逐字比「品牌-产品」标记。
+        // 型号大小写与官方记录不一致时（设备写 XIAOMI.AIRP.UA3、官方是小写），明明是同一个型号，
+        // 却会以「返回的 spec 型号对不上」拒收；和清单检索一样的毛病，一并交给 MiotManifest。
+        if (!want.isEmpty() && !MiotManifest.sameProduct(model, want)) {
             throw new IllegalStateException("返回的 spec 型号对不上（要 " + want + "，给 " + type + "）");
         }
         boolean provider = SpecRepository.importSpec(ctx, model, spec);
@@ -202,13 +202,12 @@ public final class SpecFetcher {
     private static List<Hit> scanInstances(String model) throws Exception {
         byte[] body = getBytes(BASE + "/instances?status=all");
         String s = new String(body, UTF8);
-        String needle = "\"model\":\"" + model + "\"";
         List<Hit> out = new ArrayList<>();
-        int from = 0;
-        while (true) {
-            int idx = s.indexOf(needle, from);
-            if (idx < 0) break;
-            from = idx + needle.length();
+        // 夜间自查第 28 轮：清单检索以前是 s.indexOf("\"model\":\"" + model + "\"")，逐字匹配。
+        // 官方记录的大小写与设备型号不一致时一条都搜不到，界面就说「官方库里没有这个型号」——
+        // 其实有，只是大小写不同。型号比较在这里、在 urn 复核处各有一把尺子，而读侧 / 删除 /
+        // 清单 / 缓存全都忽略大小写（第 12 / 23 / 25 / 26 / 27 轮），这里跟上同一把。
+        for (int idx : MiotManifest.hits(s, model)) {
             Hit h = parseHit(s, idx);
             if (h != null && !containsUrn(out, h.urn)) out.add(h);
         }
@@ -262,17 +261,11 @@ public final class SpecFetcher {
         return best;
     }
 
-    /** urn 第 6 段是型号（点被换成连字符），反解回来当文件名/入库键够用。*/
-    public static String modelFromUrn(String urn) {
-        String[] parts = urn.split(":");
-        return parts.length < 7 ? urn : parts[6].replace('-', '.');
-    }
-
-    /** 型号 → urn 里的「品牌-产品」标记；spec 的 urn 必须带这个标记。*/
-    private static String tokenOf(String model) {
-        String[] parts = model.split("\\.");
-        return parts.length < 2 ? model : parts[0] + "-" + parts[parts.length - 1];
-    }
+    // 夜间自查第 30 轮：删掉 {@code modelFromUrn}。它取的是 urn 的第 7 段（0 基下标 6），
+    // 那是**版本号**（{@code …:xiaomi-3rf1r1:1} → {@code "1"}），不是型号；改成下标 5 也只能
+    // 得到「品牌-产品」，三元型号还原不回来（第 29 轮实证）。现在「导入一份没有 model 的 spec
+    // 该落到哪个型号」统一走 {@link MiotManifest#pickImportModel}（内容 → 批量键 → urn 唯一命中），
+    // 这里不再留第二份推断实现。
 
     /* ---------- HTTP ---------- */
 
@@ -318,5 +311,10 @@ public final class SpecFetcher {
     private static void post(Listener l, boolean ok, String model, String payload) {
         if (l == null) return;
         MAIN.post(() -> l.onDone(ok, model, payload));
+    }
+
+    private static void post(FetchGate.Waiter w, boolean ok, String model, String payload) {
+        if (w == null) return;
+        MAIN.post(() -> w.onDone(ok, model, payload));
     }
 }

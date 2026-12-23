@@ -8,7 +8,10 @@ package com.mijia.devicesim.hook;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.mijia.devicesim.core.Bg;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.Log;
+import com.mijia.devicesim.core.SceneTable;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,8 +30,12 @@ import java.util.Locale;
  *
  * <p>所以这里把「我们替云端认下来的场景」落一份在宿主进程的 SharedPreferences 里：
  * 保存成功时写一条（id / 名字 / 家庭），列表解析完以后按这张表补行
- * （见 {@link SceneListLocalHook}）。存宿主自己的目录，米家进程和模块界面进程各写各的，
- * 不碰 SELinux，也不用 Provider。
+ * （见 {@link SceneListLocalHook}）。
+ *
+ * <p>v685：宿主这份界面进程读不到，整份备份一直漏了自建场景。现在每次落盘再异步镜像一份到
+ * Provider（{@code scenes.json}，见 {@link ConfigChannel#writeScenes}），备份从那读；
+ * 还原写了更新的镜像后，本进程按「哪份更新」自动采纳（{@link SceneTable#choose}），
+ * 不用重启米家就能在智能 tab 看到恢复的场景。
  *
  * <p>线程约定：写和读都加同一把锁；persist 在调用线程直接写盘（数据量只有几条，
  * 保存动作本来也不在热路径上）。
@@ -38,6 +45,12 @@ public final class LocalSceneStore {
     private static final String PREF_NAME = "mijia_devicesim_local_scenes";
     private static final String KEY_SCENES = "scenes";
     private static final int MAX_RECORDS = 200;
+
+    /** v685：Provider 镜像的采纳节流，避免每次列表解析都跨进程读一遍。*/
+    private static final long ADOPT_MIN_MS = 3000L;
+    private static long sLastAdoptMs;
+    /** 本地这份的写入时刻，镜像按它判断哪份更新。*/
+    private static long sAt;
 
     private static final Object LOCK = new Object();
     private static final List<Record> sRecords = new ArrayList<>();
@@ -92,6 +105,7 @@ public final class LocalSceneStore {
     public static List<Record> snapshot() {
         synchronized (LOCK) {
             ensureLoadedLocked();
+            adoptFromProviderLocked(false);
             return new ArrayList<>(sRecords);
         }
     }
@@ -169,45 +183,112 @@ public final class LocalSceneStore {
     private static void ensureLoadedLocked() {
         if (sLoaded) return;
         sLoaded = true;
-        SharedPreferences sp = prefs();
-        if (sp == null) return;
-        String raw = sp.getString(KEY_SCENES, "");
-        if (raw == null || raw.isEmpty()) return;
+        String raw = spLocalRaw();
+        SceneTable.Table t = SceneTable.parse(raw);
+        sRecords.clear();
+        for (SceneTable.Rec rec : t.records) sRecords.add(toRecord(rec));
+        sAt = t.at;
+        Log.d("本地场景表恢复 " + sRecords.size() + " 条");
+        adoptFromProviderLocked(true);
+    }
+
+    /**
+     * v685：采纳 Provider 镜像。
+     *
+     * <p>只在「镜像那份更新」时采纳（规则见 {@link SceneTable#choose}）：整份备份还原会在
+     * 镜像里写一个当前时刻的 {@code at}，米家进程这边下次打开智能 tab 就能看到恢复的场景，
+     * 不必重启米家；而本地刚加的一条不会被旧镜像盖回去。
+     *
+     * <p>节流 {@link #ADOPT_MIN_MS}：这条路径由列表解析触发，不能每次解析都跨进程读一遍。
+     */
+    private static void adoptFromProviderLocked(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - sLastAdoptMs < ADOPT_MIN_MS) return;
+        sLastAdoptMs = now;
+        Context ctx = SimContextHolder.get();
+        if (ctx == null) return;
+        String remote;
         try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                Record r = new Record();
-                r.id = o.optString("id", "");
-                r.name = o.optString("name", "");
-                r.homeId = o.optString("home", "");
-                r.createdAt = o.optLong("ts", 0L);
-                if (!r.id.isEmpty()) sRecords.add(r);
-            }
-            Log.d("本地场景表恢复 " + sRecords.size() + " 条");
+            remote = ConfigChannel.readScenes(ctx);
         } catch (Throwable t) {
-            Log.w("本地场景表解析失败（按空表继续）: " + t);
+            return;   // Provider 没起来/没权限：保持本地这份，等下次
+        }
+        if (remote == null || remote.trim().isEmpty()) {
+            // v685 迁移：老版本只写过本地，镜像还是空的 —— 把现有这份补一份过去，
+            // 否则升级后第一次「完整备份」依旧不带场景
+            if (!sRecords.isEmpty()) {
+                sAt = now;
+                persistLocalLocked();
+                mirrorToProviderLocked();
+                Log.d("本地场景表首次补镜像 " + sRecords.size() + " 条");
+            }
+            return;
+        }
+        SceneTable.Choose c = SceneTable.choose(encodeLocked(), remote);
+        if (!c.fromProvider) return;
+        sRecords.clear();
+        for (SceneTable.Rec rec : c.records) sRecords.add(toRecord(rec));
+        sAt = c.at;
+        persistLocalLocked();
+        Log.d("本地场景表采纳备份镜像 " + sRecords.size() + " 条 at=" + c.at);
+    }
+
+    private static Record toRecord(SceneTable.Rec rec) {
+        Record r = new Record();
+        r.id = rec.id;
+        r.name = rec.name;
+        r.homeId = rec.home;
+        r.createdAt = rec.ts;
+        return r;
+    }
+
+    private static String spLocalRaw() {
+        SharedPreferences sp = prefs();
+        if (sp == null) return "";
+        try {
+            String raw = sp.getString(KEY_SCENES, "");
+            return raw == null ? "" : raw;
+        } catch (Throwable t) {
+            return "";
         }
     }
 
+    private static String encodeLocked() {
+        List<SceneTable.Rec> list = new ArrayList<>();
+        for (Record r : sRecords) list.add(new SceneTable.Rec(r.id, r.name, r.homeId, r.createdAt));
+        return SceneTable.encode(list, sAt);
+    }
+
     private static void persistLocked() {
+        sAt = System.currentTimeMillis();
+        persistLocalLocked();
+        mirrorToProviderLocked();
+    }
+
+    /** 只写本地（采纳镜像时用：不能刚采纳就再回写一遍镜像，否则两边 at 互相追）。*/
+    private static void persistLocalLocked() {
         SharedPreferences sp = prefs();
         if (sp == null) return;
         try {
-            JSONArray arr = new JSONArray();
-            for (Record r : sRecords) {
-                JSONObject o = new JSONObject();
-                o.put("id", r.id);
-                o.put("name", r.name == null ? "" : r.name);
-                o.put("home", r.homeId == null ? "" : r.homeId);
-                o.put("ts", r.createdAt);
-                arr.put(o);
-            }
-            sp.edit().putString(KEY_SCENES, arr.toString()).apply();
+            sp.edit().putString(KEY_SCENES, encodeLocked()).apply();
         } catch (Throwable t) {
             Log.w("本地场景表写入失败: " + t);
         }
+    }
+
+    /** 镜像写 Provider（备份要读这一份）；异步，失败只记日志，不影响本地这份。*/
+    private static void mirrorToProviderLocked() {
+        final Context ctx = SimContextHolder.get();
+        if (ctx == null) return;
+        final String payload = encodeLocked();
+        Bg.io("devicesim-scenes", new Runnable() {
+            @Override
+            public void run() {
+                if (!ConfigChannel.writeScenes(ctx, payload)) {
+                    Log.w("本地场景表镜像写入失败（只影响整份备份）: " + payload);
+                }
+            }
+        });
     }
 
     private static SharedPreferences prefs() {

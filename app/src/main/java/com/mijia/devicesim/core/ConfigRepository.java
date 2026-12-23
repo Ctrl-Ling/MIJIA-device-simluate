@@ -37,6 +37,13 @@ public final class ConfigRepository {
     private static volatile String sSource = Consts.SOURCE_NONE;
     /** 是否真读到过内容（镜像也算）。*/
     private static volatile boolean sLoaded;
+    /**
+     * v670：上次读配置时「一次都没读到」（Provider 不可达、本地也没镜像）。
+     *
+     * <p>和 {@link #sLoaded} 分开记：保存/异步保存会乐观地把 sLoaded 置 true，
+     * 但「这台进程到底看没看见过真数据」不能因此被抹掉 —— 写保护只看这个。
+     */
+    private static volatile boolean sBlind;
     /** 自上次「数据可能变了」的事件以来，是否已经重试过：避免热路径反复敲 Provider。*/
     private static volatile boolean sRetriedSinceEvent;
     private static final Object LOCK = new Object();
@@ -97,6 +104,38 @@ public final class ConfigRepository {
     /** 是否真读到过一份配置（Provider / adb 兜底 / 本地镜像任一）。*/
     public static boolean loaded() {
         return sLoaded;
+    }
+
+    /**
+     * v670：上次读配置是否「一次都没读到」。界面用它区分「真没有设备」和「没读到配置」——
+     * 后者显示「共 0 台」并不代表用户把设备删光了，此时保存会被写保护挡下。
+     */
+    public static boolean blindRead() {
+        return sBlind;
+    }
+
+    /**
+     * v675：把一份配置直接挂到本进程内存里（不落盘）。
+     * 只在「Provider 写不进去 / 写进去读不回来」时给界面兜底用，免得用户连自己有几台设备都看不见。
+     */
+    public static void adoptInMemory(SimConfig cfg, String source) {
+        if (cfg == null) return;
+        synchronized (LOCK) {
+            sConfig = cfg;
+            sSource = source == null ? Consts.SOURCE_MIRROR : source;
+            sLoaded = true;
+            // 已经把一份具体内容摆上来了，就不再让 current() 反复去敲 Provider
+            sRetriedSinceEvent = true;
+            sMemoryOnly = true;
+        }
+        notifyListeners();
+    }
+
+    /** v677：当前这份配置是不是「只在内存、没落盘」——状态卡用它说实话，别让人以为已经存住了。*/
+    private static volatile boolean sMemoryOnly;
+
+    public static boolean memoryOnly() {
+        return sMemoryOnly;
     }
 
     public static Context context() {
@@ -247,20 +286,109 @@ public final class ConfigRepository {
         }
     }
 
+    /**
+     * v670：没见过真数据时，拒绝用「0 台」覆盖米家进程里的配置。
+     *
+     * <p>Provider 不可达且本地无镜像时内存里是空配置，界面显示「共 0 台」。这时候
+     * 用户随手一个动作（拖排序、批量启停、改一下开关）就会走保存：写入把真配置盖成空的，
+     * 而备份那边因为 sLastWritten 是 null 直接跳过 —— 一次点击就静默清库。
+     * 所以只要这台进程一次都没成功读到过配置，就不允许把空配置写盘。
+     */
+    private static boolean isModuleProcess(Context ctx) {
+        try {
+            return ctx != null && Consts.MODULE_PACKAGE.equals(ctx.getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * v678：米家进程里的保存 —— 降级成「字段级合并」。
+     *
+     * <p>宿主内存里的配置不可信（冷启动常读到 0 台、或读到一份旧镜像），拿它整份覆盖
+     * 就等于用陈旧快照覆盖真配置。这里只把宿主真正会改的东西交上去：
+     * 每台设备的 {@code cardSize}、以及宿主新建的设备；删设备一律不认（删只在模块界面做）。
+     */
+    private static boolean saveFromHost(Context ctx, SimConfig config) {
+        try {
+            org.json.JSONArray upsert = new org.json.JSONArray();
+            for (SimDevice d : config.devices) {
+                // v679：不要求 isValid —— 只缺 cardSize 的设备也要能同步过去
+                if (d == null || d.did == null || d.did.trim().isEmpty()) continue;
+                try {
+                    upsert.put(d.toJson());
+                } catch (Throwable ignored) {
+                }
+            }
+            org.json.JSONObject sizes = new org.json.JSONObject();
+            if (config.realCardSizes != null) {
+                for (java.util.Map.Entry<String, Integer> e : config.realCardSizes.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) sizes.put(e.getKey(), e.getValue());
+                }
+            }
+            org.json.JSONObject payload = new org.json.JSONObject();
+            payload.put("upsert", upsert);
+            payload.put("realCardSizes", sizes);
+            boolean ok = ConfigChannel.mergeConfig(ctx, payload.toString());
+            if (ok) {
+                synchronized (LOCK) {
+                    sConfig = config;
+                    sSource = Consts.SOURCE_PROVIDER;
+                    sLoaded = true;
+                    sBlind = false;
+                }
+                Log.d("宿主侧改动已合并落盘：提交 " + upsert.length() + " 台（不删任何设备）");
+            } else {
+                sLastSaveError = "宿主合并写失败：" + ConfigChannel.lastPutError();
+                Log.w(sLastSaveError);
+            }
+            return ok;
+        } catch (Throwable t) {
+            sLastSaveError = "宿主合并写异常：" + t;
+            Log.w(sLastSaveError);
+            return false;
+        }
+    }
+
+    private static boolean isBlindEmptyWrite(SimConfig config) {
+        return sBlind && (config == null || config.devices == null || config.devices.isEmpty());
+    }
+
     /** 界面保存入口：写盘 + 让本进程立刻看到。*/
     public static boolean save(Context ctx, SimConfig config) {
         if (ctx == null || config == null) return false;
+        beginSaveAttempt();
+        // v678：宿主进程（米家）没有「整份写」的资格，只能提交改动。
+        // 这条堵的是实测里的清空链路：进入米家 → 卡片尺寸钩子 → save(宿主那份 0 台) → 全清。
+        if (!isModuleProcess(ctx)) {
+            return saveFromHost(ctx, config);
+        }
+        if (isBlindEmptyWrite(config)) {
+            sLastSaveError = BLIND_REJECT;
+            Log.w("拒写空配置：" + sLastSaveError);
+            return false;
+        }
         config.version = SimConfig.CURRENT_VERSION;
         config.updatedAt = System.currentTimeMillis();
         // v484：结构可能被原地改过（批量启停、改房间），显式让启用列表缓存失效；
         // 即使某处漏掉 updatedAt 也会因为 stamp 变化重算，这里是双保险。
         config.invalidateEnabledCache();
         final String json = config.toJsonString();
+        // v676：toJsonString 的兜底是 "{}"，一旦序列化真炸了就会把「一片空」写进盘，
+        // 米家侧随即读到 0 台。宁可这次保存失败，也不能拿空配置覆盖盘上那份。
+        if (config.size() > 0 && SimConfig.parse(json).size() == 0) {
+            sLastSaveError = "序列化失败：内存里 " + config.size() + " 台，序列化出来是 0 台（"
+                    + json.length() + " 字节）";
+            Log.w(sLastSaveError);
+            return false;
+        }
         // v563：备份不再为拿旧内容读一趟 Provider，也不再在调用线程上做文件轮转
         backupAsync(ctx, sLastWritten, json);
-        boolean ok = ConfigChannel.writeConfig(ctx, json);
+        boolean ok = ConfigChannel.writeConfig(ctx, json, config.size() == 0);
         if (ok) {
             sLastWritten = json;
+            sBlind = false;
+            sMemoryOnly = false;
             synchronized (LOCK) {
                 sConfig = config;
                 sSource = Consts.SOURCE_PROVIDER;
@@ -269,9 +397,50 @@ public final class ConfigRepository {
             }
             Log.d("配置已保存，设备数=" + config.size());
         } else {
-            Log.w("配置写入失败：Provider 不可达（模块未安装完成或被禁用？）");
+            String put = ConfigChannel.lastPutError();
+            String mirror = ConfigChannel.lastMirrorError();
+            sLastSaveError = "Provider " + (put == null ? "未收单" : put)
+                    + "；本地镜像 " + (mirror == null ? "也写不进去" : mirror);
+            Log.w("配置写入失败：" + sLastSaveError);
         }
         return ok;
+    }
+
+    /** v675：最近一次保存失败的原因（成功时为空）。界面失败提示用它说人话。*/
+    private static volatile String sLastSaveError;
+
+    /** 「这次进程没读到过配置，为防清空被拒写」—— 同步、异步两条入口共用同一句原文。*/
+    private static final String BLIND_REJECT =
+            "这次进程没读到过配置，为防清空被拒写（去「配置自检与修复」看哪条通道坏了）";
+
+    /**
+     * 夜间自查第 17 轮：**一次保存尝试开始，上一次的原因一律作废**。
+     *
+     * <p>这一格是全局的、谁都能写（v678 起界面侧拒绝也往里写原因）。以前只有同步 {@code save()}
+     * 在开头清它，异步入口 {@code saveAsync} 的「这次进程没读到过配置 → 拒写」分支既不写原因、
+     * 也不清旧的：于是用户点复制/保存失败时，{@code Ui.saveFail} 读到的是<b>上一次无关动作</b>
+     * 留下的原因（比如上一轮的「要写的 HA 映射是空的（0 条规则）」），而真正的毛病是通道坏了 ——
+     * 教训 6、8 说的「用一句话盖住、指错方向」。</p>
+     *
+     * <p>所以清空点提到「尝试开始」：同步、异步两条入口都先调这里，拒写分支再写自己的原因。
+     * 没有原因可写时不冒充，界面自己退回「配置通道不可用」。</p>
+     */
+    public static void beginSaveAttempt() {
+        sLastSaveError = null;
+    }
+
+    public static String lastSaveError() {
+        return sLastSaveError;
+    }
+
+    /**
+     * v678：界面侧自己判定的失败原因（不是写盘失败，但用户看到的同样是「没成功」）。
+     *
+     * <p>以前这类失败一律掉进「配置通道不可用（模块未生效或被禁用）」，
+     * 把「一台都没找到」说成了「通道坏了」，指错方向。
+     */
+    public static void noteUiFailure(String reason) {
+        sLastSaveError = reason;
     }
 
     /** v581：异步保存完成回调（在主线程回调）。*/
@@ -291,7 +460,16 @@ public final class ConfigRepository {
      * 所以回调里必须提示保存失败，不能让用户以为已经生效。
      */
     public static void saveAsync(Context ctx, SimConfig config, SaveCb cb) {
+        // 夜间自查第 17 轮：先作废上一次的原因。这个入口的「拒写」分支不会走到 save()，
+        // 以前就不清也不写，界面读到的是上一次无关动作留下的原因（指错方向）。
+        beginSaveAttempt();
         if (ctx == null || config == null) {
+            if (cb != null) cb.done(false);
+            return;
+        }
+        if (isBlindEmptyWrite(config)) {
+            Log.w("拒写空配置（异步）：这次进程没读到过配置，写入会把米家进程里的设备清空");
+            sLastSaveError = BLIND_REJECT;
             if (cb != null) cb.done(false);
             return;
         }
@@ -419,18 +597,124 @@ public final class ConfigRepository {
     }
 
 
+    /**
+     * 这一趟读到的东西要不要换掉内存里那份。
+     *
+     * <p>v669–v678 那串事故里最贵的一条：一次「没读到」的重载把内存里 15 台换成 0 台，
+     * 钩子侧立刻按 0 台注入，用户看到模拟设备全部消失，只能重进米家才回来。所以裁决写在
+     * 一处，只认两个事实：这一趟到底读没读到东西、内存里原来有没有设备。</p>
+     *
+     * <ul>
+     *   <li>读到了一份具体配置 —— 哪怕 0 台（用户真的删空了也走这里），都用它；</li>
+     *   <li>一份都没读到（Provider 不可达、本地镜像也没了）—— 内存里那份非空配置原样留着，
+     *       不拿「什么都没读到」冒充「配置是空的」；</li>
+     *   <li>内存里本来也空 —— 照实给空，不伪造内容。</li>
+     * </ul>
+     *
+     * @param before    这一趟之前内存里的那一份（可为 null）
+     * @param read      这一趟解析出来的那一份（可为 null）
+     * @param loadedNow 这一趟有没有读到内容（{@code ConfigChannel.Payload#loaded()}）
+     * @return 真正该挂上去的那一份；{@code == read} 表示「换掉」，{@code == before} 表示「留着」
+     */
+    static SimConfig pickConfig(SimConfig before, SimConfig read, boolean loadedNow) {
+        SimConfig empty = read == null ? SimConfig.empty() : read;
+        if (loadedNow) return empty;
+        if (before != null && before.size() > 0) return before;
+        return empty;
+    }
+
+    /** v678：这一趟读到的结果是不是「明显不合理」，值得补读。*/
+    private static boolean needsRetryRead(ConfigChannel.Payload p) {
+        if (p == null || !p.loaded()) {
+            // 从没读到过：冷启动，值得补
+            return !sLoaded;
+        }
+        if (ConfigPreference.deviceCount(p.json) > 0) return false;
+        // 读到 0 台：只有「本进程刚才还有设备」才说明这是异常，用户真删空时不补读
+        SimConfig before = sConfig;
+        return before != null && before.size() > 0;
+    }
+
     private static void reloadLocked() {
         ConfigChannel.Payload p = ConfigChannel.readConfigWithSource(sAppContext);
+        // v678：冷启动第一趟常撞在「米家进程比 Provider 先起来」上，读到 0 台或读不到。
+        // 以前就这样认了 —— 米家侧于是注入 0 台（用户看到「模拟设备没被添加进来」），
+        // 界面上那份 0 台再被钩子回写，就成了「全部清空」。这里只在「明显不合理」时补读两趟：
+        // 本进程此前明明有设备，或者这一趟压根没读到。
+        if (needsRetryRead(p)) {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                try {
+                    Thread.sleep(attempt == 1 ? 120L : 320L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                ConfigChannel.Payload again = ConfigChannel.readConfigWithSource(sAppContext);
+                if (again == null) continue;
+                p = again;
+                if (!needsRetryRead(again)) {
+                    Log.d("配置补读第 " + attempt + " 趟成功："
+                            + ConfigPreference.deviceCount(again.json) + " 台");
+                    break;
+                }
+            }
+        }
         SwitchPerfProbe.onConfigReload(p.source);   // v421：切家庭窗口内的真实配置重载次数
         sSource = p.source;
         sLoaded = p.loaded();
+        sBlind = !sLoaded;
         SimConfig parsed = SimConfig.parse(p.json);
-        repairAutoNames(parsed);
-        repairFixedTypes(parsed);
+        // v673：读到内容却解出 0 台 —— 先别信这个结果，逐条再解一遍。
+        // 出现过的真实场景：整份 JSON 里某个字段把 org.json 弄崩，parse 兜底返回空配置，
+        // 于是界面「共 0 台」而盘上其实有 15 台；导入多少次都看不见。
+        if (sLoaded && parsed.size() == 0 && p.json != null && p.json.contains("\"devices\"")) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(p.json);
+                java.util.List<SimDevice> loose = SimDevice.listFromJson(o.optJSONArray("devices"));
+                if (!loose.isEmpty()) {
+                    parsed.devices = loose;
+                    Log.w("整份解析出 0 台，逐条兜底读出 " + loose.size() + " 台（备份与导出仍可用）");
+                } else {
+                    Log.w("配置里有 devices 但逐条也读不出来，长度=" + p.json.length()
+                            + "，开头=" + p.json.substring(0, Math.min(120, p.json.length())));
+                }
+            } catch (Throwable t) {
+                Log.w("配置逐条兜底解析失败: " + t);
+            }
+        }
+        SimConfig before = sConfig;
+        SimConfig chosen = pickConfig(before, parsed, sLoaded);
+        if (chosen != parsed) {
+            // 这一趟一份都没读到：内存里那份原样留着，别把 N 台换成 0 台
+            Log.w("这一趟没读到任何配置，内存里那 " + chosen.size()
+                    + " 台原样留着（注入按这份继续，等下一次读到再更新）");
+        } else {
+            repairAutoNames(parsed);
+            repairFixedTypes(parsed);
+        }
+        parsed = chosen;
         sConfig = parsed;
         // 记下磁盘上的这一份，供下一次保存时做「上一版」备份，不再为备份多读一趟 Provider
         if (sLoaded && p.json != null && !p.json.trim().isEmpty()) sLastWritten = p.json;
         Log.setVerbose(parsed.verboseLog);
+        // v671：只在镜像里读到内容（Provider 没起 / 米家 files 被清过）→ 顺手把这份回灌过去。
+        // 回灌成功就等于自愈：下一次保存又能正常落进米家进程。
+        if (sLoaded && Consts.SOURCE_MIRROR.equals(p.source)
+                && p.json != null && !p.json.trim().isEmpty()) {
+            final String heal = p.json;
+            try {
+                BACKUP_EXEC.execute(() -> {
+                    try {
+                        if (ConfigChannel.writeConfig(sAppContext, heal)) {
+                            Log.d("本地镜像已回灌给 Provider（自愈）");
+                        }
+                    } catch (Throwable t) {
+                        Log.w("镜像回灌失败: " + t);
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
         if (sLoaded && !Consts.SOURCE_MIRROR.equals(p.source)) {
             // 只有真从 Provider / adb 兜底读到的才配当镜像；拿镜像回灌自己没意义
             ConfigChannel.mirrorWrite(sAppContext, Consts.MIRROR_CONFIG, p.json);

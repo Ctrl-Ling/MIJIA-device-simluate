@@ -48,6 +48,8 @@ import com.mijia.devicesim.bridge.HaEntity;
 import com.mijia.devicesim.bridge.HaRuleProbe;
 import com.mijia.devicesim.bridge.HaSlotFill;
 import com.mijia.devicesim.core.ConfigChannel;
+import com.mijia.devicesim.core.ConfigMerge;
+import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.Consts;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.HaEntityOwners;
@@ -168,6 +170,18 @@ public class DeviceEditActivity extends SimActivity {
                 }
             });
 
+    /**
+     * v642：从「选择图标」页回来。空串 = 恢复跟随型号；非空 = 内置型号名或 custom_ 前缀的自选图。
+     * 直接写进 dev（与名称/型号这些字段一致），保存时随配置落盘，返回时也会被未保存检测认到。
+     */
+    private final ActivityResultLauncher<Intent> iconPicker =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+                if (r.getResultCode() != RESULT_OK || r.getData() == null) return;
+                String id = r.getData().getStringExtra(IconPickerActivity.EXTRA_PICKED_ICON);
+                dev.iconId = id == null ? "" : id.trim();
+                refreshIconRow();
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -190,7 +204,9 @@ public class DeviceEditActivity extends SimActivity {
         b.editDid.setText(dev.did + "　　" + getString(R.string.label_sort) + " " + dev.sort);
 
         fillIdentityFields();
+        refreshIconRow();
         setupTypeSpinner();
+        setupCardSizeSpinner();
         setupForwardCard();
         setupHaCard();
         setupAliasCard();
@@ -255,7 +271,8 @@ public class DeviceEditActivity extends SimActivity {
                 .append(dev.token).append('\u0000')
                 .append(dev.mac).append('\u0000')
                 .append(dev.online).append('\u0000')
-                .append(dev.type).append('\u0000');
+                .append(dev.type).append('\u0000')
+                .append("cardSize=").append(dev.cardSize).append('\u0000');
         if (dev.extra != null) {
             sb.append("fwdDid=").append(dev.extra.get(ForwardBridge.K_FORWARD_DID)).append('|');
             sb.append("fwdMap=").append(dev.extra.get(ForwardBridge.K_FORWARD_MAP)).append('|');
@@ -381,6 +398,34 @@ public class DeviceEditActivity extends SimActivity {
             }
         });
         updateParentRowVisibility();
+    }
+
+    /* ---------- 首页卡片大小（v632） ---------- */
+
+    /**
+     * 大 / 中 / 小三档。档位只写进模块配置（{@code SimDevice.cardSize}），
+     * 米家侧由 {@code CardSizeHook} 接管 —— 宿主的 {@code Device.getCardSize()}
+     * 只读内存里的 {@code comFlag} 位，模拟设备每次重建实例都会丢，所以必须由模块回答。
+     */
+    private void setupCardSizeSpinner() {
+        ArrayAdapter<CharSequence> a = ArrayAdapter.createFromResource(this,
+                R.array.card_sizes, R.layout.item_spinner_glass);
+        a.setDropDownViewResource(R.layout.item_spinner_dropdown_glass);
+        b.spinnerCardSize.setAdapter(a);
+        b.spinnerCardSize.setBackgroundResource(R.drawable.bg_glass_pill_input);
+        b.spinnerCardSize.setPopupBackgroundResource(R.drawable.bg_glass_popup);
+        b.spinnerCardSize.setPadding(Ui.dp(this, Ui.SPACE_XL), 0, Ui.dp(this, Ui.SPACE_L), 0);
+        b.spinnerCardSize.setSelection(Labels.cardSizeIndex(dev.cardSize), false);
+        b.spinnerCardSize.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                dev.cardSize = Labels.cardSizeFromIndex(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
     }
 
     /* ---------- 米家三方设备转发映射卡片 ---------- */
@@ -680,9 +725,12 @@ public class DeviceEditActivity extends SimActivity {
         haCopyButton = pillButton("再次应用映射到同型号");
         haCopyButton.setOnClickListener(v -> haCopy.showCopyToSameModel());
         haCopyButton.setVisibility(View.GONE);
-        // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档
-        haBody.addView(haCopyButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL)));
+        // 高度归主操作档（44）：和「HA 映射设置」齐平，别再插 40 这种孤档。
+        // v636：两颗同色药丸上下贴着会被看成一条（3x 屏上尤其明显），留 10dp
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.H_CONTROL));
+        copyLp.topMargin = Ui.dp(this, 10);
+        haBody.addView(haCopyButton, copyLp);
 
         haCopyNote = new TextView(this);
         Ui.textSize(haCopyNote, 12f);
@@ -1095,9 +1143,9 @@ public class DeviceEditActivity extends SimActivity {
      */
     /** v462：整机自动识别 —— 一次拉全部实体，按 spec 把整台设备的属性配成一整套 haMap。*/
     private void startAutoMap(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startAutoMap(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1174,9 +1222,9 @@ public class DeviceEditActivity extends SimActivity {
 
     /** v515：不重新识别，直接把现有 haMap 展开成确认弹窗，用来改档位 / 换算倍数。*/
     private void startEditCurrentMap(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startEditCurrentMap(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -1227,10 +1275,45 @@ public class DeviceEditActivity extends SimActivity {
         showProposalList(field, plan.items, head.toString(), all, "编辑当前配置");
     }
 
+
+    /**
+     * v682：点击入口没有 spec 时不再只弹一句「先去型号库补全」就结束。
+     *
+     * <p>用户实测最顺手的是详情页那个「在线取 spec」按钮，所以这里把它内联进来：
+     * 直接按当前型号在线取一份，取到就自动继续刚才那步（自动识别 / 编辑当前配置 / 选实体），
+     * 取不到才给「去型号库」的出口。</p>
+     */
+    private void fetchSpecThenRetry(final Runnable retry) {
+        final String model = dev.model == null ? "" : dev.model.trim();
+        if (model.isEmpty()) {
+            Toasts.show(this, R.string.msg_need_model);
+            return;
+        }
+        Toasts.show(this, "本地没有 " + model + " 的 spec，正在在线取…");
+        SpecFetcher.importByModel(this, model, (ok, m, payload) -> {
+            if (isFinishing() || isDestroyed()) return;
+            final String real = m == null || m.trim().isEmpty() ? model : m.trim();
+            if (ok) {
+                SpecRepository.invalidate(real);
+                SpecRepository.invalidate(model);
+                reloadSpec();
+                if (SpecRepository.hasLocal(this, model)) {
+                    retry.run();
+                    return;
+                }
+            }
+            Ui.confirm(this, "这个型号还没有 spec",
+                    (ok ? "取回来了但没能加载：" : "在线取 " + model + " 失败：") + payload
+                            + "\n\n可以去型号库导入这个型号的 spec，或先核对设备型号是否写对。",
+                    "去型号库", "取消",
+                    () -> startActivity(new android.content.Intent(this, ModelLibraryActivity.class)), null);
+        });
+    }
+
     private void startEntityPicker(final EditText field) {
-        MiotSpec spec = SpecRepository.forModel(this, dev.model);
+        MiotSpec spec = SpecRepository.forModelClick(this, dev.model);
         if (spec == null) {
-            Toasts.show(this, "这台设备还没有规格，先去型号库补全 " + dev.model + " 的 spec");
+            fetchSpecThenRetry(() -> startEntityPicker(field));
             return;
         }
         SimConfig cfg = UiBackend.config();
@@ -3037,6 +3120,23 @@ public class DeviceEditActivity extends SimActivity {
         }
     }
 
+    /**
+     * v642：图标行的三态显示 —— 跟随型号 / 内置某型号图 / 相册自选图。
+     * 缩略图走 IconStore.load（先 files 后 assets），与米家最终看到的那张是同一份字节。
+     */
+    private void refreshIconRow() {
+        if (b == null || b.editIconPreview == null) return;
+        String id = dev.iconId == null ? "" : dev.iconId.trim();
+        if (id.isEmpty()) {
+            b.editIconPreview.setImageDrawable(null);
+            b.editIconState.setText(R.string.action_icon_follow_model);
+            return;
+        }
+        b.editIconState.setText(id.startsWith("custom_") ? "自定义图片" : id);
+        android.graphics.Bitmap bmp = com.mijia.devicesim.core.IconStore.load(this, id, Ui.dp(this, 44));
+        b.editIconPreview.setImageBitmap(bmp);
+    }
+
     /** 子设备才有「父网关」这一栏，WiFi 独立设备留着只会让人误填。*/
     private void updateParentRowVisibility() {
         boolean sub = Consts.TYPE_ZIGBEE_SUB.equals(dev.type) || Consts.TYPE_BLE_MESH.equals(dev.type);
@@ -3051,6 +3151,8 @@ public class DeviceEditActivity extends SimActivity {
             i.putExtra(ModelLibraryActivity.EXTRA_PICK_MODE, true);
             modelPicker.launch(i);
         });
+        b.btnPickIcon.setOnClickListener(v ->
+                iconPicker.launch(new Intent(this, IconPickerActivity.class)));
         b.btnPickParent.setOnClickListener(v -> pickGateway());
         b.btnPickHome.setOnClickListener(v -> pickHome());
         b.btnPickRoom.setOnClickListener(v -> pickRoom());
@@ -3339,6 +3441,19 @@ public class DeviceEditActivity extends SimActivity {
             }
         }
         if (dev.token.isEmpty() && !Consts.TYPE_ZIGBEE_SUB.equals(dev.type)) dev.token = SimDevice.newToken();
+        // 夜间自查第 7 轮：页面上的 cfg 可能是重载前那份。界面进程注册了配置观察者，
+        // 任何一次写盘通知（别处保存 / 复制映射 / 撤销 / 导入）都会让 ConfigRepository
+        // 换出一份全新配置，本页的 cfg、dev 随即成孤儿。此时整份写旧 cfg，会把别人
+        // 刚落盘的结果静默盖回去，界面还报「已保存」（回溯红线：用户设置被覆盖）。
+        // 这里把这一台（带着本页刚改的东西）换进最新配置再写：本页的改动在，别人的也在。
+        SimConfig latest = ConfigRepository.current();
+        if (latest != null && latest != cfg) {
+            if (!ConfigMerge.replaceDevice(latest, dev)) {
+                Toasts.show(this, "这台设备已经不在当前清单里了（可能刚被删除），这次保存没有写入");
+                return;
+            }
+            cfg = latest;
+        }
         // v580：这台设备参与 HA 桥接时，保存顺手带一个「立即同步」请求号。
         // 配置本来就要写这一次盘，请求号捎在同一份 JSON 里，米家进程的看门狗 300ms 内
         // 就会拉一次 HA —— 用户改完映射回到首页立刻能用，不用等下一轮 1.5s 轮询

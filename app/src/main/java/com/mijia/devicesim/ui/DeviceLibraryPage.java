@@ -15,6 +15,8 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -33,6 +35,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -47,10 +50,12 @@ import com.mijia.devicesim.core.CatalogUpdater;
 import com.mijia.devicesim.core.ConfigRepository;
 import com.mijia.devicesim.core.DeviceCatalog;
 import com.mijia.devicesim.core.ModelFavStore;
+import com.mijia.devicesim.core.MiotManifest;
 import com.mijia.devicesim.core.MiotSpec;
 import com.mijia.devicesim.core.SimConfig;
 import com.mijia.devicesim.core.SimDevice;
 import com.mijia.devicesim.core.SpecFetcher;
+import com.mijia.devicesim.core.ConfigChannel;
 import com.mijia.devicesim.core.SpecRepository;
 import com.mijia.devicesim.databinding.ActivityModelLibraryBinding;
 import com.mijia.devicesim.databinding.ItemModelBinding;
@@ -125,6 +130,11 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     private boolean sortDesc = true;
     /** 同步/恢复正在后台跑：两个按钮都先锁住，别点两下同时解 17MB。*/
     private boolean syncing = false;
+    /**
+     * v650：品牌 / 类型 / 子类那颗按钮上一次用的维度（0 品牌 / 1 类型 / 2 子类），
+     * 只用来在展开的小卡里给当前这一行上主色加粗，按钮正文仍是三词全称。
+     */
+    private int filterDim = 0;
     /** 筛选面板是否展开；进页面默认展开，向下滑列表时自动收起，点摘要重新展开。*/
     private boolean filterExpanded = true;
     /** 面板收/放的过渡动画；正在跑时再次触发会先取消旧的。*/
@@ -181,18 +191,16 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             }
         });
 
-        b.btnPickCat.setOnClickListener(v -> pickCategory());
-        b.btnPickSub.setOnClickListener(v -> pickSubcategory());
-        b.btnPickBrand.setOnClickListener(v -> showBrandPicker());
+        // v647：品牌/类型/子类 三颗并成一颗 —— 点开先选维度，再进对应的多选弹窗
+        b.btnFilterCycle.setOnClickListener(v -> showDimensionChooser());
         b.btnSearchOnline.setOnClickListener(v -> searchOnline());
         b.btnSortName.setOnClickListener(v -> setSortField(1));
         b.btnSortTime.setOnClickListener(v -> setSortField(2));
         updateSortButtons();
 
-        b.btnScopeAll.setOnClickListener(v -> setScope(0));
-        b.btnScopeFav.setOnClickListener(v -> setScope(1));
-        b.btnScopeRecent.setOnClickListener(v -> setScope(2));
-        updateScopeButtons();
+        // v647：全部/收藏/最近 三颗并成一颗，点一下顺序换档：全部 → 收藏 → 最近 → 全部
+        b.btnScopeCycle.setOnClickListener(v -> setScope((scope + 1) % 3));
+        paintScopeButton();
 
         // 筛选面板默认展开；向下浏览列表时收起，只留一行属性摘要，点摘要再展开
         b.filterSummary.setOnClickListener(v -> setFilterExpanded(true));
@@ -604,8 +612,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /** 目录资源坏了/丢了：退回旧的「已知型号」清单，至少还能按型号挑。*/
     private void loadFallback(String error) {
         catalog = null;
-        b.btnPickCat.setEnabled(false);
-        b.btnPickSub.setEnabled(false);
+        buildFilterBar();
         buildBrandFilter();
         fallbackModels.clear();
         fallbackModels.addAll(SpecRepository.knownModels(this));
@@ -658,7 +665,7 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         adapter.notifyDataSetChanged();
         updateHint(q);
         updateFilterSummary();
-        updateScopeButtons();
+        paintScopeButton();
     }
 
     /* ---------- 排序 ---------- */
@@ -670,22 +677,36 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         refresh();
     }
 
-    /** 三颗范围药丸：选中的那颗用主色绿 + 加粗，其余灰字，宽度三颗一样不跳。*/
-    private void updateScopeButtons() {
+    /**
+     * 范围那颗药丸（v647）：文案固定「全部 / 收藏 / 最近」，当前那一档用 accent + 粗体，
+     * 其余 ink 常规 —— 一颗按钮说清「有哪几档、现在在哪一档」，且宽度不随档位跳动。
+     *
+     * <p>v639 的三种字色约定没变：未选中 ink、生效 accent；收藏/最近的条数不再写进按钮
+     * （写字宽会跟着条数抖），空态与提示行里已有说明。
+     */
+    private void paintScopeButton() {
         if (b == null) return;
-        int cntFav = fav == null ? ModelFavStore.favCount(this) : fav.fav.size();
-        int cntRecent = fav == null ? ModelFavStore.recentCount(this) : fav.recent.size();
-        int[] ids = {R.id.btn_scope_all, R.id.btn_scope_fav, R.id.btn_scope_recent};
-        for (int i = 0; i < ids.length; i++) {
-            android.widget.TextView v = b.getRoot().findViewById(ids[i]);
-            if (v == null) continue;
+        String whole = getString(R.string.scope_cycle_label);   // 全部 / 收藏 / 最近
+        String[] parts = {getString(R.string.scope_all),
+                getString(R.string.scope_fav),
+                getString(R.string.scope_recent)};
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(whole);
+        int at = 0;
+        for (int i = 0; i < parts.length; i++) {
+            int from = whole.indexOf(parts[i], at);
+            if (from < 0) continue;
+            int to = from + parts[i].length();
+            at = to;
             boolean on = scope == i;
-            v.setTextColor(on ? Ui.accent(this) : Ui.muted(this));
-            v.setTypeface(null, on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            sb.setSpan(new android.text.style.ForegroundColorSpan(
+                            on ? Ui.accent(this) : Ui.ink(this)),
+                    from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (on) {
+                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        from, to, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
-        b.btnScopeAll.setText(R.string.scope_all);
-        b.btnScopeFav.setText(getString(R.string.scope_fav_title, cntFav));
-        b.btnScopeRecent.setText(getString(R.string.scope_recent_title, cntRecent));
+        b.btnScopeCycle.setText(sb);
     }
 
     /** 点同一个按钮再点一次就是正↔倒；换字段从正序开始（默认那档是时间倒序）。*/
@@ -713,6 +734,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         int icon = !active ? R.drawable.ic_sort_idle
                 : (sortDesc ? R.drawable.ic_sort_desc : R.drawable.ic_sort_asc);
         v.setCompoundDrawablesWithIntrinsicBounds(0, 0, icon, 0);
+        // v639：排序两颗也进了同一套药丸，字色跟着「是否生效」走，不再是一屏一个样
+        paintFilterState(v, active);
+    }
+
+    /** 全页药丸统一的两种态：没筛东西 = ink，筛了/生效 = accent。*/
+    private void paintFilterState(android.widget.TextView v, boolean on) {
+        if (v == null) return;
+        v.setTextColor(on ? Ui.accent(this) : Ui.ink(this));
     }
 
     private String titleOf(DeviceCatalog.Item it) {
@@ -792,17 +821,55 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
     /* ---------- 分类 / 品牌筛选 ---------- */
 
     /**
-     * 分类 / 子类两颗下拉按钮：都常亮，全部类型时子类照样能点（看的是全量子类）。
-     * 当前选择写成一行摘要，点开是多选弹窗。
+     * 维度那颗药丸（v647）：文案固定「品牌 / 类型 / 子类」，选过东西就在末尾挂总数，
+     * 有筛选时转 accent，一眼能看出「这页被筛过」。
+     *
+     * <p>三个维度都能点：全部类型时也能进子类（看的是全量子类），与 v560 起的老口径一致。
      */
     private void buildFilterBar() {
+        if (b == null) return;
+        boolean ready = catalog != null;
+        b.btnFilterCycle.setEnabled(ready);
+        int n = selCats.size() + selSubs.size() + selBrands.size();
+        b.btnFilterCycle.setText(n == 0 ? getString(R.string.filter_dimension_label)
+                : getString(R.string.filter_dimension_count, n));
+        paintFilterState(b.btnFilterCycle, ready && n > 0);
+    }
+
+    /**
+     * 点维度药丸先问「筛哪一类」，每项后面挂着该维度当前的选中摘要，
+     * 选完再进对应的多选弹窗 —— 三层筛选不再各占一行。
+     */
+    /**
+     * v650：维度选择不再是系统列表弹窗，而是贴在按钮正下方的三行小卡（品牌 / 类型 / 子类）。
+     * 卡片宽度跟按钮一致、行高 40dp、当前维度上主色加粗；点行先收起卡片再进对应多选弹窗。
+     */
+    private void showDimensionChooser() {
         if (catalog == null) return;
-        b.btnPickCat.setEnabled(true);
-        b.btnPickCat.setText(selCats.isEmpty() ? getString(R.string.filter_all_cats)
-                : joinNames(selCats, 2));
-        b.btnPickSub.setEnabled(true);
-        b.btnPickSub.setText(selSubs.isEmpty() ? getString(R.string.filter_all_subs)
-                : joinNames(selSubs, 2));
+        View card = LayoutInflater.from(this).inflate(R.layout.popup_dimension_menu, null);
+        int[] rows = {R.id.dim_row_brand, R.id.dim_row_cat, R.id.dim_row_sub};
+        PopupWindow popup = new PopupWindow(card, b.btnFilterCycle.getWidth(),
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(Ui.dp(this, 8));
+        for (int i = 0; i < rows.length; i++) {
+            TextView row = card.findViewById(rows[i]);
+            boolean current = (i == filterDim);
+            row.setTextColor(getColor(current ? R.color.accent_deep : R.color.ink));
+            row.setTypeface(null, current ? android.graphics.Typeface.BOLD
+                    : android.graphics.Typeface.NORMAL);
+            final int which = i;
+            row.setOnClickListener(v -> {
+                popup.dismiss();
+                filterDim = which;
+                buildFilterBar();
+                if (which == 0) showBrandPicker();
+                else if (which == 1) pickCategory();
+                else pickSubcategory();
+            });
+        }
+        popup.showAsDropDown(b.btnFilterCycle, 0, Ui.dp(this, 6));
     }
 
     /** 当前大类范围里出现过的子类 → 型号数；没选大类时就是全部子类。*/
@@ -958,15 +1025,14 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
      * 全部大类下有 1708 个品牌，做成 chip 根本摆不下，弹窗里勾完点确定一次生效。
      */
     private void buildBrandFilter() {
+        if (b == null) return;
         if (catalog == null) {
-            b.btnPickBrand.setEnabled(false);
-            b.btnPickBrand.setText(R.string.filter_all_brands);
+            buildFilterBar();
             return;
         }
         java.util.Map<String, Integer> brands = catalog.brands(selCats, selSubs);
         selBrands.retainAll(brands.keySet());   // 换了分类，已经不存在的品牌自动出局
-        b.btnPickBrand.setEnabled(!brands.isEmpty());
-        b.btnPickBrand.setText(selBrands.isEmpty() ? getString(R.string.filter_all_brands) : brandSummary());
+        buildFilterBar();
     }
 
     /** 按钮上只摆前两个名字，再多写成「等 N 个」，别把按钮撑成两行。*/
@@ -1324,24 +1390,35 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             return;
         }
         int imported = 0;
+        // 夜间自查第 30 轮：型号从哪儿来、没定下来为什么，都要如实报。
+        int viaUrn = 0;
+        int rejected = 0;
+        StringBuilder why = new StringBuilder();
+        java.util.List<String> known = importCandidates();
+        // 第 31 轮：已知名单里对不上时，再看本机型号目录（先导入 spec、后建设备时这份名单是空的）。
+        // 目录对象随 load/reloadBuiltin 整个换掉，这里只是拿它的只读视图，不复制 12,338 条。
+        DeviceCatalog dir = catalog != null ? catalog : DeviceCatalog.cached();
+        java.util.Collection<String> wide = dir == null ? null : dir.allModels();
+        int[] tally = {imported, viaUrn, rejected};
         try {
             String trimmed = text.trim();
             if (trimmed.startsWith("[")) {
                 JSONArray a = new JSONArray(trimmed);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.optJSONObject(i);
-                    if (o != null && importOne(o)) imported++;
+                    if (o != null) tallyOne(importOne(o, null, known, wide, why), tally);
                 }
             } else {
                 JSONObject o = new JSONObject(trimmed);
                 if (o.has("services")) {
-                    if (importOne(o)) imported++;
+                    tallyOne(importOne(o, null, known, wide, why), tally);
                 } else {
                     java.util.Iterator<String> keys = o.keys();
                     while (keys.hasNext()) {
                         String k = keys.next();
                         JSONObject one = o.optJSONObject(k);
-                        if (one != null && importOne(one)) imported++;
+                        // {型号: spec} 的键本身就是型号 —— 以前这个键被丢掉了
+                        if (one != null) tallyOne(importOne(one, k, known, wide, why), tally);
                     }
                 }
             }
@@ -1349,18 +1426,73 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
             Toasts.show(this, R.string.msg_import_failed);
             return;
         }
-        Toasts.show(this, getString(R.string.msg_imported) + " " + imported + " 个型号");
+        imported = tally[0];
+        viaUrn = tally[1];
+        rejected = tally[2];
+        String msg;
+        if (imported == 0) {
+            msg = "没有导入任何型号：" + (why.length() == 0 ? "文件里没有可入库的 spec" : why.toString())
+                    + "（共 " + rejected + " 份）";
+        } else {
+            msg = getString(R.string.msg_imported) + " " + imported + " 个型号";
+            if (viaUrn > 0) msg += "（其中 " + viaUrn + " 份按 urn 对上了型号）";
+            if (rejected > 0) msg += "；另 " + rejected + " 份没导入：" + why;
+        }
+        Toasts.show(this, msg);
         refresh();
     }
 
-    /** 一个 spec 对象能不能入库；model 缺失时从 urn 反推。*/
-    private boolean importOne(JSONObject o) {
-        String model = o.optString("model", "");
-        if (model.isEmpty()) {
-            String urn = o.optString("type", "");
-            model = urn.startsWith("urn:") ? SpecFetcher.modelFromUrn(urn) : "";
+    /** 一次导入的计数：{入库数, 其中按 urn 认成的, 没导入的}。*/
+    private static void tallyOne(int src, int[] t) {
+        if (src == 0) {
+            t[2]++;
+            return;
         }
-        return !model.isEmpty() && SpecRepository.importSpec(this, model, o.toString());
+        t[0]++;
+        if (src == MiotManifest.FROM_URN) t[1]++;
+    }
+
+    /** 定型号时可以对照的「本机已知型号」：型号库已有的 + 当前设备列表里的型号。*/
+    private java.util.List<String> importCandidates() {
+        java.util.List<String> out = new ArrayList<>(SpecRepository.knownModels(this));
+        try {
+            SimConfig cfg = UiBackend.config();
+            if (cfg != null) {
+                for (SimDevice d : cfg.devices) {
+                    if (d != null && d.model != null) out.add(d.model);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /**
+     * 一个 spec 对象能不能入库 —— 型号跟着 {@link MiotManifest#pickImportModel} 走。
+     *
+     * <p>以前 model 缺失就 {@code SpecFetcher.modelFromUrn}，那取的是 urn 里的<b>版本号</b>
+     * （{@code …:xiaomi-3rf1r1:1} → {@code "1"}），于是每份官方 spec 都写到型号 {@code 1} 上
+     * 互相覆盖，界面还报「导入成功」。现在：内容型号 → 批量键 → urn 在已知型号里唯一命中
+     * （已知里 0 条时再看型号目录 {@code wide}），都定不下来就不写盘，把原因原文带回界面。</p>
+     *
+     * @return 型号来自哪一层（{@link MiotManifest#FROM_CONTENT} / {@code FROM_KEY} / {@code FROM_URN}），
+     *         0 表示没入库
+     */
+    private int importOne(JSONObject o, String keyed, java.util.List<String> known,
+                          java.util.Collection<String> wide, StringBuilder why) {
+        MiotManifest.Pick pick = MiotManifest.pickImportModel(
+                o.optString("model", ""), keyed, o.optString("type", ""), known, wide);
+        if (!pick.ok()) {
+            if (why.length() == 0 && pick.why != null) why.append(pick.why);
+            return 0;
+        }
+        // 夜间自查第 32 轮：型号定下来了还要过内容那道闸（写侧以前只验 JSON 语法，
+        // 空壳 spec 能落盘、回执却说「入库 1 个型号」，米家读的时候按无效丢掉）。
+        // 没入库的原因原样带回回执，不再只报一个数字。
+        StringBuilder fail = new StringBuilder();
+        if (SpecRepository.importSpec(this, pick.model, o.toString(), fail)) return pick.source;
+        if (why.length() == 0 && fail.length() > 0) why.append(fail);
+        return 0;
     }
 
     /**
@@ -1380,7 +1512,12 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
                 JSONArray out = new JSONArray();
                 for (String model : known) {
                     MiotSpec spec = SpecRepository.forModel(host, model);
-                    if (spec != null && spec.raw() != null && spec.raw().length() > 0) out.put(spec.raw());
+                    // 夜间自查第 29 轮：导出的每份都要带型号 —— 官方 spec 原文没有 model 字段，
+                    // 不带的话换机导入只能靠 urn 反推（urn 只有「品牌-产品」，三段型号还原不回来），
+                    // 每份都会落到同一个错键上互相覆盖。
+                    if (spec != null && spec.raw() != null && spec.raw().length() > 0) {
+                        out.put(MiotSpec.withModel(spec.raw(), model));
+                    }
                 }
                 String text;
                 try {
@@ -1469,24 +1606,41 @@ public class DeviceLibraryPage extends android.content.ContextWrapper {
         startActivity(i);
     }
 
-    /** 收藏/最近变过：只把三颗药丸的数字与高亮刷一遍，列表该重排时由调用方 refresh。*/
+    /** 收藏/最近变过：只把范围那颗药丸的高亮刷一遍，列表该重排时由调用方 refresh。*/
     private void refreshScopeCount() {
         favDirty = true;
         if (fav == null || favDirty) {
             fav = ModelFavStore.Snapshot.of(this);
             favDirty = false;
         }
-        updateScopeButtons();
+        paintScopeButton();
         if (scope != 0) refresh();
     }
 
+    /**
+     * 夜间自查第 24 轮：删除回执按「删掉几份」分开报。
+     *
+     * <p>以前只有布尔：本来就没导入过的型号（或只剩内置版本）也回 true，界面照旧说
+     * 「已删除」—— 用户回到列表看到那份 spec 还在，又成了「删了还在」；一次删掉
+     * 大小写两份时也不吭声。现在：没删成就说没删成并带上原因，一份没删就说没导入过，
+     * 删了多份就如实报份数。</p>
+     */
     private void deleteImportedSpec(String model) {
-        if (SpecRepository.deleteSpec(this, model)) {
-            Toasts.show(this, R.string.msg_deleted);
-            refresh();
-        } else {
-            Toasts.show(this, R.string.msg_spec_not_imported);
+        int n = SpecRepository.deleteSpecCount(this, model);
+        if (n == SpecRepository.DELETE_FAILED) {
+            String why = ConfigChannel.lastPutError();
+            Toasts.show(this, "删除失败：" + (why == null ? "配置通道这次没删成" : why));
+            return;
         }
+        if (n == 0) {
+            // 幂等成功但一份都没删：内置版本删不掉，别再说「已删除」
+            Toasts.show(this, R.string.msg_spec_not_imported);
+        } else if (n > 1) {
+            Toasts.show(this, getString(R.string.msg_deleted) + "（同名文件 " + n + " 份一起删了）");
+        } else {
+            Toasts.show(this, R.string.msg_deleted);
+        }
+        refresh();
     }
 
     /** 给宿主（设备页的全局搜索）用：按型号直接走一遍「新建设备」流程。*/
